@@ -123,8 +123,10 @@ impl Database {
         Ok((image, app, journal))
     }
 
-    #[cfg(feature = "cloud")]
-    pub(super) fn snapshot(path: &Path, image: Image, log: &Journal) -> Result<Value> {
+    /// Write a new, private, portable session. The caller supplies a trusted
+    /// program image. Replay the journal against it before creating the file.
+    pub fn snapshot(path: &Path, image: Image, log: &Journal) -> Result<Value> {
+        log.verify(&image.compile()?)?;
         let mut options = std::fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]

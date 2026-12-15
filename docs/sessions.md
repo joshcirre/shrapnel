@@ -82,6 +82,8 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 
 Run `./shr test apps/fire-drill/live.shr` for the five live cases. Use `./shr test apps/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./shr test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
+Use [`./fire-drill trial`](trials.md) to have an external agent answer the same scenario, including interruptions by the human. The runner can save a verified session and grade the declared outcomes.
+
 ### What invalidates a draft
 
 The host simulates the action and records the row revisions it observed, table membership for scans, the offered control, its bound arguments and defaults, the proposed writes and the effects. Unrelated writes can advance the room without invalidating the draft. The host checks those dependencies again before approval. It repeats the action and requires matching evidence and effects. Changing a row back to its old value still changes its revision.

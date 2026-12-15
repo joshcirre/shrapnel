@@ -60,6 +60,8 @@ pub struct Projection {
     pub elements: Vec<Value>,
     pub choices: Vec<Choice>,
     pub metrics: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, Vec<Value>>,
     #[serde(skip)]
     pub(crate) revisions: BTreeMap<String, i64>,
 }
@@ -165,6 +167,19 @@ impl Machine<'_> {
             }
             Display::Rule if !self.paint => return Ok(()),
             Display::Rule => json!({"kind":"rule"}),
+            Display::Evidence(name, expr) => {
+                if self.channel == "agent" {
+                    let value = self.eval(expr, vars)?;
+                    if self.paint {
+                        self.projection
+                            .facts
+                            .entry(name.clone())
+                            .or_default()
+                            .push(value);
+                    }
+                }
+                return Ok(());
+            }
             Display::Fact(label, value, tone) => {
                 let text = self.text(label, vars)?;
                 let value = self.text(value, vars)?;

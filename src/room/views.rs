@@ -95,6 +95,9 @@ impl Journal {
             "metrics":view.metrics,"history":history});
         if brief {
             data["evidence"] = json!(view.evidence());
+            if !view.facts.is_empty() {
+                data["facts"] = json!(view.facts);
+            }
         } else {
             data["elements"] = Value::Array(view.elements);
             data["rooms"] = Value::Array(rooms);

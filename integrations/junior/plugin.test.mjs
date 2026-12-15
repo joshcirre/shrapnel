@@ -80,6 +80,7 @@ test('an agent can propose only the offered change, and can follow a human revie
   assert.throws(() => observe.prepareArguments({url:'https://example.org',room:'other'}));
   const first = await call(observe);
   assert.equal(first.at,0);
+  assert.deepEqual(first.facts.Account.filter(row => row.customer).map(row => row.name),['Canyon Bikes','Marble Studio']);
   assert.equal(first.choices[0].fields[0].default,2);
   assert.doesNotMatch(JSON.stringify(first),/late_batch|handoff|elements|fingerprint/);
   assert.deepEqual(observe.privateTraceResult(first),{checkpoint:0,choices:1,pending:0});

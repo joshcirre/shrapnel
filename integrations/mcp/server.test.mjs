@@ -28,6 +28,7 @@ test('a real MCP client observes, submits, retries, sees stale evidence and revi
   const view = await observe();
   assert.equal(view.at,0);
   assert.match(view.evidence.join(' '),/Synthetic monitor/);
+  assert.deepEqual(view.facts.Account[2],{customer:false,failures:480,name:'export-probe'});
   assert.equal(view.choices[0].fields[0].default,2);
   assert.equal(view.choices[0].mode,'propose');
   const input = {at:0,choice:1,fields:{customers:2,minutes:10,message:'Exports are failing.'}};

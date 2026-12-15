@@ -54,6 +54,7 @@ export function roomTools(z,options) {
   const actor = z.object({id:z.string(),role:z.string()});
   const observed = z.object({
     title:z.string(),room:z.string(),at:z.int(),evidence:z.array(z.string()),choices:z.array(choice),
+    facts:z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
     metrics:z.record(z.string(),z.int()),
     reviews:z.array(z.object({
       id:z.int(),author:actor,action:z.string(),status:z.enum(['stale','ready']),reason:z.string().nullable(),

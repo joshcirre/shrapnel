@@ -41,6 +41,7 @@ pub enum Display {
     Copy(String, Expr, Tone),
     Rule,
     Fact(Expr, Expr, Tone),
+    Evidence(String, Expr),
     Metric(Expr, Expr, Option<Expr>, Tone),
     Bar {
         name: Expr,
@@ -223,6 +224,16 @@ impl Parser<'_> {
                 Display::Copy(kind, self.expr(cx, &Kind::Text)?, self.tone()?)
             }
             "rule" => Display::Rule,
+            "evidence" => {
+                let (value, ty) = self.infer(cx, 0)?;
+                if let Kind::Named(name) = ty
+                    && matches!(cx.program.types.get(&name), Some(Definition::Struct(_)))
+                {
+                    Display::Evidence(name, value)
+                } else {
+                    bail!("Use a declared struct to select the evidence shared with agents")
+                }
+            }
             "fact" => {
                 let name = self.expr(cx, &Kind::Text)?;
                 let value = self.expr(cx, &Kind::Text)?;

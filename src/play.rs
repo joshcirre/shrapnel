@@ -115,8 +115,12 @@ impl Frame {
             }
             option
         }).collect();
-        json!({"title":self.title,"evidence":evidence,"choices":choices,"history":self.history,
-            "metrics":self.projection.metrics,"origins":self.origins,"run":self.run})
+        let mut brief = json!({"title":self.title,"evidence":evidence,"choices":choices,"history":self.history,
+            "metrics":self.projection.metrics,"origins":self.origins,"run":self.run});
+        if !self.projection.facts.is_empty() {
+            brief["facts"] = json!(self.projection.facts);
+        }
+        brief
     }
 }
 

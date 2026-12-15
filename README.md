@@ -44,6 +44,18 @@ Each example or scenario starts from its own seed. `test` collects failures acro
 
 [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
+## Put your agent in the scenario
+
+`./fire-drill trial` runs the human turns from the same test. Your process receives each agent observation over JSON Lines and answers with a choice. The runner hides suggested answers, checks the outcome, then verifies the journal. This [small Node responder](examples/responder.mjs) works without an API key.
+
+```sh
+./fire-drill trial --list
+node examples/responder.mjs --save target/recount.sqlite
+./shr --app target/recount.sqlite serve --demo --port 7317
+```
+
+Open [the saved run](http://127.0.0.1:7317). Choose the second checkpoint to see what changed. Try `node examples/responder.mjs --freeze` to see a responder fail by repeating the old count. [Write a trial or connect a model](docs/trials.md).
+
 ## Play Fire Drill offline
 
 Two orders time out. Only one customer has been charged. How do you finish both orders without charging anyone twice?

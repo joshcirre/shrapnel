@@ -29,7 +29,7 @@ impl App {
         Ok(())
     }
 
-    fn run_step(&self, journal: &mut Journal, step: &ScenarioStep) -> Result<()> {
+    pub(super) fn run_step(&self, journal: &mut Journal, step: &ScenarioStep) -> Result<()> {
         let room = journal.room("main")?;
         let at = room.revision();
         let base = room.snapshot(at)?;

@@ -9,6 +9,8 @@ pub mod postgres;
 mod scenarios;
 #[cfg(feature = "native")]
 pub mod storage;
+#[cfg(feature = "native")]
+pub mod trial;
 mod views;
 
 use crate::{

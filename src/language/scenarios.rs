@@ -2,7 +2,7 @@
 //! against the action signature and must also be visible at that checkpoint.
 use super::{expressions::ContextTypes, *};
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum ScenarioStep {
     Choose {
         agent: bool,

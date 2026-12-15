@@ -130,6 +130,8 @@ For numbered choices, submit fields on the final choice. To continue from there,
 
 ## What makes the same screen useful to an agent
 
+For typed values an agent can process directly, declare a struct and add `evidence Account { name: source.account, failures: source.failures, customer: source.customer }` to a screen or component. The agent gets a `facts.Account` array in display order. See [the trial guide](trials.md#make-another-app-testable) for a complete example.
+
 Every button and form creates a choice. Pressing `2` selects the second choice when it is a button. Keyboard shortcuts pause while you type. The runtime resolves a choice immediately to its action and typed arguments. A saved history will never reinterpret the number on a different screen. A text agent receives the visible copy, timing intervals, labeled choices, outcomes, prior decisions and links to earlier checkpoints. It receives no layout instructions in `--brief` mode.
 
 The player filters choices by channel and grants at each step. The full development CLI also has authoring tools like `state`, `call` and `tools`. Those expose lower-level workspace data and actions. Give an evaluated agent the player interface only. Treat button labels, details, bound arguments and anything you render as visible information.

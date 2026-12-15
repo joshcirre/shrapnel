@@ -49,6 +49,7 @@ export function fireDrillPlugin({html}) {
       title: z.string(),
       history: z.array(z.string()),
       evidence: z.array(z.string()),
+      facts: z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
       choices: z.array(z.object({
         number:z.int(),label:z.string(),detail:z.string(),
         fields:z.array(z.object({

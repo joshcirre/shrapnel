@@ -1,6 +1,7 @@
 mod live;
 mod pack;
 mod tester;
+mod trial;
 mod web;
 mod worker;
 use anyhow::{Context, Result, ensure};
@@ -43,6 +44,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Substitute a real agent for the scripted decisions in a scenario over JSON Lines
+    Trial(trial::Options),
     /// Host a shared screen with a durable journal and human approval
     Serve(live::Options),
     /// Build a Cloudflare Worker and a SQLite-backed Durable Object
@@ -344,7 +347,7 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::Test { .. } => unreachable!(),
+        Command::Test { .. } | Command::Trial(_) => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
@@ -426,6 +429,8 @@ fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let result = if let Command::Test { paths, json } = cli.command {
         tester::run(paths, cli.app, cli.db, cli.allow, json)
+    } else if let Command::Trial(options) = cli.command {
+        trial::run(options, cli.app, cli.db, cli.allow)
     } else {
         run(cli).map(|value| {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());
