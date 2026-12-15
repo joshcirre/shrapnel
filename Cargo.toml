@@ -13,7 +13,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http", "dep:getrandom"]
+native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom"]
 sessions = ["dep:subtle"]
 embed = ["native"]
 cloud = ["embed", "dep:postgres", "dep:tokio-postgres-rustls"]
@@ -34,7 +34,8 @@ serde_json = "1"
 sha2 = "0.10"
 subtle = { version = "2.6", optional = true }
 rpds = { version = "1.2.1", features = ["serde"] }
-tiny_http = { version = "0.12", optional = true }
+# Account for already-queued connections when dispatching a keep-alive burst.
+tiny_http_dh = { version = "=0.12.4", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

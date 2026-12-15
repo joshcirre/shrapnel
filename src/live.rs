@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use tiny_http::{Header, Method, Request, Response, Server};
+use tiny_http_dh::{Header, Method, Request, Response, Server};
 
 pub const HTML: &str = include_str!("live/index.html");
 pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";

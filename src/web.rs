@@ -6,7 +6,7 @@ use shrapnel::{
     store::Store,
 };
 use std::io::Read;
-use tiny_http::{Header, Method, Request, Response, Server};
+use tiny_http_dh::{Header, Method, Request, Response, Server};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
