@@ -1,0 +1,68 @@
+{
+  "baseline": "f2f9f934e4215a6670190dd97e74eb6dd60e6d99",
+  "revision": "b3071b5c802f46a0f944ad90764a38c239a68f1f",
+  "cpu": "Apple M5 Max",
+  "arch": "arm64",
+  "os": "darwin",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "digest": "6bbfa63d8622a555d3a5d9ba6ff259dce52d55f54767ce4d1d950fe5675577ca",
+  "revisions": 150,
+  "rows": 1000,
+  "rounds": 5,
+  "results": [
+    {
+      "group": "before",
+      "elapsed_us": 103147,
+      "peak_rss_bytes": 135446528,
+      "runs": [
+        {
+          "elapsed_us": 122381,
+          "peak_rss_bytes": 135561216
+        },
+        {
+          "elapsed_us": 101822,
+          "peak_rss_bytes": 135757824
+        },
+        {
+          "elapsed_us": 103147,
+          "peak_rss_bytes": 135200768
+        },
+        {
+          "elapsed_us": 104067,
+          "peak_rss_bytes": 135446528
+        },
+        {
+          "elapsed_us": 100913,
+          "peak_rss_bytes": 135380992
+        }
+      ]
+    },
+    {
+      "group": "after",
+      "elapsed_us": 49105,
+      "peak_rss_bytes": 6406144,
+      "runs": [
+        {
+          "elapsed_us": 49257,
+          "peak_rss_bytes": 6881280
+        },
+        {
+          "elapsed_us": 49105,
+          "peak_rss_bytes": 6406144
+        },
+        {
+          "elapsed_us": 48143,
+          "peak_rss_bytes": 6356992
+        },
+        {
+          "elapsed_us": 54268,
+          "peak_rss_bytes": 6389760
+        },
+        {
+          "elapsed_us": 48692,
+          "peak_rss_bytes": 6930432
+        }
+      ]
+    }
+  ]
+}

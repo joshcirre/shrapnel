@@ -44,7 +44,7 @@ Run the whole suite, give the Fire Drill results to an agent, or check a single 
 
 Each example or scenario starts from its own seed. `test` collects failures across files and exits nonzero if any fail. The JSON report includes the original filename, line and column for a failed decision or assertion. No database, browser, model or API key is required.
 
-[Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+[Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Measurements](docs/performance.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
 ## Test a patch on the original decisions
 

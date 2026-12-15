@@ -1,0 +1,55 @@
+{
+  "revision": "b3071b5c802f46a0f944ad90764a38c239a68f1f",
+  "cpu": "Apple M5 Max",
+  "arch": "arm64",
+  "os": "darwin",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "binary_bytes": 5994528,
+  "node": "v26.14.0",
+  "events": 501,
+  "sqlite_bytes": 274432,
+  "results": [
+    {
+      "case": "agent_observe",
+      "count": 500,
+      "p50_us": 200,
+      "p95_us": 413
+    },
+    {
+      "case": "agent_preview",
+      "count": 500,
+      "p50_us": 118,
+      "p95_us": 177
+    },
+    {
+      "case": "proposal_commit",
+      "count": 500,
+      "p50_us": 500,
+      "p95_us": 766
+    },
+    {
+      "case": "review_with_forecast",
+      "count": 500,
+      "p50_us": 141,
+      "p95_us": 208
+    },
+    {
+      "case": "unchanged_poll",
+      "count": 500,
+      "p50_us": 77,
+      "p95_us": 113
+    },
+    {
+      "case": "unchanged_poll_8_clients",
+      "count": 1000,
+      "p50_us": 300,
+      "p95_us": 544
+    },
+    {
+      "case": "restart_to_first_view",
+      "count": 11,
+      "p50_us": 21526,
+      "p95_us": 23955
+    }
+  ]
+}
