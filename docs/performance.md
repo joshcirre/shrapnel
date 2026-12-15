@@ -1,6 +1,6 @@
 # Performance on the Fire Drill workloads
 
-Measured on [b3071b5](https://github.com/joshcirre/shrapnel/commit/b3071b5c802f46a0f944ad90764a38c239a68f1f) with Rust 1.100.0, Node 26.14.0 and an Apple M5 Max running macOS on arm64. The interpreter, journal and HTTP measurements answer different questions. Each number describes this workload on this machine. CPU load, filesystem, network, host limits and model inference can change the results substantially.
+Measured on [c82518f](https://github.com/joshcirre/shrapnel/commit/c82518f800b05e5695eacfd29156a3ea09e2e21f) with Rust 1.100.0, Node 26.14.0 and an Apple M5 Max running macOS on arm64. The interpreter, journal and HTTP measurements answer different questions. Each number describes this workload on this machine. CPU load, filesystem, network, host limits and model inference can change the results substantially.
 
 ## Interpreter
 
@@ -8,13 +8,13 @@ The [same Rust harness](../examples/measure.rs) ran against [12f24dc](https://gi
 
 | Work per operation | Earlier | Measured | Speedup |
 | --- | ---: | ---: | ---: |
-| Compile the expanded checkout source | 118.920 µs | 93.114 µs | 1.28× |
-| Build the three-decision checkout summary | 143.493 µs | 46.948 µs | 3.06× |
-| Replay 100 traffic decisions | 2.296 ms | 0.652 ms | 3.52× |
-| Build 1,000 distinct buttons | 4.087 ms | 0.327 ms | 12.51× |
-| Render one record from 1,000 | 99.671 µs | 0.927 µs | 107.52× |
-| Plan a one-row edit among 1,000 | 98.484 µs | 1.010 µs | 97.51× |
-| Count a table and edit one record in the offline player | 592.714 µs | 2.835 µs | 209.07× |
+| Compile the expanded checkout source | 141.194 µs | 112.154 µs | 1.26× |
+| Build the three-decision checkout summary | 171.447 µs | 57.319 µs | 2.99× |
+| Replay 100 traffic decisions | 2.784 ms | 0.785 ms | 3.55× |
+| Build 1,000 distinct buttons | 5.093 ms | 0.373 ms | 13.66× |
+| Render one record from 1,000 | 121.251 µs | 1.118 µs | 108.45× |
+| Plan a one-row edit among 1,000 | 118.569 µs | 1.214 µs | 97.67× |
+| Count a table and edit one record in the offline player | 723.797 µs | 3.453 µs | 209.61× |
 
 The largest ratios come from eliminating work proportional to the entire table. Screens borrow unchanged state. A write copies the path to a row in an ordered persistent tree. The offline player skips journal evidence it will discard. A plain `count()` can use the stored table size. A filtered count still visits rows. The one-row edit is an in-memory plan, with durable latency measured below.
 
@@ -27,7 +27,7 @@ The [revision workload](../examples/revisions.rs) makes 150 successive proposals
 | Median of five fresh processes | Earlier | Measured |
 | --- | ---: | ---: |
 | Process peak resident memory | 129.2 MiB | 6.1 MiB |
-| Time inside the proposal loop | 103.147 ms | 49.105 ms |
+| Time inside the proposal loop | 113.362 ms | 55.813 ms |
 
 Peak resident memory comes from `/usr/bin/time` and includes the process and runtime. The timed loop excludes startup, fixture construction and the final historical checks. [Run samples and digest](../bench/history.json)
 
@@ -39,13 +39,13 @@ The [room benchmark](../bench/live.mjs) runs a release distribution binary again
 
 | Operation | Requests | Median | p95 |
 | --- | ---: | ---: | ---: |
-| Agent observes the incident | 500 | 0.200 ms | 0.413 ms |
-| Agent previews a decision | 500 | 0.118 ms | 0.177 ms |
-| Commit a draft or revision | 500 | 0.500 ms | 0.766 ms |
-| Reviewer opens the current forecast | 500 | 0.141 ms | 0.208 ms |
-| Poll an unchanged room | 500 | 0.077 ms | 0.113 ms |
-| Poll with eight concurrent clients | 1,000 | 0.300 ms | 0.544 ms |
-| Restart, recover 501 events, open first view | 11 | 21.526 ms | 23.955 ms |
+| Agent observes the incident | 500 | 0.181 ms | 0.312 ms |
+| Agent previews a decision | 500 | 0.129 ms | 0.194 ms |
+| Commit a draft or revision | 500 | 0.499 ms | 0.609 ms |
+| Reviewer opens the current forecast | 500 | 0.155 ms | 0.211 ms |
+| Poll an unchanged room | 500 | 0.082 ms | 0.110 ms |
+| Poll with eight concurrent clients | 1,000 | 0.392 ms | 0.936 ms |
+| Restart, recover 501 events, open first view | 11 | 18.051 ms | 19.591 ms |
 
 One reviewer approves the last revision. Each restart checks the committed metrics and verifies the same digest. The final file occupied 274,432 bytes. The restart p95 is the maximum of eleven samples. These are local latency measurements. They do not measure production throughput, remote Postgres, a deployed Worker, browser paint or model inference. The native server serializes state transitions for a given session. See [session bounds](sessions.md) before planning a workload.
 

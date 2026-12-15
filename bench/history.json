@@ -1,6 +1,6 @@
 {
   "baseline": "f2f9f934e4215a6670190dd97e74eb6dd60e6d99",
-  "revision": "b3071b5c802f46a0f944ad90764a38c239a68f1f",
+  "revision": "c82518f800b05e5695eacfd29156a3ea09e2e21f",
   "cpu": "Apple M5 Max",
   "arch": "arm64",
   "os": "darwin",
@@ -12,55 +12,55 @@
   "results": [
     {
       "group": "before",
-      "elapsed_us": 103147,
-      "peak_rss_bytes": 135446528,
+      "elapsed_us": 113362,
+      "peak_rss_bytes": 135479296,
       "runs": [
         {
-          "elapsed_us": 122381,
-          "peak_rss_bytes": 135561216
+          "elapsed_us": 116094,
+          "peak_rss_bytes": 135692288
         },
         {
-          "elapsed_us": 101822,
-          "peak_rss_bytes": 135757824
+          "elapsed_us": 112378,
+          "peak_rss_bytes": 135282688
         },
         {
-          "elapsed_us": 103147,
-          "peak_rss_bytes": 135200768
+          "elapsed_us": 112407,
+          "peak_rss_bytes": 135282688
         },
         {
-          "elapsed_us": 104067,
-          "peak_rss_bytes": 135446528
+          "elapsed_us": 116176,
+          "peak_rss_bytes": 135495680
         },
         {
-          "elapsed_us": 100913,
-          "peak_rss_bytes": 135380992
+          "elapsed_us": 113362,
+          "peak_rss_bytes": 135479296
         }
       ]
     },
     {
       "group": "after",
-      "elapsed_us": 49105,
-      "peak_rss_bytes": 6406144,
+      "elapsed_us": 55813,
+      "peak_rss_bytes": 6389760,
       "runs": [
         {
-          "elapsed_us": 49257,
-          "peak_rss_bytes": 6881280
+          "elapsed_us": 55860,
+          "peak_rss_bytes": 7028736
         },
         {
-          "elapsed_us": 49105,
-          "peak_rss_bytes": 6406144
+          "elapsed_us": 55747,
+          "peak_rss_bytes": 6602752
         },
         {
-          "elapsed_us": 48143,
-          "peak_rss_bytes": 6356992
+          "elapsed_us": 55535,
+          "peak_rss_bytes": 6340608
         },
         {
-          "elapsed_us": 54268,
+          "elapsed_us": 55813,
+          "peak_rss_bytes": 6373376
+        },
+        {
+          "elapsed_us": 57444,
           "peak_rss_bytes": 6389760
-        },
-        {
-          "elapsed_us": 48692,
-          "peak_rss_bytes": 6930432
         }
       ]
     }
