@@ -1,5 +1,7 @@
 # Fire Drill for Junior
 
+This directory installs a Shrapnel tool into an existing Junior host. To run the other direction, with Shrapnel controlling the workflow and a local model choosing evidence, see [Junior in Shrapnel](../../docs/junior.md).
+
 The optional `fireDrillPlugin` exposes one local simulation tool. It uses the same WebAssembly interpreter as the [human player](../../site/index.html). The installer supplies the trusted file. The model can submit decisions and saved run JSON. It cannot supply a new interpreter, read a path or select a network destination through this tool.
 
 ## Test it without a model

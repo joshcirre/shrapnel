@@ -1,16 +1,17 @@
 #!/bin/sh
-# Requires the shrapnel:local Docker image and the host Rust toolchain.
+# Requires a Shrapnel Docker image and the host Rust toolchain.
 set -eu
+image=${SHRAPNEL_IMAGE:-shrapnel:local}
 cd "$(dirname "$0")/.."
 mkdir -p target
 work=$(mktemp -d "$PWD/target/portable-XXXXXX")
-trap 'rm -f "$work/host.sqlite" "$work/linux.sqlite" "$work/paused.sqlite" "$work/turn.json" "$work/agent.json" "$work/index.html" "$work/record.sqlite"; rmdir "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 ./shr --db "$work/host.sqlite" fork night
 ./shr --app "$work/host.sqlite" agent night handoff '{"id":42,"next":"Maya"}' >/dev/null
 cp "$work/host.sqlite" "$work/linux.sqlite"
 # Hide bundled examples and disable the network. The file carries the program.
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  --tmpfs /desk/apps:ro -v "$work:/work" shrapnel:local \
+  --tmpfs /desk/apps:ro -v "$work:/work" "$image" \
   --app /work/linux.sqlite apply night 3
 ./shr --app "$work/linux.sqlite" checkpoint | grep '"checkpoint": 4'
 ./shr --app "$work/host.sqlite" checkpoint | grep '"checkpoint": 1'
@@ -21,17 +22,42 @@ echo "Linux applied the proposal in its own copy. The original is unchanged."
 ./shr --app "$work/paused.sqlite" resume 1 --step 1 \
     '{"team":"Payments","evidence":["Authorization retry"]}' >/dev/null
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  --tmpfs /desk/apps:ro -v "$work:/work" shrapnel:local \
+  --tmpfs /desk/apps:ro -v "$work:/work" "$image" \
   --app /work/paused.sqlite resume 1 --step 2 true | grep '"status": "completed"'
 ./shr --app "$work/paused.sqlite" replay 1 | grep '"verified": true'
 echo "Resumed in Linux and verified the completed journal on the original host."
 
+# The model protocol is portable too. Stop after one lookup, answer the
+# other two steps in a network-disabled container and review back on host.
+./shr --app apps/junior.shr --db "$work/junior.sqlite" call investigate \
+  '{"id":42,"question":"Which step was slow?"}' >/dev/null
+./shr --app "$work/junior.sqlite" drive 1 --limit 1 <<'FIRST' > /dev/null
+{"id":1,"step":1,"value":{"intent":"Question","source":"Trace"}}
+FIRST
+docker run --rm -i --network=none --read-only --user "$(id -u):$(id -g)" \
+  --tmpfs /desk/apps:ro -v "$work:/work" "$image" --app /work/junior.sqlite drive 1 <<'REST' > "$work/requests.jsonl"
+{"id":1,"step":2,"value":{"needs_deployment":false,"needs_ownership":false,"needs_timing":false}}
+{"id":1,"step":3,"value":{"answerable":true,"next_step":"Compare refresh latency."}}
+REST
+grep '"reason":"approval"' "$work/requests.jsonl"
+./shr --app "$work/junior.sqlite" resume 1 --step 4 true | grep '"preview": true'
+./shr --app "$work/junior.sqlite" replay 1 | grep '"reused": 4'
+echo "The host verified all four recorded answers without inference."
+
+# Only source, public seed and a CLI are required for the static page target.
+./shr --app website/example.shr page --out "$work/native.html"
+docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
+  -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
+  --app /source/example.shr page --out /work/linux.html
+cmp "$work/native.html" "$work/linux.html"
+echo "Native and Linux checkout pages are byte-identical."
+
 # The distribution also carries an app and both runtimes. No checkout,
 # target tree, writable filesystem or network is needed for a language test.
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
-  shrapnel:local --app @embedded test | grep '5 passed, 0 failed'
+  "$image" --app @embedded test | grep '5 passed, 0 failed'
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
-  --user "$(id -u):$(id -g)" -v "$work:/work" shrapnel:local --app @embedded \
+  --user "$(id -u):$(id -g)" -v "$work:/work" "$image" --app @embedded \
   record "A late batch invalidates the original draft" --out /work/record.sqlite
 ./shr --app apps/fire-drill/live.shr compare --from "$work/record.sqlite" | grep '"matched_events": 4'
 echo "The native candidate matched all four decisions recorded in Linux."
@@ -42,7 +68,7 @@ checkout=apps/fire-drill/checkout.shr
 ./shr --app "$checkout" play 2 --save "$work/turn.json" >/dev/null
 docker_player() {
   docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-    -v "$work:/work" shrapnel:local --app "$checkout" "$@"
+    -v "$work:/work" "$image" --app "$checkout" "$@"
 }
 docker_player play --agent --from /work/turn.json 2 2 --save /work/agent.json >/dev/null
 ./shr --app "$checkout" play --from "$work/agent.json" | grep '"Payment requests": 1'

@@ -4,6 +4,19 @@ Shrapnel is a small application language for decisions you can revisit. Define t
 
 [Try a checkout replay](https://shrapnel-lang.pages.dev/example/) · [Read its Shrapnel code](website/example.shr) · [Build a static site](website/README.md)
 
+## Ask Junior to investigate
+
+With Rust, Node, curl and `llama-server` installed, run the following commands. The first downloads and verifies a 2.5 GB local model.
+
+```sh
+./junior fetch-model
+./junior dev
+```
+
+Open [the local desk](http://127.0.0.1:7317/), preview the question for issue 42 and click **Ask local model**. Junior chooses evidence from two fictional incidents. Shrapnel computes the timings and asks you to review the exact draft. A fork can reuse the model responses and ask for a fresh approval. All chat posts are local previews.
+
+The [Shrapnel workflow](apps/junior.shr) owns the decisions. A [small adapter](examples/local-model.mjs) handles inference. See [setup, evaluation and the path to a production integration](docs/junior.md). For an existing Junior installation that should call Fire Drill as a tool, see the [separate plugin](integrations/junior/README.md).
+
 ## Review a live Fire Drill
 
 An agent drafts an update for two customers. A third customer reports a failure before you click **Approve**. Shrapnel remembers what the agent read and blocks the outdated decision. A change to the on-call lead leaves the same draft valid.
@@ -284,7 +297,7 @@ node --test tests/standalone.mjs
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 ./shr test website
 ./website/build.sh
-node --test tests/web.mjs tests/player.mjs tests/live.mjs
+node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
 npm ci --prefix integrations/mcp

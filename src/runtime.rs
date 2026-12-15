@@ -105,6 +105,8 @@ pub struct Wait {
     pub step: usize,
     pub effect: String,
     pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
     pub args: Row,
     pub schema: Value,
 }

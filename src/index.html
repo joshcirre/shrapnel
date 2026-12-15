@@ -65,7 +65,8 @@ nav button:hover{color:var(--ink);background:transparent}
 .good{color:var(--accent);background:var(--active)}
 .warn{color:var(--warn);background:#fff0e9}
 label{font-size:13px;font-weight:550;display:grid;gap:6px}
-label>input,label>select{font-size:14px;font-weight:400}
+label>input,label>select,label>textarea{font-size:14px;font-weight:400}
+label>textarea{min-width:0;width:100%}
 label.flex{cursor:pointer;min-height:36px}
 footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:24px 0 32px;font-size:12px}
 details summary{cursor:pointer;font-weight:550;padding-block:4px}
@@ -166,7 +167,7 @@ function openDialog(text,...parts) {
   modal.replaceChildren(box(line(h,button("Cancel",()=>modal.close())),...parts),el("div"))
   modal.lastChild.setAttribute("role","alert")
   modal.showModal()
-  modal.querySelector("input")?.focus()
+  modal.querySelector("input,textarea")?.focus()
 }
 async function run(action) {
   if (busy) return
@@ -213,6 +214,7 @@ function render() {
   const {workspace,branch,branches,view,actions,checkpoint,history,diff}=data
   document.title=workspace+" · "+branch
   $("#brand").textContent=workspace
+  if(data.model_connected)$("footer span:last-child").textContent="Local model connected · Outgoing effects stay in this workspace."
   const choice=select("Current branch",branches)
   choice.className="branch"
   choice.value=branch
@@ -270,7 +272,9 @@ function inbox() {
   details.id="detail"
   details.tabIndex=-1
   const available=view.actions.filter(a=>actions[a])
-  if(available.length) {
+  if(available.length===1 && data.model_connected) {
+    details.append(editor(available[0],row))
+  } else if(available.length) {
     const choice=select("Action",available,words)
     const place=box()
     choice.onchange=()=>place.replaceChildren(editor(choice.value,row))
@@ -279,7 +283,7 @@ function inbox() {
   } else details.append(note("Read only with the current grants."))
   return el("div","split",list,details)
 }
-function typedField(label,schema) {
+function typedField(label,schema,initial) {
   if (schema.type==="object") {
     const items=Object.entries(schema.properties).map(([k,v])=>[k,typedField(words(k),v)])
     return {node:box(label?el("b","",label):null,...items.map(([,control])=>control.node)),
@@ -289,7 +293,8 @@ function typedField(label,schema) {
   const lines=type==="array" && schema.items.type==="string"
   const field=schema.enum?select(label,schema.enum):
     type==="boolean"?select(label,["true","false"]):
-    type==="array"?el("textarea"):input(type==="integer"?"number":"text")
+    type==="array" || initial!==undefined?el("textarea"):input(type==="integer"?"number":"text")
+  if(initial!==undefined){field.value=initial;field.required=true;field.rows=3}
   if(type==="array") field.placeholder=lines?"One per line":"JSON array"
   return {field,node:el("label","",label,field),read:()=>{
     const value=field.value.trim()
@@ -307,6 +312,17 @@ function summary(values) {
 function runNote(r) {
   if(r.failure)return "Run #"+r.id+" stopped · "+r.failure
   return "Run #"+r.id+(r.wait?" is waiting for "+r.wait.effect: " finished at checkpoint #"+r.checkpoint)+"."
+}
+async function askModel(r) {
+  const branch=data.branch
+  try {
+    const result=await api("drive",{id:r.id,step:r.wait.step})
+    await load(branch,runNote(result))
+  } catch(error) {
+    // A later model call can fail after earlier steps have committed.
+    await load(branch)
+    throw error
+  }
 }
 function branchRun(r) {
   const name=input("text")
@@ -349,9 +365,12 @@ function runs() {
         await load(data.branch,runNote(result))
       }
       const request=box(el("h3","","Step "+w.step+" · "+w.effect),summary(w.args))
+      if(w.instruction)request.append(note(w.instruction))
       if(w.provider==="approval"){
         request.append(note(data.branch==="main"?"Approving continues this run on main.":"Approving continues this run on the fork. Review changes separately to apply them to main."),
           el("div","flex",button("Approve",()=>reply(true),"primary"),button("Decline",()=>reply(false))))
+      }else if(w.provider==="model" && data.model_connected){
+        request.append(el("div","flex",button("Ask local model",()=>askModel(r),"primary")))
       }else{
         const f=typedField("Reply",w.schema)
         request.append(form("Save reply and continue",()=>reply(f.read()),f.node))
@@ -374,7 +393,8 @@ function runs() {
 function editor(action,row) {
   const {actions,branch,checkpoint}=data
   const controls=actions[action].filter(([k])=>!row || k!=="id").map(([key,type])=>{
-    const control=typedField(data.view.labels[action+"."+key]??words(key),data.inputs[action].properties[key])
+    const name=action+"."+key
+    const control=typedField(data.view.labels[name]??words(key),data.inputs[action].properties[key],data.view.defaults?.[name])
     const field=control.field
     if(!row && key==="id" && type==="Int") {
       const ids=Object.keys(data.state[data.view.table])
@@ -382,20 +402,27 @@ function editor(action,row) {
     }
     return {key,...control}
   })
-  return form("Preview changes",async()=>{
+  const connected=data.model_connected && data.workflows.includes(action)
+  return form(connected?"Preview request":"Preview changes",async()=>{
     const args=row?{id:row.id}:{}
     for(const {key,read} of controls){
       args[key]=read()
     }
     const params={branch,action,args,at:checkpoint}
     const preview=await api("preview",params)
+    const model=preview.wait?.provider==="model" && data.model_connected
     if(modal.open)modal.close()
-    openDialog(words(action)+" on "+branch,changes(preview),preview.wait?box(code("First wait · "+preview.wait.effect),summary(preview.wait.args)):null,note("Effects will be recorded locally. Nothing is sent."),
-      button(preview.wait?"Start workflow":branch==="main"?"Save to main":"Save to fork",async()=>{
+    openDialog(words(action)+" on "+branch,changes(preview),preview.wait?box(code("First wait · "+preview.wait.effect),summary(preview.wait.args)):null,note(model?"The model receives the inputs selected by this workflow. Outgoing effects stay in this workspace.":"Effects will be recorded locally. Nothing is sent."),
+      button(model?"Ask local model":preview.wait?"Start workflow":branch==="main"?"Save to main":"Save to fork",async()=>{
         const result=await api("call",params)
         modal.close()
         selected=args.id
-        if(result.status){tab="runs";await load(branch,runNote(result));return}
+        if(result.status){
+          tab="runs"
+          await load(branch,runNote(result))
+          if(model && result.wait?.provider==="model")await askModel(result)
+          return
+        }
         await load(branch,"Saved on "+branch+" at #"+result.checkpoint+".")
       },"primary"))
   },...controls.map(c=>c.node))

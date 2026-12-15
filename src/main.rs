@@ -1,4 +1,5 @@
 mod assets;
+mod drive;
 mod live;
 mod pack;
 mod page;
@@ -133,6 +134,9 @@ enum Command {
         /// Listen on container interfaces. Publish only to loopback.
         #[arg(long)]
         container: bool,
+        /// Enable the model button using a trusted JSON-lines host on stdin/stdout.
+        #[arg(long, conflicts_with = "container")]
+        model_stdio: bool,
     },
     /// Print the retained checkpoint at the tip of a branch
     Checkpoint {
@@ -192,6 +196,12 @@ enum Command {
     Why { id: i64 },
     /// List workflow journals or inspect a single run
     Runs { id: Option<i64> },
+    /// Send only model waits to a JSON-lines host. Stop at approval, manual input or the turn limit.
+    Drive {
+        id: i64,
+        #[arg(long, default_value_t=8, value_parser=clap::value_parser!(u8).range(1..=32))]
+        limit: u8,
+    },
     /// Answer one pending workflow step with a JSON value
     Resume {
         id: i64,
@@ -460,7 +470,11 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Tools
         | Command::Play { .. }
         | Command::Pack(_) => unreachable!(),
-        Command::Dev { port, container } => web::serve(store, port, container),
+        Command::Dev {
+            port,
+            container,
+            model_stdio,
+        } => web::serve(store, port, container, model_stdio),
         Command::Checkpoint { branch } => store.checkpoint(&branch),
         Command::History { branch } => store.history(&branch),
         Command::State { branch } => store.state(&branch),
@@ -491,6 +505,7 @@ fn run(cli: Cli) -> Result<Value> {
         },
         Command::Why { id } => store.why(id),
         Command::Runs { id } => store.runs(id),
+        Command::Drive { id, limit } => drive::run(&mut store, id, limit, None),
         Command::Resume { id, step, reply } => store.resume(
             id,
             step,
@@ -530,6 +545,7 @@ fn diagnostic(e: &anyhow::Error) -> Value {
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let comparing = matches!(cli.command, Command::Compare { .. });
+    let driving = matches!(cli.command, Command::Drive { .. });
     let result = if let Command::Test { paths, json } = cli.command {
         tester::run(paths, cli.app, cli.db, cli.allow, json)
     } else if let Command::Trial(options) = cli.command {
@@ -541,7 +557,11 @@ fn main() -> std::process::ExitCode {
         )
     } else {
         run(cli).map(|value| {
-            println!("{}", serde_json::to_string_pretty(&value).unwrap());
+            if driving {
+                println!("{value}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&value).unwrap());
+            }
             !comparing || value["matches"] == true
         })
     };

@@ -101,6 +101,7 @@ A layer names a set of capabilities. The compiler expands it, verifies transitiv
 | Provider | Behavior |
 | --- | --- |
 | `manual` | Stores a typed wait. Default for a returning effect. |
+| `model "instruction"` | Stores a typed wait with a program-owned instruction and a strict result schema. Only these waits go to `drive`. |
 | `approval` | Stores a Boolean decision. A negative answer ends the run with `Approval.Denied`. |
 | Pure function | Resolves locally. Named parameters and return type must match exactly. No capabilities or explicit failures are allowed. |
 | `preview` | Labels a recorded outgoing intent as a preview. |
@@ -108,6 +109,22 @@ A layer names a set of capabilities. The compiler expands it, verifies transitiv
 | `disabled` | Rejects use at runtime. |
 
 Use `let answer = await Service.method(...)` for returning effects and `emit Service.write(...)` for outbound intents. Preview and outbox entries stay local. Anyone with unrestricted CLI access can choose grants and respond to pending requests. Integrating an agent requires a trusted adapter for caller identity, review authority and remote delivery.
+
+### A model host
+
+In [Junior](../apps/junior.shr), `Model.choose` takes a question and returns a struct. The `provide` block declares the instruction as quoted text. Join literal fragments with `+` to keep longer prompts readable. Runtime inputs remain separate from that instruction. The compiler checks the return type and builds the JSON schema. An app can set an editable text default in its local `view` with `label investigate.question "Question" default "Which span was slow?"`.
+
+Use `./shr --app saved.sqlite drive 1` to connect a process to model waits in an existing run. The journal is verified first. Each stdout line has `kind: "model"`, a run `id` and a `request` with the effect name, step, provider, instruction, arguments and result schema. Reply on stdin with one line of at most 16 KiB. The first answer for run 1 in Junior could look like this.
+
+```json
+{"id":1,"step":1,"value":{"intent":"Question","source":"Trace"}}
+```
+
+The adapter owns the IDs. It wraps only the model's JSON result as `value`. Stale replies, extra fields and invalid enum members leave the current wait pending. Loading a new adapter process resumes at the first unanswered request. A host can send `{"error":"Provider unavailable"}` to interrupt the batch. The CLI exits nonzero on transport or validation errors.
+
+The final stdout line on success is a `stop` event with the run ID, status and reason. Reasons include `manual`, `approval`, `terminal` and `limit`. A terminal run may have failed with a typed application error. Inspect `runs ID` for the full result. The default limit is eight model requests per invocation. `--limit` accepts 1 through 32. No model response can answer a pending human approval through this protocol. `resume` is still available to a trusted operator.
+
+The optional `dev --model-stdio` switch makes the loopback desk use the same request and response lines. It emits a stop marker after each batch, including interrupted ones, so the adapter can release the model. Without this switch, `dev` retains manual review and typed testing. See the [local adapter and recovery walkthrough](junior.md).
 
 ## Dependency plans
 

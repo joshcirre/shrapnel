@@ -187,6 +187,27 @@ impl Parser<'_> {
             match handler.as_str() {
                 "disabled" => (),
                 "manual" => ensure!(returns.is_some(), "Manual provider needs a return value"),
+                "model" if self.peek().starts_with('"') || !p.functions.contains_key("model") => {
+                    ensure!(
+                        matches!(returns, Some(Kind::Named(ty)) if matches!(p.types.get(ty), Some(Definition::Struct(_)))),
+                        "Model provider {name} must return a struct"
+                    );
+                    // The instruction belongs to the program, never to its input.
+                    let mut instruction = String::new();
+                    loop {
+                        let line: String = serde_json::from_str(self.take()?)
+                            .context("Give the model a quoted instruction")?;
+                        instruction.push_str(&line);
+                        if !self.eat("+") {
+                            break;
+                        }
+                    }
+                    ensure!(
+                        !instruction.trim().is_empty(),
+                        "Empty model instruction for {name}"
+                    );
+                    p.model_prompts.insert(name.clone(), instruction);
+                }
                 "approval" => ensure!(returns == Some(&Kind::Bool), "Approval must return Bool"),
                 "preview" | "outbox" => {
                     ensure!(returns.is_none(), "A write provider cannot return a value")

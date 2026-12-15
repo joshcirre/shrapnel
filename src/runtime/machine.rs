@@ -393,35 +393,38 @@ impl<'a> Machine<'a> {
                     let provider = self.app.provider(name);
                     ensure!(provider != "disabled", "{name} disabled by provider");
                     let args = self.values(params, vars)?;
-                    let value = if matches!(provider, "manual" | "approval") {
-                        let output = &self.app.outputs[name];
-                        let request = Wait {
-                            step: self.cursor + 1,
-                            provider: provider.into(),
-                            effect: name.clone(),
-                            args,
-                            schema: output.schema(self.app),
+                    let instruction = self.app.model_prompts.get(name);
+                    let value =
+                        if matches!(provider, "manual" | "approval") || instruction.is_some() {
+                            let output = &self.app.outputs[name];
+                            let request = Wait {
+                                step: self.cursor + 1,
+                                provider: provider.into(),
+                                effect: name.clone(),
+                                instruction: instruction.cloned(),
+                                args,
+                                schema: output.schema(self.app),
+                            };
+                            let Some(answer) = self.answers.get(self.cursor) else {
+                                return Ok(Flow::Wait(request));
+                            };
+                            ensure!(
+                                request == answer.request,
+                                "Divergent replay at step {}",
+                                request.step
+                            );
+                            ensure!(
+                                output.accepts(self.app, &answer.value),
+                                "Invalid reply to {name}"
+                            );
+                            self.cursor += 1;
+                            if provider == "approval" && answer.value != true {
+                                return Err(Failure("Approval.Denied".into()).into());
+                            }
+                            answer.value.clone()
+                        } else {
+                            self.invoke(provider, args)?
                         };
-                        let Some(answer) = self.answers.get(self.cursor) else {
-                            return Ok(Flow::Wait(request));
-                        };
-                        ensure!(
-                            request == answer.request,
-                            "Divergent replay at step {}",
-                            request.step
-                        );
-                        ensure!(
-                            output.accepts(self.app, &answer.value),
-                            "Invalid reply to {name}"
-                        );
-                        self.cursor += 1;
-                        if provider == "approval" && answer.value != true {
-                            return Err(Failure("Approval.Denied".into()).into());
-                        }
-                        answer.value.clone()
-                    } else {
-                        self.invoke(provider, args)?
-                    };
                     vars.insert(binding.clone(), value);
                 }
                 Step::Emit(name, params) => {

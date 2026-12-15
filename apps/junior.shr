@@ -1,0 +1,128 @@
+// Junior investigates one issue with at most two evidence lookups.
+// A model can propose a next step. Only Shrapnel formats the measured facts.
+workspace Junior {
+  table issues { id: Int, title: Text, channel: Text, reviewed: Bool, last_reply: Text }
+  table traces {
+    id: Int
+    time: Text
+    first: Text
+    first_ms: Int
+    second: Text
+    second_ms: Int
+  }
+  table releases { id: Int, details: Text }
+  table runbooks { id: Int, details: Text }
+
+  enum Intent { Question, Action }
+  enum Source { Trace, Release, Runbook, Unknown }
+  enum Problem { EmptyQuestion, ReadOnly, UnsupportedQuestion, InsufficientEvidence, EmptyDraft }
+  struct Lookup { intent: Intent, source: Source }
+  struct Missing {
+    needs_deployment: Bool
+    needs_ownership: Bool
+    needs_timing: Bool
+  }
+  struct Draft { answerable: Bool, next_step: Text }
+
+  effect Model.choose(question: Text) -> Lookup
+  effect Model.follow(question: Text, evidence: Text) -> Missing
+  effect Model.draft(question: Text, issue: Text, evidence: Text) -> Draft
+  effect Review.approve(channel: Text, body: Text) -> Bool
+  effect Chat.post(channel: Text, body: Text)
+
+  provide {
+    Model.choose: model "Classify the user's intent before choosing a source. " +
+      "Action means a request to perform a change or send a message. " +
+      "Question means a read-only request for information. " +
+      "You are Junior. Read-only incident Q&A. Identify the primary REQUEST. " +
+      "Trace = where time went, latency, errors. Release = deployments, software versions, recent changes. " +
+      "Runbook = which team owns the service or how to recover it. Unknown = requests to act or topics outside those sources. " +
+      "For questions about customer identities, tickets, billing, communications or live state choose Unknown. " +
+      "Examples: Which build shipped before errors? Release. Which team can help? Runbook. " +
+      "Apply a fix! Unknown. Which span is longest? Trace.",
+    Model.follow: model "Identify subjects explicitly requested by this question. " +
+      "Mark needs_deployment when the user asks about a release, code change, version or what shipped. " +
+      "Mark needs_ownership for owner, team, contact, or recovery. " +
+      "Mark needs_timing only for explicit questions about duration, latency, errors or slow operations. " +
+      "Ignore background context. A time reference alone does not require a trace. Build and rollout questions need deployment data.",
+    Model.draft: model "You are Junior, an on-call assistant. " +
+      "Set answerable to true when the issue and evidence contain the information requested. " +
+      "If any requested facts are outside the supplied evidence return false. Suggest one specific read-only check in next_step. " +
+      "Use 18 words or fewer. Never claim to have taken action.",
+    Review.approve: approval,
+    Chat.post: preview
+  }
+
+  layer Evidence = { traces.read, releases.read, runbooks.read }
+
+  fn timing(id: Int) -> Text needs traces.read {
+    let t = traces.get(id)
+    let label = "[Trace #{id} at {t.time}]"
+    if t.first_ms == t.second_ms {
+      return "{label} {t.first} and {t.second} each took {t.first_ms} ms."
+    }
+    if t.first_ms > t.second_ms {
+      return "{label} {t.first} was slower ({t.first_ms} ms). {t.second} took {t.second_ms} ms."
+    }
+    return "{label} {t.second} was slower ({t.second_ms} ms). {t.first} took {t.first_ms} ms."
+  }
+
+  fn inspect(id: Int, source: Source) -> Text needs Evidence fails { Problem } {
+    if source == Source.Trace { return timing(id) }
+    if source == Source.Release {
+      let release = releases.get(id)
+      return "[Release #{id}] {release.details}"
+    }
+    if source == Source.Runbook {
+      let runbook = runbooks.get(id)
+      return "[Runbook #{id}] {runbook.details}"
+    }
+    fail Problem.UnsupportedQuestion
+  }
+
+  fn supplement(id: Int, first: Source, missing: Missing) -> Text needs Evidence fails { Problem } {
+    if missing.needs_deployment and first != Source.Release {
+      return "\n" + inspect(id, Source.Release)
+    }
+    if missing.needs_ownership and first != Source.Runbook {
+      return "\n" + inspect(id, Source.Runbook)
+    }
+    if missing.needs_timing and first != Source.Trace {
+      return "\n" + timing(id)
+    }
+    return ""
+  }
+
+  expose web, cli
+  workflow investigate(id: Int, question: Text)
+    needs { issues.write, Evidence, Model.choose, Model.follow, Model.draft, Review.approve, Chat.post }
+    fails { Problem } {
+    if question == "" { fail Problem.EmptyQuestion }
+    let issue = issues.get(id)
+    let lookup = await Model.choose(question)
+    if lookup.intent == Intent.Action { fail Problem.ReadOnly }
+    let first = inspect(id, lookup.source)
+    let missing = await Model.follow(question, first)
+    let evidence = first + supplement(id, lookup.source, missing)
+    let draft = await Model.draft(question, issue.title, evidence)
+    if not draft.answerable { fail Problem.InsufficientEvidence }
+    if draft.next_step == "" { fail Problem.EmptyDraft }
+
+    let body = "{issue.title}\n{evidence}\n\nSuggested check\n{draft.next_step}"
+    let approved = await Review.approve(issue.channel, body)
+    if approved {
+      issues.update(id, reviewed: true, last_reply: body)
+      emit Chat.post(issue.channel, body)
+    }
+  }
+
+  view Inbox from issues {
+    title title
+    subtitle channel
+    show reviewed
+    actions investigate
+    flag reviewed "Reply reviewed" "Open"
+    label investigate.question "What should Junior investigate?"
+      default "What was the slowest operation, and which deployment could explain it?"
+  }
+}

@@ -92,6 +92,8 @@ pub struct Program {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_prompts: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub components: BTreeMap<String, Component>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,
@@ -110,6 +112,8 @@ pub struct View {
     pub subtitle: String,
     pub show: Vec<String>,
     pub labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub defaults: BTreeMap<String, String>,
     pub flags: BTreeMap<String, [String; 2]>,
     pub create: Option<String>,
     pub actions: Vec<String>,
@@ -381,6 +385,7 @@ impl<'source> Parser<'source> {
             }
         }
         let mut labels = BTreeMap::new();
+        let mut defaults = BTreeMap::new();
         let mut flags = BTreeMap::new();
         while matches!(self.peek(), "flag" | "label") {
             if self.eat("flag") {
@@ -402,12 +407,24 @@ impl<'source> Parser<'source> {
                     "Unknown input {key}"
                 );
                 let text: String = serde_json::from_str(self.take()?)?;
+                if self.eat("default") {
+                    ensure!(
+                        p.actions[action]
+                            .params
+                            .contains(&(arg.to_owned(), Kind::Text)),
+                        "A view default requires a Text field"
+                    );
+                    let initial: String = serde_json::from_str(self.take()?)
+                        .context("Use a quoted default for a text field")?;
+                    defaults.insert(key.clone(), initial);
+                }
                 ensure!(labels.insert(key, text).is_none(), "Duplicate input label");
             }
         }
         self.expect("}")?;
         Ok(View {
             labels,
+            defaults,
             flags,
             name,
             table,

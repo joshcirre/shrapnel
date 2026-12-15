@@ -38,6 +38,10 @@ enum RequestBody {
     Replay {
         id: i64,
     },
+    Drive {
+        id: i64,
+        step: usize,
+    },
     Branch {
         id: i64,
         name: String,
@@ -49,7 +53,7 @@ enum RequestBody {
     },
 }
 
-fn api(req: &mut Request, store: &mut Store) -> Result<Value> {
+fn api(req: &mut Request, store: &mut Store, model_stdio: bool) -> Result<Value> {
     ensure!(
         req.headers()
             .iter()
@@ -60,7 +64,21 @@ fn api(req: &mut Request, store: &mut Store) -> Result<Value> {
     req.as_reader().take(65537).read_to_end(&mut body)?;
     ensure!(body.len() <= 65536, "Request too large");
     match serde_json::from_slice(&body)? {
-        RequestBody::State { branch } => store.state(&branch),
+        RequestBody::State { branch } => {
+            let mut value = store.state(&branch)?;
+            if model_stdio {
+                value["model_connected"] = json!(true);
+            }
+            Ok(value)
+        }
+        RequestBody::Drive { id, step } => {
+            ensure!(model_stdio, "No model host connected");
+            let result = crate::drive::run(store, id, 8, Some(step));
+            // Release the adapter even if the model returned invalid JSON.
+            println!("{}", json!({"kind":"stop","id":id}));
+            result?;
+            store.runs(Some(id))
+        }
         RequestBody::Fork { name, at } => store.fork(&name, Some(at)),
         RequestBody::Preview {
             branch,
@@ -97,15 +115,27 @@ fn api(req: &mut Request, store: &mut Store) -> Result<Value> {
     }
 }
 
-pub fn serve(store: Store, port: u16, container: bool) -> Result<Value> {
-    host(include_str!("index.html"), Some(store), port, container)
+pub fn serve(store: Store, port: u16, container: bool, model_stdio: bool) -> Result<Value> {
+    host(
+        include_str!("index.html"),
+        Some(store),
+        port,
+        container,
+        model_stdio,
+    )
 }
 
 pub fn serve_player(page: String, port: u16) -> Result<Value> {
-    host(&page, None, port, false)
+    host(&page, None, port, false, false)
 }
 
-fn host(page: &str, mut store: Option<Store>, port: u16, container: bool) -> Result<Value> {
+fn host(
+    page: &str,
+    mut store: Option<Store>,
+    port: u16,
+    container: bool,
+    model_stdio: bool,
+) -> Result<Value> {
     let bind = if container { "0.0.0.0" } else { "127.0.0.1" };
     let server = Server::http((bind, port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     let port = server.server_addr().to_ip().unwrap().port();
@@ -124,7 +154,7 @@ fn host(page: &str, mut store: Option<Store>, port: u16, container: bool) -> Res
             && req.url() == "/api"
             && let Some(store) = &mut store
         {
-            match api(&mut req, store) {
+            match api(&mut req, store, model_stdio) {
                 Ok(result) => (200, "application/json", result.to_string()),
                 Err(err) => (
                     400,
