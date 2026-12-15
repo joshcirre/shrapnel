@@ -55,7 +55,7 @@ impl Parser<'_> {
         let mut path = self.name()?;
         while self.eat(".") {
             path.push('.');
-            path.push_str(&self.name()?);
+            path.push_str(self.identifier()?);
         }
         Ok(path)
     }
@@ -151,7 +151,7 @@ impl Parser<'_> {
                     kind == Kind::Int || (op == "+" && kind == Kind::Text),
                     "Invalid {op} on {kind:?}"
                 );
-                left = Expr::Binary(Box::new(left), op, Box::new(right));
+                left = Expr::Binary(Box::new(left), op.to_owned(), Box::new(right));
             }
             if strength < 5 {
                 kind = Kind::Bool;
@@ -184,7 +184,11 @@ impl Parser<'_> {
             return Ok((Expr::List(items), Kind::Vector(Box::new(ty))));
         }
         if self.peek().starts_with('"') {
-            let value: String = serde_json::from_str(&self.take()?)?;
+            let value: String = serde_json::from_str(self.take()?)?;
+            if !value.contains('{') {
+                // Keep the existing AST and fingerprint for plain text.
+                return Ok((Expr::Template(vec![Expr::Value(value.into())]), Kind::Text));
+            }
             let mut text = value.as_str();
             let mut parts = vec![];
             while let Some((prefix, tail)) = text.split_once('{') {
@@ -258,9 +262,11 @@ impl Parser<'_> {
             return Ok((Expr::Len(Box::new(list)), Kind::Int));
         }
         let p = cx.program;
-        for name in [self.qualify(&key), key.clone()] {
+        let local = (!self.module.is_empty() && matches!(self.peek(), "(" | "{"))
+            .then(|| self.qualify(&key));
+        for name in local.iter().chain([&key]) {
             if self.peek() == "("
-                && let Some(f) = p.functions.get(&name)
+                && let Some(f) = p.functions.get(name)
             {
                 for required in f.needs.difference(&cx.contract.needs) {
                     ensure!(
@@ -276,10 +282,10 @@ impl Parser<'_> {
                     f.fails
                 );
                 let args = self.args(cx, &f.params)?;
-                return Ok((Expr::Invoke(name, args), f.output.clone()));
+                return Ok((Expr::Invoke(name.clone(), args), f.output.clone()));
             }
             if self.peek() == "{"
-                && let Some(Definition::Struct(fields)) = p.types.get(&name)
+                && let Some(Definition::Struct(fields)) = p.types.get(name)
             {
                 self.expect("{")?;
                 let mut args = vec![];
@@ -301,14 +307,15 @@ impl Parser<'_> {
                     }
                 }
                 ensure!(args.len() == fields.len(), "Missing {name} fields");
-                return Ok((Expr::Record(args), Kind::Named(name)));
+                return Ok((Expr::Record(args), Kind::Named(name.clone())));
             }
         }
         if let Some((name, variant)) = key.rsplit_once('.') {
-            for ty in [self.qualify(name), name.to_string()] {
-                if let Some(Definition::Enum(variants)) = p.types.get(&ty) {
+            let local = (!self.module.is_empty()).then(|| self.qualify(name));
+            for ty in local.as_deref().into_iter().chain([name]) {
+                if let Some(Definition::Enum(variants)) = p.types.get(ty) {
                     ensure!(variants.contains(variant), "Unknown {ty} variant {variant}");
-                    return Ok((Expr::Value(variant.into()), Kind::Named(ty)));
+                    return Ok((Expr::Value(variant.into()), Kind::Named(ty.to_owned())));
                 }
             }
         }

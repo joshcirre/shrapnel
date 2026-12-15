@@ -27,7 +27,7 @@ impl Parser<'_> {
     pub(super) fn scenario(&mut self, p: &mut Program) -> Result<()> {
         self.expect("scenario")?;
         let title: String =
-            serde_json::from_str(&self.take()?).context("Give the scenario a quoted name")?;
+            serde_json::from_str(self.take()?).context("Give the scenario a quoted name")?;
         ensure!(!title.trim().is_empty(), "Empty scenario name");
         let contract = Contract::default();
         let cx = ContextTypes {
@@ -41,7 +41,7 @@ impl Parser<'_> {
         self.expect("{")?;
         while !self.eat("}") {
             let mut location = self.position();
-            let step = match self.name()?.as_str() {
+            let step = match self.identifier()? {
                 role @ ("agent" | "human") => {
                     let action = self.name()?;
                     let def = p
@@ -58,7 +58,7 @@ impl Parser<'_> {
                         location = self.position();
                         self.expect("expect")?;
                         self.expect("blocked")?;
-                        let reason: String = serde_json::from_str(&self.take()?)
+                        let reason: String = serde_json::from_str(self.take()?)
                             .context("Give the exact rejection message after expect blocked")?;
                         ensure!(
                             !reason.trim().is_empty(),
@@ -81,11 +81,11 @@ impl Parser<'_> {
                 }
                 "approve" => ScenarioStep::Approve,
                 "reject" => ScenarioStep::Reject(
-                    serde_json::from_str(&self.take()?).context("Give a reason for rejection")?,
+                    serde_json::from_str(self.take()?).context("Give a reason for rejection")?,
                 ),
                 "expect" => {
                     assertions += 1;
-                    match self.take()?.as_str() {
+                    match self.take()? {
                         "pending" => ScenarioStep::Pending,
                         "preview" => {
                             let action = pending.as_ref().context(

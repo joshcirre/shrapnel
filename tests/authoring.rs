@@ -292,3 +292,40 @@ fn record_saves_only_verified_scenario_events_and_refuses_to_replace_any_file() 
         report["journal"]
     );
 }
+
+#[test]
+fn lexer_preserves_strings_whitespace_and_unicode_source_columns() {
+    for text in [
+        "",
+        "Café 東京 ☕",
+        "a//b /// c",
+        "\"escape\"",
+        "literal \\n",
+        "x\t\"❄\"",
+        "ends in a backslash\\",
+        "ends in two\\\\",
+        "before\\\"after",
+        "𝄞\r\nline two",
+    ] {
+        let token = serde_json::to_string(text).unwrap();
+        let source = format!(
+            "workspace\u{2003}Unicode {{\r\n screen \"Message\" {{ text {token} }} // \"comment\r\n}}"
+        );
+        let p = compile(&source).unwrap();
+        let projection = p
+            .project(&p.seed("{}").unwrap(), &p.grants(), "web")
+            .unwrap();
+        assert_eq!(projection.evidence(), vec![text], "{source}");
+    }
+    let prefix = "  screen \"例 ☕\" { text \"é\" text ";
+    let bad = format!("workspace C {{\n{prefix}\"missing end\\\"");
+    let failure = compile(&bad).unwrap_err();
+    let location = failure
+        .downcast_ref::<shrapnel::language::Location>()
+        .unwrap();
+    assert_eq!(location.line, 2);
+    assert_eq!(location.column, prefix.chars().count() + 1);
+    assert!(format!("{failure:#}").contains("Unterminated string"));
+    let invalid = compile("workspace C { screen \"例\" { title \"Hi\" ⌘ } }").unwrap_err();
+    assert!(format!("{invalid:#}").contains("Expected an identifier"));
+}

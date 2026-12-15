@@ -195,35 +195,31 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
         let mut rest = s.trim_start();
         while !rest.is_empty() && !rest.starts_with("//") {
             let column = s.len() - rest.len() + 1;
-            let end = if rest.starts_with('"') {
-                let mut escaped = false;
-                let end = rest
-                    .char_indices()
-                    .skip(1)
-                    .find(|(_, c)| {
-                        if escaped {
-                            escaped = false;
-                            return false;
-                        }
-                        if *c == '\\' {
-                            escaped = true;
-                        }
-                        *c == '"'
-                    })
-                    .context("Unterminated string")
-                    .with_context(|| locate(line + 1, column))?;
-                end.0 + 1
-            } else if ["==", "!=", "->", ">=", "<="]
-                .iter()
-                .any(|op| rest.starts_with(op))
-            {
-                2
-            } else {
-                let n = rest
-                    .bytes()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
-                    .count();
-                n.max(rest.chars().next().unwrap().len_utf8())
+            // All delimiters are ASCII, so a quote or backslash can never
+            // be part of a multibyte scalar. JSON validates escapes later.
+            let end = match rest.as_bytes() {
+                [b'"', text @ ..] => {
+                    let mut escaped = false;
+                    let end = text
+                        .iter()
+                        .position(|&c| {
+                            let closes = !escaped && c == b'"';
+                            escaped = !escaped && c == b'\\';
+                            closes
+                        })
+                        .context("Unterminated string")
+                        .with_context(|| locate(line + 1, column))?;
+                    end + 2
+                }
+                [b'=' | b'!' | b'>' | b'<', b'=', ..] | [b'-', b'>', ..] => 2,
+                [first, tail @ ..] if first.is_ascii_alphanumeric() || *first == b'_' => {
+                    1 + tail
+                        .iter()
+                        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+                        .count()
+                }
+                [first, ..] if first.is_ascii() => 1,
+                _ => rest.chars().next().unwrap().len_utf8(),
             };
             words.push((line + 1, &rest[..end], column));
             rest = rest[end..].trim_start();
@@ -264,7 +260,7 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
     Ok(program)
 }
 
-impl Parser<'_> {
+impl<'source> Parser<'source> {
     fn position(&self) -> Location {
         let (line, _, column) = self.words[self.pos];
         Location {
@@ -281,10 +277,12 @@ impl Parser<'_> {
             .get(self.pos + 1)
             .is_some_and(|token| token.1 == word)
     }
-    fn take(&mut self) -> Result<String> {
+    // Punctuation, keywords, numeric literals and JSON string tokens need
+    // no owned copy. Only names that survive parsing enter the program.
+    fn take(&mut self) -> Result<&'source str> {
         ensure!(self.peek() != "<end>", "Unexpected end of source");
         self.pos += 1;
-        Ok(self.words[self.pos - 1].1.to_owned())
+        Ok(self.words[self.pos - 1].1)
     }
     fn eat(&mut self, token: &str) -> bool {
         if self.peek() != token {
@@ -297,14 +295,17 @@ impl Parser<'_> {
         ensure!(self.eat(token), "Expected `{token}`");
         Ok(())
     }
-    fn name(&mut self) -> Result<String> {
+    fn identifier(&mut self) -> Result<&'source str> {
         ensure!(ident(self.peek()), "Expected an identifier");
         self.take()
     }
+    fn name(&mut self) -> Result<String> {
+        self.identifier().map(str::to_owned)
+    }
     fn path(&mut self) -> Result<String> {
-        let root = self.name()?;
+        let root = self.identifier()?;
         self.expect(".")?;
-        Ok(format!("{root}.{}", self.name()?))
+        Ok(format!("{root}.{}", self.identifier()?))
     }
     fn list(&mut self, paths: bool) -> Result<Vec<String>> {
         let mut result = Vec::new();
@@ -367,8 +368,8 @@ impl Parser<'_> {
                     columns.contains(&(field.clone(), Kind::Bool)) && show.contains(&field),
                     "Expected a visible Bool field"
                 );
-                let yes: String = serde_json::from_str(&self.take()?)?;
-                let no: String = serde_json::from_str(&self.take()?)?;
+                let yes: String = serde_json::from_str(self.take()?)?;
+                let no: String = serde_json::from_str(self.take()?)?;
                 ensure!(flags.insert(field, [yes, no]).is_none(), "Duplicate flag");
             } else {
                 self.expect("label")?;
@@ -379,7 +380,7 @@ impl Parser<'_> {
                         && p.actions[action].params.iter().any(|(n, _)| n == arg),
                     "Unknown input {key}"
                 );
-                let text: String = serde_json::from_str(&self.take()?)?;
+                let text: String = serde_json::from_str(self.take()?)?;
                 ensure!(labels.insert(key, text).is_none(), "Duplicate input label");
             }
         }

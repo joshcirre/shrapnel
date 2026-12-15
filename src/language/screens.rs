@@ -69,7 +69,7 @@ impl Parser<'_> {
         let location = self.position();
         self.expect("example")?;
         let name: String =
-            serde_json::from_str(&self.take()?).context("Give the example a quoted name")?;
+            serde_json::from_str(self.take()?).context("Give the example a quoted name")?;
         ensure!(!name.trim().is_empty(), "Empty example name");
         let mut example = Example {
             location,
@@ -86,7 +86,7 @@ impl Parser<'_> {
             let here = self.position();
             if self.eat("expect") {
                 let metric: String =
-                    serde_json::from_str(&self.take()?).context("Expected a metric name")?;
+                    serde_json::from_str(self.take()?).context("Expected a metric name")?;
                 self.expect("==")?;
                 let target = self.expr(&cx, &Kind::Int)?;
                 ensure!(
@@ -144,7 +144,7 @@ impl Parser<'_> {
         } else {
             ensure!(p.screen.is_none(), "Only one screen per workspace");
             let title: String =
-                serde_json::from_str(&self.take()?).context("Give the screen a quoted title")?;
+                serde_json::from_str(self.take()?).context("Give the screen a quoted title")?;
             ensure!(!title.trim().is_empty(), "Empty screen title");
             (title, vec![])
         };
@@ -188,7 +188,7 @@ impl Parser<'_> {
         if !self.eat("tone") {
             return Ok(Tone::Normal);
         }
-        Ok(match self.name()?.as_str() {
+        Ok(match self.identifier()? {
             "normal" => Tone::Normal,
             "accent" => Tone::Accent,
             "muted" => Tone::Muted,

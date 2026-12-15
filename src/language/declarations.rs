@@ -6,8 +6,8 @@ impl Parser<'_> {
     }
 
     fn kind(&mut self, p: &Program) -> Result<Kind> {
-        let mut name = self.name()?;
-        match name.as_str() {
+        let keyword = self.identifier()?;
+        match keyword {
             "Int" => Ok(Kind::Int),
             "Revision" => Ok(Kind::Revision),
             "Bool" => Ok(Kind::Bool),
@@ -19,11 +19,16 @@ impl Parser<'_> {
                 Ok(Kind::Vector(Box::new(element)))
             }
             _ => {
+                let mut name = keyword.to_owned();
                 if self.eat(".") {
-                    name = format!("{name}.{}", self.name()?);
+                    name.push('.');
+                    name.push_str(self.identifier()?);
                 }
-                if p.types.contains_key(&self.qualify(&name)) {
-                    name = self.qualify(&name);
+                if !self.module.is_empty() {
+                    let qualified = self.qualify(&name);
+                    if p.types.contains_key(&qualified) {
+                        name = qualified;
+                    }
                 }
                 ensure!(p.types.contains_key(&name), "Unknown type {name}");
                 Ok(Kind::Named(name))
@@ -124,7 +129,7 @@ impl Parser<'_> {
             !p.types.contains_key(&name) && !p.functions.contains_key(&name),
             "Duplicate declaration {name}"
         );
-        match keyword.as_str() {
+        match keyword {
             "struct" => {
                 let fields = self.fields(p, true)?;
                 p.types.insert(name, Definition::Struct(fields));

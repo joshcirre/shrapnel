@@ -144,6 +144,16 @@ impl<'a> Machine<'a> {
         );
     }
 
+    // Loop bindings change value at each iteration. Reuse the owned names
+    // and map nodes instead of reconstructing the enclosing scope per row.
+    fn rebind(vars: &mut Row, name: &str, value: Value) {
+        if let Some(slot) = vars.get_mut(name) {
+            *slot = value;
+        } else {
+            vars.insert(name.to_owned(), value);
+        }
+    }
+
     fn invoke(&mut self, name: &str, mut args: Row) -> Result<Value> {
         let f = &self.app.functions[name];
         match self.block(&f.body, &mut args)? {
@@ -211,9 +221,15 @@ impl<'a> Machine<'a> {
             Expr::Template(parts) => {
                 let mut text = String::new();
                 for part in parts {
-                    match self.eval(part, vars)? {
-                        Value::String(s) => text.push_str(&s),
-                        v => text.push_str(&v.to_string()),
+                    if let Expr::Value(Value::String(s)) = part {
+                        // Literal segments need no intermediate JSON string.
+                        self.tick()?;
+                        text.push_str(s);
+                    } else {
+                        match self.eval(part, vars)? {
+                            Value::String(s) => text.push_str(&s),
+                            v => text.push_str(&v.to_string()),
+                        }
                     }
                     ensure!(text.len() <= 1_048_576, "Text limit exceeded");
                 }
@@ -223,7 +239,7 @@ impl<'a> Machine<'a> {
                 let args = self.values(args, vars)?;
                 self.invoke(name, args)?
             }
-            Expr::Record(args) => json!(self.values(args, vars)?),
+            Expr::Record(args) => Value::Object(self.values(args, vars)?.into_iter().collect()),
             Expr::List(items) => Value::Array(
                 items
                     .iter()
@@ -315,11 +331,14 @@ impl<'a> Machine<'a> {
                     let Value::Array(values) = self.eval(items, vars)? else {
                         bail!("Expected a Vec")
                     };
+                    if values.is_empty() {
+                        continue;
+                    }
+                    let mut nested = vars.clone();
                     for item in values {
                         self.tick()?;
-                        let mut nested = vars.clone();
-                        nested.insert(name.clone(), item);
-                        let flow = self.block(body, &mut nested)?;
+                        Self::rebind(&mut nested, name, item);
+                        let flow = self.nested(body, &mut nested)?;
                         if !matches!(flow, Flow::Next) {
                             return Ok(flow);
                         }
@@ -329,10 +348,21 @@ impl<'a> Machine<'a> {
                     // Freeze the records at loop entry, in ascending ID order.
                     // Writes in the body cannot extend or change this iteration.
                     let rows = self.scan(table)?.clone();
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    let mut nested = vars.clone();
+                    let revision = format!("{name}.$revision");
+                    let fields: Vec<_> = self.app.tables[table]
+                        .iter()
+                        .map(|(key, _)| (key, format!("{name}.{key}")))
+                        .collect();
                     for record in rows.values() {
-                        let mut nested = vars.clone();
-                        Self::bind_record(&mut nested, name, record);
-                        let flow = self.block(body, &mut nested)?;
+                        Self::rebind(&mut nested, &revision, record.version.into());
+                        for (key, binding) in &fields {
+                            Self::rebind(&mut nested, binding, record.fields[*key].clone());
+                        }
+                        let flow = self.nested(body, &mut nested)?;
                         if !matches!(flow, Flow::Next) {
                             return Ok(flow);
                         }

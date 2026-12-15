@@ -577,3 +577,66 @@ fn a_point_edit_preserves_the_original_tree_and_its_ordered_wire_format() {
     assert_eq!(after["items"][&2].fields["price"], 7);
     assert_eq!(seed["items"][&2].fields["price"], 7);
 }
+
+#[test]
+fn reused_loop_bindings_preserve_outer_values_local_scopes_and_entry_revisions() {
+    let p = compile(
+        r#"workspace Rebind {
+        table issues { id: Int, title: Text, attempts: Int }
+        effect Audit.note(id: Int, line: Text, version: Revision)
+        expose agent
+        action inspect() needs issues.write, Audit.note {
+            let anchor = issues.get(2)
+            for item in issues {
+                let original = item.attempts
+                for offset in [1, 2] {
+                    let next = original + offset
+                    let note = "{anchor.title} · {item.title} · {next}"
+                    issues.update(item.id, attempts: next)
+                    emit Audit.note(item.id, note, revision(item))
+                }
+            }
+            let item = issues.get(1)
+            emit Audit.note(item.id, "{item.title} · {item.attempts}", revision(item))
+        }
+    }"#,
+    )
+    .unwrap();
+    let initial = p
+        .seed(
+            r#"{"issues":[
+        {"id":2,"title":"Second","attempts":20},
+        {"id":1,"title":"First","attempts":10}
+    ]}"#,
+        )
+        .unwrap();
+    let call = shrapnel::runtime::Call {
+        channel: "agent".into(),
+        action: "inspect".into(),
+        args: Default::default(),
+    };
+    let (after, entry) = p.plan(&initial, 2, call, &p.grants()).unwrap();
+    assert_eq!(
+        entry
+            .effects
+            .iter()
+            .map(|effect| &effect.args["line"])
+            .collect::<Vec<_>>(),
+        vec![
+            "Second · First · 11",
+            "Second · First · 12",
+            "Second · Second · 21",
+            "Second · Second · 22",
+            "First · 12"
+        ]
+    );
+    assert!(
+        entry.effects[..4]
+            .iter()
+            .all(|effect| effect.args["version"] == 1)
+    );
+    assert_eq!(entry.effects[4].args["version"], 2);
+    assert_eq!(initial["issues"][&1].fields["attempts"], 10);
+    assert_eq!(after["issues"][&1].fields["attempts"], 12);
+    assert_eq!(after["issues"][&2].fields["attempts"], 22);
+}
