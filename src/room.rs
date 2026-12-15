@@ -106,12 +106,20 @@ pub enum Request {
         brief: bool,
     },
     Change(Mutation),
-    /// The two operations exposed to model harnesses require an agent
+    /// Operations exposed to model harnesses require an agent
     /// credential. A misconfigured reviewer key can never turn their calls
     /// into direct mutations.
     Observe {
         #[serde(default = "main_room")]
         room: String,
+    },
+    Preview {
+        #[serde(default = "main_room")]
+        room: String,
+        at: usize,
+        choice: Pick,
+        #[serde(default)]
+        fields: Row,
     },
     Propose {
         #[serde(default = "main_room")]

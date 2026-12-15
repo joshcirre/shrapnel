@@ -53,7 +53,7 @@ const tags = { title:'h1', heading:'h2', text:'p', caption:'p', label:'span', ba
 
 // A form exposes only the named inputs. The interpreter supplies any fixed
 // arguments and checks the submission just as it does for a text agent.
-function renderForm(item, index, onPick, previous) {
+function renderForm(item, index, onPick, previous, canPreview) {
   const form = el('form', 'entry');
   form.noValidate = true;
   form.setAttribute('aria-label', item.label);
@@ -111,11 +111,15 @@ function renderForm(item, index, onPick, previous) {
   }
   const submit = el('button', 'solid', item.label, icon('arrow'));
   submit.type = 'submit';
-  form.append(error, submit);
+  const preview = canPreview ? el('button', 'line', 'Preview impact') : null;
+  if (preview) preview.type = 'submit';
+  form.append(error, preview ? el('div', 'entry-actions', submit, preview) : submit);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    const previewOnly = !!preview && event.submitter === preview;
     submit.disabled = true;
+    if (preview) preview.disabled = true;
     const fields = Object.create(null);
     for (const [name, {input, problem, kind}] of inputs) {
       problem.textContent = '';
@@ -124,7 +128,9 @@ function renderForm(item, index, onPick, previous) {
       else fields[name] = kind === 'Int' ? input.valueAsNumber : input.value;
     }
     try {
-      await onPick(item, {picks:[index + 1], fields});
+      const input = {picks:[index + 1], fields};
+      if (previewOnly) input.previewOnly = true;
+      await onPick(item, input);
     } catch (e) {
       const target = inputs.get(e.field);
       if (target) {
@@ -135,7 +141,9 @@ function renderForm(item, index, onPick, previous) {
         error.textContent = e.message;
         error.scrollIntoView({block:'nearest'});
       }
+    } finally {
       submit.disabled = false;
+      if (preview) preview.disabled = false;
     }
   });
   return form;
@@ -175,7 +183,8 @@ function render(part, frame, onPick, onTrace, previous) {
     result.title = part.from + '–' + part.to + ' ' + part.unit + ' / ' + part.of + ' ' + part.unit;
     return result;
   }
-  if (kind === 'form') return renderForm(frame.choices[part.index], part.index, onPick, previous);
+  if (kind === 'form') return renderForm(frame.choices[part.index], part.index, onPick, previous,
+    frame.current && frame.actor?.role === 'agent');
   if (kind === 'button') {
     const item = frame.choices[part.index];
     const key = String(part.index + 1);

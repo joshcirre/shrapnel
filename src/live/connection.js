@@ -183,7 +183,27 @@ function choose(item, input) {
       throw Object.assign(new Error('Enter a whole number.'), {field:field.name});
     }
   }
+  if (input?.previewOnly) return previewImpact(item, fields);
   return change({kind:'choose',choice:item.number,fields});
+}
+async function previewImpact(item, fields) {
+  if (busy) throw new Error('Please wait for the current change.');
+  const ticket = ++version;
+  const inputs = JSON.stringify([...edits()]);
+  busy = true;
+  try {
+    const result = await api({op:'preview',room:frame.room,at:frame.at,choice:item.number,fields});
+    if (version !== ticket || dialog.open) return;
+    if (JSON.stringify([...edits()]) !== inputs) throw new Error('Your edits changed. Preview them again.');
+    impactDialog(result);
+  } catch (error) {
+    if (ticket !== version) return;
+    if (error.code === 'unauthorized') return signOut('Your key is no longer valid.');
+    if (error.code === 'stale_checkpoint') offerUpdate(await read(frame.room));
+    throw error;
+  } finally {
+    busy = false;
+  }
 }
 function runSample() {
   const item = frame.sample;

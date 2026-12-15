@@ -67,6 +67,34 @@ function fork(start = frame.at) {
   });
 }
 
+function showImpact(card, review, expanded = false) {
+  if (review.changes.length) {
+    const box = el('div','changes',el('span','label','If approved'));
+    for (const {metric,from,to} of review.changes) {
+      box.append(el('div','delta',el('span','',metric),el('span','before',String(from ?? '—')),
+        icon('arrow'),el('span','sr-only',' changes to '),el('strong','',String(to ?? '—'))));
+    }
+    card.append(box);
+  }
+  if (review.previews.length) {
+    const details = el('details','preview',el('summary','','Preview only · No external delivery'));
+    details.open = expanded;
+    for (const event of review.previews) {
+      details.append(el('pre','code',event.effect + '\n' + JSON.stringify(event.args,null,2)));
+    }
+    card.append(details);
+  }
+}
+
+function impactDialog(result) {
+  const body = el('div','impact');
+  showImpact(body, result, true);
+  if (!body.childElementCount) body.append(el('p','text','No visible metrics change and no effects are marked for preview.'));
+  const note = result.replaces ? 'Submitting this version would replace draft #' + result.replaces + '.' :
+    'A reviewer will need to approve your draft.';
+  modal('Preview impact · Step ' + result.at, el('p','text','Nothing was submitted. ' + note), body);
+}
+
 function reviewPanel(review) {
   const stale = review.status === 'stale';
   const card = el('section','panel review' + (stale ? ' stale' : ''),
@@ -81,21 +109,7 @@ function reviewPanel(review) {
     fields.append(el('div',value.length > 22 ? 'long' : '',el('dt','',field.label),el('dd','',value)));
   }
   if (fields.childElementCount) card.append(fields);
-  if (review.changes.length) {
-    const box = el('div','changes',el('span','label','If approved'));
-    for (const {metric,from,to} of review.changes) {
-      box.append(el('div','delta',el('span','',metric),el('span','before',String(from ?? '—')),
-        icon('arrow'),el('span','sr-only',' changes to '),el('strong','',String(to ?? '—'))));
-    }
-    card.append(box);
-  }
-  if (review.previews.length) {
-    const details = el('details','preview',el('summary','','Preview only · No external delivery'));
-    for (const event of review.previews) {
-      details.append(el('pre','code',event.effect + '\n' + JSON.stringify(event.args,null,2)));
-    }
-    card.append(details);
-  }
+  showImpact(card, review);
   if (review.can_reject) {
     const approve = button('solid', () => change({kind:'approve',proposal:review.id}), icon('check'), 'Approve');
     approve.disabled = !review.can_approve;

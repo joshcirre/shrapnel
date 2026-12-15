@@ -4,9 +4,23 @@ struct Prepared {
     event: Event,
     snapshot: Snapshot,
     size: usize,
+    projected: Option<State>,
 }
 
 impl Mutation {
+    // Same room, checkpoint and typed arguments identify the same intent.
+    // Preview and propose use the same envelope, including its size limits.
+    fn agent(room: String, at: usize, choice: Pick, fields: Row) -> Result<Self> {
+        let action = Operation::Choose { choice, fields };
+        let hash = digest(&(&room, at, &action))?;
+        Ok(Self {
+            room,
+            at,
+            id: format!("agent-{}", &hash[..40]),
+            action,
+        })
+    }
+
     fn target(&self) -> &str {
         if let Operation::Fork { name } = &self.action {
             name
@@ -92,6 +106,7 @@ impl Journal {
             event,
             snapshot: outcome.snapshot,
             size,
+            projected: outcome.projected,
         })
     }
 
@@ -111,6 +126,24 @@ impl Journal {
             .insert((event.actor.id.clone(), input.id.clone()), self.len());
         self.bytes += prepared.size;
         self.events.push(event);
+    }
+
+    // Prepare without installing. Preview cannot reserve an ID, replace an
+    // author's pending draft, move the checkpoint or reach a storage writer.
+    fn preview(&self, app: &App, actor: &Actor, request: Mutation) -> Result<Value> {
+        let prepared = self.prepare(app, actor, &request)?;
+        let snapshot = &prepared.snapshot;
+        let proposal = snapshot.pending.last().context("Missing simulated draft")?;
+        let before = app.screen(&snapshot.state, actor.role, false)?;
+        let projected = prepared.projected.context("Missing simulated state")?;
+        let after = app.screen(&projected, actor.role, false)?;
+        let changes = before.metric_changes(&after);
+        Ok(json!({
+            "room":request.room,"at":request.at,"committed":false,"review_required":true,
+            "action":proposal.entry.call.action,"label":proposal.label,"detail":proposal.detail,
+            "replaces":snapshot.stamp.as_ref().and_then(|s|s.proposal),
+            "changes":changes,"previews":proposal.previews()
+        }))
     }
 
     /// Only the storage adapter can call restore. A mismatch must stop
@@ -200,8 +233,10 @@ impl Journal {
         request: Request,
         save: impl FnOnce(&Event) -> Result<()>,
     ) -> Reply {
-        if matches!(request, Request::Observe { .. } | Request::Propose { .. })
-            && actor.role != Role::Agent
+        if matches!(
+            request,
+            Request::Observe { .. } | Request::Preview { .. } | Request::Propose { .. }
+        ) && actor.role != Role::Agent
         {
             return Reply::error(403, "agent_required", "Configure a dedicated agent key.");
         }
@@ -214,30 +249,20 @@ impl Journal {
             } => self.view(app, actor, &room, at, since, brief),
             Request::Change(input) => self.change(app, actor, &input, save),
             Request::Observe { room } => self.view(app, actor, &room, None, None, true),
+            Request::Preview {
+                room,
+                at,
+                choice,
+                fields,
+            } => Mutation::agent(room, at, choice, fields)
+                .and_then(|input| self.preview(app, actor, input)),
             Request::Propose {
                 room,
                 at,
                 choice,
                 fields,
-            } => {
-                let action = Operation::Choose { choice, fields };
-                // Same room, checkpoint and typed arguments identify the
-                // same intent. A model need not remember or invent a UUID.
-                digest(&(&room, at, &action)).and_then(|hash| {
-                    let id = format!("agent-{}", &hash[..40]);
-                    self.change(
-                        app,
-                        actor,
-                        &Mutation {
-                            room,
-                            at,
-                            id,
-                            action,
-                        },
-                        save,
-                    )
-                })
-            }
+            } => Mutation::agent(room, at, choice, fields)
+                .and_then(|input| self.change(app, actor, &input, save)),
             Request::Verify {} => {
                 if actor.role != Role::Reviewer {
                     Err(problem(

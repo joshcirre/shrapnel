@@ -5,6 +5,9 @@ pub(super) struct Outcome {
     pub snapshot: Snapshot,
     pub decision: Option<Decision>,
     pub evidence: Option<Entry>,
+    // The transient state lets a preview render the result without
+    // executing the proposal twice. Never retained in a room or event.
+    pub projected: Option<State>,
 }
 
 impl Proposal {
@@ -137,6 +140,7 @@ impl App {
         };
         let mut evidence = None;
         let mut resolved = None;
+        let mut projected = None;
         match &request.action {
             Operation::Choose { choice, fields } => {
                 let view = self.screen(&base.state, actor.role, false)?;
@@ -190,6 +194,7 @@ impl App {
                             .collect(),
                         entry: Proposal::retain(&trial.entry),
                     }));
+                    projected = Some(trial.state);
                 } else {
                     next.state = trial.state;
                 }
@@ -268,6 +273,7 @@ impl App {
             snapshot: next,
             decision: resolved,
             evidence,
+            projected,
         })
     }
 }

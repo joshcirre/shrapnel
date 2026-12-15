@@ -62,6 +62,15 @@ dd { font-size:18px; font-weight:590; margin-top:3px; letter-spacing:-.02em; whi
 .delta strong { color:var(--green); min-width:1ch }
 .delta .icon { stroke:var(--muted); width:14px }
 .preview summary { cursor:pointer; width:fit-content; padding-block:4px }
+.impact { display:grid; gap:14px; padding:0 8px 8px; min-width:0 }
+.impact .preview pre { white-space:pre-wrap }
+.entry-actions { display:flex; gap:10px; flex-wrap:wrap }
+.entry-actions .line { flex:1 0 auto; color:var(--ink); min-height:46px }
+.entry-actions .solid { flex:2 0 auto; width:auto; white-space:normal; overflow-wrap:anywhere; max-width:100% }
+.panel.interactive .entry-actions .line { color:inherit; border-color:#787d74; background:transparent }
+@media (hover:hover) {
+  .panel.interactive .entry-actions .line:enabled:hover { background:#ffffff12 }
+}
 .preview pre { margin-top:6px; color:var(--ink); padding:12px; border:1px solid var(--edge); border-radius:9px; overflow-wrap:anywhere }
 .actions { gap:10px }
 .actions button { flex:1 }

@@ -55,6 +55,17 @@ export function transcript(keys) {
       await same(human,accept(1,1),409);
       await same(human,accept(2,1),409);
       await same(agent,draft(2,2),422);
+      const preview = {...draft(2,3),op:'preview'};
+      await same(human,preview,403);
+      await same(agent,{...preview,at:1},409);
+      await same(agent,{...draft(2,2),op:'preview'},422);
+      const impact = await same(agent,preview);
+      assert.equal(impact.committed,false);
+      assert.equal(impact.replaces,1);
+      assert.equal(impact.changes[0].to,3);
+      const unchanged = await same(agent,observe);
+      assert.equal(unchanged.at,2);
+      assert.equal(unchanged.reviews[0].status,'stale');
       // Independent identical HTTP requests must produce one new event.
       for (const url of [local,other]) {
         const receipts = await Promise.all(Array.from({length:8},() => send(url,agent,draft(2,3))));
@@ -62,6 +73,8 @@ export function transcript(keys) {
         assert.equal(receipts.filter(r=>!r.body.reused).length,1);
       }
       const updated = await same(human,view);
+      assert.deepEqual(updated.reviews[0].changes,impact.changes);
+      assert.deepEqual(updated.reviews[0].previews,impact.previews);
       assert.equal(updated.reviews[0].changes[0].to,3);
       await same(human,accept(3,3));
       assert.equal((await same(human,view)).metrics['Updates sent'],1);

@@ -75,7 +75,7 @@ test('an agent can propose only the offered change, and can follow a human revie
   const keys = members();
   const {url,db,close} = await start(t,{keys});
   const live = (url,key=keys[2].key) => shrapnelRoomPlugin({url,key}).hooks.tools();
-  const {observe,propose} = live(url);
+  const {observe,preview,propose} = live(url);
   const call = (tool,args = {}) => tool.execute(tool.prepareArguments(args));
   assert.throws(() => observe.prepareArguments({url:'https://example.org',room:'other'}));
   const first = await call(observe);
@@ -86,6 +86,11 @@ test('an agent can propose only the offered change, and can follow a human revie
   assert.deepEqual(observe.privateTraceResult(first),{checkpoint:0,choices:1,pending:0});
   const fields = {customers:2,minutes:10,message:'Checking export failures.'};
   const draft = {at:first.at,choice:first.choices[0].number,fields};
+  const forecast = await call(preview,draft);
+  assert.equal(forecast.committed,false);
+  assert.deepEqual(forecast.previews[0].args,fields);
+  assert.deepEqual(preview.privateTraceResult(forecast),{checkpoint:0,changes:2,previews:1});
+  assert.deepEqual(await call(observe),first);
   assert.throws(() => propose.prepareArguments({...draft,role:'reviewer'}));
   await assert.rejects(call(propose,{...draft,fields:{...fields,customers:500}}),/Exclude the monitor/);
   await assert.rejects(call(live(url,keys[0].key).propose,draft),err=>err.reason==='agent_required');

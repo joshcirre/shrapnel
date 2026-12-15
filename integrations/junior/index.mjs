@@ -85,9 +85,11 @@ export function shrapnelRoomPlugin(options) {
   const tools = Object.fromEntries(Object.entries(definitions).map(([name,definition]) => [name,zodTool({
     ...definition,
     outputSchema:pluginToolOutputSchema.extend(definition.outputSchema.shape),
-    privateTraceResult: result => name === 'observe'
-      ? {checkpoint:result.at,choices:result.choices.length,pending:result.reviews.length}
-      : {checkpoint:result.revision,kind:result.event.kind,reused:result.reused},
+    privateTraceResult: result => {
+      if (name === 'observe') return {checkpoint:result.at,choices:result.choices.length,pending:result.reviews.length};
+      if (name === 'preview') return {checkpoint:result.at,changes:result.changes.length,previews:result.previews.length};
+      return {checkpoint:result.revision,kind:result.event.kind,reused:result.reused};
+    },
     async execute(input) {
       try { return await definition.execute(input); }
       catch (error) {

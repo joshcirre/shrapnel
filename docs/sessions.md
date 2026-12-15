@@ -98,7 +98,18 @@ The transport accepts JSON over `POST /api`. The server authenticates participan
 curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{"op":"observe"}'
 ```
 
-Use the returned `at` and current `choices`. The following is valid for a fresh Fire Drill. Numbered choices are local to a checkpoint. A unique action name works too.
+Use the returned `at` and current `choices`. Numbered choices are local to a checkpoint. A unique action name works too. On a fresh Fire Drill, try the decision first.
+
+```sh
+curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{
+  "op":"preview", "at":0, "choice":"notify",
+  "fields":{"customers":2, "minutes":10, "message":"CSV exports are failing for two accounts."}
+}'
+```
+
+`preview` runs the same validation and simulation as a proposal. It shows changes to visible metrics, the payloads of effects declared as `preview` and the ID of any draft this would replace. No draft is submitted, replaced or reserved. The preview sends data to the host but appends nothing to the room journal. **Preview impact** in the agent form runs this operation too. New evidence can arrive before you submit. If you get `stale_checkpoint`, observe again and reconsider the input.
+
+Send the same decision for review when ready.
 
 ```sh
 curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{
@@ -107,7 +118,7 @@ curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{
 }'
 ```
 
-The event is `proposed` or `revised`. Its step is the proposal ID. Only a reviewer can apply it. Repeat an identical proposal after a network failure to recover the same receipt. The host deduplicates the room, checkpoint, choice and sorted arguments per actor. Only one current draft is kept per author in each room. An explicit `room` defaults to `main` for these two operations. Both refuse reviewer credentials.
+The event is `proposed` or `revised`. Its step is the proposal ID. Only a reviewer can apply it. Repeat an identical proposal after a network failure to recover the same receipt. The host deduplicates the room, checkpoint, choice and sorted arguments per actor. Only one current draft is kept per author in each room. All three agent operations default to room `main` and refuse reviewer credentials.
 
 ## Reviewer and browser protocol
 

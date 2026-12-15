@@ -1,5 +1,47 @@
 use super::*;
 
+impl Proposal {
+    pub(super) fn previews(&self) -> Vec<&crate::runtime::Effect> {
+        self.entry
+            .effects
+            .iter()
+            .filter(|effect| effect.preview)
+            .collect()
+    }
+
+    fn forecast(
+        &self,
+        app: &App,
+        state: &State,
+        role: Role,
+        before: &Projection,
+    ) -> Result<Vec<Value>> {
+        let trial = app.recheck(self, state)?;
+        let after = app.screen(&trial.state, role, false)?;
+        Ok(before.metric_changes(&after))
+    }
+}
+
+impl Projection {
+    /// Only compare metrics that the requesting participant can see.
+    pub(super) fn metric_changes(&self, after: &Self) -> Vec<Value> {
+        let mut changes = vec![];
+        for name in self
+            .metrics
+            .keys()
+            .chain(after.metrics.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            let from = self.metrics.get(name);
+            let to = after.metrics.get(name);
+            if from != to {
+                changes.push(json!({"metric":name,"from":from,"to":to}));
+            }
+        }
+        changes
+    }
+}
+
 impl Journal {
     pub(super) fn view(
         &self,
@@ -48,34 +90,15 @@ impl Journal {
             .map(|pending| {
                 // Show the impact using only metrics visible to this participant.
                 // A stale draft never advertises an outcome it can no longer deliver.
-                let preview = app
-                    .recheck(pending, &snapshot.state)
-                    .and_then(|trial| app.screen(&trial.state, actor.role, false));
-                let mut changes = Vec::new();
-                let blocked = match preview {
-                    Ok(after) => {
-                        for name in view.metrics.keys().chain(after.metrics.keys())
-                            .collect::<std::collections::BTreeSet<_>>() {
-                            let from = view.metrics.get(name);
-                            let to = after.metrics.get(name);
-                            if from != to {
-                                changes.push(json!({"metric":name,"from":from,"to":to}));
-                            }
-                        }
-                        None
-                    }
-                    Err(error) => Some(format!("{error:#}")),
+                let (changes,blocked) = match pending.forecast(app,&snapshot.state,actor.role,&view) {
+                    Ok(changes) => (changes,None),
+                    Err(error) => (vec![],Some(format!("{error:#}"))),
                 };
                 let can_review =
                     current && actor.role == Role::Reviewer && actor.id != pending.author.id;
                 // Only declared preview payloads may appear on the review surface.
                 // Never expose journal records, private rows or participant keys.
-                let previews: Vec<_> = pending
-                    .entry
-                    .effects
-                    .iter()
-                    .filter(|effect| effect.preview)
-                    .collect();
+                let previews = pending.previews();
                 let mut review = json!({"id":pending.id,"author":pending.author,"label":pending.label,
                 "action":pending.entry.call.action,"fields":pending.fields,"previews":previews,"changes":changes,
                 "status":if blocked.is_some(){"stale"}else{"ready"},"reason":blocked,

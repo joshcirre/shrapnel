@@ -542,3 +542,71 @@ fn scans_reject_reverted_edits_even_on_rows_excluded_by_a_filter() {
     assert_eq!(look(&mut db)["metrics"], json!({"Customers":2,"Events":9}));
     assert_eq!(Database::verify(&path).unwrap()["events"], 5);
 }
+
+#[test]
+fn previews_are_private_rehearsals_at_an_exact_checkpoint_and_never_reach_storage() {
+    let app = image().compile().unwrap();
+    let mut log = Journal::new(&app);
+    let preview = |at, customers| {
+        request(json!({"op":"preview","at":at,"choice":"notify",
+        "fields":{"customers":customers,"minutes":10,"message":"Investigating."}}))
+    };
+    let no_write =
+        |_: &shrapnel::room::Event| -> anyhow::Result<()> { panic!("preview tried to persist") };
+    let json_before = log.verify(&app).unwrap();
+    for actor in [reviewer(), actor("Viewer", Role::Observer)] {
+        assert_eq!(
+            log.dispatch(&app, &actor, preview(0, 2), |_| panic!())
+                .status,
+            403
+        );
+    }
+    assert_eq!(
+        log.dispatch(&app, &agent(), preview(0, 500), |_| panic!())
+            .status,
+        422
+    );
+    let result = log.dispatch(&app, &agent(), preview(0, 2), no_write);
+    assert_eq!(result.status, 200);
+    assert_eq!(result.body["committed"], false);
+    assert_eq!(result.body["review_required"], true);
+    assert_eq!(result.body["previews"][0]["effect"], "Support.post");
+    assert!(result.body["replaces"].is_null());
+    assert_eq!(json_before, log.verify(&app).unwrap());
+    assert_eq!(
+        log.dispatch(&app, &agent(), request(notify(0, 2)), |_| Ok(()))
+            .status,
+        200
+    );
+    assert_eq!(
+        log.dispatch(&app, &agent(), preview(0, 2), |_| panic!())
+            .body["code"],
+        "stale_checkpoint"
+    );
+    let view = request(json!({"op":"observe"}));
+    let before = log.dispatch(&app, &agent(), view, |_| panic!()).body;
+    assert_eq!(result.body["changes"], before["reviews"][0]["changes"]);
+    let revision = log.dispatch(&app, &agent(), preview(1, 2), |_| panic!());
+    assert_eq!(revision.body["replaces"], 1);
+    assert_eq!(
+        log.dispatch(
+            &app,
+            &agent(),
+            request(json!({"op":"observe"})),
+            |_| panic!()
+        )
+        .body,
+        before
+    );
+    assert_eq!(log.verify(&app).unwrap()["events"], 1);
+    let mut private = image();
+    private.source = private
+        .source
+        .replace("Support.post: preview", "Support.post: outbox");
+    let private = private.compile().unwrap();
+    let mut log = Journal::new(&private);
+    let hidden = log.dispatch(&private, &agent(), preview(0, 2), |_| panic!());
+    assert_eq!(hidden.status, 200);
+    assert_eq!(hidden.body["previews"], json!([]));
+    assert!(!hidden.body.to_string().contains("Investigating."));
+}

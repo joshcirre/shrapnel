@@ -1,6 +1,6 @@
 # Shrapnel for MCP
 
-This optional stdio server exposes two tools through the [official MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk). It uses the same [agent client](../junior/room.mjs) as Junior.
+This optional stdio server exposes three tools through the [official MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk). It uses the same [agent client](../junior/room.mjs) as Junior.
 
 ## Try a local drill
 
@@ -20,6 +20,7 @@ From the repository root, run `npm ci --prefix integrations/mcp` with Node 22 or
 Ask the agent to investigate the export incident, count affected customer accounts, and propose a short update with a follow-up in ten minutes. While the draft is pending, receive a late batch as the reviewer. Ask the agent to observe again and correct its draft. Only the reviewer can commit the decision.
 
 - `shrapnel_observe({})` returns a checkpoint, visible evidence, current choices with field types and defaults, reviews, recent history and metrics.
+- `shrapnel_preview` takes the same input as `shrapnel_propose`. It shows metric changes and declared effect previews without creating or replacing a draft.
 - `shrapnel_propose({"at":0,"choice":1,"fields":{"customers":2,"minutes":10,"message":"Investigating CSV export failures for two customers."}})` submits a draft on a fresh main room. Always use the checkpoint you actually observed. The same request recovers its prior receipt.
 
 ## Connect a keyed host

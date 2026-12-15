@@ -61,6 +61,16 @@ export function roomTools(z,options) {
     fields:z.array(field).optional()
   });
   const actor = z.object({id:z.string(),role:z.string()});
+  const decision = z.strictObject({
+    at:z.int().nonnegative(),choice:z.int().positive(),fields:z.record(z.string(),value).optional()
+  });
+  const changes = z.array(z.object({metric:z.string(),from:z.int().nullable(),to:z.int().nullable()}));
+  const forecast = z.object({
+    room:z.string(),at:z.int(),committed:z.literal(false),review_required:z.literal(true),
+    action:z.string(),label:z.string(),detail:z.string().nullable(),replaces:z.int().nullable(),
+    previews:z.array(z.object({effect:z.string(),preview:z.literal(true),args:z.record(z.string(),z.unknown())})),
+    changes
+  });
   const observed = z.object({
     title:z.string(),room:z.string(),at:z.int(),evidence:z.array(z.string()),choices:z.array(choice),
     facts:z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
@@ -68,7 +78,7 @@ export function roomTools(z,options) {
     reviews:z.array(z.object({
       id:z.int(),author:actor,action:z.string(),label:z.string(),detail:z.string().optional(),status:z.enum(['stale','ready']),reason:z.string().nullable(),
       fields:z.array(z.object({name:z.string(),value})),
-      changes:z.array(z.object({metric:z.string(),from:z.int().nullable(),to:z.int().nullable()}))
+      changes
     })),
     history:z.array(z.object({
       at:z.int(),kind:z.string(),actor,label:z.string(),reason:z.string().optional(),proposal:z.int().optional()
@@ -90,12 +100,17 @@ export function roomTools(z,options) {
         return observed.parse(data);
       }
     },
+    preview:{
+      annotations:{readOnlyHint:true,openWorldHint:false},
+      description:'Try a decision at the observed checkpoint without submitting or replacing a draft. Inspect projected metric changes and declared effect previews. No approval is reserved. Use propose with the same input to request review.',
+      inputSchema:decision,
+      outputSchema:forecast,
+      async execute(input) { return forecast.parse(await request('preview',input)); }
+    },
     propose:{
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
       description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. Use JSON booleans for Bool and an exact listed option for Enum. A draft requires human approval. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
-      inputSchema:z.strictObject({
-        at:z.int().nonnegative(),choice:z.int().positive(),fields:z.record(z.string(),value).optional()
-      }),
+      inputSchema:decision,
       outputSchema:receipt,
       async execute(input) { return receipt.parse(await request('propose',input)); }
     }

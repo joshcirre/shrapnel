@@ -15,8 +15,9 @@ async function launch(t,url,key) {
   t.after(() => client.close());
   await client.connect(transport);
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(t=>t.name).sort(),['shrapnel_observe','shrapnel_propose']);
+  assert.deepEqual(tools.map(t=>t.name).sort(),['shrapnel_observe','shrapnel_preview','shrapnel_propose']);
   assert.equal(tools.find(t=>t.name==='shrapnel_observe').annotations.readOnlyHint,true);
+  assert.equal(tools.find(t=>t.name==='shrapnel_preview').annotations.readOnlyHint,true);
   assert.doesNotMatch(JSON.stringify(tools),/Authorization|SHRAPNEL_AGENT_KEY|Bearer /);
   return (name,args={}) => client.callTool({name:'shrapnel_'+name,arguments:args});
 }
@@ -53,7 +54,7 @@ test('server rejects a reviewer credential even when accidentally installed for 
   const keys = members();
   const {url} = await start(t,{keys});
   const tool = await launch(t,url,keys[0].key);
-  for (const response of [await tool('observe'),await tool('propose',{at:0,choice:1})]) {
+  for (const response of [await tool('observe'),await tool('preview',{at:0,choice:1}),await tool('propose',{at:0,choice:1})]) {
     assert.equal(response.isError,true);
     assert.equal(JSON.parse(response.content[0].text).code,'agent_required');
     assert.ok(!JSON.stringify(response).includes(keys[0].key));
@@ -70,6 +71,10 @@ test('a typed decision preserves false and limits the team to its enum',async t 
   assert.deepEqual(first.choices[0].fields[0].options,['Identity','Payments','Platform']);
   assert.equal(first.choices[0].fields[1].default,false);
   const draft = {at:first.at,choice:1,fields:{team:'Payments',urgent:false}};
+  const trial = (await tool('preview',draft)).structuredContent;
+  assert.equal(trial.committed,false);
+  assert.equal(trial.previews[0].args.ticket,42);
+  assert.deepEqual(await observe(),first);
   const invalid = await tool('propose',{...draft,fields:{...draft.fields,team:'Marketing'}});
   assert.equal(invalid.isError,true);
   assert.equal(JSON.parse(invalid.content[0].text).field,'team');
