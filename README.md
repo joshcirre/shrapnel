@@ -2,11 +2,29 @@
 
 A small, local application language with a Rust interpreter. A program defines its tables, actions, possible external effects and a web view. Each successful action saves a checkpoint. Fork a checkpoint, try edits, and approve individual proposals against the current records on `main`.
 
-Start with [Desk](apps/desk.shr), a support inbox, or [Release](apps/release.shr), a rehearsal for making a draft PR ready for review. Both run on the same engine. All data is synthetic and the host records effects locally. There are no delivery drivers, API keys or model calls.
+[Dispatch](apps/dispatch.shr) handles an incident handoff. [Desk](apps/desk.shr) is a support inbox. [Release](apps/release.shr) rehearses making a draft PR ready for review. All three use synthetic data. The local host records proposed effects. It makes no model calls and sends no messages.
+
+## Resume a decision in another process
+
+Run the launchers in this directory on macOS or Linux with rustup and a C toolchain. The first invocation of [shr](shr) fetches dependencies and builds Rust with bundled SQLite.
+
+```sh
+./rehearse --port 7312
+```
+
+Open [Dispatch](http://127.0.0.1:7312) and select **Runs**. The first suggested owner is Identity. Switch to **payments** in the branch menu and open **Runs** again. The alternative points at authorization retries. Both runs started at the same application checkpoint.
+
+1. Inspect the proposed message and click **Verify replay**. This reconstructs the decision from recorded answers without committing anything.
+2. Approve the payments run. It finishes on the fork. Use **Review** to decide whether to apply it to main.
+3. Try approving the original Identity suggestion on main. The changed issue prevents the stale write. You can fork a run to revisit the earlier decision.
+
+The [program](apps/dispatch.shr) imports [a routing module](apps/routing.shr). Shrapnel bundles both sources, the data and the journal into the SQLite workspace printed at startup. To reopen it after stopping the server, use `./shr --app path/to/Dispatch.sqlite dev`.
+
+Read the [language and workflow guide](docs/workflows.md) for syntax, typed providers, plans and replay. See the [flagship proposal](docs/flagship.md) for a potential first product.
 
 ## Try a review in two minutes
 
-Run the following from this directory on macOS or Linux with rustup. [The launcher](shr) uses the pinned Rust toolchain. The first build fetches dependencies and compiles SQLite.
+The Desk demo creates a separate workspace for each run.
 
 ```sh
 ./demo
@@ -64,12 +82,12 @@ The view builds a list, a detail panel and typed forms. Each row action receives
 
 ### Write another application
 
-1. Copy `apps/desk.shr` and give its workspace a unique name. Tables come first. Each needs an immutable `id: Int`. The other supported types are `Text` and `Bool`. Integers must fit the JavaScript safe range. An optional matching `.seed.json` maps table names to arrays of complete rows. A missing seed starts empty.
+1. Copy `apps/desk.shr` and give its workspace a unique name. Tables come first. Each needs an immutable `id: Int`. Fields can also hold `Text`, `Bool`, structs, enumerations and `Vec<T>` collections. Integers must fit the JavaScript safe range. An optional matching `.seed.json` maps table names to arrays of complete rows. A missing seed starts empty.
 2. Declare typed external effects, then actions. `expose` chooses the allowed callers. `needs` accepts a table’s `.read` or `.write` capability and named effects. Write access includes reads. The compiler checks use of each capability. At invocation the host also checks its grants.
 3. Use `table.get(id)` in a `let`, `table.insert(field: value, ...)` for complete rows, and `table.update(id, field: value, ...)` for partial changes. Use a Boolean, `==` or `!=` in `require`. String templates resolve parameters and captured fields. A double slash starts a comment.
 4. Add one optional list view after the actions. Run `./shr --app apps/mine.shr check` to compile and validate fixtures. Use `dev` to open a program with a view or `call` to run any CLI action.
 
-The current grammar supports straight-line transactions. It has no loops, arbitrary JavaScript, network access, durable waits or custom page components. Changes to the program require a new database, for example `./shr --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Whitespace and comments can change without replacing the compiled program.
+Functions support typed returns, conditions and loops. Workflows can wait for typed answers and approvals. The built-in host has no ambient network access from Shrapnel code or custom page components. Changes to the program require a new database, for example `./shr --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Whitespace and comments can change without replacing the compiled program.
 
 ## Reproduce the handoff from the CLI
 
@@ -98,8 +116,8 @@ The first checkpoint seeds main. Creating the fork writes checkpoint 2. The two 
 ## Why approval can fail
 
 - Every action records the versions it observed, including reads from other tables and absent keys during inserts. Changing a value and then changing it back still invalidates the old observation.
-- `diff` checks each proposal against current main. `apply` rechecks selected IDs inside one SQLite write transaction in the given order. It verifies current grants and recorded versions, runs the action again, and requires the same observations, edits and effects. It never replaces main with a fork snapshot.
-- A batch succeeds together or rolls back. Two reviewers cannot apply the same proposal twice. Dependent changes can be applied in order. If a later change is blocked in the UI because it depends on an earlier one, approve the earlier change and review again.
+- `diff` checks each proposal against current main. `apply` rechecks selected IDs inside one SQLite write transaction in original proposal order. It verifies current grants and recorded versions, runs the action again, and requires the same observations, edits and effects. It never replaces main with a fork snapshot.
+- A batch succeeds together or rolls back. Two reviewers cannot apply the same proposal twice. Select a prerequisite to enable a dependent action in the same batch. The reviewer must explicitly select every proposal. Use `./shr why ID` to inspect the dependency chain.
 - The Release example models a new commit and fresh checks with local actions. It never queries or mutates GitHub. A live provider would need its own freshness, authorization and recovery checks.
 
 ## Portability and Docker
@@ -126,6 +144,6 @@ node --test tests/web.mjs
 tests/portable.sh
 ```
 
-The web test uses Node 26 and starts a temporary loopback host. The portability test requires the Docker image above. It hides the example programs, turns off networking, applies a proposal to a copy inside Linux, and checks the original and copy on the host.
+The web test uses Node 26 and starts a temporary loopback host. The portability test requires the Docker image above. It hides the example programs, turns off networking, applies a proposal in a copy and resumes a paused workflow in Linux. It verifies the journal on the original host.
 
-[Parser and type checker](src/language.rs) · [Action interpreter](src/runtime.rs) · [Checkpoint store](src/store.rs) · [Web host](src/web.rs) · [UI](src/index.html) · [Integration tests](tests/workspace.rs)
+[Parser and type checker](src/language.rs) · [Action interpreter](src/runtime.rs) · [Checkpoint store](src/store.rs) · [Web host](src/web.rs) · [UI](src/index.html) · [Workspace tests](tests/workspace.rs) · [Engine tests](tests/engine.rs)

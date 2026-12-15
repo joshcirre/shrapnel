@@ -1,0 +1,127 @@
+# Programs, plans and durable runs
+
+Start with [Dispatch](../apps/dispatch.shr). Every CLI command in this walkthrough runs in a fresh process. The SQLite file retains the program, branches, checkpoints, pending questions and answers.
+
+## A workflow you can interrupt
+
+From the project root, create an isolated directory and start the workflow. The commands assume a new file.
+
+```sh
+mkdir -p .shrapnel
+dir=$(mktemp -d .shrapnel/learn-XXXXXX)
+run_dispatch() { ./shr --app apps/dispatch.shr --db "$dir/Dispatch.sqlite" "$@"; }
+run_dispatch check
+run_dispatch tools
+run_dispatch plan --action route --args '{"id":42}'
+run_dispatch call route '{"id":42}'
+```
+
+The plan lists declared capabilities and providers, actual observations up to the first wait, and the schema of the reply. `complete: false` means future operations depend on input that has yet to arrive. Preflight creates no run or proposal. The call creates run 1 at checkpoint 1. Its first wait requests a recommendation. The runnable module defines the allowed teams and requires an array of evidence strings.
+
+Continue using only the portable file.
+
+```sh
+saved_dispatch() { ./shr --app "$dir/Dispatch.sqlite" "$@"; }
+saved_dispatch runs 1
+saved_dispatch resume 1 --step 1 '{"team":"Identity","evidence":["Token refresh preceded the timeout"]}'
+saved_dispatch replay 1
+saved_dispatch fork-run 1 payments --after 0
+saved_dispatch resume 2 --step 1 '{"team":"Payments","evidence":["Authorization retried","Refresh took 8 ms"]}'
+saved_dispatch resume 2 --step 2 true
+saved_dispatch plan payments
+saved_dispatch why 3
+saved_dispatch apply payments 3
+saved_dispatch replay 2
+```
+
+Run IDs and checkpoint IDs are separate. Here the fork creates checkpoint 2. Finishing run 2 creates proposal 3. Applying proposal 3 creates checkpoint 4 on main. Accepting run 1 now encounters a changed row. A failed comparison never applies stale data.
+
+- `runs` lists journals. `runs ID` shows the input, accepted replies, pending request, local intents and result. A workflow that encounters an explicit `fail` persists a terminal `failed` result. Inspect `status` in automation. Bad invocations, missing grants, stale replies and conflicting records return CLI errors.
+- `resume ID --step N JSON` consumes the exact pending step. It checks the value against the declared return type, rechecks current grants and validates the original record versions. Competing writers serialize through SQLite. A stale step cannot accidentally answer the next question.
+- `replay ID` starts from the original checkpoint using the stored program. It compares each request, including arguments, effect, schema, handler and step, before consuming the saved value. It checks the resulting entry and next wait or typed failure. It never publishes a result or calls a remote service.
+- `fork-run ID NAME` creates an isolated branch and a new run. It can reuse the manual answer prefix up to the first approval. Every approval is requested again. Use `--after 0` for fresh answers or `--after N` to keep N answers. Supplying new `--args` starts at zero unless you explicitly keep a matching prefix. A divergent request rejects the fork atomically.
+
+### What survives a crash
+
+The machine evaluates against the original checkpoint and stops at an unanswered request. One SQLite transaction records each accepted reply together with the next wait or terminal outcome. A workflow can stage edits and effects before a wait. They are visible in the journal, and become part of the branch history only on successful completion. On restart the pinned program reconstructs local variables and loop position from the journal. There is no suspended process or open transaction between requests.
+
+A successful final wake checks reads and writes against the branch tip. If other records changed, the host reruns the same proposal over the current state and checks the result before committing. Unrelated edits survive. Conflicts keep the wait pending so the old run can be inspected or forked. Start a new run against current data to make a new live decision.
+
+This is deterministic replay over a small language. Runs with many waits repeat earlier pure computations. Full snapshots and journals accumulate. SQLite files must be trusted, and a compatible host is required. Code upgrades, redaction, authentication, autonomous retry workers and real provider delivery remain open work.
+
+## Language reference
+
+Programs use declarations in dependency order. A workspace can import a sibling module with `import routing` on its own line. The compiler reads `routing.shr` at build time and embeds its declarations in `module routing { ... }`. A module holds types and functions. It can use names from earlier declarations. Functions cannot be recursive and imports are local to the top-level program.
+
+```text
+enum Team { Payments, Identity, Platform }
+enum Error { MissingEvidence }
+
+struct Recommendation {
+  team: Team
+  evidence: Vec<Text>
+}
+
+fn validate(item: Recommendation) -> Team fails { Error } {
+  if len(item.evidence) == 0 { fail Error.MissingEvidence }
+  for fact in item.evidence {
+    if fact == "" { fail Error.MissingEvidence }
+  }
+  return item.team
+}
+```
+
+Construct a record with `Recommendation { team: Team.Identity, evidence: ["Token expired"] }`. Externally an enum is a string and a struct is a JSON object with exactly its declared fields. Vectors are homogeneous arrays. Empty JSON arrays are valid when the schema supplies their type. Literal lists in code require at least one item for inference.
+
+Use `let`, lexical blocks, `if` and `else`, `for item in items`, `return` and `fail`. Comparisons include `==`, `!=`, `<` and `>`. Integer addition and subtraction check the safe range. Text supports interpolation and concatenation. `len(items)` counts elements and `join(lines, " · ")` combines a vector of text. Evaluation has a 100,000-instruction budget per pass. This is a local interpreter with trusted input, not an isolation mechanism.
+
+Functions may read declared tables. Their reads join the caller’s dependency set. Writes and emissions belong in actions and workflows. Only workflows can wait. `fails { Error }` covers explicitly raised enum failures and nested calls. Host errors and legacy `require ... else "message"` guards remain runtime errors.
+
+### Capabilities and providers
+
+```text
+effect Triage.suggest(title: Text, service: Text) -> routing.Recommendation
+effect Directory.channel(team: routing.Team) -> Text
+effect Review.approve(channel: Text, body: Text) -> Bool
+effect Chat.post(channel: Text, body: Text)
+
+layer Dispatchers = { issues.write, Triage.suggest, Directory.channel, Review.approve, Chat.post }
+provide {
+  Triage.suggest: manual,
+  Directory.channel: routing.destination,
+  Review.approve: approval,
+  Chat.post: preview
+}
+```
+
+A layer names a set of capabilities. The compiler expands it, verifies transitive `needs` and checks handler signatures. The host checks its current grants on every execution. `--allow` can narrow those grants per invocation. Providers are part of the pinned program.
+
+| Provider | Behavior |
+| --- | --- |
+| `manual` | Stores a typed wait. Default for a returning effect. |
+| `approval` | Stores a Boolean decision. A negative answer ends the run with `Approval.Denied`. |
+| Pure function | Resolves locally. Named parameters and return type must match exactly. No capabilities or explicit failures are allowed. |
+| `preview` | Labels a recorded outgoing intent as a preview. |
+| `outbox` | Records an outgoing intent. Default for effects without return values. |
+| `disabled` | Rejects use at runtime. |
+
+Use `let answer = await Service.method(...)` for returning effects and `emit Service.write(...)` for outbound intents. Preview and outbox entries stay local. Anyone with unrestricted CLI access can choose grants and respond to pending requests. Integrating an agent requires a trusted adapter for caller identity, review authority and remote delivery.
+
+## Dependency plans
+
+Reproduce the PR example in a fresh workspace.
+
+```sh
+run_release() { ./shr --app apps/release.shr --db "$dir/Release.sqlite" "$@"; }
+run_release fork checks
+run_release call pass_checks '{"id":82,"commit":"a206c17"}' --branch checks
+run_release agent checks ready '{"id":81}'
+run_release agent checks ready '{"id":82}'
+run_release explain 5
+run_release plan checks 3 5
+run_release apply checks 3 5
+```
+
+Proposal 5 reads the version of PR 82 written by proposal 3. Proposal 4 changes a different PR. The explanation includes 3 and 5 only. Selecting 5 alone reports `requires_selection: [3]`. The runtime never silently approves prerequisites.
+
+`diff` and `plan` simulate pending actions in branch order. Each proposal exposes direct dependencies, outstanding transitive prerequisites, grants, recorded replies, effects and current records. A dependent action can run once the listed prerequisites are selected. A blocked one has a failed prerequisite, a changed record, a revoked grant or another replay error. Applying a batch rechecks all selected proposals inside a transaction, regardless of when the plan was generated.
