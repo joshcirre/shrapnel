@@ -2,16 +2,21 @@ use super::*;
 use crate::language::Assignments;
 use anyhow::bail;
 use std::collections::BTreeSet;
+pub(super) mod screen;
 
 struct Machine<'a> {
     app: &'a Program,
     state: State,
     version: i64,
     seen: BTreeSet<(String, i64)>,
+    scans: Names,
     effects: Vec<Effect>,
     answers: &'a [Answer],
     cursor: usize,
     budget: usize,
+    grants: &'a Names,
+    channel: &'a str,
+    projection: Projection,
 }
 
 enum Flow {
@@ -20,7 +25,30 @@ enum Flow {
     Wait(Wait),
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
+    fn new(
+        app: &'a Program,
+        state: &State,
+        version: i64,
+        answers: &'a [Answer],
+        grants: &'a Names,
+        channel: &'a str,
+    ) -> Self {
+        Self {
+            app,
+            state: state.clone(),
+            version,
+            answers,
+            grants,
+            channel,
+            seen: BTreeSet::new(),
+            scans: Names::new(),
+            effects: vec![],
+            cursor: 0,
+            budget: 100_000,
+            projection: Projection::default(),
+        }
+    }
     fn tick(&mut self) -> Result<()> {
         self.budget = self
             .budget
@@ -33,6 +61,32 @@ impl Machine<'_> {
         args.iter()
             .map(|(k, e)| Ok((k.clone(), self.eval(e, vars)?)))
             .collect()
+    }
+
+    fn scan(&mut self, table: &str) -> Result<&BTreeMap<i64, Record>> {
+        let rows = &self.state[table];
+        self.budget = self
+            .budget
+            .checked_sub(rows.len())
+            .context("Instruction budget exhausted")?;
+        // A projection never becomes a proposal. For a persistent action,
+        // record all dependencies, including rows excluded by a filter.
+        if self.version != 0 {
+            self.scans.insert(table.to_owned());
+            self.seen
+                .extend(rows.keys().map(|id| (table.to_owned(), *id)));
+        }
+        Ok(rows)
+    }
+
+    fn bind_record(vars: &mut Row, binding: &str, record: &Record) {
+        vars.insert(format!("{binding}.$revision"), record.version.into());
+        vars.extend(
+            record
+                .fields
+                .iter()
+                .map(|(k, v)| (format!("{binding}.{k}"), v.clone())),
+        );
     }
 
     fn invoke(&mut self, name: &str, mut args: Row) -> Result<Value> {
@@ -66,6 +120,15 @@ impl Machine<'_> {
             Expr::Compare(a, equal, b) => {
                 ((self.eval(a, vars)? == self.eval(b, vars)?) == *equal).into()
             }
+            Expr::Not(value) => (self.eval(value, vars)? == false).into(),
+            Expr::Logic(left, and, right) => {
+                let value = self.eval(left, vars)?;
+                if value == *and {
+                    self.eval(right, vars)?
+                } else {
+                    value
+                }
+            }
             Expr::Binary(a, op, b) => {
                 let left = self.eval(a, vars)?;
                 let right = self.eval(b, vars)?;
@@ -78,6 +141,8 @@ impl Machine<'_> {
                     match op.as_str() {
                         "<" => (a < b).into(),
                         ">" => (a > b).into(),
+                        "<=" => (a <= b).into(),
+                        ">=" => (a >= b).into(),
                         _ => {
                             let n: Value = if op == "+" { a + b } else { a - b }.into();
                             ensure!(Kind::Int.accepts(self.app, &n), "Integer out of range");
@@ -132,6 +197,26 @@ impl Machine<'_> {
                 .context("Expected vector")?
                 .len()
                 .into(),
+            Expr::Count(table, None) => self.scan(table)?.len().into(),
+            Expr::Count(table, Some((field, expr))) => {
+                let expected = self.eval(expr, vars)?;
+                self.scan(table)?
+                    .values()
+                    .filter(|row| row.fields[field] == expected)
+                    .count()
+                    .into()
+            }
+            Expr::Sum(table, field) => {
+                // A wider accumulator allows mixed signed rows to cancel
+                // without an order-dependent overflow in the partial sum.
+                let mut sum = 0_i128;
+                for row in self.scan(table)?.values() {
+                    sum += i128::from(row.fields[field].as_i64().context("Expected an integer")?);
+                }
+                let value: Value = i64::try_from(sum).context("Integer out of range")?.into();
+                ensure!(Kind::Int.accepts(self.app, &value), "Integer out of range");
+                value
+            }
         })
     }
 
@@ -170,18 +255,26 @@ impl Machine<'_> {
                         }
                     }
                 }
+                Step::ForRows(name, table, body) => {
+                    // Freeze the records at loop entry, in ascending ID order.
+                    // Writes in the body cannot extend or change this iteration.
+                    let rows: Vec<_> = self.scan(table)?.values().cloned().collect();
+                    for record in rows {
+                        let mut nested = vars.clone();
+                        Self::bind_record(&mut nested, name, &record);
+                        let flow = self.block(body, &mut nested)?;
+                        if !matches!(flow, Flow::Next) {
+                            return Ok(flow);
+                        }
+                    }
+                }
                 Step::Get(binding, table, key) => {
                     let id = self.eval(key, vars)?.as_i64().context("Invalid row ID")?;
                     let record = self.state[table]
                         .get(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
                     self.seen.insert((table.clone(), id));
-                    vars.extend(
-                        record
-                            .fields
-                            .iter()
-                            .map(|(k, v)| (format!("{binding}.{k}"), v.clone())),
-                    );
+                    Self::bind_record(vars, binding, record);
                 }
                 Step::Require(pred, message) => {
                     if self.eval(pred, vars)? != true {
@@ -193,6 +286,7 @@ impl Machine<'_> {
                         )
                     }
                 }
+                Step::Render(display) => self.render(display, vars)?,
                 Step::Await(binding, name, params) => {
                     let provider = self.app.provider(name);
                     ensure!(provider != "disabled", "{name} disabled by provider");
@@ -299,16 +393,7 @@ impl Program {
             ensure!(grants.contains(need), "Missing grant {need}");
         }
         self.validate(&action.params, &call.args)?;
-        let mut m = Machine {
-            app: self,
-            state: state.clone(),
-            version,
-            seen: BTreeSet::new(),
-            effects: vec![],
-            answers,
-            cursor: 0,
-            budget: 100_000,
-        };
+        let mut m = Machine::new(self, state, version, answers, grants, &call.channel);
         let wait = match m.block(&action.body, &mut call.args.clone())? {
             Flow::Wait(request) => Some(request),
             Flow::Next => None,
@@ -330,12 +415,21 @@ impl Program {
                 }
             })
             .collect();
+        let effects = m.effects;
         Ok(Execution {
             state: m.state,
             entry: Entry {
+                table_sizes: m
+                    .scans
+                    .into_iter()
+                    .map(|table| {
+                        let size = state[&table].len();
+                        (table, size)
+                    })
+                    .collect(),
                 call,
                 records,
-                effects: m.effects,
+                effects,
                 answers: answers.to_vec(),
             },
             wait,

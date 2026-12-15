@@ -97,7 +97,15 @@ fn api(req: &mut Request, store: &mut Store) -> Result<Value> {
     }
 }
 
-pub fn serve(mut store: Store, port: u16, container: bool) -> Result<Value> {
+pub fn serve(store: Store, port: u16, container: bool) -> Result<Value> {
+    host(include_str!("index.html"), Some(store), port, container)
+}
+
+pub fn serve_player(page: String, port: u16) -> Result<Value> {
+    host(&page, None, port, false)
+}
+
+fn host(page: &str, mut store: Option<Store>, port: u16, container: bool) -> Result<Value> {
     let bind = if container { "0.0.0.0" } else { "127.0.0.1" };
     let server = Server::http((bind, port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     let port = server.server_addr().to_ip().unwrap().port();
@@ -111,9 +119,12 @@ pub fn serve(mut store: Store, port: u16, container: bool) -> Result<Value> {
         let (code, mime, data) = if !local {
             (403, "text/plain", "Local host only".into())
         } else if req.method() == &Method::Get && req.url() == "/" {
-            (200, "text/html", include_str!("index.html").to_owned())
-        } else if req.method() == &Method::Post && req.url() == "/api" {
-            match api(&mut req, &mut store) {
+            (200, "text/html", page.to_owned())
+        } else if req.method() == &Method::Post
+            && req.url() == "/api"
+            && let Some(store) = &mut store
+        {
+            match api(&mut req, store) {
                 Ok(result) => (200, "application/json", result.to_string()),
                 Err(err) => (
                     400,
@@ -124,10 +135,18 @@ pub fn serve(mut store: Store, port: u16, container: bool) -> Result<Value> {
         } else {
             (404, "text/plain", "Not found".into())
         };
-        let response=Response::from_string(data).with_status_code(code)
-            .with_header(Header::from_bytes("Content-Type",format!("{mime}; charset=utf-8")).unwrap())
-            .with_header(Header::from_bytes("Cache-Control","no-store").unwrap())
-            .with_header(Header::from_bytes("Content-Security-Policy","default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'").unwrap());
+        let policy = if store.is_some() {
+            "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        } else {
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        };
+        let response = Response::from_string(data)
+            .with_status_code(code)
+            .with_header(
+                Header::from_bytes("Content-Type", format!("{mime}; charset=utf-8")).unwrap(),
+            )
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
+            .with_header(Header::from_bytes("Content-Security-Policy", policy).unwrap());
         if let Err(e) = req.respond(response) {
             eprintln!("Response failed ({e})");
         }

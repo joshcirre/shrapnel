@@ -7,6 +7,32 @@ pub(super) struct ContextTypes<'a> {
 }
 
 impl ContextTypes<'_> {
+    pub(super) fn read_table(&self, table: &str) -> Result<&Fields> {
+        let fields = self
+            .program
+            .tables
+            .get(table)
+            .with_context(|| format!("Unknown table {table}"))?;
+        ensure!(
+            self.contract.needs.contains(&format!("{table}.read"))
+                || self.contract.needs.contains(&format!("{table}.write")),
+            "Must declare {table}.read or {table}.write"
+        );
+        Ok(fields)
+    }
+
+    pub(super) fn row_scope(&self, table: &str, binding: &str) -> Result<Scope> {
+        let fields = self.read_table(table)?;
+        let mut scope = self.scope.clone();
+        scope.extend(
+            fields
+                .iter()
+                .map(|(k, t)| (format!("{binding}.{k}"), t.clone())),
+        );
+        scope.insert(format!("{binding}.$revision"), Kind::Revision);
+        Ok(scope)
+    }
+
     fn resolve(&self, key: &str) -> Result<Kind> {
         if let Some(ty) = self.scope.get(key) {
             return Ok(ty.clone());
@@ -46,17 +72,23 @@ impl Parser<'_> {
         Ok(args)
     }
     pub(super) fn expr(&mut self, cx: &ContextTypes, expected: &Kind) -> Result<Expr> {
+        let start = self.pos;
         let (v, kind) = self.infer(cx, 0)?;
-        ensure!(expected == &kind, "Expected {expected:?}, got {kind:?}");
+        if expected != &kind {
+            self.pos = start;
+            bail!("Expected {expected:?}, got {kind:?}");
+        }
         Ok(v)
     }
     pub(super) fn infer(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
         let (mut left, mut kind) = self.atom(cx)?;
         loop {
             let strength = match self.peek() {
-                "==" | "!=" => 1,
-                ">" | "<" => 2,
-                "+" | "-" => 3,
+                "or" => 1,
+                "and" => 2,
+                "==" | "!=" => 3,
+                ">" | "<" | ">=" | "<=" => 4,
+                "+" | "-" => 5,
                 _ => break,
             };
             if strength < min {
@@ -65,7 +97,10 @@ impl Parser<'_> {
             let op = self.take()?;
             let (right, other) = self.infer(cx, strength + 1)?;
             ensure!(kind == other, "Cannot combine {kind:?} and {other:?}");
-            if strength == 1 {
+            if strength < 3 {
+                ensure!(kind == Kind::Bool, "{op} needs two Booleans");
+                left = Expr::Logic(Box::new(left), op == "and", Box::new(right));
+            } else if strength == 3 {
                 left = Expr::Compare(Box::new(left), op == "==", Box::new(right));
             } else {
                 ensure!(
@@ -74,13 +109,18 @@ impl Parser<'_> {
                 );
                 left = Expr::Binary(Box::new(left), op, Box::new(right));
             }
-            if strength < 3 {
+            if strength < 5 {
                 kind = Kind::Bool;
             }
         }
         Ok((left, kind))
     }
     fn atom(&mut self, cx: &ContextTypes) -> Result<(Expr, Kind)> {
+        if self.eat("not") {
+            let (value, kind) = self.atom(cx)?;
+            ensure!(kind == Kind::Bool, "not needs a Boolean");
+            return Ok((Expr::Not(Box::new(value)), Kind::Bool));
+        }
         if self.eat("(") {
             let inner = self.infer(cx, 0)?;
             self.expect(")")?;
@@ -126,6 +166,40 @@ impl Parser<'_> {
             return Ok((Expr::Value(n), Kind::Int));
         }
         let key = self.dotted()?;
+        if let Some((table, op @ ("count" | "sum"))) = key.split_once('.')
+            && cx.program.tables.contains_key(table)
+            && self.eat("(")
+        {
+            let fields = cx.read_table(table)?;
+            if op == "count" && self.eat(")") {
+                return Ok((Expr::Count(table.into(), None), Kind::Int));
+            }
+            let name = self.name()?;
+            let (_, ty) = fields
+                .iter()
+                .find(|(key, _)| *key == name)
+                .with_context(|| format!("Unknown field {name} on {table}"))?;
+            let expr = if op == "sum" {
+                ensure!(*ty == Kind::Int, "Expected an Int field for {table}.sum");
+                Expr::Sum(table.into(), name)
+            } else {
+                self.expect(":")?;
+                let value = self.expr(cx, ty)?;
+                Expr::Count(table.into(), Some((name, Box::new(value))))
+            };
+            self.expect(")")?;
+            return Ok((expr, Kind::Int));
+        }
+        if key == "revision" && self.eat("(") {
+            let row = self.name()?;
+            self.expect(")")?;
+            let version = format!("{row}.$revision");
+            ensure!(
+                cx.scope.contains_key(&version),
+                "revision expects a row from table.get(id) or a table loop"
+            );
+            return Ok((Expr::Ref(version), Kind::Revision));
+        }
         if key == "join" && self.eat("(") {
             let items = self.expr(cx, &Kind::Vector(Box::new(Kind::Text)))?;
             self.expect(",")?;

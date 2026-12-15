@@ -9,6 +9,7 @@ impl Parser<'_> {
         let mut name = self.name()?;
         match name.as_str() {
             "Int" => Ok(Kind::Int),
+            "Revision" => Ok(Kind::Revision),
             "Bool" => Ok(Kind::Bool),
             "Text" => Ok(Kind::Text),
             "Vec" => {
@@ -30,7 +31,7 @@ impl Parser<'_> {
         }
     }
 
-    fn fields(&mut self, p: &Program, record: bool) -> Result<Fields> {
+    pub(super) fn fields(&mut self, p: &Program, record: bool) -> Result<Fields> {
         let (open, close) = if record { ("{", "}") } else { ("(", ")") };
         self.expect(open)?;
         let mut out = Fields::new();
@@ -83,7 +84,7 @@ impl Parser<'_> {
         Ok(result)
     }
 
-    fn contract(&mut self, p: &Program) -> Result<Contract> {
+    pub(super) fn contract(&mut self, p: &Program) -> Result<Contract> {
         let mut c = Contract::default();
         if self.eat("needs") {
             c.needs = self.capabilities(p)?;
@@ -114,7 +115,7 @@ impl Parser<'_> {
         ensure!(
             !matches!(
                 base.as_str(),
-                "Int" | "Text" | "Bool" | "Vec" | "len" | "join"
+                "Int" | "Revision" | "Text" | "Bool" | "Vec" | "len" | "join" | "revision"
             ),
             "Reserved name {base}"
         );
@@ -159,7 +160,7 @@ impl Parser<'_> {
                     },
                 );
             }
-            _ => bail!("A module can contain structs, enums and functions"),
+            _ => bail!("A module can contain structs, enums, functions and components"),
         }
         Ok(())
     }
@@ -227,7 +228,11 @@ impl Parser<'_> {
                     self.module = format!("{n}.");
                     self.expect("{")?;
                     while !self.eat("}") {
-                        self.library_item(&mut p)?;
+                        if self.peek() == "component" {
+                            self.screen_item(&mut p)?;
+                        } else {
+                            self.library_item(&mut p)?;
+                        }
                     }
                     self.module.clear();
                 }
@@ -319,10 +324,16 @@ impl Parser<'_> {
                     ensure!(p.view.is_none(), "Only one view per workspace");
                     p.view = Some(self.view(&p)?);
                 }
+                "screen" | "component" => self.screen_item(&mut p)?,
+                "example" => self.example(&mut p)?,
                 _ => bail!("Expected a workspace declaration"),
             }
         }
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
+        ensure!(
+            p.examples.is_empty() || p.screen.is_some(),
+            "Examples need a screen"
+        );
         Ok(p)
     }
 }

@@ -1,3 +1,6 @@
 /target
 /.shrapnel
 *.sqlite*
+/.wrangler/
+/tests/browser/node_modules/
+/integrations/junior/node_modules/

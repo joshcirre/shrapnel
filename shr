@@ -2,4 +2,34 @@
 set -eu
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
+
+# Only a pack command with the default runtime needs a Wasm toolchain.
+# A file, branch or action named "pack" is an ordinary argument.
+subcommand=
+skip_value=no
+for argument in "$@"; do
+  if [ "$skip_value" = yes ]; then
+    skip_value=no
+    continue
+  fi
+  case "$argument" in
+    --help|-h|--wasm|--wasm=*) subcommand=skip; break ;;
+    --app|--db|--allow) skip_value=yes ;;
+    -*) ;;
+    *) if [ -z "$subcommand" ]; then subcommand=$argument; fi ;;
+  esac
+done
+if [ "$subcommand" = pack ]; then
+  if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+    rustup target add wasm32-unknown-unknown
+  fi
+  # Keep machine paths out of the downloadable runtime, including on hosts
+  # where the repository or Cargo home lives under a path containing spaces.
+  separator=$(printf '\037')
+  flags=${CARGO_ENCODED_RUSTFLAGS:-$(printf '%s' "${RUSTFLAGS:-}" | tr ' ' '\037')}
+  flags="${flags:+$flags$separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+  CARGO_ENCODED_RUSTFLAGS="$flags$separator--remap-path-prefix=$PWD=/shrapnel" \
+    cargo build --quiet --locked --profile web --lib --no-default-features \
+      --target wasm32-unknown-unknown --target-dir target
+fi
 exec cargo run --locked --quiet -- "$@"

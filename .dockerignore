@@ -4,3 +4,4 @@
 !tests/
 !Cargo.toml
 !Cargo.lock
+tests/browser/node_modules/

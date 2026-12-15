@@ -77,6 +77,7 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
             run.status = "failed".into();
             run.wait = None;
             run.entry.effects.clear();
+            run.entry.table_sizes.clear();
             run.entry.records.clear();
             return save(tx, &run);
         }
@@ -84,6 +85,7 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
     };
     // Compare all reads (including reads after the final await) before resuming
     // over the current head. No stale snapshot is ever installed as the head.
+    execution.entry.check_table_sizes(&current)?;
     for r in &execution.entry.records {
         ensure!(
             current[&r.table].get(&r.id).map(|row| row.version) == r.version,
@@ -132,6 +134,7 @@ pub(super) fn start(
         status: String::new(),
         entry: Entry {
             call,
+            table_sizes: Default::default(),
             answers: vec![],
             records: vec![],
             effects: vec![],
@@ -229,6 +232,7 @@ impl Store {
             run.entry.call.args = args;
         }
         run.entry.records.clear();
+        run.entry.table_sizes.clear();
         run.entry.effects.clear();
         run.parent = Some(id);
         run.id = run_id(&tx)?;

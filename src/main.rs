@@ -1,10 +1,12 @@
+mod pack;
 mod web;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use shrapnel::{
     language::{Names, compile, compile_file},
-    runtime::{Call, Row},
+    play::{MAX_RUN_BYTES, Player, Request, Run},
+    runtime::{Call, Decision, Row},
     store::Store,
 };
 use std::{fs, path::PathBuf};
@@ -34,6 +36,28 @@ enum Command {
     Check,
     /// Print the JSON schemas available to a proposing agent
     Tools,
+    /// Build a self-contained HTML player from a .shr screen and its seed
+    Pack(pack::Options),
+    /// Play a screen on an isolated copy of its seed. Returns visible choices and a replayable run.
+    Play {
+        /// Choices in order, by number or action. Append ={"field":1} for a form.
+        choices: Vec<String>,
+        /// Import a run exported by a browser or a prior invocation
+        #[arg(long)]
+        from: Option<PathBuf>,
+        /// Branch from this many recorded decisions (0 means start over)
+        #[arg(long, requires = "from")]
+        at: Option<usize>,
+        /// Write only the replayable decisions to a new file
+        #[arg(long)]
+        save: Option<PathBuf>,
+        /// Restrict decisions to actions exposed to agents
+        #[arg(long)]
+        agent: bool,
+        /// Return visible evidence and numbered choices without layout details
+        #[arg(long)]
+        brief: bool,
+    },
     /// Launch the local web app
     Dev {
         #[arg(long, default_value_t = 7310)]
@@ -136,6 +160,13 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    if let Command::Pack(options) = cli.command {
+        ensure!(
+            cli.allow.is_none() && cli.db.is_none(),
+            "Pack uses the source, declared capabilities and seed only. Omit --allow and --db."
+        );
+        return pack::build(cli.app, options);
+    }
     let embedded = cli.app.extension().is_some_and(|ext| ext == "sqlite");
     ensure!(
         !embedded || cli.db.is_none(),
@@ -164,18 +195,84 @@ fn run(cli: Cli) -> Result<Value> {
         grants = subset;
     }
     if matches!(cli.command, Command::Check) {
-        return Ok(
-            json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
+        let mut summary = json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
             "view":p.view,"grants":grants,"effects":p.effects,"types":p.types,"functions":p.functions.keys().collect::<Vec<_>>(),
             "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
-            "layers":p.layers,"providers":p.providers,"responses":p.outputs}),
-        );
+            "layers":p.layers,"providers":p.providers,"responses":p.outputs,
+            "screen":p.screen.as_ref().map(|s|&s.title),"components":p.components.keys().collect::<Vec<_>>()});
+        if p.screen.is_some() && !embedded {
+            let player = Player::new(p, seed, grants)?;
+            player.play(Request::default(), "web")?;
+            summary["verified_examples"] =
+                json!(player.examples()?.into_keys().collect::<Vec<_>>());
+        }
+        return Ok(summary);
     }
     if matches!(cli.command, Command::Tools) {
         return Ok(json!({"tools":p.tools(&grants)}));
     }
+    if let Command::Play {
+        choices,
+        from,
+        at,
+        save,
+        agent,
+        brief,
+    } = cli.command
+    {
+        ensure!(
+            !embedded && cli.db.is_none(),
+            "Play a .shr file with its seed. Use --from to continue a run."
+        );
+        let run = from
+            .map(|path| -> Result<Run> {
+                ensure!(
+                    fs::metadata(&path)?.len() <= MAX_RUN_BYTES as u64,
+                    "Run too large"
+                );
+                Ok(serde_json::from_slice(&fs::read(path)?)?)
+            })
+            .transpose()?;
+        let mut request = Request {
+            run,
+            at,
+            ..Default::default()
+        };
+        for choice in choices {
+            let (action, args) = choice.split_once('=').unzip();
+            let action = action.unwrap_or(&choice);
+            if let Ok(number) = action.parse::<usize>() {
+                ensure!(
+                    request.fields.is_none(),
+                    "Submit a form as the last numbered choice"
+                );
+                request.picks.push(number);
+                request.fields = args
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .context("Supply form values as NUMBER={...}")?;
+            } else {
+                request.choose.push(Decision {
+                    action: action.into(),
+                    args: serde_json::from_str(args.unwrap_or("{}"))
+                        .context("Expected ACTION or ACTION={...}")?,
+                });
+            }
+        }
+        let result =
+            Player::new(p, seed, grants)?.play(request, if agent { "agent" } else { "cli" })?;
+        if let Some(path) = save {
+            let file = fs::File::create_new(&path)
+                .with_context(|| format!("Choose a new path to save {}", path.display()))?;
+            serde_json::to_writer(file, &result.run)?;
+        }
+        return Ok(if brief { result.brief() } else { json!(result) });
+    }
     if matches!(cli.command, Command::Dev { .. }) {
-        ensure!(p.view.is_some(), "Add a view to use the web host");
+        ensure!(
+            p.view.is_some(),
+            "Add a view to use the database host, or run pack --serve for a screen"
+        );
     }
     let path = if embedded { Some(cli.app) } else { cli.db }
         .unwrap_or_else(|| PathBuf::from(".shrapnel").join(format!("{}.sqlite", p.workspace)));
@@ -184,7 +281,7 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::Check | Command::Tools => unreachable!(),
+        Command::Check | Command::Tools | Command::Play { .. } | Command::Pack(_) => unreachable!(),
         Command::Dev { port, container } => web::serve(store, port, container),
         Command::Checkpoint { branch } => store.checkpoint(&branch),
         Command::History { branch } => store.history(&branch),
@@ -246,6 +343,12 @@ fn main() -> std::process::ExitCode {
         }
         Err(e) => {
             let mut error = json!({"error":format!("{e:#}")});
+            if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
+                error["field"] = json!(invalid.field);
+            }
+            if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
+                error["location"] = json!(location);
+            }
             if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
                 error["failure"] = json!(code.0);
             }

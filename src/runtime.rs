@@ -1,6 +1,7 @@
 use crate::language::{Definition, Expr, Fields, Kind, Names, Program, Step};
 use anyhow::{Context, Result, ensure};
 mod machine;
+pub use machine::screen::{Choice, Decision, Field, Projection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -44,8 +45,25 @@ pub struct Entry {
     pub call: Call,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
+    /// A scan also depends on which rows existed, even for an empty table.
+    /// Row observations cover changes and removals. Size covers insertions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub table_sizes: BTreeMap<String, usize>,
     pub records: Vec<Observation>,
     pub effects: Vec<Effect>,
+}
+
+impl Entry {
+    pub fn check_table_sizes(&self, live: &State) -> Result<()> {
+        for (table, expected) in &self.table_sizes {
+            let actual = live[table].len();
+            ensure!(
+                actual == *expected,
+                "Table {table} changed from {expected} to {actual} rows. Review the updated set."
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -84,6 +102,9 @@ impl Kind {
             Self::Int => v
                 .as_i64()
                 .is_some_and(|i| i.unsigned_abs() <= 9_007_199_254_740_991),
+            Self::Revision => v
+                .as_u64()
+                .is_some_and(|i| (1..=9_007_199_254_740_991).contains(&i)),
             Self::Text => v.is_string(),
             Self::Bool => v.is_boolean(),
             Self::Vector(ty) => v
@@ -105,6 +126,9 @@ impl Kind {
         match self {
             Self::Int => {
                 json!({"type":"integer","minimum":-9007199254740991_i64,"maximum":9007199254740991_i64})
+            }
+            Self::Revision => {
+                json!({"type":"integer","minimum":1,"maximum":9007199254740991_i64,"description":"An opaque row revision"})
             }
             Self::Text => json!({"type":"string"}),
             Self::Bool => json!({"type":"boolean"}),
@@ -209,6 +233,7 @@ impl Program {
         self.actions
             .values()
             .flat_map(|a| a.needs.iter().cloned())
+            .chain(self.screen.iter().flat_map(|s| s.needs.iter().cloned()))
             .collect()
     }
 }

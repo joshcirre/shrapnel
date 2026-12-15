@@ -1,6 +1,19 @@
 use super::{expressions::ContextTypes, *};
 
 impl Parser<'_> {
+    fn conditional(&mut self, cx: &ContextTypes) -> Result<Step> {
+        let condition = self.expr(cx, &Kind::Bool)?;
+        let yes = self.block(cx.program, cx.contract, cx.scope.clone())?;
+        let no = if !self.eat("else") {
+            vec![]
+        } else if self.eat("if") {
+            vec![self.conditional(cx)?]
+        } else {
+            self.block(cx.program, cx.contract, cx.scope.clone())?
+        };
+        Ok(Step::If(condition, yes, no))
+    }
+
     pub(super) fn block(&mut self, p: &Program, c: &Contract, scope: Scope) -> Result<Vec<Step>> {
         self.expect("{")?;
         let mut cx = ContextTypes {
@@ -29,23 +42,17 @@ impl Parser<'_> {
                     let args = self.args(&cx, &p.effects[&effect])?;
                     cx.scope.insert(binding.clone(), output.clone());
                     Step::Await(binding, effect, args)
-                } else if let Some(fields) = p.tables.get(self.peek()) {
+                } else if p.tables.contains_key(self.peek())
+                    && self.words.get(self.pos + 1).is_some_and(|x| x.1 == ".")
+                    && self.words.get(self.pos + 2).is_some_and(|x| x.1 == "get")
+                {
                     let table = self.name()?;
-                    ensure!(
-                        c.needs.contains(&format!("{table}.write"))
-                            || c.needs.contains(&format!("{table}.read")),
-                        "Must declare {table}.read or {table}.write"
-                    );
                     self.expect(".")?;
                     self.expect("get")?;
                     self.expect("(")?;
                     let id = self.expr(&cx, &Kind::Int)?;
                     self.expect(")")?;
-                    cx.scope.extend(
-                        fields
-                            .iter()
-                            .map(|(n, t)| (format!("{binding}.{n}"), t.clone())),
-                    );
+                    cx.scope = cx.row_scope(&table, &binding)?;
                     Step::Get(binding, table, id)
                 } else {
                     let (expr, ty) = self.infer(&cx, 0)?;
@@ -53,14 +60,7 @@ impl Parser<'_> {
                     Step::Bind(binding, expr)
                 }
             } else if self.eat("if") {
-                let condition = self.expr(&cx, &Kind::Bool)?;
-                let yes = self.block(p, c, cx.scope.clone())?;
-                let no = if self.eat("else") {
-                    self.block(p, c, cx.scope.clone())?
-                } else {
-                    vec![]
-                };
-                Step::If(condition, yes, no)
+                self.conditional(&cx)?
             } else if self.eat("for") {
                 let binding = self.name()?;
                 ensure!(
@@ -69,13 +69,24 @@ impl Parser<'_> {
                     "Duplicate binding {binding}"
                 );
                 self.expect("in")?;
-                let (items, ty) = self.infer(&cx, 0)?;
-                let Kind::Vector(inner) = ty else {
-                    bail!("Expected a Vec for iteration")
-                };
-                let mut nested = cx.scope.clone();
-                nested.insert(binding.clone(), *inner);
-                Step::For(binding, items, self.block(p, c, nested)?)
+                if p.tables.contains_key(self.peek())
+                    && !cx.scope.contains_key(self.peek())
+                    && self.words.get(self.pos + 1).is_some_and(|x| x.1 == "{")
+                {
+                    let table = self.name()?;
+                    let nested = cx.row_scope(&table, &binding)?;
+                    Step::ForRows(binding, table, self.block(p, c, nested)?)
+                } else {
+                    let (items, ty) = self.infer(&cx, 0)?;
+                    let Kind::Vector(inner) = ty else {
+                        bail!("Expected a Vec or table for iteration")
+                    };
+                    let mut nested = cx.scope.clone();
+                    nested.insert(binding.clone(), *inner);
+                    Step::For(binding, items, self.block(p, c, nested)?)
+                }
+            } else if c.rendering {
+                Step::Render(Box::new(self.display(&cx)?))
             } else if self.eat("return") {
                 let expected = c.returns.as_ref().context("Only functions can return")?;
                 Step::Return(self.expr(&cx, expected)?)

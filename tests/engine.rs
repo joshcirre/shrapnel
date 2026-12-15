@@ -439,3 +439,105 @@ fn disabled_handlers_and_function_failure_propagate_to_the_caller() {
     assert_eq!(failure["failure"], "Fault.NotAllowed");
     assert_eq!(l.ok(&["checkpoint"])["checkpoint"], 1);
 }
+
+const INVENTORY: &str = r#"workspace Inventory {
+  table items { id: Int, price: Int, sold: Bool }
+  effect Review.confirm(count: Int) -> Bool
+  effect Audit.send(value: Int)
+  provide { Review.confirm: approval }
+
+  expose cli, agent
+  action add(id: Int) needs items.write {
+    items.insert(id: id, price: id, sold: false)
+  }
+
+  expose cli, agent
+  action report() needs items.read, Audit.send {
+    emit Audit.send(items.count())
+    emit Audit.send(items.count(sold: true))
+    emit Audit.send(items.sum(price))
+  }
+
+  expose cli
+  workflow check() needs items.read, Review.confirm {
+    let approved = await Review.confirm(items.count(sold: false))
+  }
+
+  expose cli, agent
+  action duplicate() needs items.write, Audit.send {
+    for item in items {
+      items.insert(id: item.id + 100, price: item.price, sold: false)
+      emit Audit.send(item.id)
+    }
+  }
+}"#;
+
+#[test]
+fn an_insert_invalidates_an_empty_scan_before_approval_or_workflow_resume() {
+    let l = Lab::program(INVENTORY);
+    l.ok(&["fork", "branch"]);
+    l.ok(&["agent", "branch", "report"]);
+    l.ok(&["call", "check"]);
+    l.ok(&["call", "add", r#"{"id":42}"#]);
+    let reason = "Table items changed from 0 to 1 rows";
+    l.fails(&["apply", "branch", "3"], reason);
+    l.fails(&["resume", "1", "--step", "1", "true"], reason);
+    assert_eq!(l.ok(&["why", "3"])["blocked"], json!([3]));
+    assert_eq!(l.ok(&["runs", "1"])["status"], "waiting");
+}
+
+#[test]
+fn table_iteration_uses_id_order_and_does_not_visit_its_own_inserts() {
+    let l = Lab::program(INVENTORY);
+    l.ok(&["call", "add", r#"{"id":9}"#]);
+    l.ok(&["call", "add", r#"{"id":2}"#]);
+    l.ok(&["fork", "trial"]);
+    l.ok(&["agent", "trial", "duplicate"]);
+    l.ok(&["agent", "trial", "report"]);
+    let plan = l.ok(&["why", "6"]);
+    assert_eq!(plan["requires_selection"], json!([5]));
+    l.ok(&["apply", "trial", "5", "6"]);
+    let history = l.ok(&["history"]);
+    let duplicate = &history[3]["entry"];
+    assert_eq!(duplicate["table_sizes"]["items"], 2);
+    assert_eq!(duplicate["effects"][0]["args"]["value"], 2);
+    assert_eq!(duplicate["effects"][1]["args"]["value"], 9);
+    let report = &history[4]["entry"]["effects"];
+    assert_eq!(report[0]["args"]["value"], 4);
+    assert_eq!(report[1]["args"]["value"], 0);
+    assert_eq!(report[2]["args"]["value"], 22);
+}
+
+#[test]
+fn table_reads_require_grants_and_aggregates_check_their_columns() {
+    for (before, after, expected) in [
+        (
+            "items.read, Audit.send",
+            "Audit.send",
+            "Must declare items.read",
+        ),
+        (
+            "items.write, Audit.send",
+            "Audit.send",
+            "Must declare items.read",
+        ),
+        ("items.sum(price)", "items.sum(sold)", "Expected an Int"),
+        (
+            "items.count(sold: true)",
+            "items.count(sold: 0)",
+            "Expected Bool",
+        ),
+        (
+            "items.sum(price)",
+            "items.sum(absent)",
+            "Unknown field absent",
+        ),
+    ] {
+        let e = compile(&INVENTORY.replace(before, after)).unwrap_err();
+        assert!(format!("{e:#}").contains(expected), "{e:#}");
+    }
+    let l = Lab::program(INVENTORY);
+    l.ok(&["call", "add", r#"{"id":9007199254740991}"#]);
+    l.ok(&["call", "add", r#"{"id":1}"#]);
+    l.fails(&["call", "report"], "Integer out of range");
+}

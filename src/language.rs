@@ -1,6 +1,8 @@
 mod declarations;
 mod expressions;
+mod screens;
 mod statements;
+pub use screens::{Component, Display, Example, Screen, Tone};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -11,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Kind {
     Text,
     Int,
+    Revision,
     Bool,
     Named(String),
     Vector(Box<Kind>),
@@ -37,6 +40,7 @@ struct Contract {
     fails: Names,
     returns: Option<Kind>,
     workflow: bool,
+    rendering: bool,
 }
 
 pub type Fields = Vec<(String, Kind)>;
@@ -62,6 +66,13 @@ pub struct Program {
     pub layers: BTreeMap<String, Names>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Component>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
+    // Teaching examples do not alter a decision's executable identity.
+    #[serde(skip)]
+    pub examples: BTreeMap<String, Example>,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +106,7 @@ pub enum Step {
     Fail(String),
     If(Expr, Vec<Step>, Vec<Step>),
     For(String, Expr, Vec<Step>),
+    ForRows(String, String, Vec<Step>),
     Return(Expr),
     Await(String, String, Assignments),
     Get(String, String, Expr),
@@ -102,6 +114,7 @@ pub enum Step {
     Update(String, Expr, Assignments),
     Insert(String, Assignments),
     Emit(String, Assignments),
+    Render(Box<Display>),
 }
 
 pub type Assignments = Vec<(String, Expr)>;
@@ -112,12 +125,16 @@ pub enum Expr {
     Ref(String),
     Template(Vec<Expr>),
     Compare(Box<Expr>, bool, Box<Expr>),
+    Not(Box<Expr>),
+    Logic(Box<Expr>, bool, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Invoke(String, Assignments),
     Record(Assignments),
     List(Vec<Expr>),
     Len(Box<Expr>),
     Join(Box<Expr>, Box<Expr>),
+    Count(String, Option<(String, Box<Expr>)>),
+    Sum(String, String),
 }
 
 fn ident(s: &str) -> bool {
@@ -127,16 +144,54 @@ fn ident(s: &str) -> bool {
 }
 
 struct Parser<'a> {
-    words: Vec<(usize, &'a str)>,
+    words: Vec<(usize, &'a str, usize)>,
     pos: usize,
     module: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct Location {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl std::fmt::Display for Location {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.file {
+            Some(file) => write!(f, "{file}:{}:{}", self.line, self.column),
+            None => write!(f, "Line {}, column {}", self.line, self.column),
+        }
+    }
+}
+
 pub fn compile(source: &str) -> Result<Program> {
+    compile_mapped(source, &[])
+}
+
+fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
+    let locate = |line: usize, byte: usize| {
+        let code = source.lines().nth(line - 1).unwrap_or_default();
+        let column = code[..byte - 1].chars().count() + 1;
+        match lines.get(line - 1) {
+            Some((file, original)) => Location {
+                file: Some(file.clone()),
+                line: *original,
+                column,
+            },
+            None => Location {
+                file: None,
+                line,
+                column,
+            },
+        }
+    };
     let mut words = Vec::new();
     for (line, s) in source.lines().enumerate() {
         let mut rest = s.trim_start();
         while !rest.is_empty() && !rest.starts_with("//") {
+            let column = s.len() - rest.len() + 1;
             let end = if rest.starts_with('"') {
                 let mut escaped = false;
                 let end = rest
@@ -152,9 +207,13 @@ pub fn compile(source: &str) -> Result<Program> {
                         }
                         *c == '"'
                     })
-                    .with_context(|| format!("Line {} · unterminated string", line + 1))?;
+                    .context("Unterminated string")
+                    .with_context(|| locate(line + 1, column))?;
                 end.0 + 1
-            } else if rest.starts_with("==") || rest.starts_with("!=") || rest.starts_with("->") {
+            } else if ["==", "!=", "->", ">=", "<="]
+                .iter()
+                .any(|op| rest.starts_with(op))
+            {
                 2
             } else {
                 let n = rest
@@ -163,23 +222,27 @@ pub fn compile(source: &str) -> Result<Program> {
                     .count();
                 n.max(rest.chars().next().unwrap().len_utf8())
             };
-            words.push((line + 1, &rest[..end]));
+            words.push((line + 1, &rest[..end], column));
             rest = rest[end..].trim_start();
         }
     }
-    words.push((source.lines().count().max(1), "<end>"));
+    words.push((
+        source.lines().count().max(1),
+        "<end>",
+        source.lines().last().unwrap_or_default().len() + 1,
+    ));
     let mut parser = Parser {
         words,
         pos: 0,
         module: String::new(),
     };
-    let mut program = parser.program().with_context(|| {
-        format!(
-            "Line {} near `{}`",
-            parser.words[parser.pos].0,
-            parser.peek()
-        )
-    })?;
+    let mut program = parser
+        .program()
+        .with_context(|| format!("Near `{}`", parser.peek()))
+        .with_context(|| {
+            let (line, _, column) = parser.words[parser.pos];
+            locate(line, column)
+        })?;
     program.source = source.to_owned();
     Ok(program)
 }
@@ -314,7 +377,13 @@ pub fn compile_file(path: &std::path::Path) -> Result<Program> {
         .context("Missing program directory")?
         .canonicalize()?;
     let mut bundled = String::new();
-    for line in source.lines() {
+    let mut lines = vec![];
+    let mut emit = |file: &std::path::Path, n: usize, text: &str| {
+        lines.push((file.display().to_string(), n));
+        bundled.push_str(text);
+        bundled.push('\n');
+    };
+    for (n, line) in source.lines().enumerate() {
         let code = line.split("//").next().unwrap().trim();
         if let Some(name) = code.strip_prefix("import ") {
             let name = name.trim();
@@ -328,11 +397,14 @@ pub fn compile_file(path: &std::path::Path) -> Result<Program> {
                 "Module must live beside the app"
             );
             let text = std::fs::read_to_string(&file)?;
-            bundled.push_str(&format!("module {name} {{\n{text}\n}}\n"));
+            emit(path, n + 1, &format!("module {name} {{"));
+            for (index, line) in text.lines().enumerate() {
+                emit(&file, index + 1, line);
+            }
+            emit(&file, text.lines().count().max(1), "}");
         } else {
-            bundled.push_str(line);
-            bundled.push('\n');
+            emit(path, n + 1, line);
         }
     }
-    compile(&bundled)
+    compile_mapped(&bundled, &lines)
 }
