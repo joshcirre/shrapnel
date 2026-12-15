@@ -23,7 +23,7 @@ impl Journal {
             .choices
             .iter()
             .enumerate()
-            .map(|(index, choice)| {
+            .map(|(index, choice)| -> Result<Value> {
                 let action = &choice.decision.action;
                 let review = actor.role == Role::Agent || app.program.actions[action].proposal;
                 let mut item = json!({"number":index+1,"label":choice.label,"action":action,
@@ -33,10 +33,15 @@ impl Journal {
                 }
                 if !choice.fields.is_empty() {
                     item["fields"] = json!(choice.fields);
+                    if !brief {
+                        // Stable across reorderings and changes in defaults.
+                        // Never move a draft to a different bound record.
+                        item["form_id"] = json!(digest(&choice.decision)?);
+                    }
                 }
-                item
+                Ok(item)
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let reviews: Vec<_> = snapshot
             .pending
             .iter()
@@ -71,10 +76,14 @@ impl Journal {
                     .iter()
                     .filter(|effect| effect.preview)
                     .collect();
-                json!({"id":pending.id,"author":pending.author,"label":pending.label,
+                let mut review = json!({"id":pending.id,"author":pending.author,"label":pending.label,
                 "action":pending.entry.call.action,"fields":pending.fields,"previews":previews,"changes":changes,
                 "status":if blocked.is_some(){"stale"}else{"ready"},"reason":blocked,
-                "can_approve":can_review && blocked.is_none(),"can_reject":can_review})
+                "can_approve":can_review && blocked.is_none(),"can_reject":can_review});
+                if let Some(detail) = &pending.detail {
+                    review["detail"] = json!(detail);
+                }
+                review
             })
             .collect();
         let rooms: Vec<_> = self

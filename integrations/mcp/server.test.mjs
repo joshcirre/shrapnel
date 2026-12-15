@@ -60,3 +60,21 @@ test('server rejects a reviewer credential even when accidentally installed for 
   }
   assert.equal((await send(url,'Bearer '+keys[0].key,{op:'view'})).body.revision,0);
 });
+
+test('a typed decision preserves false and limits the team to its enum',async t => {
+  const {url} = await start(t,{app:'apps/triage.shr'});
+  const tool = await launch(t,url);
+  const observe = async () => (await tool('observe')).structuredContent;
+  const first = await observe();
+  assert.equal(first.facts.Ticket[0].number,42);
+  assert.deepEqual(first.choices[0].fields[0].options,['Identity','Payments','Platform']);
+  assert.equal(first.choices[0].fields[1].default,false);
+  const draft = {at:first.at,choice:1,fields:{team:'Payments',urgent:false}};
+  const invalid = await tool('propose',{...draft,fields:{...draft.fields,team:'Marketing'}});
+  assert.equal(invalid.isError,true);
+  assert.equal(JSON.parse(invalid.content[0].text).field,'team');
+  assert.equal((await tool('propose',draft)).structuredContent.revision,1);
+  const {reviews} = await observe();
+  assert.equal(reviews[0].detail,'#42 · 1 affected');
+  assert.equal(reviews[0].fields[1].value,false);
+});

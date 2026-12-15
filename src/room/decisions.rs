@@ -179,6 +179,7 @@ impl App {
                         id: stamp.at,
                         author: actor.clone(),
                         label: option.label.clone(),
+                        detail: option.detail.clone(),
                         fields,
                         choice_hash: digest(option)?,
                         scans: trial

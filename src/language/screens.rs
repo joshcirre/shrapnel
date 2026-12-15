@@ -312,8 +312,9 @@ impl Parser<'_> {
                             args.push((name, self.expr(cx, &ty)?));
                         } else {
                             ensure!(
-                                matches!(ty, Kind::Int | Kind::Text),
-                                "Field {name} must be Int or Text. Use bind for {ty:?}."
+                                matches!(ty, Kind::Int | Kind::Text | Kind::Bool)
+                                    || matches!(&ty,Kind::Named(n) if matches!(cx.program.types[n],Definition::Enum(_))),
+                                "Field {name} must be Int, Text, Bool or an enum. Use bind for {ty:?}."
                             );
                             let label = self.expr(cx, &Kind::Text)?;
                             if self.eat("default") {

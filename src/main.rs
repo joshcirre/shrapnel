@@ -308,15 +308,13 @@ fn run(cli: Cli) -> Result<Value> {
             let (action, args) = choice.split_once('=').unzip();
             let action = action.unwrap_or(&choice);
             if let Ok(number) = action.parse::<usize>() {
-                ensure!(
-                    request.fields.is_none(),
-                    "Submit a form as the last numbered choice"
-                );
                 request.picks.push(number);
-                request.fields = args
+                let fields = args
                     .map(serde_json::from_str)
                     .transpose()
-                    .context("Supply form values as NUMBER={...}")?;
+                    .context("Supply form values as NUMBER={...}")?
+                    .unwrap_or_default();
+                request.submissions.push(fields);
             } else {
                 request.choose.push(Decision {
                     action: action.into(),

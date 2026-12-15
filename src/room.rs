@@ -222,6 +222,7 @@ struct Proposal {
     id: usize,
     author: Actor,
     label: String,
+    detail: Option<String>,
     fields: Vec<Value>,
     choice_hash: String,
     // Point reads and writes live here. Unchanged rows read during scans

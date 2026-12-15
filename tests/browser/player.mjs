@@ -1,7 +1,7 @@
 // Drive the real distributable. There is no app test double, server or bundler.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {join} from 'node:path';
@@ -202,3 +202,36 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
     assert.deepEqual(issues,[]);
   });
 }
+
+test('a standalone queue renders enum and boolean controls offline and reopens the exact choices',async t => {
+  const tmp = await mkdtemp(join(tmpdir(),'shrapnel-typed-'));
+  t.after(() => rm(tmp,{force:true,recursive:true}));
+  const raw = await readFile(join(root,'site/index.html'),'utf8');
+  const wasm = join(tmp,'offline.wasm');
+  const path = join(tmp,'triage.html');
+  const bytes = Buffer.from(raw.split('id="runtime">')[1].split('</script>')[0],'base64');
+  await writeFile(wasm,bytes);
+  execFileSync(join(root,'target/debug/shrapnel'),['--app','apps/triage.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:375,height:860}});
+  page.setDefaultTimeout(5000);
+  await page.context().setOffline(true);
+  await page.goto(pathToFileURL(path).href);
+  const team = page.getByLabel('Team',{exact:true}).first();
+  const urgent = page.getByLabel('Urgent',{exact:true}).first();
+  const assign = page.getByRole('button',{name:'Assign ticket',exact:true}).first();
+  assert.equal(await urgent.inputValue(),'false');
+  await accessible(page);
+  await team.selectOption('Payments');
+  await assign.click();
+  await page.getByText('Assigned to Payments').waitFor();
+  assert.equal(await urgent.inputValue(),'true');
+  await team.selectOption('Identity');
+  await assign.click();
+  await page.getByText('All tickets assigned').waitFor();
+  await page.locator('.mobile-trail').click();
+  await page.locator('.menu-item').filter({hasText:'Checkpoint 0'}).click();
+  assert.equal(await team.inputValue(),'Payments');
+  assert.equal(await urgent.inputValue(),'false');
+});

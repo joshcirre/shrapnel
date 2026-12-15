@@ -113,3 +113,19 @@ test('agent origin and credentials are selected outside tool input',() => {
   assert.throws(() => shrapnelRoomPlugin({url:'http://localhost:7316',demo:true,key}));
   assert.throws(() => shrapnelRoomPlugin({url:'http://localhost:7316',room:'wrong/room',key}));
 });
+
+test('Junior sees typed evidence and can submit a genuine false boolean',async t => {
+  const {url} = await start(t,{app:'apps/triage.shr'});
+  const {observe,propose} = shrapnelRoomPlugin({url,demo:true}).hooks.tools();
+  const call = (tool,args = {}) => tool.execute(tool.prepareArguments(args));
+  const data = await call(observe);
+  const [team,urgent] = data.choices[0].fields;
+  assert.equal(team.kind,'Enum');
+  assert.deepEqual(team.options,['Identity','Payments','Platform']);
+  assert.equal(urgent.kind,'Bool');
+  assert.equal(urgent.default,false);
+  const draft = {at:data.at,choice:1,fields:{team:'Payments',urgent:false}};
+  await assert.rejects(call(propose,{...draft,fields:{...draft.fields,urgent:'false'}}),/Choose yes or no/);
+  assert.equal((await call(propose,draft)).revision,1);
+  assert.equal((await call(observe)).reviews[0].fields[1].value,false);
+});

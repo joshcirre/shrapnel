@@ -73,11 +73,12 @@ function reviewPanel(review) {
     el('div','row',el('span','label','Draft #' + review.id + ' · ' + review.author.id),
       el('span','badge ' + (stale ? 'danger' : 'good'),stale ? 'Stale' : 'Ready for review')),
     el('h2','',review.previews.map(e => e.effect).join(' · ') || review.label));
+  if (review.detail) card.append(el('p','text',review.detail));
   if (stale) card.append(el('div','notice danger',el('strong','','Approval blocked'),el('p','text',review.reason)));
   const fields = el('dl','fields');
   for (const field of review.fields) {
-    const long = String(field.value).length > 22;
-    fields.append(el('div',long ? 'long' : '',el('dt','',field.label),el('dd','',String(field.value))));
+    const value = typeof field.value === 'boolean' ? (field.value ? 'Yes' : 'No') : String(field.value);
+    fields.append(el('div',value.length > 22 ? 'long' : '',el('dt','',field.label),el('dd','',value)));
   }
   if (fields.childElementCount) card.append(fields);
   if (review.changes.length) {

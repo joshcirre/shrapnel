@@ -44,12 +44,21 @@ function connect({url, key, room = 'main', demo = false}) {
   };
 }
 
+export function formTypes(z) {
+  const value = z.union([z.int(),z.string(),z.boolean()]);
+  const field = z.object({
+    name:z.string(),label:z.string(),kind:z.enum(['Int','Text','Bool','Enum']),
+    options:z.array(z.string()).optional(),default:value.optional()
+  });
+  return {value,field};
+}
+
 export function roomTools(z,options) {
   const request = connect(options);
-  const value = z.union([z.int(),z.string()]);
+  const {value,field} = formTypes(z);
   const choice = z.object({
     number:z.int(),action:z.string(),mode:z.literal('propose'),label:z.string(),detail:z.string().optional(),
-    fields:z.array(z.object({name:z.string(),label:z.string(),kind:z.enum(['Int','Text']),default:value.optional()})).optional()
+    fields:z.array(field).optional()
   });
   const actor = z.object({id:z.string(),role:z.string()});
   const observed = z.object({
@@ -57,7 +66,7 @@ export function roomTools(z,options) {
     facts:z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
     metrics:z.record(z.string(),z.int()),
     reviews:z.array(z.object({
-      id:z.int(),author:actor,action:z.string(),status:z.enum(['stale','ready']),reason:z.string().nullable(),
+      id:z.int(),author:actor,action:z.string(),label:z.string(),detail:z.string().optional(),status:z.enum(['stale','ready']),reason:z.string().nullable(),
       fields:z.array(z.object({name:z.string(),value})),
       changes:z.array(z.object({metric:z.string(),from:z.int().nullable(),to:z.int().nullable()}))
     })),
@@ -83,7 +92,7 @@ export function roomTools(z,options) {
     },
     propose:{
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
-      description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. A draft does not apply a change. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
+      description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. Use JSON booleans for Bool and an exact listed option for Enum. A draft requires human approval. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
       inputSchema:z.strictObject({
         at:z.int().nonnegative(),choice:z.int().positive(),fields:z.record(z.string(),value).optional()
       }),

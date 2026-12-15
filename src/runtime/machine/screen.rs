@@ -15,9 +15,22 @@ pub struct Decision {
 pub struct Field {
     pub name: String,
     pub label: String,
+    #[serde(serialize_with = "field_kind")]
     pub kind: Kind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
+}
+
+// Keep the full declared type for validation. Clients only need a control
+// type and the legal wire values, even for enums defined in a module.
+fn field_kind<S: serde::Serializer>(kind: &Kind, out: S) -> std::result::Result<S::Ok, S::Error> {
+    if matches!(kind, Kind::Named(_)) {
+        out.serialize_str("Enum")
+    } else {
+        kind.serialize(out)
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -262,6 +275,13 @@ impl Machine<'_> {
                             Ok(Field {
                                 name: name.clone(),
                                 kind: kind.clone(),
+                                options: if let Kind::Named(ty) = kind
+                                    && let Definition::Enum(values) = &self.app.types[ty]
+                                {
+                                    values.iter().cloned().collect()
+                                } else {
+                                    Vec::new()
+                                },
                                 label,
                                 default: defaults.remove(name),
                             })
@@ -390,6 +410,7 @@ mod tests {
                                 name: name.into(),
                                 label: name.into(),
                                 kind: Kind::Int,
+                                options: Vec::new(),
                                 default: None,
                             });
                         }

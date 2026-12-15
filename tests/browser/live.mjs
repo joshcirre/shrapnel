@@ -172,3 +172,47 @@ test('keyed observer has no write controls, key or hidden evidence in the docume
   await page.reload();
   await visible(page,'Join a shared room');
 });
+
+test('two identically labelled forms retain only edits for the same record', async t => {
+  const {url} = await start(t,{app:'apps/triage.shr'});
+  const launch = await open(t);
+  const agent = await launch(url+'?as=agent',375);
+  const lead = await launch(url,1220);
+  const team = page => page.getByLabel('Team',{exact:true});
+  const urgent = page => page.getByLabel('Urgent',{exact:true});
+  await visible(agent,'Ticket #43');
+  await fits(agent);
+  await audit(agent);
+  assert.equal(await urgent(agent).first().inputValue(),'false');
+  assert.equal(await urgent(agent).last().inputValue(),'true');
+  await click(agent,'Assign ticket');
+  await visible(agent,'Choose a listed option for “Team”.');
+  assert.equal(await team(agent).first().getAttribute('aria-invalid'),'true');
+  await team(agent).last().selectOption('Identity');
+  await team(agent).first().selectOption('Payments');
+  // The first form goes away. An index or shared label would put Payments
+  // on the second ticket, losing the independent Identity draft.
+  await team(lead).first().selectOption('Payments');
+  await click(lead,'Assign ticket');
+  await click(agent,'Review changes');
+  await visible(agent,'Assigned to Payments');
+  assert.equal(await team(agent).count(),1);
+  assert.equal(await team(agent).inputValue(),'Identity');
+  assert.equal(await urgent(agent).inputValue(),'true');
+  await urgent(agent).selectOption('false');
+  await click(agent,'Assign ticket');
+  await agent.locator('form .entry-error:not(:empty)').first().waitFor();
+  assert.match(await agent.locator('#screen form').textContent(),/ten or more customers/);
+  await urgent(agent).selectOption('true');
+  await click(agent,'Assign ticket');
+  await visible(lead,'Ready for review');
+  assert.match(await lead.locator('#reviews').textContent(),/#43 · 27 affected/);
+  assert.match(await lead.locator('.fields').textContent(),/TeamIdentityUrgentYes/);
+  await click(lead,'Approve');
+  await visible(lead,'All tickets assigned');
+  await audit(lead);
+  await lead.goto(url+'?at=0');
+  await visible(lead,'Read only');
+  assert.ok(await team(lead).first().isDisabled());
+  assert.ok(await urgent(lead).last().isDisabled());
+});

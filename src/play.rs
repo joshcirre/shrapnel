@@ -32,6 +32,9 @@ pub struct Request {
     pub picks: Vec<usize>,
     /// Values for editable fields of the last numbered choice, if it is a form.
     pub fields: Option<Row>,
+    /// Batched mode. One object per new pick, including {} for a button.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub submissions: Vec<Row>,
 }
 
 #[derive(Debug)]
@@ -134,6 +137,8 @@ impl Program {
             if !valid {
                 let message = match field.kind {
                     Kind::Int => format!("Enter a whole number for “{}”.", field.label),
+                    Kind::Bool => format!("Choose yes or no for “{}”.", field.label),
+                    Kind::Named(_) => format!("Choose a listed option for “{}”.", field.label),
                     _ => format!("Enter text for “{}”.", field.label),
                 };
                 return Err(FieldError {
@@ -260,6 +265,11 @@ impl Player {
             request.fields.is_none() || !request.picks.is_empty(),
             "Supply a numbered choice with form fields"
         );
+        ensure!(
+            request.submissions.is_empty()
+                || (request.fields.is_none() && request.submissions.len() == request.picks.len()),
+            "Provide one submission per pick, or fields for the final pick only"
+        );
         run.steps.extend(request.choose);
         let count = run.steps.len() + request.picks.len();
         ensure!(
@@ -289,9 +299,14 @@ impl Player {
                     .and_then(|index| projection.choices.get(index))
                     .with_context(|| format!("Choice {n} is unavailable at checkpoint {i}"))?;
                 let mut decision = choice.decision.clone();
-                if i + 1 == count
-                    && let Some(fields) = &request.fields
-                {
+                let fields = if !request.submissions.is_empty() {
+                    request.submissions.get(i - prefix)
+                } else if i + 1 == count {
+                    request.fields.as_ref()
+                } else {
+                    None
+                };
+                if let Some(fields) = fields {
                     for (key, value) in fields {
                         ensure!(
                             choice.fields.iter().any(|f| &f.name == key),

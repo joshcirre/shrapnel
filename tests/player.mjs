@@ -106,3 +106,35 @@ for (const app of manifest.apps) {
     assert.deepEqual(call(1,{}),first);
   });
 }
+
+test('typed forms and selected evidence survive a WebAssembly round trip', () => {
+  const app = 'apps/triage.shr';
+  const code = readFileSync(app,'utf8');
+  const seed = readFileSync('apps/triage.seed.json','utf8');
+  const human = call(0,{source:code,seed});
+  const agent = call(2,{});
+  assert.equal(human.facts,undefined);
+  assert.deepEqual(agent.facts.Ticket.map(t=>t.number),[42,43]);
+  assert.deepEqual(agent.choices[0].fields,human.choices[0].fields);
+  assert.equal(agent.choices[0].fields[1].default,false);
+  const answer = {team:'Payments',urgent:false};
+  for (const op of [1,2]) {
+    const submit = fields => call(op,{picks:[1],fields});
+    assert.equal(submit({urgent:false}).field,'team');
+    assert.equal(submit({...answer,team:'Other'}).field,'team');
+    assert.equal(submit({...answer,urgent:'false'}).field,'urgent');
+    assert.match(submit({...answer,id:43}).error,/not an editable/);
+    const assigned = submit(answer);
+    assert.equal(assigned.run.steps[0].args.urgent,false);
+    assert.equal(assigned.metrics.Assigned,1);
+    const end = call(op,{run:assigned.run,picks:[1],fields:{team:'Identity',urgent:true}});
+    assert.deepEqual(end.metrics,{Assigned:2,Urgent:1});
+    assert.deepEqual(end,call(op,{run:end.run}));
+    const submissions = [answer,{team:'Identity',urgent:true}];
+    assert.deepEqual(end,call(op,{picks:[1,1],submissions}));
+    assert.match(call(op,{picks:[1],submissions}).error,/one submission/);
+    assert.match(call(op,{picks:[1,1],submissions,fields:answer}).error,/one submission/);
+    assert.deepEqual(end.run,JSON.parse(execFileSync('target/debug/shrapnel',
+      ['--app',app,'play','--agent','1='+JSON.stringify(answer),'1={"team":"Identity","urgent":true}'])).run);
+  }
+});

@@ -55,18 +55,18 @@ function showScreen(edited) {
   byId('intro').replaceChildren(...(header ? [node(first)] : []));
   byId('screen').replaceChildren(...(header ? rest : frame.elements).map(node));
   dirty = false;
-  for (const input of byId('screen').querySelectorAll('[data-field]')) {
+  for (const input of byId('workspace').querySelectorAll('[data-field]')) {
     const index = Number(input.id.split('-')[1]);
     const choice = frame.choices[index];
     input.dataset.initial = input.value;
-    input.dataset.key = JSON.stringify([choice.action,choice.label,input.dataset.field]);
+    input.dataset.key = JSON.stringify([choice.form_id,input.dataset.field]);
     if (edited.has(input.dataset.key)) {
       input.value = edited.get(input.dataset.key);
       dirty = true;
     }
   }
   if (!frame.current) {
-    for (const control of byId('workspace').querySelectorAll('#screen :is(button,input,textarea),#intro :is(button,input,textarea)')) {
+    for (const control of byId('workspace').querySelectorAll(':is(#screen,#intro) :is(button,input,textarea,select)')) {
       control.disabled = true;
     }
   }
@@ -190,7 +190,9 @@ async function start() {
   byId('source').prepend(icon('code'));
   byId('source').onclick = () => attempt(source);
   dialog.addEventListener('close',() => dialog.classList.remove('wide'));
-  byId('screen').addEventListener('input',() => { dirty = true; });
+  byId('workspace').addEventListener('input',event => {
+    if (event.target.matches('[data-field]')) dirty = true;
+  });
   byId('join').addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;

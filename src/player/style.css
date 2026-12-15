@@ -104,7 +104,9 @@ main { padding-block: 42px 24px }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px,100%),1fr)); gap: 10px }
 .split { display: grid; grid-template-columns: minmax(0,1.16fr) minmax(0,1fr); align-items: start; gap: 24px }
+.panel, .notice { --panel-ink:initial; --panel-detail:initial; --panel-label:initial }
 .panel {
+  color:var(--ink);
   padding: 25px 27px;
   background: var(--paper);
   border: 1px solid var(--edge);
@@ -120,17 +122,17 @@ main { padding-block: 42px 24px }
 .title { margin-top: 3px; font-size: clamp(32px, 3.4vw, 46px); letter-spacing: -.054em }
 .heading, h2 { font-size: 20px }
 h3 { font-size: 17px }
-.text { font-size: 15px; color: var(--tone, #555950); line-height: 1.55; letter-spacing: -.007em; text-wrap: pretty }
+.text { font-size: 15px; color: var(--panel-detail, var(--tone, #555950)); line-height: 1.55; letter-spacing: -.007em; text-wrap: pretty }
 .header .text { font-size: 17px; color: #585d54; line-height: 1.48; letter-spacing: -.013em }
 .label, .badge, .code, .header .caption, .bar, kbd { font-family: var(--mono) }
-.label { width: fit-content; font-size: 11.5px; text-transform: uppercase; letter-spacing: .085em; font-weight: 590; color: var(--tone, #5f635b) }
+.label { width: fit-content; font-size: 11.5px; text-transform: uppercase; letter-spacing: .085em; font-weight: 590; color: var(--panel-label, var(--tone, #5f635b)) }
 .header .caption { display: flex; gap: 12px; align-items: center; font-size: 12px; line-height: 1 }
 .header .caption::before { content:''; width: 3px; height: 3px; border-radius: 100%; background: #a4a79f }
 .badge { width: fit-content; font-size: 12px; font-weight: 560; white-space: nowrap; color: var(--tone, var(--ink)); padding: 4px 8px; border-radius: 6px; background: var(--wash, var(--subtle)); line-height: 1.35 }
 .header .badge { letter-spacing: .035em }
-.caption { color: var(--tone, var(--muted)); font-size: 13.5px; line-height: 1.5 }
+.caption { color: var(--panel-detail, var(--tone, var(--muted))); font-size: 13.5px; line-height: 1.5 }
 .code { font-size: 13px; white-space: pre-wrap }
-.heading, .title, .code { color: var(--tone, inherit) }
+.heading, .title, .code { color: var(--panel-ink, var(--tone, inherit)) }
 .good { --tone: var(--green); --wash: #e4f4e9; --paint: #37a17a }
 .danger { --tone: var(--red); --wash: #fdeae6; --paint: var(--accent) }
 .warning { --tone: var(--amber); --wash: #fff2d8; --paint: #d48624 }
@@ -140,7 +142,7 @@ h3 { font-size: 17px }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px }
 .fact + .fact { border-top: 1px solid var(--subtle); padding-top: 13px; margin-top: -3px }
 .fact .name { font: 520 13px/1.5 var(--mono); letter-spacing: -.015em; white-space: pre-wrap }
-.fact .value { color: var(--tone, #666960); font-weight: 530; font-size: 14px; text-align: right }
+.fact .value { color: var(--panel-detail, var(--tone, #666960)); font-weight: 530; font-size: 14px; text-align: right }
 .metric { display: flex; flex-direction: column-reverse; align-items: flex-start; justify-content: flex-end; gap: 4px; padding: 15px; background: #f6f7f4; border-radius: 10px }
 .metric .name { font-size: 13px; font-weight: 510; color: #565b53 }
 .metric .value { color: var(--tone, var(--ink)); font-weight: 620; font-size: 28px; line-height: 1.1; letter-spacing: -.05em }
@@ -151,17 +153,16 @@ h3 { font-size: 17px }
 .result-link { min-width: 50px; color: var(--rust); border-radius: 6px }
 .result-link .icon { width: 13px; height: 13px }
 .bar { display: grid; grid-template-columns: 145px 1fr 72px; gap: 10px; align-items: center; font-size: 12.5px; font-weight: 480; line-height: 1.5; letter-spacing: -.02em }
-.bar .duration { text-align: right; color: var(--tone, var(--ink)); white-space: nowrap }
+.bar .duration { text-align: right; color: var(--panel-ink, var(--tone, var(--ink))); white-space: nowrap }
 .track { position: relative; background: #eeefeb; height: 9px; border-radius: 3px; overflow: hidden }
 .fill { position: absolute; top: 0; bottom: 0; left: min(var(--offset),100% - 3px); width: max(var(--width), 3px); border-radius: 3px; background: var(--paint, #62685f) }
 .bar + .bar { margin-top: -3px }
 
 /* Bound actions share one visual and keyboard order with agent choices. */
-.panel.interactive { background: #222522; color: #fafaf7; padding: 28px; gap: 12px; border-color: #202320; box-shadow: inset 0 1px #ffffff10,0 3px 6px -2px #20241d20 }
+.panel.interactive { --panel-ink:#fafaf7; --panel-detail:#d3d6ce; --panel-label:#ff9975; background: #222522; color: var(--panel-ink); padding: 28px; gap: 12px; border-color: #202320; box-shadow: inset 0 1px #ffffff10,0 3px 6px -2px #20241d20 }
 .interactive > .label { color: #ff9067; display: flex; align-items: center; gap: 9px }
 .interactive > .label::before { content: ''; width: 16px; border-top: 2px solid currentColor }
 .interactive > .heading { margin: 0 0 10px; font-size: 27px; font-weight: 570; letter-spacing: -.04em; line-height: 1.22 }
-.panel.interactive > :is(.caption,.text) { color: #d3d6ce }
 .choice { width: 100%; border: 1px solid #51544f; border-radius: 11px; background: #313430; color: white; padding: 17px 16px; align-items: flex-start; justify-content: flex-start; gap: 14px; line-height: 1.35 }
 .choice:focus-visible { outline-color: white }
 .choice-copy, .menu-item > span { display: grid; gap: 5px; min-width: 0; flex: 1; overflow-wrap: anywhere }
@@ -173,11 +174,12 @@ kbd { display: inline-flex; align-items: center; justify-content: center; font-s
 .entry { display: grid; gap: 16px; font-size: 14px }
 .entry-field { display: grid; gap: 7px; min-width: 0 }
 .entry label { font-weight: 560; width: fit-content; cursor: text }
-.entry input, .entry textarea {
+.entry input, .entry textarea, .entry select {
   width: 100%; min-width: 0; min-height: 44px; font-size: 16px; padding: 9px 12px;
   color: var(--ink); background: var(--paper); border: 1px solid #90958c; border-radius: 8px;
 }
 .entry textarea { resize: vertical; line-height: 1.45 }
+.entry label:has(+ select) { cursor: pointer }
 .entry .solid { width: 100%; min-height: 46px; font-size: 15px }
 .entry-error { font-size: 14px; color: var(--red) }
 .entry-error:empty { display: none }

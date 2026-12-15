@@ -118,7 +118,16 @@ form "Post simulated update" -> post {
 }
 ```
 
-Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests a nonblank `Text` or a whole `Int`. An optional `default` can be a typed expression. The compact agent view lists editable names, labels, types and suggestions. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
+Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests an editable value. An optional `default` can be a typed expression. The compact agent view lists editable names, labels, types and suggestions. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
+
+| Shrapnel parameter | Browser control | Agent value |
+| --- | --- | --- |
+| `Int` | Whole number input | JSON safe integer |
+| `Text` | Multiline text | Nonblank string |
+| `Bool` | Yes or No | JSON `true` or `false` |
+| Declared enum | Select menu | An exact string from `options` |
+
+Boolean and enum menus start unanswered unless the program supplies a default. The host checks incoming values against the declared type. Keep revisions, vectors and structs in `bind`.
 
 ```sh
 ./shr --app apps/fire-drill/impact.shr play --agent --brief 1
@@ -126,7 +135,15 @@ Each argument appears exactly once. `bind` evaluates an expression in the curren
   '1={"accounts":2,"minutes":10,"message":"Two accounts affected. Checking recovery."}'
 ```
 
-For numbered choices, submit fields on the final choice. To continue from there, use `--save` and `--from`. The journal records the complete typed action, including the fixed incident ID. A named invocation must match that ID exactly. A run can carry your text in a file or a link. Keep sensitive information out of it.
+Each numbered choice can carry a separate submission. In [Triage](../apps/triage.shr) the first form disappears after assignment. The remaining ticket becomes choice 1. Each submission below binds a different record.
+
+```sh
+./shr --app apps/triage.shr play --agent --brief \
+  '1={"team":"Payments","urgent":false}' \
+  '1={"team":"Identity","urgent":true}'
+```
+
+Use `--save` and `--from` to continue from another process. The journal records the complete typed action, including the fixed record ID. A named invocation must match that ID exactly. A run can carry your text in a file or a link. Keep sensitive information out of it.
 
 ## What makes the same screen useful to an agent
 

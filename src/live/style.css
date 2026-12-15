@@ -85,7 +85,6 @@ footer .flat { font-size:13px }
 .footer-tools { display:flex; align-items:center; gap:10px }
 #dialog-body .entry, .proof { padding:0 8px 8px }
 .proof { display:grid; gap:10px; overflow-wrap:anywhere }
-.entry select { border:1px solid #90958c; min-height:44px; border-radius:8px; padding:8px; background:white }
 @media (hover:hover) {
   .select-wrap select:hover, .log:enabled:hover { background:#f2f3ee }
   .inbox .demo:hover { background:#8f2c0d }

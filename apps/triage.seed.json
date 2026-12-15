@@ -1,0 +1,6 @@
+{
+  "inbox": [
+    {"id":42,"subject":"Card charged twice on retry","customers":1,"assigned":false,"team":"Payments","urgent":false},
+    {"id":43,"subject":"Sign-in link expires immediately","customers":27,"assigned":false,"team":"Identity","urgent":false}
+  ]
+}

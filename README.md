@@ -96,7 +96,7 @@ The interpreter checks that each action is offered at that checkpoint. It runs t
 
 `./fire-drill build` packs all three exercises into `site/index.html`. Publish the `site` directory to serve exactly the file you opened locally. Every browser owns its own progress. The file includes all source, fixtures and solutions. Only use data you can share.
 
-The experimental UI framework supplies read-only `screen` and `component` declarations, typed buttons and forms, layouts, trace bars and metrics linked to row revisions. [Impact report](apps/fire-drill/impact.shr) uses a form. [Rollout](apps/rollout.shr) is a small non-incident example. The browser renderer has no drill-specific rules.
+The experimental UI framework supplies read-only `screen` and `component` declarations, typed buttons and forms, layouts, trace bars and metrics linked to row revisions. [Triage](apps/triage.shr) turns typed team and urgency fields into browser menus and agent choices. It works as both an offline player and a shared queue. [Rollout](apps/rollout.shr) is a small traffic planner. The browser renderer has no drill-specific rules.
 
 ## Durable workspaces
 

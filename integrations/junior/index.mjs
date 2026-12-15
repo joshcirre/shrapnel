@@ -2,7 +2,7 @@
 // choice numbers and editable values come from an agent.
 import {defineJuniorPlugin, pluginToolOutputSchema, PluginToolInputError, zodTool} from '@sentry/junior-plugin-api';
 import {z} from 'zod';
-import {RoomError,roomTools} from './room.mjs';
+import {RoomError,roomTools,formTypes} from './room.mjs';
 
 function loadPlayer(html) {
   function read(id) {
@@ -36,13 +36,15 @@ function loadPlayer(html) {
 
 export function fireDrillPlugin({html}) {
   const players = loadPlayer(html);
+  const {value,field} = formTypes(z);
   const play = zodTool({
     annotations: {readOnlyHint:true, openWorldHint:false},
-    description: 'Practice a simulated incident. Begin with no picks. Continue with runJson and one visible choice number in picks. If that choice has fields, supply each by name in fields, using whole numbers for Int and nonblank strings for Text. Only use fictional details. Empty choices means the run is complete.',
+    description: 'Practice a simulated incident. Begin with no picks. Continue with runJson and one visible choice number in picks. Supply editable fields by name. Use whole numbers for Int, nonblank strings for Text, JSON booleans for Bool and a listed option for Enum. Only use fictional details. Empty choices means the run is complete.',
     inputSchema: z.strictObject({
       exercise: z.enum([...players.keys()]),
       picks: z.array(z.int().positive()).max(128).optional(),
-      fields: z.record(z.string(),z.union([z.int(), z.string()])).optional(),
+      fields: z.record(z.string(),value).optional(),
+      submissions: z.array(z.record(z.string(),value)).max(128).optional(),
       runJson: z.string().max(262144).optional()
     }),
     outputSchema: pluginToolOutputSchema.extend({
@@ -52,16 +54,14 @@ export function fireDrillPlugin({html}) {
       facts: z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
       choices: z.array(z.object({
         number:z.int(),label:z.string(),detail:z.string(),
-        fields:z.array(z.object({
-          name:z.string(),label:z.string(),kind:z.enum(['Text','Int']),default:z.union([z.int(),z.string()]).optional()
-        })).optional()
+        fields:z.array(field).optional()
       })),
       metrics: z.record(z.string(),z.int()),
       origins: z.record(z.string(),z.int()),
       runJson: z.string()
     }),
     privateTraceResult: result => ({decisions:result.history.length, complete:result.choices.length === 0}),
-    async execute({exercise,picks = [],fields,runJson}) {
+    async execute({exercise,picks = [],fields,submissions,runJson}) {
       let run;
       if (runJson !== undefined) {
         try { run = JSON.parse(runJson); }
@@ -70,7 +70,7 @@ export function fireDrillPlugin({html}) {
           throw new PluginToolInputError('Expected a run object.',{reason:'invalid_run'});
         }
       }
-      const {run: completed, ...visible} = players.get(exercise)({run,picks,fields});
+      const {run: completed, ...visible} = players.get(exercise)({run,picks,fields,submissions});
       return {...visible,runJson:JSON.stringify(completed)};
     }
   });

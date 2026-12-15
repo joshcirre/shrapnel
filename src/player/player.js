@@ -176,10 +176,11 @@ function renderRail(earlier) {
   const selector = button('flat run-selector', runs, icon('fork'), runTitle(book.selected), icon('down'));
   selector.setAttribute('aria-haspopup', 'dialog');
   rail.replaceChildren(selector, el('span','separator'), checkpoints);
+  const checkpointLabel = all.history.length ? 'Step ' + at + '/' + all.history.length : 'Start';
   const jumpTo = button('flat mobile-trail', () => show('Checkpoints', ['Start', ...all.history].map((title,index) =>
     menuItem('clock', title, 'Checkpoint ' + index, () => jump(index), index === at))),
-    el('span','dot'), all.history.length ? 'Step ' + at + '/' + all.history.length : 'Start', icon('down'));
-  jumpTo.setAttribute('aria-label', 'Checkpoints · Step ' + at + ' of ' + all.history.length);
+    el('span','dot'), checkpointLabel, icon('down'));
+  jumpTo.setAttribute('aria-label', checkpointLabel + ' · Checkpoints');
   jumpTo.setAttribute('aria-haspopup', 'dialog');
   rail.append(jumpTo);
   if (!all.history.length) {
@@ -194,7 +195,7 @@ function renderRail(earlier) {
   }
   if (frame.choices.length) {
     const skip = button('line jump-choices', () => {
-      const first = byId('screen').querySelector('.choice, .entry input, .entry textarea');
+      const first = byId('screen').querySelector('.choice, .entry input, .entry textarea, .entry select');
       const group = first.closest('.interactive') || first;
       group.scrollIntoView({block:'start'});
       first.focus({preventScroll:true});

@@ -68,12 +68,23 @@ function renderForm(item, index, onPick, previous) {
     const id = 'field-' + index + '-' + field.name;
     const label = el('label', '', field.label);
     label.htmlFor = id;
-    const input = el(field.kind === 'Int' ? 'input' : 'textarea');
+    const select = field.kind === 'Enum' || field.kind === 'Bool';
+    const input = el(select ? 'select' : field.kind === 'Int' ? 'input' : 'textarea');
     input.id = id;
     input.dataset.field = field.name;
     input.autocomplete = 'off';
     input.required = true;
-    if (field.kind === 'Int') {
+    if (select) {
+      input.add(new Option('Choose…', ''));
+      if (field.kind === 'Bool') {
+        input.add(new Option('Yes', 'true'));
+        input.add(new Option('No', 'false'));
+      } else {
+        for (const option of field.options) {
+          input.add(new Option(option.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' '),option));
+        }
+      }
+    } else if (field.kind === 'Int') {
       input.type = 'number';
       input.step = '1';
     } else {
@@ -95,7 +106,7 @@ function renderForm(item, index, onPick, previous) {
       problem.textContent = '';
       error.textContent = '';
     });
-    inputs.set(field.name, {input, problem});
+    inputs.set(field.name, {input, problem, kind:field.kind});
     form.append(el('div', 'entry-field', label, input, problem));
   }
   const submit = el('button', 'solid', item.label, icon('arrow'));
@@ -106,10 +117,11 @@ function renderForm(item, index, onPick, previous) {
     if (submit.disabled) return;
     submit.disabled = true;
     const fields = Object.create(null);
-    for (const [name, {input, problem}] of inputs) {
+    for (const [name, {input, problem, kind}] of inputs) {
       problem.textContent = '';
       input.removeAttribute('aria-invalid');
-      fields[name] = input.type === 'number' ? input.valueAsNumber : input.value;
+      if (kind === 'Bool') fields[name] = input.value === '' ? null : input.value === 'true';
+      else fields[name] = kind === 'Int' ? input.valueAsNumber : input.value;
     }
     try {
       await onPick(item, {picks:[index + 1], fields});

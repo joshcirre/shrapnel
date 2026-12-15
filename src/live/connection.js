@@ -63,7 +63,7 @@ async function api(data, auth = credential) {
 // values follow the new checkpoint. A server-side guard still decides.
 function edits() {
   const changed = new Map();
-  for (const input of byId('screen').querySelectorAll('[data-initial]')) {
+  for (const input of byId('workspace').querySelectorAll('[data-initial]')) {
     if (input.value !== input.dataset.initial) changed.set(input.dataset.key, input.value);
   }
   return changed;
@@ -106,7 +106,7 @@ async function poll() {
       frame.cursor = view.cursor;
       frame.rooms = view.rooms;
       showRooms(view);
-    } else if (dirty || document.activeElement?.closest('#screen form')) {
+    } else if (dirty || document.activeElement?.closest(':is(#screen,#intro) form')) {
       offerUpdate(view);
       pauseUntil = Date.now() + 4000;
     } else {

@@ -521,15 +521,25 @@ fn forms_cannot_drop_or_redefine_arguments_and_must_be_unambiguous() {
             "bind id = incident field id \"ID\"",
             "repeated parameter id",
         ),
-        (
-            "post {",
-            "investigate { field group \"Group\" }",
-            "must be Int or Text",
-        ),
     ] {
         let code = app.source.replace(before, after);
         let err = compile(&code).unwrap_err();
         assert!(format!("{err:#}").contains(reason), "{err:#}");
+    }
+    for ty in ["Revision", "Vec<Int>", "Ticket"] {
+        let code = format!(
+            r#"workspace Form {{
+            struct Ticket {{ id: Int }}
+            expose web
+            action post(value: {ty}) {{ require true else "Unreachable" }}
+            screen "Form" {{ form "Post" -> post {{ field value "Value" }} }}
+        }}"#
+        );
+        let error = compile(&code).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("must be Int, Text, Bool or an enum"),
+            "{error:#}"
+        );
     }
     let code = app.source.replace(
         "Update(incident.id)",

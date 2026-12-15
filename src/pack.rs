@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
 use serde_json::{Value, json};
-use shrapnel::{language::compile_file, play::Player};
+use shrapnel::language::compile_file;
 use std::{
     collections::BTreeSet,
     fs,
@@ -50,7 +50,9 @@ fn load(path: &Path) -> Result<Value> {
     );
     let state = program.seed(&seed)?;
     let grants = program.grants();
-    let player = Player::new(program, state, grants)?;
+    let app = shrapnel::room::App::new(program, state, grants)?;
+    app.scenarios()?;
+    let player = app.into_player()?;
     let frame = player.play(Default::default(), "web")?;
     let runs = player.examples()?;
     Ok(
