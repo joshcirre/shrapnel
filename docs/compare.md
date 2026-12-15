@@ -16,6 +16,24 @@ Open [Fire Drill](http://127.0.0.1:7316/). Step 1 shows the first draft, step 2 
 
 A recording can also come from a keyed room, `trial --save`, a [Postgres snapshot](hosting.md#move-a-session-in-either-direction) or a consistent local SQLite backup. It contains the program, seed and accepted decisions. It omits keys, rejected requests and private rehearsals. Use trusted recordings and code. Store them as private application data.
 
+## Bring a hosted session back to your laptop
+
+Play a live room on a local server, a Worker or a Postgres host. A reviewer with download permission can choose **Verify replay** and then **Download recording**. The button appears after the first event. The download covers all rooms up to the verified event, even if you are viewing an earlier step or another change arrives during the download.
+
+The downloaded JSON contains participant IDs, roles, request IDs, submitted inputs, branch points, review feedback and event hashes. It omits the program, seed, grants, credentials and computed decisions. Keep the file private. To recreate the full SQLite session, use the original trusted program, seed, runtime and grants. For the bundled Fire Drill example, save the download as `review.json` and run these commands beside the executable.
+
+```sh
+./shrapnel --app @embedded restore --from review.json --out review.sqlite
+./shrapnel --app review.sqlite verify-session
+./shrapnel --app review.sqlite serve --demo --port 7317
+```
+
+In a project created with `shrapnel new`, run `shrapnel restore --from review.json --out review.sqlite` in the project directory. In this checkout, use `./shr --app apps/fire-drill/live.shr restore --from review.json --out review.sqlite`. If the original server restricted capabilities with `--allow`, use the same list. A matching program in another trusted SQLite session can supply the original image and grants via `--app other.sqlite`.
+
+Restore checks the fingerprint, recreates each decision and verifies its digest before writing a new file. Existing output files are refused. For stronger checks when moving between machines, take the **Latest event digest** from **Verification hashes** on the original host and pass it separately as `--expect-digest HASH`. This also detects a file shortened to a valid earlier prefix. A hash inside a file alone cannot prove who prepared it.
+
+Keep `review.sqlite` as the original test case. Run `./shrapnel --app candidate.shr compare --from review.sqlite` to check a patch. If you want to continue the investigation, make a copy of the database first. The local copy is independent of the hosted session.
+
 ## Find a regression the examples miss
 
 Here the [reference scenario](../apps/fire-drill/live.shr) promises a ten-minute follow-up and the [external responder](../examples/responder.mjs) chooses eight. Both are valid. Try an edit that rounds eight up to nine on the late batch. Run from the checkout with Node installed.

@@ -8,6 +8,7 @@ mod decisions;
 mod journal;
 #[cfg(feature = "cloud")]
 pub mod postgres;
+mod recording;
 mod scenarios;
 #[cfg(feature = "native")]
 pub mod storage;
@@ -132,6 +133,15 @@ pub enum Request {
         fields: Row,
     },
     Verify {},
+    /// Read a bounded page from a specific verified prefix. Permission
+    /// comes only from the host's authenticated membership configuration.
+    Recording {
+        after: usize,
+        through: usize,
+        digest: String,
+        #[serde(skip)]
+        authorized: bool,
+    },
 }
 
 #[cfg(feature = "native")]

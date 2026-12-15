@@ -10,10 +10,13 @@ struct Member {
     id: String,
     role: Role,
     key: String,
+    #[serde(default)]
+    can_export: bool,
 }
 
 pub struct Access {
     members: Vec<(Actor, [u8; 32])>,
+    exporters: Names,
 }
 
 impl Access {
@@ -28,6 +31,7 @@ impl Access {
         let mut ids = Names::new();
         let mut digests = std::collections::BTreeSet::new();
         let mut members = vec![];
+        let mut exporters = Names::new();
         for member in entries {
             ensure!(
                 valid_name(&member.id) && ids.insert(member.id.to_ascii_lowercase()),
@@ -43,6 +47,13 @@ impl Access {
                 digests.insert(key),
                 "Each participant needs a distinct key."
             );
+            if member.can_export {
+                ensure!(
+                    member.role == Role::Reviewer,
+                    "Only a reviewer can be granted recording downloads."
+                );
+                exporters.insert(member.id.clone());
+            }
             members.push((
                 Actor {
                     id: member.id,
@@ -55,16 +66,42 @@ impl Access {
             members.iter().any(|(a, _)| a.role == Role::Reviewer),
             "Configure at least one reviewer."
         );
-        Ok(Self { members })
+        Ok(Self { members, exporters })
     }
 
     #[cfg(feature = "native")]
     pub fn local_demo() -> Self {
-        Self { members: vec![] }
+        Self {
+            members: vec![],
+            exporters: Names::new(),
+        }
     }
 
     pub fn demo(&self) -> bool {
         self.members.is_empty()
+    }
+
+    /// Keep administrative permissions out of Actor. Rotating a key or
+    /// revoking downloads must never change an existing replay digest.
+    fn can_export(&self, actor: &Actor) -> bool {
+        actor.role == Role::Reviewer && (self.demo() || self.exporters.contains(&actor.id))
+    }
+
+    pub fn request(&self, actor: &Actor, bytes: &[u8]) -> std::result::Result<Request, Reply> {
+        let mut input = parse_request(bytes)?;
+        if let Request::Recording { authorized, .. } = &mut input {
+            *authorized = self.can_export(actor);
+        }
+        Ok(input)
+    }
+
+    /// Advertise the control only in complete browser views. The request
+    /// gate above independently checks each page of the download.
+    pub fn present(&self, actor: &Actor, mut reply: Reply) -> Reply {
+        if reply.body.get("elements").is_some() && self.can_export(actor) {
+            reply.body["can_export"] = json!(true);
+        }
+        reply
     }
 
     pub fn authenticate(&self, authorization: &str) -> Option<Actor> {

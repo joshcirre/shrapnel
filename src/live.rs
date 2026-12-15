@@ -5,7 +5,7 @@ use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
     language::{Names, compile_file},
-    room::{Access, Image, MAX_REQUEST, Reply, parse_request, storage::Database},
+    room::{Access, Image, MAX_REQUEST, Reply, storage::Database},
 };
 use std::{
     fs,
@@ -24,6 +24,8 @@ pub const SCRIPT: &str = concat!(
     include_str!("live/connection.js"),
     "\n",
     include_str!("live/review.js"),
+    "\n",
+    include_str!("live/recording.js"),
     "\n",
     include_str!("live/room.js"),
     "\n})();"
@@ -140,7 +142,7 @@ impl Host {
         req.as_reader()
             .take((MAX_REQUEST + 1) as u64)
             .read_to_end(&mut body)?;
-        let input = match parse_request(&body) {
+        let input = match self.access.request(&actor, &body) {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
@@ -148,11 +150,12 @@ impl Host {
             .session
             .lock()
             .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
-        match &mut *session {
+        let reply = match &mut *session {
             Backend::Local(db) => db.dispatch(&actor, input),
             #[cfg(feature = "cloud")]
             Backend::Postgres(db) => db.dispatch(&actor, input),
-        }
+        }?;
+        Ok(self.access.present(&actor, reply))
     }
 
     fn respond(&self, mut request: Request) {
@@ -308,7 +311,7 @@ pub fn serve(
     Ok(Value::Null)
 }
 
-pub fn keys(out: &Path) -> Result<Value> {
+pub fn keys(out: &Path, with_export: bool) -> Result<Value> {
     use std::io::Write;
     let mut config = Vec::new();
     for (id, role) in [
@@ -319,7 +322,11 @@ pub fn keys(out: &Path) -> Result<Value> {
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).map_err(|_| anyhow::anyhow!("OS randomness unavailable."))?;
         let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
-        config.push(json!({"id":id,"role":role,"key":key}));
+        let mut member = json!({"id":id,"role":role,"key":key});
+        if with_export && id == "Lead" {
+            member["can_export"] = json!(true);
+        }
+        config.push(member);
     }
     let serialized = serde_json::to_string(&config)?;
     Access::keyed(&serialized)?;

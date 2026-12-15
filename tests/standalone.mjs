@@ -80,6 +80,17 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     const compare = run(['--app','@embedded','compare','--from',db]);
     assert.equal(compare.matches,true);
     assert.deepEqual(compare.recording,report.journal);
+    // The downloaded file carries no executable code. The portable CLI
+    // can restore it in an empty directory using its embedded program.
+    const incident = await start(t,{cwd:work,binary,db,restart:true});
+    try {
+      const reply = await send(incident.url,'Demo lead',{op:'recording',after:0,
+        through:report.journal.events,digest:report.journal.digest});
+      assert.equal(reply.status,200);
+      await writeFile(join(work,'incident.json'),JSON.stringify(reply.body));
+      const restored = run(['restore','--from','incident.json','--out','incident.sqlite'],work);
+      assert.deepEqual(restored.journal,report.journal);
+    } finally {await incident.close();}
     const baseline = run(['record','Two people handle different tickets','--out','tickets.sqlite']);
     assert.equal(baseline.journal.events,3);
     assert.equal(run(['compare','--from','tickets.sqlite']).matched_events,3);

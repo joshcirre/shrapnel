@@ -12,9 +12,10 @@ export const root = fileURLToPath(new URL('../',import.meta.url));
 export const bin = process.env.SHRAPNEL_BIN || join(root,'target/debug/shrapnel');
 export const drill = 'apps/fire-drill/live.shr';
 
-export function members() {
+export function members({withExport=false} = {}) {
   return [['Lead','reviewer'],['Maya','reviewer'],['Junior','agent'],['Viewer','observer']]
-    .map(([id,role]) => ({id,role,key:randomBytes(32).toString('hex')}));
+    .map(([id,role]) => ({id,role,key:randomBytes(32).toString('hex'),
+      ...(withExport && id === 'Lead' ? {can_export:true} : {})}));
 }
 
 export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud} = {}) {

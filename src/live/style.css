@@ -92,8 +92,14 @@ dd { font-size:18px; font-weight:590; margin-top:3px; letter-spacing:-.02em; whi
 footer { margin-top:22px; border-top:1px solid var(--edge) }
 footer .flat { font-size:13px }
 .footer-tools { display:flex; align-items:center; gap:10px }
-#dialog-body .entry, .proof { padding:0 8px 8px }
-.proof { display:grid; gap:10px; overflow-wrap:anywhere }
+#dialog-body .entry, .verification { padding:0 8px 8px }
+.verification summary { font-size:14px; font-weight:550; cursor:pointer; padding-block:8px }
+.proof { display:grid; gap:10px; overflow-wrap:anywhere; margin-top:8px }
+.proof .code { user-select:all }
+.recording { display:grid; gap:12px; margin:0 8px 6px; padding-top:14px; border-top:1px solid var(--edge) }
+.recording .solid { justify-content:center }
+.recording .caption:empty { display:none }
+.recording .code { display:block; margin-top:8px; padding:10px; background:var(--subtle); border-radius:8px; overflow-wrap:anywhere; user-select:all; color:var(--ink) }
 @media (hover:hover) {
   .select-wrap select:hover, .log:enabled:hover { background:#f2f3ee }
   .inbox .demo:hover { background:#8f2c0d }

@@ -17,6 +17,12 @@ SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" ./fire-drill live
 
 Keep the membership file private. Its three independent random keys belong to `Lead`, `Junior` and `Viewer`. The generator refuses to overwrite existing files. Assign each participant a unique ID and key and share only their own key through a secure channel. The browser sign-in accepts the raw key. It retains it in memory until sign-out or reload. An agent host only needs its own `SHRAPNEL_AGENT_KEY`. Restart the server after editing the membership list.
 
+### Let a reviewer download a recording
+
+Local demo reviewers can download recordings. Keyed hosts disable downloads by default. For a new group, `./fire-drill keys --with-export` enables them for Lead. For an existing group, add `"can_export":true` to one trusted reviewer's membership entry and update the host configuration. Only a reviewer may hold this permission. The file contains submitted inputs from every room in the deployment. Keep the original program, seed and grants separately. [Restore a verified session on a laptop](compare.md#bring-a-hosted-session-back-to-your-laptop).
+
+### Start a specific app
+
 The following is the generic command for any compatible screen.
 
 ```sh
@@ -75,7 +81,7 @@ node --test tests/container.mjs
 npm exec --yes --package=wrangler@4 -- node --test tests/worker.mjs
 ```
 
-The Worker test starts from a pending native draft, adds evidence, exercises duplicate and stale requests, branches, reviews and restarts. It takes a consistent backup from Wrangler's local SQLite database and reopens it with the native CLI. This test uses the emulator's storage layout. It does not implement an export API for a remote Cloudflare account.
+The Worker test starts from a pending native draft, adds evidence, exercises duplicate and stale requests, branches, reviews and restarts. The authorized reviewer downloads the decisions over HTTP. The CLI rebuilds a local SQLite session and checks the complete digest against the Worker's report. This path works without reading the emulator's private files. Tests run against local Wrangler.
 
 ## A single executable for local use and packaging
 

@@ -1,6 +1,6 @@
 //! Private host ABI. Only op 2 receives HTTP input. Program installation,
 //! journal restoration and verification are driven by the Worker itself.
-use crate::room::{Access, App, Event, Image, Journal, Reply, Request, Role, parse_request};
+use crate::room::{Access, App, Event, Image, Journal, Reply, Request, Role};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,7 +42,7 @@ impl Session {
         if !http.json {
             return json!({"reply":Reply::error(415,"content_type","Send JSON.")});
         }
-        let request = match parse_request(http.body.as_bytes()) {
+        let request = match self.access.request(&actor, http.body.as_bytes()) {
             Ok(r) => r,
             Err(reply) => return json!({"reply":reply}),
         };
@@ -58,7 +58,7 @@ impl Session {
         });
         // This instance is private to a single, synchronous host operation.
         // Discard it if the subsequent durable transaction does not commit.
-        json!({"reply":reply, "append":append})
+        json!({"reply":self.access.present(&actor, reply), "append":append})
     }
 }
 

@@ -90,6 +90,20 @@ export function transcript(keys) {
       const result = await same(human,verify);
       assert.equal(result.events,10);
       assert.equal(result.rooms,2);
+      const recording = {op:'recording',after:0,through:result.events,digest:result.digest};
+      for (const participant of keys.slice(1)) {
+        await same('Bearer '+participant.key,recording,403);
+      }
+      await same(agent,{...recording,authorized:true},400);
+      await same(human,{...recording,digest:'0'.repeat(64)},409);
+      const saved = await same(human,recording);
+      assert.equal(saved.steps.length,10);
+      assert.equal(saved.steps.at(-1).digest,result.digest);
+      assert.equal(saved.fingerprint,result.fingerprint);
+      assert.equal(saved.steps[4].request.action.name,'other');
+      assert.ok(saved.steps.every(s => !('decision' in s)));
+      assert.ok(!JSON.stringify(saved).includes('Canyon Bikes'));
+      for (const {key} of keys) assert.ok(!JSON.stringify(saved).includes(key));
       return result;
     },
     async resumed(url,expected) {

@@ -14,7 +14,7 @@ import {transcript} from './parity.mjs';
 const binary = process.env.SHRAPNEL_CLOUD_BIN || join(root,'target/cloud/debug/shrapnel');
 const docker = (args,env=process.env) => execFileSync('docker',args,{encoding:'utf8',env}).trim();
 test('an embedded app resumes on two Postgres replicas and returns a verified portable SQLite snapshot',async t => {
-  const keys = members();
+  const keys = members({withExport:true});
   const scenario = transcript(keys);
   const host = await start(t,{keys});
   await scenario.seed(host.url);

@@ -58,9 +58,24 @@ enum Command {
     Keys {
         #[arg(long, default_value = ".shrapnel/members.json")]
         out: PathBuf,
+        /// Let the Lead reviewer download the submitted inputs for all rooms
+        #[arg(long)]
+        with_export: bool,
     },
     /// Recheck every event in a saved shared .sqlite session
     VerifySession,
+    /// Rebuild a downloaded recording as a new, verified SQLite session
+    Restore {
+        /// Input-only JSON recording downloaded from Verify replay
+        #[arg(long)]
+        from: PathBuf,
+        /// Fresh .sqlite file
+        #[arg(long)]
+        out: PathBuf,
+        /// Require this independently obtained final event digest
+        #[arg(long)]
+        expect_digest: Option<String>,
+    },
     /// Run a named scenario and save its verified decisions as a new shared session
     Record {
         scenario: String,
@@ -220,6 +235,10 @@ fn run(cli: Cli) -> Result<Value> {
     let app_path = cli
         .app
         .or_else(project::local_app)
+        .or_else(|| {
+            (cfg!(feature = "embed") && matches!(cli.command, Command::Restore { .. }))
+                .then(|| PathBuf::from("@embedded"))
+        })
         .unwrap_or_else(|| PathBuf::from("apps/desk.shr"));
     #[cfg(feature = "cloud")]
     if let Command::Snapshot { out } = cli.command {
@@ -229,8 +248,8 @@ fn run(cli: Cli) -> Result<Value> {
         );
         return shrapnel::room::postgres::Postgres::snapshot(&out);
     }
-    if let Command::Keys { out } = cli.command {
-        return live::keys(&out);
+    if let Command::Keys { out, with_export } = cli.command {
+        return live::keys(&out, with_export);
     }
     if let Command::Worker(options) = cli.command {
         ensure!(
@@ -248,6 +267,25 @@ fn run(cli: Cli) -> Result<Value> {
             "Use --app path/to/session.sqlite verify-session"
         );
         return shrapnel::room::storage::Database::verify(&app_path);
+    }
+    if let Command::Restore {
+        from,
+        out,
+        expect_digest,
+    } = cli.command
+    {
+        ensure!(
+            cli.db.is_none() && out.extension().is_some_and(|s| s == "sqlite"),
+            "Restore into --out NEW.sqlite. Omit --db."
+        );
+        let image = live::image(&app_path, cli.allow)?;
+        let report = shrapnel::room::storage::Database::restore_recording(
+            &from,
+            &out,
+            image,
+            expect_digest.as_deref(),
+        )?;
+        return Ok(json!({"file":out, "journal":report}));
     }
     if let Command::Compare { from, values } = cli.command {
         ensure!(
@@ -404,6 +442,7 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Keys { .. }
         | Command::Worker(_)
         | Command::VerifySession
+        | Command::Restore { .. }
         | Command::Record { .. }
         | Command::Compare { .. }
         | Command::Check

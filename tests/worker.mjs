@@ -2,11 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {globSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {join} from 'node:path';
-import {backup,DatabaseSync} from 'node:sqlite';
 import {root,bin,start,members,send} from './host.mjs';
 import {transcript} from './parity.mjs';
 
@@ -50,7 +49,7 @@ function build(db,dir) {
   return JSON.parse(execFileSync(bin,['--app',db,'worker','--out',dir],{cwd:root}));
 }
 test('native → SQLite-backed Durable Object → native, with restarts and matching hashes', {timeout:105000},async t => {
-  const keys = members();
+  const keys = members({withExport:true});
   const scenario = transcript(keys);
   const host = await start(t,{keys});
   const dir = await mkdtemp(join(root,'target/worker-'));
@@ -70,16 +69,22 @@ test('native → SQLite-backed Durable Object → native, with restarts and matc
     try { verified = await scenario.run(host.url,first.url); }
     finally { await first.close(); }
     const second = await dev(dir);
-    try { await scenario.resumed(second.url,verified); }
+    const input = join(dir,'review.json');
+    try {
+      await scenario.resumed(second.url,verified);
+      const page = await send(second.url,'Bearer '+keys[0].key,
+        {op:'recording',after:0,through:verified.events,digest:verified.digest});
+      assert.equal(page.status,200);
+      await writeFile(input,JSON.stringify(page.body),{mode:0o600});
+    }
     finally { await second.close(); }
 
-    // The local emulator's physical paths are private to Wrangler. We use
-    // its database only in this test and take a consistent SQLite backup.
-    const files = globSync('.wrangler/state/**/do/*SharedRoom/*.sqlite',{cwd:dir}).filter(file=>!file.endsWith('metadata.sqlite'));
-    assert.equal(files.length,1);
-    const original = new DatabaseSync(join(dir,files[0]),{readOnly:true});
+    // Use the same authenticated download as a hosted Worker. No special
+    // access to the emulator's private storage or platform account.
     const copy = join(dir,'portable.sqlite');
-    try { await backup(original,copy); } finally { original.close(); }
+    const restoredInput = JSON.parse(execFileSync(bin,['--app','apps/fire-drill/live.shr','restore',
+      '--from',input,'--out',copy,'--expect-digest',verified.digest],{cwd:root}));
+    assert.deepEqual(restoredInput.journal,verified);
     const report = JSON.parse(execFileSync(bin,['--app',copy,'verify-session'],{cwd:root}));
     assert.deepEqual(report,verified);
     const resumed = await start(t,{keys,db:copy,restart:true});

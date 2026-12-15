@@ -1,8 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
-import {start, members} from '../host.mjs';
+import {bin,drill,root,start, members} from '../host.mjs';
 
 async function open(t, engine = chromium) {
   const browser = await engine.launch();
@@ -36,7 +39,7 @@ async function fits(page) {
 
 for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
   test(name+' · change the evidence, revise, approve, rewind, fork and verify',async t => {
-    const {url} = await start(t);
+    const {url,db} = await start(t);
     const launch = await open(t,engine);
     const page = await launch(url,name==='webkit' ? 375 : 1260);
     await visible(page,'Review an agent draft');
@@ -86,8 +89,57 @@ for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
     await click(page,'Verify replay');
     await visible(page,'Replay verified');
     assert.match(await page.locator('dialog').textContent(),/8 events replayed across 2 rooms/);
+    await page.locator('.verification summary').click();
+    const hash = await page.locator('.proof code').last().textContent();
+    assert.match(hash,/^[0-9a-f]{64}$/);
+    await fits(page);
+    await page.locator('.verification summary').click();
+    if (engine===chromium) await audit(page);
+    const download = page.waitForEvent('download');
+    await click(page,'Download recording');
+    const result = await download;
+    const recording = join(dirname(db),result.suggestedFilename());
+    await result.saveAs(recording);
+    const data = JSON.parse(await readFile(recording,'utf8'));
+    assert.equal(data.digest,hash);
+    assert.equal(result.suggestedFilename(),'shrapnel-'+data.digest.slice(0,12)+'.json');
+    assert.equal(data.steps.length,8);
+    assert.equal(data.steps[4].request.action.name,'take-1');
+    const args = ['--app',drill,'restore','--from',recording,'--out',db+'.restored.sqlite'];
+    const original = JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root}));
+    assert.deepEqual(JSON.parse(execFileSync(bin,args,{cwd:root})).journal,original);
+    assert.equal(original.digest,data.digest);
+    await fits(page);
   });
 }
+
+test('an interrupted download starts again at the same verified prefix',async t => {
+  const {url} = await start(t);
+  const page = await (await open(t))(url,320);
+  await click(page,'Run demo agent');
+  await visible(page,'Ready for review');
+  await click(page,'Verify replay');
+  await visible(page,'Replay verified');
+  const requests = [];
+  await page.route('**/api',async route => {
+    const body = route.request().postDataJSON();
+    if (body.op !== 'recording') return route.continue();
+    requests.push(body);
+    if (requests.length === 1) return route.abort('failed');
+    await route.continue();
+  });
+  const files = [];
+  page.on('download',file => files.push(file));
+  await click(page,'Download recording');
+  await visible(page,'The room did not respond. Check your connection.');
+  assert.equal(files.length,0);
+  const completed = page.waitForEvent('download');
+  await click(page,'Download recording');
+  await completed;
+  assert.equal(files.length,1);
+  assert.deepEqual(requests[0],requests[1]);
+  await fits(page);
+});
 
 test('independent agent and reviewer preserve edits, guard against stale fields and exchange feedback',async t => {
   const {url} = await start(t);

@@ -119,13 +119,6 @@ async function source() {
   dialog.classList.add('wide');
   modal('Shrapnel · ' + workspace,help,...sourcePanel(text,tabs,'Program',() => agent));
 }
-async function verify() {
-  const result = await api({op:'verify'});
-  modal('Replay verified',el('p','text',result.events + ' events replayed across ' + result.rooms +
-    (result.rooms === 1 ? ' room.' : ' rooms.') + ' Each decision and its effects matched the journal.'),
-    el('div','proof',el('span','label','Program fingerprint'),el('code','code',result.fingerprint),
-      el('span','label','Latest event digest'),el('code','code',result.digest || 'No events yet')));
-}
 function mayLeave() {
   if (unconfirmed) throw new Error('Recover the previous receipt first.');
   return !dirty || confirm('Leave without submitting your edits?');

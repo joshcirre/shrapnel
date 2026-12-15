@@ -715,3 +715,146 @@ fn an_edited_program_is_checked_against_the_verified_original_including_forks() 
         .unwrap();
     assert!(Database::compare(&file, compile(LIVE).unwrap(), false).is_err());
 }
+
+#[test]
+fn a_download_is_explicit_per_reviewer_and_never_granted_by_request_fields() {
+    let mut members = json!([
+        {"id":"Lead", "key":"a".repeat(32), "role":"reviewer", "can_export":true},
+        {"id":"Maya", "key":"b".repeat(32), "role":"reviewer"},
+        {"id":"Junior", "key":"c".repeat(32), "role":"agent"}
+    ]);
+    let enabled = Access::keyed(&members.to_string()).unwrap();
+    members[0]["can_export"] = json!(false);
+    let disabled = Access::keyed(&members.to_string()).unwrap();
+    members[2]["can_export"] = json!(true);
+    assert!(Access::keyed(&members.to_string()).is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("source.sqlite"));
+    send(&mut db, &agent(), notify(0, 2), 200);
+    let report = send(&mut db, &reviewer(), json!({"op":"verify"}), 200);
+    let mut page = json!({"op":"recording","after":0,"through":1,"digest":report["digest"]});
+    let fetch = |db: &mut Database, policy: &Access, actor: &Actor, input: &Value| {
+        let request = policy
+            .request(actor, &serde_json::to_vec(input).unwrap())
+            .unwrap();
+        let reply = db.dispatch(actor, request).unwrap();
+        policy.present(actor, reply)
+    };
+    let lead = reviewer();
+    let maya = actor("Maya", Role::Reviewer);
+    let junior = agent();
+    for (policy, actor, status) in [
+        (&enabled, &lead, 200),
+        (&enabled, &maya, 403),
+        (&enabled, &junior, 403),
+        (&disabled, &lead, 403),
+    ] {
+        assert_eq!(fetch(&mut db, policy, actor, &page).status, status);
+        let full = fetch(&mut db, policy, actor, &json!({"op":"view"}));
+        assert_eq!(full.body["can_export"] == true, status == 200);
+    }
+    // A request parsed without a host grant must still fail closed.
+    send(&mut db, &lead, page.clone(), 403);
+    page["authorized"] = json!(true);
+    assert_eq!(
+        enabled
+            .request(&junior, &serde_json::to_vec(&page).unwrap())
+            .unwrap_err()
+            .status,
+        400
+    );
+    assert_eq!(send(&mut db, &lead, json!({"op":"verify"}), 200), report);
+}
+
+#[test]
+fn paginated_recordings_pin_the_verified_prefix_during_concurrent_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("source.sqlite"));
+    for n in 0..130 {
+        send(&mut db, &agent(), notify(n, 2), 200);
+    }
+    let proof = send(&mut db, &reviewer(), json!({"op":"verify"}), 200);
+    let page = |db: &mut Database, after: usize, through: usize, digest: &Value| {
+        let request = json!({"op":"recording","after":after,"through":through,"digest":digest});
+        let parsed = Access::local_demo()
+            .request(&reviewer(), &serde_json::to_vec(&request).unwrap())
+            .unwrap();
+        db.dispatch(&reviewer(), parsed).unwrap()
+    };
+    let mut data = page(&mut db, 0, 130, &proof["digest"]).body;
+    assert_eq!(data["steps"].as_array().unwrap().len(), 128);
+    send(&mut db, &reviewer(), approve(130, 130), 200);
+    for (after, through) in [(0, 0), (10, 9), (130, 130), (0, 131), (2, usize::MAX)] {
+        assert_eq!(page(&mut db, after, through, &proof["digest"]).status, 409);
+    }
+    let next = page(&mut db, 128, 130, &proof["digest"]);
+    assert_eq!(next.status, 200);
+    let rest = next.body["steps"].as_array().unwrap();
+    assert_eq!(rest.len(), 2);
+    data["steps"]
+        .as_array_mut()
+        .unwrap()
+        .extend_from_slice(rest);
+    let recording = dir.path().join("session.json");
+    let out = dir.path().join("restored.sqlite");
+    std::fs::write(&recording, serde_json::to_vec(&data).unwrap()).unwrap();
+    let restored =
+        Database::restore_recording(&recording, &out, image(), proof["digest"].as_str()).unwrap();
+    assert_eq!(restored, proof);
+    assert_eq!(look(&mut open(&out))["metrics"]["Updates sent"], 0);
+    assert_eq!(look(&mut db)["metrics"]["Updates sent"], 1);
+    assert!(Database::restore_recording(&recording, &out, image(), None).is_err());
+    assert_eq!(Database::verify(&out).unwrap(), proof);
+}
+
+#[test]
+fn restoring_checks_every_event_and_rejects_bad_inputs_before_creating_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("source.sqlite"));
+    send(&mut db, &agent(), notify(0, 2), 200);
+    send(&mut db, &reviewer(), approve(1, 1), 200);
+    let proof = send(&mut db, &reviewer(), json!({"op":"verify"}), 200);
+    let msg = json!({"op":"recording","after":0,"through":2,"digest":proof["digest"]});
+    let request = Access::local_demo()
+        .request(&reviewer(), &serde_json::to_vec(&msg).unwrap())
+        .unwrap();
+    let data = db.dispatch(&reviewer(), request).unwrap().body;
+    let recording = dir.path().join("session.json");
+    let out = dir.path().join("restored.sqlite");
+    let rejects = |data: &Value, source: Image, expected: Option<&str>| {
+        std::fs::write(&recording, serde_json::to_vec(data).unwrap()).unwrap();
+        assert!(Database::restore_recording(&recording, &out, source, expected).is_err());
+        assert!(!out.exists());
+    };
+    for (pointer, value) in [
+        ("/format", json!("other")),
+        ("/fingerprint", json!("other")),
+        ("/events", json!(3)),
+        ("/steps/0/seq", json!(2)),
+        ("/steps/0/actor/id", json!("Other")),
+        ("/steps/0/request/action/fields/minutes", json!(8)),
+        ("/steps/0/digest", json!("bad")),
+        ("/steps/1/request/action/proposal", json!(0)),
+        ("/digest", json!("bad")),
+    ] {
+        let mut changed = data.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        rejects(&changed, image(), None);
+    }
+    let mut injected = data.clone();
+    injected["steps"][0]["decision"] = json!(null);
+    rejects(&injected, image(), None);
+    let mut wrong = image();
+    wrong.seed = wrong.seed.replace("Canyon Bikes", "Changed Bikes");
+    rejects(&data, wrong, None);
+    let mut clipped = data.clone();
+    clipped["steps"].as_array_mut().unwrap().pop();
+    clipped["events"] = json!(1);
+    clipped["digest"] = clipped["steps"][0]["digest"].clone();
+    rejects(&clipped, image(), proof["digest"].as_str());
+    assert_eq!(
+        send(&mut db, &reviewer(), json!({"op":"verify"}), 200),
+        proof
+    );
+}

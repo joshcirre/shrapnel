@@ -30,7 +30,7 @@ async function container(dir,keys,run) {
 }
 
 test('a container can resume, share, persist and package a session with all source files hidden',async t => {
-  const keys = members();
+  const keys = members({withExport:true});
   const scenario = transcript(keys);
   const host = await start(t,{keys});
   await scenario.seed(host.url);

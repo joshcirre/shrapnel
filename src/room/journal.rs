@@ -149,23 +149,42 @@ impl Journal {
     /// Only the storage adapter can call restore. A mismatch must stop
     /// recovery. Silently skipping part of the history could resend an effect.
     pub fn restore(&mut self, app: &App, stored: &Event) -> Result<()> {
+        self.replay_input(
+            app,
+            stored.seq,
+            &stored.actor,
+            &stored.request,
+            &stored.digest,
+            Some(&stored.decision),
+        )
+    }
+
+    // Portable recordings omit resolved arguments. Recompute them from
+    // trusted code. The digest still commits to the entire decision.
+    pub(super) fn replay_input(
+        &mut self,
+        app: &App,
+        seq: usize,
+        actor: &Actor,
+        request: &Mutation,
+        digest: &str,
+        resolved: Option<&Option<Decision>>,
+    ) -> Result<()> {
         ensure!(
-            stored.seq == self.len() + 1,
-            "Non-contiguous journal at event {}",
-            stored.seq
+            seq == self.len() + 1,
+            "Non-contiguous journal at event {seq}"
         );
         ensure!(
             !self
                 .ids
-                .contains_key(&(stored.actor.id.clone(), stored.request.id.clone())),
-            "Duplicate journal request at event {}",
-            stored.seq
+                .contains_key(&(actor.id.clone(), request.id.clone())),
+            "Duplicate journal request at event {seq}"
         );
-        let verified = self.prepare(app, &stored.actor, &stored.request)?;
+        let verified = self.prepare(app, actor, request)?;
         ensure!(
-            stored.digest == verified.event.digest && stored.decision == verified.event.decision,
-            "Replay diverged at event {}",
-            stored.seq
+            digest == verified.event.digest
+                && resolved.is_none_or(|expected| expected == &verified.event.decision),
+            "Replay diverged at event {seq}"
         );
         self.install(verified);
         Ok(())
@@ -263,6 +282,22 @@ impl Journal {
                 fields,
             } => Mutation::agent(room, at, choice, fields)
                 .and_then(|input| self.change(app, actor, &input, save)),
+            Request::Recording {
+                after,
+                through,
+                digest,
+                authorized,
+            } => {
+                if actor.role != Role::Reviewer || !authorized {
+                    Err(problem(
+                        403,
+                        "export_disabled",
+                        "Recording downloads require an authorized reviewer.",
+                    ))
+                } else {
+                    self.recording(app, after, through, &digest)
+                }
+            }
             Request::Verify {} => {
                 if actor.role != Role::Reviewer {
                     Err(problem(

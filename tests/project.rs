@@ -81,6 +81,7 @@ fn membership_files_are_private_and_never_printed_or_replaced() {
     assert_eq!(keys.len(), 3);
     let access = shrapnel::room::Access::keyed(&members).unwrap();
     for row in keys {
+        assert!(row.get("can_export").is_none());
         let key = row["key"].as_str().unwrap();
         assert_eq!(key.len(), 64);
         assert!(!result.to_string().contains(key));
@@ -97,4 +98,10 @@ fn membership_files_are_private_and_never_printed_or_replaced() {
     }
     assert!(!run(cwd, &["keys"]).status.success());
     assert_eq!(fs::read_to_string(file).unwrap(), members);
+    invoke(cwd, &["keys", "--with-export", "--out", "owner.json"]);
+    let list: Vec<Value> =
+        serde_json::from_slice(&fs::read(cwd.join("owner.json")).unwrap()).unwrap();
+    assert_eq!(list[0]["id"], "Lead");
+    assert_eq!(list[0]["can_export"], true);
+    assert!(list[1..].iter().all(|m| m.get("can_export").is_none()));
 }
