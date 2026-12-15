@@ -14,6 +14,8 @@ With Rustup and a C toolchain installed, run the following from this checkout.
 
 Open [the review room](http://127.0.0.1:7316). Click **Run demo agent**, **Receive a late batch**, then **Request fresh draft**. Review the projected changes before approving. Click a history entry and **Fork here** to try the handoff instead. The demo uses the form defaults and a simulated support channel. Everything stays local.
 
+For an independent responder, start a fresh room and run `node examples/responder.mjs --live` in a second terminal. Leave **Run demo agent** alone. The responder counts the customers from typed evidence, previews the exact support message and requests review. Click **Hand off to Maya**, then **Receive a late batch**. Only the second change triggers a new draft. [How the responder works](docs/trials.md#run-alongside-a-reviewer).
+
 This is an executable test from [the application](apps/fire-drill/live.shr).
 
 ```text

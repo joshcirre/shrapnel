@@ -53,8 +53,19 @@ export function formTypes(z) {
   return {value,field};
 }
 
+// A dependency-free client for a local harness. Keep the destination and
+// the operation outside the decision supplied by an agent.
+export function roomClient(options) {
+  const send = connect(options);
+  return {
+    observe: () => send('observe',{}),
+    preview: input => send('preview',input),
+    propose: input => send('propose',input)
+  };
+}
+
 export function roomTools(z,options) {
-  const request = connect(options);
+  const client = roomClient(options);
   const {value,field} = formTypes(z);
   const choice = z.object({
     number:z.int(),action:z.string(),mode:z.literal('propose'),label:z.string(),detail:z.string().optional(),
@@ -95,7 +106,7 @@ export function roomTools(z,options) {
       inputSchema:z.strictObject({}),
       outputSchema:observed,
       async execute() {
-        const data = await request('observe',{});
+        const data = await client.observe();
         if (data.actor?.role !== 'agent') throw new RoomError('agent_required','Use a dedicated agent key.');
         return observed.parse(data);
       }
@@ -105,14 +116,14 @@ export function roomTools(z,options) {
       description:'Try a decision at the observed checkpoint without submitting or replacing a draft. Inspect projected metric changes and declared effect previews. No approval is reserved. Use propose with the same input to request review.',
       inputSchema:decision,
       outputSchema:forecast,
-      async execute(input) { return forecast.parse(await request('preview',input)); }
+      async execute(input) { return forecast.parse(await client.preview(input)); }
     },
     propose:{
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
       description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. Use JSON booleans for Bool and an exact listed option for Enum. A draft requires human approval. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
       inputSchema:decision,
       outputSchema:receipt,
-      async execute(input) { return receipt.parse(await request('propose',input)); }
+      async execute(input) { return receipt.parse(await client.propose(input)); }
     }
   };
 }

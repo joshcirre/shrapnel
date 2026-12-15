@@ -21,22 +21,35 @@ function decide({observation}) {
   return {at,choice,fields:{customers,minutes:8,message}};
 }
 
-const program = process.env.SHRAPNEL_BIN;
-const prefix = program ? ['--app','apps/fire-drill/live.shr'] : [];
-const child = spawn(program || './fire-drill',[...prefix,'trial',...args],{
-  cwd:root,stdio:['pipe','pipe','inherit']
-});
-const ended = once(child,'close');
-const lines = createInterface({input:child.stdout,crlfDelay:Infinity});
-for await (const line of lines) {
-  const input = JSON.parse(line);
-  if (input.kind === 'turn') {
-    const answer = decide(input);
-    console.error('Step',answer.at,'→ report',answer.fields.customers,'customer accounts');
-    child.stdin.write(JSON.stringify(answer)+'\n');
-  } else {
-    console.log(JSON.stringify(input,null,2));
+async function trial() {
+  const program = process.env.SHRAPNEL_BIN;
+  const prefix = program ? ['--app','apps/fire-drill/live.shr'] : [];
+  const child = spawn(program || './fire-drill',[...prefix,'trial',...args],{
+    cwd:root,stdio:['pipe','pipe','inherit']
+  });
+  const ended = once(child,'close');
+  const lines = createInterface({input:child.stdout,crlfDelay:Infinity});
+  for await (const line of lines) {
+    const input = JSON.parse(line);
+    if (input.kind === 'turn') {
+      const answer = decide(input);
+      console.error('Step',answer.at,'→ report',answer.fields.customers,'customer accounts');
+      child.stdin.write(JSON.stringify(answer)+'\n');
+    } else {
+      console.log(JSON.stringify(input,null,2));
+    }
   }
+  const [code] = await ended;
+  process.exitCode = code ?? 1;
 }
-const [code] = await ended;
-process.exitCode = code ?? 1;
+
+try {
+  if (args.includes('--live')) {
+    if (args.length !== 1) throw new Error('Use --live with optional --freeze.');
+    const {participate} = await import('./live.mjs');
+    await participate(decide);
+  } else await trial();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

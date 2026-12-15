@@ -21,6 +21,20 @@ The [example responder](../examples/responder.mjs) is deterministic JavaScript. 
 
 Open [the failed run](http://127.0.0.1:7317). The original draft remains pending at the checkpoint where the late batch arrived. Inspect the previous step, return to the latest one or fork the room and submit a new proposal. Opening the file this way lets you keep editing it. Preserve an untouched copy for a durable comparison.
 
+## Run alongside a reviewer
+
+Start `./fire-drill live` in a terminal. Open [the review room](http://127.0.0.1:7316/) as Lead. Start at step zero with an empty queue. If the incident is finished, use **Try another path** to create a fresh room from the beginning.
+
+In another terminal, run `node examples/responder.mjs --live`. Use `SHRAPNEL_ROOM=take-1 node examples/responder.mjs --live` if you made a room called `take-1`. The script accepts a different loopback origin through `SHRAPNEL_DEMO_URL`. It does not use a model, a membership file or the reference scenario.
+
+1. Watch the terminal. The responder counts records marked as customer accounts with failures. It strips suggested answers and previews the exact `Support.post` arguments before proposing an eight-minute follow-up. Every line is a JSON object.
+2. Choose **Hand off to Maya**. The original draft remains ready. Choose **Receive a late batch** and wait for the next poll. The responder recounts and revises its own stale draft.
+3. Approve or return the draft. Both decisions stop the responder. A rejected proposal records no update. Control-C stops the process without clearing its pending draft.
+
+The example leaves an existing draft alone. It also stops if someone else replaces its draft. To see a failed response, start the same test in a fresh room with `--live --freeze`. The outdated count is rejected in preview before a replacement can enter the queue.
+
+[The loop](../examples/live.mjs) uses the same three operations as the [Junior plugin](../integrations/junior/README.md) and [MCP server](../integrations/mcp/README.md). Replace `decide` in [responder.mjs](../examples/responder.mjs) to try the same strategy in a trial and under a live reviewer.
+
 ## Connect a harness
 
 Launch the following command as a child process. Read and write one UTF-8 JSON object per line. Keep diagnostics on stderr. An agent only needs the data from the current `turn`. Keep the source, scenario names, reference actions and file paths in the harness.

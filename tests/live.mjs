@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
 import {bin,drill,members,root,send,start} from './host.mjs';
 
@@ -85,3 +87,70 @@ test('keyed clients share a durable room, rotated credentials resume it and retr
   assert.equal(verification.body.events,2);
   assert.deepEqual(verification.body,JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})));
 });
+
+test('an independent responder recounts only a stale draft and leaves the decision to the reviewer',
+  {timeout:20000},async t => {
+    const {url} = await start(t);
+    function responder(...extra) {
+      const child = spawn(process.execPath,['examples/responder.mjs','--live',...extra],{
+        cwd:root,env:{...process.env,SHRAPNEL_DEMO_URL:url,SHRAPNEL_ROOM:'main'},
+        stdio:['ignore','pipe','pipe']
+      });
+      let error = '';
+      child.stderr.on('data',chunk => { error+=chunk; });
+      const exit = once(child,'close');
+      t.after(() => { if (child.exitCode === null) child.kill(); });
+      const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+      return {
+        async next(kind) {
+          const line = await lines.next();
+          assert.equal(line.done,false,error);
+          const data = JSON.parse(line.value);
+          assert.equal(data.kind,kind,line.value);
+          return data;
+        },
+        async done() {
+          const [code] = await exit;
+          assert.equal(code,0,error);
+        }
+      };
+    }
+    const human = async (at,action) => {
+      const result = await send(url,'Demo lead',change(at,'turn-'+at,action));
+      assert.equal(result.status,200,JSON.stringify(result));
+    };
+    const agent = responder();
+    assert.equal((await agent.next('preview')).customers,2);
+    assert.equal((await agent.next('proposed')).at,1);
+    await agent.next('awaiting_review');
+    // A second client using the same demo identity leaves the draft alone.
+    const other = responder();
+    await other.next('draft_already_pending');
+    await other.done();
+    await human(1,{kind:'choose',choice:'handoff'});
+    assert.equal((await agent.next('awaiting_review')).draft,1);
+    await human(2,{kind:'choose',choice:'late_batch'});
+    const impact = await agent.next('preview');
+    assert.equal(impact.replaces,1);
+    assert.equal(impact.customers,3);
+    assert.equal((await agent.next('revised')).at,4);
+    await agent.next('awaiting_review');
+    const pending = (await send(url,'Demo lead',view)).body;
+    assert.equal(pending.reviews[0].previews[0].args.customers,3);
+    assert.equal(pending.metrics['Updates sent'],0);
+    await human(4,{kind:'reject',proposal:4,reason:'Wait for the incident lead.'});
+    await agent.next('returned');
+    await agent.done();
+    assert.equal((await send(url,'Demo lead',view)).body.at,5);
+    const restart = responder();
+    await restart.next('preview');
+    await restart.next('proposed');
+    await restart.next('awaiting_review');
+    await human(6,{kind:'approve',proposal:6});
+    await restart.next('approved');
+    await restart.done();
+    const final = (await send(url,'Demo lead',view)).body;
+    assert.equal(final.metrics['Updates sent'],1);
+    assert.equal(final.metrics['Accounts reported'],3);
+    assert.equal(final.at,7);
+  });
