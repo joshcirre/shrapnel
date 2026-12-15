@@ -390,6 +390,27 @@ impl Program {
         grants: &Names,
         answers: &[Answer],
     ) -> Result<Execution> {
+        ensure!(
+            !self
+                .actions
+                .get(&call.action)
+                .is_some_and(|def| def.proposal),
+            "{} requires review in a shared session. Use serve.",
+            call.action
+        );
+        self.simulate(state, version, call, grants, answers)
+    }
+
+    // A proposal can only enter the interpreter through the session's
+    // simulation and approval paths. Other callers must use execute().
+    pub(crate) fn simulate(
+        &self,
+        state: &State,
+        version: i64,
+        call: Call,
+        grants: &Names,
+        answers: &[Answer],
+    ) -> Result<Execution> {
         let action = self
             .actions
             .get(&call.action)

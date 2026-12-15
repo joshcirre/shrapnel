@@ -93,17 +93,7 @@ fn approved(db: &Connection, id: i64) -> Result<Option<i64>> {
 }
 
 fn replay(p: &Program, grants: &Names, live: &State, id: i64, proposal: &Entry) -> Result<State> {
-    proposal.check_table_sizes(live)?;
-    for read in &proposal.records {
-        let current = live[&read.table].get(&read.id);
-        if current.map(|r| r.version) != read.version {
-            bail!(
-                "{} #{} changed since the proposal. Review the latest record on main.",
-                read.table,
-                read.id
-            )
-        }
-    }
+    proposal.check_observations(live)?;
     let attempt = p.execute(live, id, proposal.call.clone(), grants, &proposal.answers)?;
     ensure!(attempt.wait.is_none(), "Incomplete workflow");
     let (next, attempt) = (attempt.state, attempt.entry);

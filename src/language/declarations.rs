@@ -295,7 +295,13 @@ impl Parser<'_> {
                         );
                     }
                     let workflow = self.eat("workflow");
-                    if !workflow {
+                    let proposal = self.eat("proposal");
+                    if proposal {
+                        ensure!(
+                            !workflow && !channels.iter().any(|c| c == "cli"),
+                            "A proposal requires a shared session. Use expose web, agent or either channel."
+                        );
+                    } else if !workflow {
                         self.expect("action")?;
                     }
                     let name = self.name()?;
@@ -312,6 +318,7 @@ impl Parser<'_> {
                         needs: c.needs,
                         fails: c.fails,
                         workflow,
+                        proposal,
                         body,
                     };
                     ensure!(
@@ -325,15 +332,23 @@ impl Parser<'_> {
                     p.view = Some(self.view(&p)?);
                 }
                 "screen" | "component" => self.screen_item(&mut p)?,
+                "scenario" => self.scenario(&mut p)?,
                 "example" => self.example(&mut p)?,
                 _ => bail!("Expected a workspace declaration"),
             }
         }
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
         ensure!(
-            p.examples.is_empty() || p.screen.is_some(),
-            "Examples need a screen"
+            (p.examples.is_empty() && p.scenarios.is_empty()) || p.screen.is_some(),
+            "Examples and scenarios need a screen"
         );
+        if p.actions.values().any(|a| a.proposal) {
+            ensure!(p.screen.is_some(), "A proposal needs a screen");
+            ensure!(
+                p.examples.is_empty(),
+                "Use scenario for apps with proposals"
+            );
+        }
         Ok(p)
     }
 }

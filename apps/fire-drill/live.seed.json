@@ -1,0 +1,9 @@
+{
+  "traffic": [
+    {"id": 1, "account": "Canyon Bikes", "failures": 12, "customer": true},
+    {"id": 2, "account": "Marble Studio", "failures": 8, "customer": true},
+    {"id": 3, "account": "export-probe", "failures": 480, "customer": false}
+  ],
+  "shift": [{"id": 1, "owner": "Alex"}],
+  "updates": [{"id": 1, "sent": false, "customers": 0, "minutes": 0, "message": ""}]
+}

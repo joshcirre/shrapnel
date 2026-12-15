@@ -1,6 +1,8 @@
 mod declarations;
 mod expressions;
+mod scenarios;
 mod screens;
+pub use scenarios::ScenarioStep;
 mod statements;
 pub use screens::{Component, Display, Example, Screen, Tone};
 
@@ -73,6 +75,8 @@ pub struct Program {
     // Teaching examples do not alter a decision's executable identity.
     #[serde(skip)]
     pub examples: BTreeMap<String, Example>,
+    #[serde(skip)]
+    pub scenarios: BTreeMap<String, Vec<ScenarioStep>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +98,8 @@ pub struct Action {
     pub fails: Names,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub workflow: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub proposal: bool,
     pub channels: Names,
     pub params: Fields,
     pub needs: Names,

@@ -35,6 +35,7 @@ pub enum Tone {
 
 #[derive(Debug, Serialize)]
 pub enum Display {
+    Audience(String, Vec<Step>),
     Group(String, Tone, Vec<Step>),
     Copy(String, Expr, Tone),
     Rule,
@@ -55,6 +56,8 @@ pub enum Display {
         args: Assignments,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         fields: Vec<(String, Kind, Expr)>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        defaults: Assignments,
     },
     Use(String, Assignments),
 }
@@ -194,6 +197,17 @@ impl Parser<'_> {
                 let body = self.block(cx.program, cx.contract, cx.scope.clone())?;
                 Display::Group(kind, tone, body)
             }
+            "audience" => {
+                let channel = self.name()?;
+                ensure!(
+                    matches!(channel.as_str(), "web" | "agent" | "cli"),
+                    "Expected audience web, agent or cli"
+                );
+                Display::Audience(
+                    channel,
+                    self.block(cx.program, cx.contract, cx.scope.clone())?,
+                )
+            }
             "title" | "heading" | "label" | "text" | "caption" | "badge" | "code" => {
                 Display::Copy(kind, self.expr(cx, &Kind::Text)?, self.tone()?)
             }
@@ -245,7 +259,11 @@ impl Parser<'_> {
                     .actions
                     .get(&action)
                     .with_context(|| format!("Unknown action {action}"))?;
-                ensure!(def.channels.contains("web"), "{action} must expose web");
+                ensure!(
+                    def.channels.contains("web")
+                        || (def.proposal && def.channels.contains("agent")),
+                    "{action} must expose web"
+                );
                 ensure!(
                     !def.workflow,
                     "Buttons and forms currently support actions only. Use a view for a waiting workflow."
@@ -253,6 +271,7 @@ impl Parser<'_> {
                 // The action is the single source of field types. A form may
                 // pin some arguments, such as the record that owns the edit.
                 let mut fields = vec![];
+                let mut defaults = vec![];
                 let args = if kind == "form" {
                     self.expect("{")?;
                     let mut args = vec![];
@@ -274,7 +293,11 @@ impl Parser<'_> {
                                 matches!(ty, Kind::Int | Kind::Text),
                                 "Field {name} must be Int or Text. Use bind for {ty:?}."
                             );
-                            fields.push((name, ty, self.expr(cx, &Kind::Text)?));
+                            let label = self.expr(cx, &Kind::Text)?;
+                            if self.eat("default") {
+                                defaults.push((name.clone(), self.expr(cx, &ty)?));
+                            }
+                            fields.push((name, ty, label));
                         }
                     }
                     if let Some(name) = remaining.keys().next() {
@@ -295,6 +318,7 @@ impl Parser<'_> {
                     action,
                     args,
                     fields,
+                    defaults,
                 }
             }
             _ => {

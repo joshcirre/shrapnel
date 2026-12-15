@@ -1,0 +1,484 @@
+use serde_json::{Value, json};
+use shrapnel::{
+    language::compile,
+    room::{Access, Actor, Image, Journal, Reply, Request, Role, parse_request, storage::Database},
+};
+use std::{
+    path::Path,
+    sync::{Arc, Barrier},
+    thread,
+};
+
+const LIVE: &str = include_str!("../apps/fire-drill/live.shr");
+const SEED: &str = include_str!("../apps/fire-drill/live.seed.json");
+
+fn image() -> Image {
+    Image {
+        source: LIVE.into(),
+        seed: SEED.into(),
+        grants: compile(LIVE).unwrap().grants(),
+    }
+}
+fn actor(id: &str, role: Role) -> Actor {
+    Actor {
+        id: id.into(),
+        role,
+    }
+}
+fn reviewer() -> Actor {
+    actor("Lead", Role::Reviewer)
+}
+fn agent() -> Actor {
+    actor("Junior", Role::Agent)
+}
+fn request(data: Value) -> Request {
+    parse_request(&serde_json::to_vec(&data).unwrap()).unwrap()
+}
+fn change(at: usize, action: Value) -> Value {
+    json!({"op":"change","room":"main","at":at,"id":format!("turn-{at}"),"action":action})
+}
+fn notify(at: usize, customers: usize) -> Value {
+    change(
+        at,
+        json!({"kind":"choose","choice":"notify","fields":{"message":"Investigating.","minutes":10,"customers":customers}}),
+    )
+}
+fn approve(at: usize, proposal: usize) -> Value {
+    let mut request = change(at, json!({"kind":"approve","proposal":proposal}));
+    request["id"] = json!(format!("review-{at}-{proposal}"));
+    request
+}
+fn open(path: &Path) -> Database {
+    Database::open(path, image()).unwrap()
+}
+fn send(db: &mut Database, actor: &Actor, body: Value, expected: u16) -> Value {
+    let Reply { status, body } = db.dispatch(actor, request(body)).unwrap();
+    assert_eq!(status, expected, "{body}");
+    body
+}
+fn look(db: &mut Database) -> Value {
+    send(db, &reviewer(), json!({"op":"view"}), 200)
+}
+
+#[test]
+fn serialized_commands_enforce_identity_and_only_expose_offered_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("test.sqlite"));
+    let lead = look(&mut db);
+    assert_eq!(lead["revision"], 0);
+    assert_eq!(lead["choices"][0]["action"], "late_batch");
+    assert!(!lead.to_string().contains("Request approval"));
+    let observation = send(&mut db, &agent(), json!({"op":"view","brief":true}), 200);
+    assert_eq!(observation["choices"][0]["action"], "notify");
+    assert_eq!(observation["choices"][0]["fields"][0]["default"], 2);
+    assert!(observation.get("elements").is_none());
+    assert!(observation.get("state").is_none());
+    assert!(!observation.to_string().contains("late_batch"));
+    for data in [
+        json!({"op":"view","role":"reviewer"}),
+        json!({"op":"change","actor":"Lead","id":"new","at":0,"room":"main","action":{"kind":"approve","proposal":1}}),
+        json!({"op":"change","id":"new","at":0,"room":"main","action":{"kind":"approve","proposal":1,"role":"reviewer"}}),
+    ] {
+        assert_eq!(
+            parse_request(&serde_json::to_vec(&data).unwrap())
+                .unwrap_err()
+                .status,
+            400
+        );
+    }
+    let observer = actor("Riley", Role::Observer);
+    assert_eq!(
+        send(&mut db, &observer, json!({"op":"view"}), 200)["choices"],
+        json!([])
+    );
+    send(&mut db, &observer, notify(0, 2), 403);
+    send(&mut db, &reviewer(), notify(0, 2), 422);
+    send(&mut db, &agent(), notify(0, 3), 422);
+    send(&mut db, &agent(), notify(0, 2), 200);
+    send(&mut db, &agent(), approve(1, 1), 403);
+    let pending = look(&mut db);
+    assert_eq!(pending["metrics"]["Updates sent"], 0);
+    assert_eq!(pending["reviews"][0]["previews"][0]["args"]["customers"], 2);
+    assert_eq!(pending["reviews"][0]["can_approve"], true);
+    assert_eq!(
+        pending["reviews"][0]["changes"],
+        json!([
+            {"metric":"Accounts reported", "from":null,"to":2},
+            {"metric":"Updates sent", "from":0,"to":1}
+        ])
+    );
+    assert_eq!(
+        send(&mut db, &reviewer(), json!({"op":"view","since":1}), 200)["unchanged"],
+        true
+    );
+}
+
+#[test]
+fn a_new_process_replays_the_pending_handshake_and_retry_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("portable.sqlite");
+    let mut first = open(&file);
+    send(&mut first, &agent(), notify(0, 2), 200);
+    let mut second = open(&file);
+    send(
+        &mut second,
+        &reviewer(),
+        change(1, json!({"kind":"choose","choice":1})),
+        200,
+    );
+    assert_eq!(look(&mut first)["reviews"][0]["status"], "stale");
+    assert_eq!(look(&mut first)["reviews"][0]["changes"], json!([]));
+    let conflict = send(&mut first, &reviewer(), approve(1, 1), 409);
+    assert_eq!(conflict["code"], "stale_checkpoint");
+    assert_eq!(conflict["revision"], 2);
+    assert_eq!(
+        send(&mut second, &reviewer(), approve(2, 1), 409)["code"],
+        "stale_proposal"
+    );
+    assert_eq!(
+        send(&mut second, &agent(), notify(0, 3), 409)["code"],
+        "id_reused"
+    );
+    assert_eq!(
+        send(&mut first, &agent(), notify(0, 2), 200)["reused"],
+        true
+    );
+    assert_eq!(
+        send(&mut first, &agent(), notify(2, 3), 200)["event"]["kind"],
+        "revised"
+    );
+    assert_eq!(
+        send(&mut second, &reviewer(), approve(3, 1), 409)["code"],
+        "closed_proposal"
+    );
+    send(&mut second, &reviewer(), approve(3, 3), 200);
+    drop((first, second));
+    let mut next = Database::open(&file, Database::read_image(&file).unwrap()).unwrap();
+    assert_eq!(
+        send(&mut next, &reviewer(), approve(3, 3), 200)["reused"],
+        true
+    );
+    let view = look(&mut next);
+    assert_eq!(view["metrics"]["Updates sent"], 1);
+    assert_eq!(view["metrics"]["Accounts reported"], 3);
+    assert_eq!(view["revision"], 4);
+    assert_eq!(view["reviews"], json!([]));
+    let verify = Database::verify(&file).unwrap();
+    assert_eq!(verify["events"], 4);
+    assert_eq!(verify["verified"], true);
+}
+
+#[test]
+fn two_simultaneous_approvers_and_a_lost_reply_produce_one_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("race.sqlite");
+    let mut main = open(&file);
+    send(&mut main, &agent(), notify(0, 2), 200);
+    let barrier = Arc::new(Barrier::new(2));
+    let workers = ["A", "B"].map(|id| {
+        let barrier = barrier.clone();
+        let file = file.clone();
+        thread::spawn(move || {
+            let mut db = open(&file);
+            barrier.wait();
+            db.dispatch(&actor(id, Role::Reviewer), request(approve(1, 1)))
+                .unwrap()
+                .status
+        })
+    });
+    let mut statuses = workers.map(|t| t.join().unwrap());
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    assert_eq!(look(&mut main)["metrics"]["Updates sent"], 1);
+    assert_eq!(Database::verify(&file).unwrap()["events"], 2);
+}
+
+#[test]
+fn a_failed_durable_append_never_publishes_a_mutation_or_consumes_its_id() {
+    let app = image().compile().unwrap();
+    let mut journal = Journal::new(&app);
+    let response = journal.dispatch(&app, &agent(), request(notify(0, 2)), |_| {
+        anyhow::bail!("disk error")
+    });
+    assert_eq!(response.status, 503);
+    assert!(journal.is_empty());
+    assert_eq!(
+        journal
+            .dispatch(&app, &agent(), request(notify(0, 2)), |_| Ok(()))
+            .status,
+        200
+    );
+    assert_eq!(journal.len(), 1);
+}
+
+#[test]
+fn a_fork_keeps_evidence_but_cannot_inherit_a_pending_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("test.sqlite"));
+    send(&mut db, &agent(), notify(0, 2), 200);
+    send(
+        &mut db,
+        &reviewer(),
+        change(1, json!({"kind":"fork","name":"copy"})),
+        200,
+    );
+    let branch = send(
+        &mut db,
+        &reviewer(),
+        json!({"op":"view","room":"copy"}),
+        200,
+    );
+    assert_eq!(branch["revision"], 2);
+    assert_eq!(branch["reviews"], json!([]));
+    let mut forged = approve(2, 1);
+    forged["room"] = json!("copy");
+    send(&mut db, &reviewer(), forged, 409);
+    let prefix = send(
+        &mut db,
+        &reviewer(),
+        json!({"op":"view","room":"copy","at":1}),
+        200,
+    );
+    assert_eq!(prefix["reviews"][0]["can_approve"], false);
+    assert_eq!(look(&mut db)["reviews"][0]["can_approve"], true);
+    let mut accept = approve(1, 1);
+    accept["id"] = json!("new");
+    send(&mut db, &reviewer(), accept, 200);
+    assert_eq!(
+        send(
+            &mut db,
+            &reviewer(),
+            json!({"op":"view","room":"copy"}),
+            200
+        )["metrics"]["Updates sent"],
+        0
+    );
+}
+
+#[test]
+fn corruption_and_program_drift_stop_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.sqlite");
+    send(&mut open(&path), &agent(), notify(0, 2), 200);
+    let mut edited = image();
+    edited.seed = SEED.replace("Alex", "Alexandra");
+    assert!(Database::open(&path, edited).is_err());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE turns SET event=replace(event,'Investigating.', 'Changed.')",
+        [],
+    )
+    .unwrap();
+    assert!(Database::verify(&path).is_err());
+    db.execute("DELETE FROM turns", []).unwrap();
+    assert!(Database::open(&path, image()).is_err());
+}
+
+#[test]
+fn authentication_has_no_implicit_fallback_and_handles_duplicate_configuration() {
+    let make =
+        |name: &str, role: &str, key: &str| json!({"id":name,"role":role,"key":key.repeat(32)});
+    let lead = make("Lead", "reviewer", "r");
+    let robot = make("Bot", "agent", "a");
+    let access = Access::keyed(&json!([&lead, &robot]).to_string()).unwrap();
+    assert_eq!(
+        access
+            .authenticate(&format!("Bearer {}", "r".repeat(32)))
+            .unwrap(),
+        reviewer()
+    );
+    assert_eq!(
+        access
+            .authenticate(&format!("Bearer {}", "a".repeat(32)))
+            .unwrap()
+            .role,
+        Role::Agent
+    );
+    for value in ["Demo lead", "", "Bearer r", "Basic actor"] {
+        assert!(access.authenticate(value).is_none());
+    }
+    for other in [
+        make("Bot", "agent", "r"),
+        make("lead", "agent", "b"),
+        json!({"id":"Bot","role":"agent","key":"short"}),
+    ] {
+        assert!(Access::keyed(&json!([&lead, other]).to_string()).is_err());
+    }
+}
+
+// The same screen can be used as a human action, a review-only operation
+// and an agent proposal. Its controls read an independent visibility flag.
+fn counter(verb: &str, visible: &str) -> Image {
+    let source = format!(
+        r#"
+    workspace Counter {{
+      table totals {{ id: Int, amount: Int }}
+      table settings {{ id: Int, allowed: Bool, step: Int }}
+
+      expose web, agent
+      {verb} add(by: Int) needs totals.write {{
+        let total = totals.get(1)
+        totals.update(1, amount: total.amount + by)
+      }}
+      expose web
+      action change() needs settings.write {{
+        settings.update(1, allowed: false, step: 5)
+      }}
+      screen "Counter" needs totals.read, settings.read {{
+        let total = totals.get(1)
+        let options = settings.get(1)
+        metric "Count" total.amount
+        {visible}
+        button "Change" -> change()
+      }}
+    }}
+    "#
+    );
+    Image {
+        grants: compile(&source).unwrap().grants(),
+        source,
+        seed: r#"{"totals":[{"id":1,"amount":0}],"settings":[{"id":1,"allowed":true,"step":1}]}"#
+            .into(),
+    }
+}
+
+#[test]
+fn every_agent_write_requires_review_and_web_proposals_require_a_different_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let option = r#"button "Add one" -> add(1)"#;
+    let choose = change(0, json!({"kind":"choose","choice":"add"}));
+    let mut normal =
+        Database::open(&dir.path().join("a.sqlite"), counter("action", option)).unwrap();
+    send(&mut normal, &agent(), choose.clone(), 200);
+    let view = look(&mut normal);
+    assert_eq!(view["metrics"]["Count"], 0);
+    assert_eq!(view["reviews"][0]["can_approve"], true);
+    send(&mut normal, &reviewer(), approve(1, 1), 200);
+    assert_eq!(look(&mut normal)["metrics"]["Count"], 1);
+
+    let mut guarded =
+        Database::open(&dir.path().join("b.sqlite"), counter("proposal", option)).unwrap();
+    send(&mut guarded, &reviewer(), choose, 200);
+    assert_eq!(look(&mut guarded)["reviews"][0]["can_approve"], false);
+    assert_eq!(
+        send(&mut guarded, &reviewer(), approve(1, 1), 403)["code"],
+        "different_reviewer"
+    );
+    send(
+        &mut guarded,
+        &actor("Second", Role::Reviewer),
+        approve(1, 1),
+        200,
+    );
+    assert_eq!(look(&mut guarded)["metrics"]["Count"], 1);
+}
+
+#[test]
+fn hidden_controls_and_new_suggestions_are_rechecked_even_when_the_action_read_set_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    for (i, controls) in [
+        r#"if options.allowed { button "Add one" -> add(1) }"#,
+        r#"form "Add" -> add { field by "Increment" default options.step }"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut db = Database::open(
+            &dir.path().join(format!("counter-{i}.sqlite")),
+            counter("proposal", controls),
+        )
+        .unwrap();
+        let fields = if i == 0 { json!({}) } else { json!({"by":1}) };
+        send(
+            &mut db,
+            &agent(),
+            change(0, json!({"kind":"choose","choice":"add","fields":fields})),
+            200,
+        );
+        send(
+            &mut db,
+            &reviewer(),
+            change(1, json!({"kind":"choose","choice":"change"})),
+            200,
+        );
+        assert_eq!(look(&mut db)["reviews"][0]["status"], "stale");
+        assert_eq!(
+            send(&mut db, &reviewer(), approve(2, 1), 409)["code"],
+            "stale_proposal"
+        );
+        assert_eq!(look(&mut db)["metrics"]["Count"], 0);
+    }
+}
+
+#[test]
+fn language_scenarios_exercise_the_real_guards_and_do_not_leak_state_between_cases() {
+    let app = image().compile().unwrap();
+    assert_eq!(app.scenarios().unwrap().len(), 3);
+    assert!(app.into_player().is_err());
+    for (old, new, expected) in [
+        (
+            "human late_batch()",
+            "human handoff()",
+            "Expected approval to be stale",
+        ),
+        ("expect pending", "expect clear", "still pending"),
+        (
+            r#"expect "Accounts reported" == 3"#,
+            r#"expect "Accounts reported" == 7"#,
+            "Expected Accounts reported == 7",
+        ),
+        (
+            "agent notify(2, 10,",
+            "agent notify(2, 99,",
+            "5 to 15 minutes",
+        ),
+        (
+            "agent notify(2, 10,",
+            "human notify(2, 10,",
+            "not available to human",
+        ),
+        (
+            "agent notify(2, 10,",
+            "agent notify(true, 10,",
+            "Expected Int",
+        ),
+        ("default total", r#"default "two""#, "Expected Int"),
+        ("expose agent", "expose cli", "requires a shared session"),
+        ("audience web", "audience junior", "Expected audience"),
+    ] {
+        let mut invalid = image();
+        invalid.source = invalid.source.replacen(old, new, 1);
+        let err = invalid
+            .compile()
+            .err()
+            .expect("invalid case should be caught");
+        assert!(
+            format!("{err:#}").contains(expected),
+            "{old} -> {new}: {err:#}"
+        );
+    }
+    let mut limited = image();
+    limited.grants.remove("Support.post");
+    assert!(limited.compile().is_err());
+}
+
+#[test]
+fn warm_verification_reloads_durable_events_and_checks_the_stored_program_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.sqlite");
+    let mut host = open(&path);
+    send(&mut host, &agent(), notify(0, 2), 200);
+    let disk = rusqlite::Connection::open(&path).unwrap();
+    disk.execute("UPDATE turns SET event=replace(event,'Junior','Other')", [])
+        .unwrap();
+    assert!(
+        host.dispatch(&reviewer(), request(json!({"op":"verify"})))
+            .is_err()
+    );
+    disk.execute("UPDATE turns SET event=replace(event,'Other','Junior')", [])
+        .unwrap();
+    assert!(Database::verify(&path).is_ok());
+    disk.execute("UPDATE session SET fingerprint='bad'", [])
+        .unwrap();
+    assert!(Database::verify(&path).is_err());
+}

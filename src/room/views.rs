@@ -1,0 +1,105 @@
+use super::*;
+
+impl Journal {
+    pub(super) fn view(
+        &self,
+        app: &App,
+        actor: &Actor,
+        name: &str,
+        at: Option<usize>,
+        since: Option<usize>,
+        brief: bool,
+    ) -> Result<Value> {
+        let room = self.room(name)?;
+        let head = room.revision();
+        if at.is_none() && since == Some(self.len()) {
+            return Ok(json!({"unchanged":true,"revision":head,"cursor":self.len()}));
+        }
+        let at = at.unwrap_or(head);
+        let snapshot = room.snapshot(at)?;
+        let view = app.screen(&snapshot.state, actor.role, true)?;
+        let current = at == head;
+        let choices: Vec<_> = view
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                let action = &choice.decision.action;
+                let review = actor.role == Role::Agent || app.program.actions[action].proposal;
+                let mut item = json!({"number":index+1,"label":choice.label,"action":action,
+                "mode":if review{"propose"} else {"apply"}});
+                if let Some(text) = &choice.detail {
+                    item["detail"] = json!(text);
+                }
+                if !choice.fields.is_empty() {
+                    item["fields"] = json!(choice.fields);
+                }
+                item
+            })
+            .collect();
+        let reviews: Vec<_> = snapshot
+            .pending
+            .iter()
+            .map(|pending| {
+                // Show the impact using only metrics visible to this participant.
+                // A stale draft never advertises an outcome it can no longer deliver.
+                let preview = app
+                    .recheck(pending, &snapshot.state)
+                    .and_then(|trial| app.screen(&trial.state, actor.role, false));
+                let mut changes = Vec::new();
+                let blocked = match preview {
+                    Ok(after) => {
+                        for name in view.metrics.keys().chain(after.metrics.keys())
+                            .collect::<std::collections::BTreeSet<_>>() {
+                            let from = view.metrics.get(name);
+                            let to = after.metrics.get(name);
+                            if from != to {
+                                changes.push(json!({"metric":name,"from":from,"to":to}));
+                            }
+                        }
+                        None
+                    }
+                    Err(error) => Some(format!("{error:#}")),
+                };
+                let can_review =
+                    current && actor.role == Role::Reviewer && actor.id != pending.author.id;
+                // Only declared preview payloads may appear on the review surface.
+                // Never expose journal records, private rows or participant keys.
+                let previews: Vec<_> = pending
+                    .entry
+                    .effects
+                    .iter()
+                    .filter(|effect| effect.preview)
+                    .collect();
+                json!({"id":pending.id,"author":pending.author,"label":pending.label,
+                "action":pending.entry.call.action,"fields":pending.fields,"previews":previews,"changes":changes,
+                "status":if blocked.is_some(){"stale"}else{"ready"},"reason":blocked,
+                "can_approve":can_review && blocked.is_none(),"can_reject":can_review})
+            })
+            .collect();
+        let rooms: Vec<_> = self
+            .rooms
+            .iter()
+            .map(|(slug, room)| json!({"name":slug,"revision":room.revision()}))
+            .collect();
+        // Leave the full journal on the host. Older entries are available by
+        // requesting an earlier checkpoint, even for a long-lived room.
+        let start = at.saturating_sub(if brief { 4 } else { 20 });
+        let history: Vec<_> = room.frames[start + 1..=at]
+            .iter()
+            .filter_map(|s| s.stamp.as_ref())
+            .collect();
+        let mut data = json!({"room":name,"workspace":app.program.workspace,"actor":actor,
+            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.len(),
+            "at":at,"revision":head,"current":current,"choices":choices,"reviews":reviews,
+            "metrics":view.metrics,"history":history});
+        if brief {
+            data["evidence"] = json!(view.evidence());
+        } else {
+            data["elements"] = Value::Array(view.elements);
+            data["rooms"] = Value::Array(rooms);
+            data["fingerprint"] = json!(app.fingerprint);
+        }
+        Ok(data)
+    }
+}

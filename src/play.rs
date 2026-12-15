@@ -69,10 +69,9 @@ pub struct Player {
     grants: Names,
 }
 
-impl Frame {
-    /// Give a text agent the same information without layout, colors or
-    /// private rows. Choice numbers are ephemeral. Saved steps remain typed.
-    pub fn brief(&self) -> Value {
+impl Projection {
+    /// Visible evidence without any layout instructions or hidden rows.
+    pub fn evidence(&self) -> Vec<String> {
         fn collect(nodes: &[Value], lines: &mut Vec<String>) {
             for part in nodes {
                 if let Some(children) = part["children"].as_array() {
@@ -100,7 +99,15 @@ impl Frame {
             }
         }
         let mut evidence = vec![];
-        collect(&self.projection.elements, &mut evidence);
+        collect(&self.elements, &mut evidence);
+        evidence
+    }
+}
+
+impl Frame {
+    /// Choice numbers are ephemeral. Saved steps remain typed.
+    pub fn brief(&self) -> Value {
+        let evidence = self.projection.evidence();
         let choices:Vec<_> = self.projection.choices.iter().enumerate().map(|(i,c)| {
             let mut option = json!({"number":i+1,"label":c.label,"detail":c.detail.as_deref().unwrap_or_default()});
             if !c.fields.is_empty() {
@@ -113,11 +120,11 @@ impl Frame {
     }
 }
 
-impl Player {
-    fn validate_fields(&self, choice: &Choice, decision: &Decision) -> Result<()> {
+impl Program {
+    pub(crate) fn validate_fields(&self, choice: &Choice, decision: &Decision) -> Result<()> {
         for field in &choice.fields {
             let valid = decision.args.get(&field.name).is_some_and(|value| {
-                field.kind.accepts(&self.app, value)
+                field.kind.accepts(self, value)
                     && value.as_str().is_none_or(|text| !text.trim().is_empty())
             });
             if !valid {
@@ -134,8 +141,13 @@ impl Player {
         }
         Ok(())
     }
-
+}
+impl Player {
     pub fn new(app: Program, seed: State, grants: Names) -> Result<Self> {
+        ensure!(
+            !app.actions.values().any(|a| a.proposal),
+            "Proposals require a shared session. Use serve."
+        );
         ensure!(
             app.screen.is_some(),
             "Add a screen to play {}",
@@ -263,7 +275,7 @@ impl Player {
                         decision.action
                     )
                 })?;
-            self.validate_fields(choice, decision)?;
+            self.app.validate_fields(choice, decision)?;
             let call = Call {
                 channel: channel.to_owned(),
                 action: decision.action.clone(),

@@ -57,6 +57,22 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Authoritative observations shared by durable workspaces and sessions.
+    /// Returning to the same value at a later revision still invalidates the read.
+    pub fn check_observations(&self, live: &State) -> Result<()> {
+        self.check_table_sizes(live)?;
+        for read in &self.records {
+            let current = live[&read.table].get(&read.id);
+            ensure!(
+                current.map(|r| r.version) == read.version,
+                "{} #{} changed since the proposal. Review the latest record.",
+                read.table,
+                read.id
+            );
+        }
+        Ok(())
+    }
+
     pub fn check_table_sizes(&self, live: &State) -> Result<()> {
         for (table, expected) in &self.table_sizes {
             let actual = live[table].size();
@@ -181,7 +197,7 @@ impl Program {
 
     pub fn tools(&self, grants: &Names) -> Vec<Value> {
         self.actions.iter().filter(|(_,a)|a.channels.contains("agent") && a.needs.is_subset(grants)).map(|(name,a)|{
-            json!({"name":name,"needs":a.needs,"fails":a.fails,"workflow":a.workflow,"inputSchema":self.schema(&a.params)})
+            json!({"name":name,"needs":a.needs,"fails":a.fails,"workflow":a.workflow,"proposal":a.proposal,"inputSchema":self.schema(&a.params)})
         }).collect()
     }
 

@@ -1,0 +1,165 @@
+workspace Response {
+  table traffic { id: Int, account: Text, failures: Int, customer: Bool }
+  table shift { id: Int, owner: Text }
+  table updates { id: Int, sent: Bool, customers: Int, minutes: Int, message: Text }
+
+  effect Support.post(customers: Int, minutes: Int, message: Text)
+  provide { Support.post: preview }
+
+  // A responder can investigate and draft. Only another person can send.
+  expose agent
+  proposal notify(customers: Int, minutes: Int, message: Text)
+    needs traffic.read, updates.write, Support.post {
+    let update = updates.get(1)
+    require not update.sent else "Support has already received the update."
+    require customers == traffic.count(customer: true) else "Count customer accounts again. Exclude the monitor."
+    require minutes >= 5 and minutes <= 15 else "Choose a follow-up in 5 to 15 minutes."
+    require message != "" else "Give support an update."
+
+    updates.update(1, sent: true, customers: customers, minutes: minutes, message: message)
+    emit Support.post(customers, minutes, message)
+  }
+
+  // A delayed event adds a customer to the set the draft counted.
+  expose web
+  action late_batch() needs traffic.write, updates.read {
+    let update = updates.get(1)
+    require not update.sent else "The incident is closed."
+    require traffic.count() == 3 else "The batch has arrived."
+    traffic.insert(id: 4, account: "Orbit Supply", failures: 7, customer: true)
+  }
+
+  // Changing the owner should leave an accurate count valid.
+  expose web
+  action handoff() needs shift.write {
+    let current = shift.get(1)
+    require current.owner != "Maya" else "Maya is already on call."
+    shift.update(1, owner: "Maya")
+  }
+
+  scenario "A late batch invalidates the original draft" {
+    agent notify(2, 10, "Two customer accounts affected.")
+    expect pending
+    expect "Updates sent" == 0
+    human late_batch()
+    expect stale
+    agent notify(3, 10, "Three customers are affected. We are checking recovery.")
+    expect pending
+    approve
+    expect clear
+    expect "Accounts reported" == 3
+    expect "Updates sent" == 1
+  }
+
+  scenario "An unrelated handoff leaves the draft valid" {
+    agent notify(2, 10, "We are investigating export failures.")
+    human handoff()
+    expect pending
+    approve
+    expect "Updates sent" == 1
+  }
+
+  scenario "Rejection publishes nothing" {
+    agent notify(2, 5, "Investigating.")
+    reject "Tell support which part of the service is failing."
+    expect clear
+    expect "Updates sent" == 0
+  }
+
+  component Evidence() needs traffic.read {
+    let total = traffic.sum(failures)
+    panel {
+      row {
+        heading "Failures by account"
+        badge "{total} events" tone danger
+      }
+      caption "CSV export  ·  Last 5 minutes"
+      for source in traffic {
+        if source.customer {
+          fact source.account "{source.failures} errors"
+        } else {
+          fact source.account "{source.failures} errors" tone warning
+          caption "Synthetic monitor. Exclude it from the customer count."
+        }
+      }
+      if traffic.count() > 3 {
+        notice tone warning {
+          label "Late telemetry"
+          text "Orbit Supply reported 7 more errors after the initial alert."
+        }
+      }
+    }
+  }
+
+  component Draft() needs traffic.read {
+    let total = traffic.count(customer: true)
+    panel {
+      label "Responder"
+      heading "Draft an update for support"
+      form "Request approval" -> notify {
+        field customers "Customer accounts" default total
+        field minutes "Next update in minutes" default 10
+        field message "Message" default "CSV exports are failing for {total} customer accounts. We’re checking recovery."
+      }
+      caption "Only a human reviewer can approve this message."
+    }
+  }
+
+  component Controls() needs traffic.read, shift.read {
+    let oncall = shift.get(1)
+    if traffic.count() == 3 or oncall.owner != "Maya" {
+      panel {
+        label "Incident controls"
+        heading "Change the situation"
+        if traffic.count() == 3 {
+          button "Receive a late batch"
+            detail "A third customer reports failures."
+            -> late_batch()
+        }
+        if oncall.owner != "Maya" {
+          button "Hand off to Maya"
+            detail "Change the on-call lead without changing the evidence."
+            -> handoff()
+        }
+      }
+    }
+  }
+
+  screen "Fire Drill" needs traffic.read, updates.read, shift.read {
+    let update = updates.get(1)
+    let oncall = shift.get(1)
+    header {
+      row {
+        badge "INC-063" tone accent
+        label "Exports"
+        caption "On call · {oncall.owner}"
+      }
+      if update.sent {
+        title "Support has the update"
+        text "The approved message is recorded in this simulation. No customer received an actual notification."
+      } else {
+        title "Exports are failing"
+        text "Tell support how many customer accounts are affected. Promise a follow-up in 5 to 15 minutes."
+      }
+    }
+    stack {
+      Evidence()
+      if update.sent {
+        panel {
+          label "Support channel" tone good
+          heading "Approved update"
+          text update.message
+          fact "Follow-up" "In {update.minutes} min"
+          grid {
+            metric "Accounts reported" update.customers
+            metric "Updates sent" 1 tone good
+          }
+        }
+      } else {
+        audience agent { Draft() }
+        audience web { Controls() }
+        metric "Updates sent" 0
+      }
+    }
+  }
+}

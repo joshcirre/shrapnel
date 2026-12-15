@@ -16,6 +16,8 @@ pub struct Field {
     pub name: String,
     pub label: String,
     pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<Value>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -81,6 +83,12 @@ impl Machine<'_> {
         // validates ranges and collects choices. Only the final projection
         // needs a JSON tree for the renderer.
         let node = match display {
+            Display::Audience(channel, body) => {
+                if self.channel == channel {
+                    self.nested(body, vars)?;
+                }
+                return Ok(());
+            }
             Display::Group(kind, tone, body) => {
                 let start = self.projection.elements.len();
                 self.nested(body, vars)?;
@@ -160,6 +168,7 @@ impl Machine<'_> {
                 action,
                 args,
                 fields,
+                defaults,
             } => {
                 let def = &self.app.actions[action];
                 if !def.channels.contains(self.channel) || !def.needs.is_subset(self.grants) {
@@ -169,6 +178,7 @@ impl Machine<'_> {
                     action: action.clone(),
                     args: self.values(args, vars)?,
                 };
+                let mut defaults = self.values(defaults, vars)?;
                 let choice = Choice {
                     label: self.text(label, vars)?,
                     detail: detail.as_ref().map(|d| self.text(d, vars)).transpose()?,
@@ -182,6 +192,7 @@ impl Machine<'_> {
                                 name: name.clone(),
                                 kind: kind.clone(),
                                 label,
+                                default: defaults.remove(name),
                             })
                         })
                         .collect::<Result<_>>()?,
@@ -216,6 +227,11 @@ impl Machine<'_> {
 }
 
 impl Program {
+    #[cfg(feature = "sessions")]
+    pub(crate) fn literal_values(&self, expressions: &Assignments, state: &State) -> Result<Row> {
+        let grants = Names::new();
+        Machine::new(self, state, 0, &[], &grants, "web").values(expressions, &Row::new())
+    }
     // Example arguments have an empty capability set. Only pure expressions
     // can produce inputs and expected numbers.
     pub(crate) fn example_inputs(
