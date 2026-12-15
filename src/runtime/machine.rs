@@ -4,13 +4,67 @@ use anyhow::bail;
 use std::{borrow::Cow, collections::BTreeSet};
 pub(super) mod screen;
 
+#[derive(Default)]
+struct Reads {
+    all: bool,
+    ids: BTreeSet<i64>,
+}
+
+impl Reads {
+    fn point(&mut self, id: i64) {
+        if !self.all {
+            self.ids.insert(id);
+        }
+    }
+
+    // Observation order is part of the durable journal format. An action can
+    // insert or edit rows, never remove them. After a scan the final table
+    // therefore covers every original row and every insert, in order.
+    fn collect(
+        seen: BTreeMap<String, Self>,
+        base: &State,
+        state: &State,
+        version: i64,
+    ) -> (Vec<Observation>, BTreeMap<String, usize>) {
+        let mut records = Vec::new();
+        let mut sizes = BTreeMap::new();
+        for (table, reads) in seen {
+            let before = &base[&table];
+            let after = &state[&table];
+            let observe = |id, old: Option<&Record>, new: &Record| Observation {
+                table: table.clone(),
+                id,
+                version: old.map(|r| r.version),
+                before: old.map(|r| r.fields.clone()),
+                after: (new.version == version).then(|| new.fields.clone()),
+            };
+            if reads.all {
+                sizes.insert(table.clone(), before.size());
+                let unchanged = before.ptr_eq(after);
+                records.reserve(after.size());
+                for (id, new) in after {
+                    let old = if unchanged { Some(new) } else { before.get(id) };
+                    records.push(observe(*id, old, new));
+                }
+            } else {
+                records.extend(
+                    reads
+                        .ids
+                        .into_iter()
+                        .map(|id| observe(id, before.get(&id), &after[&id])),
+                );
+            }
+        }
+        (records, sizes)
+    }
+}
+
 struct Machine<'a> {
     app: &'a Program,
     state: Cow<'a, State>,
     version: i64,
     observe: bool,
-    seen: BTreeSet<(String, i64)>,
-    scans: Names,
+    seen: BTreeMap<String, Reads>,
     effects: Vec<Effect>,
     answers: &'a [Answer],
     cursor: usize,
@@ -44,8 +98,7 @@ impl<'a> Machine<'a> {
             answers,
             grants,
             channel,
-            seen: BTreeSet::new(),
-            scans: Names::new(),
+            seen: BTreeMap::new(),
             effects: vec![],
             cursor: 0,
             budget: 100_000,
@@ -76,9 +129,7 @@ impl<'a> Machine<'a> {
         // A projection never becomes a proposal. For a persistent action,
         // record all dependencies, including rows excluded by a filter.
         if self.observe {
-            self.scans.insert(table.to_owned());
-            self.seen
-                .extend(rows.keys().map(|id| (table.to_owned(), *id)));
+            self.seen.entry(table.to_owned()).or_default().all = true;
         }
         Ok(rows)
     }
@@ -293,7 +344,7 @@ impl<'a> Machine<'a> {
                         .get(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
                     if self.observe {
-                        self.seen.insert((table.clone(), id));
+                        self.seen.entry(table.clone()).or_default().point(id);
                     }
                     Self::bind_record(vars, binding, record);
                 }
@@ -366,20 +417,20 @@ impl<'a> Machine<'a> {
                         .get_mut(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
                     if self.observe {
-                        self.seen.insert((table.clone(), id));
+                        self.seen.entry(table.clone()).or_default().point(id);
                     }
                     record.version = self.version;
-                    record.fields.extend(changes);
+                    record.fields_mut().extend(changes);
                 }
                 Step::Insert(table, assignments) => {
                     let fields = self.values(assignments, vars)?;
                     let id = fields["id"].as_i64().context("Invalid row ID")?;
                     if self.observe {
-                        self.seen.insert((table.clone(), id));
+                        self.seen.entry(table.clone()).or_default().point(id);
                     }
                     let record = Record {
                         version: self.version,
-                        fields,
+                        fields: fields.into(),
                     };
                     let rows = self.state.to_mut().get_mut(table).unwrap();
                     ensure!(!rows.contains_key(&id), "{table} #{id} already exists");
@@ -478,33 +529,12 @@ impl Program {
             Flow::Return(_) => bail!("Unexpected return"),
         };
         ensure!(answers.len() == m.cursor, "Unused replies in journal");
-        let records = m
-            .seen
-            .into_iter()
-            .map(|(table, id)| {
-                let old = state[&table].get(&id);
-                let new = &m.state[&table][&id];
-                Observation {
-                    table,
-                    id,
-                    version: old.map(|r| r.version),
-                    before: old.map(|r| r.fields.clone()),
-                    after: (new.version == version).then(|| new.fields.clone()),
-                }
-            })
-            .collect();
+        let (records, table_sizes) = Reads::collect(m.seen, state, &m.state, version);
         let effects = m.effects;
         Ok(Execution {
             state: m.state.into_owned(),
             entry: Entry {
-                table_sizes: m
-                    .scans
-                    .into_iter()
-                    .map(|table| {
-                        let size = state[&table].size();
-                        (table, size)
-                    })
-                    .collect(),
+                table_sizes,
                 call,
                 records,
                 effects,

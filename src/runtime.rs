@@ -4,7 +4,7 @@ mod machine;
 pub use machine::screen::{Choice, Decision, Field, Projection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub type Row = BTreeMap<String, Value>;
 // Retain the original sorted, JSON-compatible tables. Snapshots share
@@ -16,7 +16,15 @@ pub type State = BTreeMap<String, Table>;
 pub struct Record {
     // A change keeps its identity when accepted on main. Versions are opaque.
     pub version: i64,
-    pub fields: Row,
+    pub fields: Arc<Row>,
+}
+
+impl Record {
+    /// History, read observations and forks can share a record's values.
+    /// A writer pays for a copy only when another snapshot needs the old row.
+    pub fn fields_mut(&mut self) -> &mut Row {
+        Arc::make_mut(&mut self.fields)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -39,8 +47,8 @@ pub struct Observation {
     pub table: String,
     pub id: i64,
     pub version: Option<i64>,
-    pub before: Option<Row>,
-    pub after: Option<Row>,
+    pub before: Option<Arc<Row>>,
+    pub after: Option<Arc<Row>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -57,18 +65,25 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub(crate) fn check_version(
+        live: &State,
+        table: &str,
+        id: i64,
+        version: Option<i64>,
+    ) -> Result<()> {
+        ensure!(
+            live[table].get(&id).map(|r| r.version) == version,
+            "{table} #{id} changed since the proposal. Review the latest record."
+        );
+        Ok(())
+    }
+
     /// Authoritative observations shared by durable workspaces and sessions.
     /// Returning to the same value at a later revision still invalidates the read.
     pub fn check_observations(&self, live: &State) -> Result<()> {
         self.check_table_sizes(live)?;
         for read in &self.records {
-            let current = live[&read.table].get(&read.id);
-            ensure!(
-                current.map(|r| r.version) == read.version,
-                "{} #{} changed since the proposal. Review the latest record.",
-                read.table,
-                read.id
-            );
+            Self::check_version(live, &read.table, read.id, read.version)?;
         }
         Ok(())
     }
@@ -230,7 +245,7 @@ impl Program {
                     id,
                     Record {
                         version: 1,
-                        fields: row,
+                        fields: row.into(),
                     },
                 );
             }

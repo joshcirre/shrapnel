@@ -482,3 +482,63 @@ fn warm_verification_reloads_durable_events_and_checks_the_stored_program_identi
         .unwrap();
     assert!(Database::verify(&path).is_err());
 }
+
+#[test]
+fn scans_reject_reverted_edits_even_on_rows_excluded_by_a_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"workspace Impact {
+        table events { id: Int, count: Int, customer: Bool }
+        expose agent
+        proposal mark() needs events.write {
+            require events.count(customer: true) == 1 else "Changed"
+            events.update(1, count: 9)
+            events.insert(id: 3, count: 0, customer: true)
+            require events.count(customer: true) == 2 else "Missing insert"
+        }
+        expose web
+        action toggle() needs events.write {
+            let source = events.get(2)
+            events.update(2, count: 1 - source.count)
+        }
+        screen "Impact" needs events.read {
+            metric "Customers" events.count(customer: true)
+            metric "Events" events.sum(count)
+            audience agent { button "Mark" -> mark() }
+            audience web { button "Toggle" -> toggle() }
+        }
+    }"#;
+    let app = Image {
+        source: source.into(),
+        grants: compile(source).unwrap().grants(),
+        seed:
+            r#"{"events":[{"id":1,"count":2,"customer":true},{"id":2,"count":0,"customer":false}]}"#
+                .into(),
+    };
+    let path = dir.path().join("events.sqlite");
+    let mut db = Database::open(&path, app).unwrap();
+    let choose = |at, action| change(at, json!({"kind":"choose","choice":action}));
+    send(&mut db, &agent(), choose(0, "mark"), 200);
+    send(&mut db, &reviewer(), choose(1, "toggle"), 200);
+    send(&mut db, &reviewer(), choose(2, "toggle"), 200);
+    drop(db);
+    let mut db = Database::open(&path, Database::read_image(&path).unwrap()).unwrap();
+    let state = look(&mut db);
+    assert_eq!(state["metrics"], json!({"Customers":1,"Events":2}));
+    assert_eq!(state["reviews"][0]["status"], "stale");
+    assert!(
+        state["reviews"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("events #2 changed")
+    );
+    assert_eq!(
+        send(&mut db, &reviewer(), approve(3, 1), 409)["code"],
+        "stale_proposal"
+    );
+    let original = send(&mut db, &reviewer(), json!({"op":"view","at":1}), 200);
+    assert_eq!(original["reviews"][0]["status"], "ready");
+    send(&mut db, &agent(), choose(3, "mark"), 200);
+    send(&mut db, &reviewer(), approve(4, 4), 200);
+    assert_eq!(look(&mut db)["metrics"], json!({"Customers":2,"Events":9}));
+    assert_eq!(Database::verify(&path).unwrap()["events"], 5);
+}

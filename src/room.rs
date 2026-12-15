@@ -222,7 +222,10 @@ struct Proposal {
     label: String,
     fields: Vec<Value>,
     choice_hash: String,
+    // Point reads and writes live here. Unchanged rows read during scans
+    // share their original immutable table with the corresponding snapshot.
     entry: Entry,
+    scans: State,
 }
 
 #[derive(Clone, Debug, Serialize)]

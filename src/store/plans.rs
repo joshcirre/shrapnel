@@ -11,7 +11,7 @@ struct Proposal {
     dependencies: BTreeSet<i64>,
     prerequisites: BTreeSet<i64>,
     entry: Entry,
-    current: Vec<Option<crate::runtime::Row>>,
+    current: Vec<Option<std::sync::Arc<crate::runtime::Row>>>,
 }
 
 // Every write carries the ID of the proposal that last touched it. Only an

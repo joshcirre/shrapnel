@@ -8,6 +8,43 @@ pub(super) struct Outcome {
 }
 
 impl Proposal {
+    // The event digest is computed over the complete entry. Only the
+    // retained review omits read-only rows covered by a table snapshot.
+    fn retain(entry: &Entry) -> Entry {
+        let Entry {
+            call,
+            answers,
+            effects,
+            table_sizes,
+            records,
+        } = entry;
+        Entry {
+            call: call.clone(),
+            answers: answers.clone(),
+            effects: effects.clone(),
+            table_sizes: table_sizes.clone(),
+            records: records
+                .iter()
+                .filter(|row| row.after.is_some() || !table_sizes.contains_key(&row.table))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    fn check_reads(&self, live: &State) -> Result<()> {
+        self.entry.check_observations(live)?;
+        for (name, original) in &self.scans {
+            // The membership size is checked above. The common case needs
+            // just a pointer comparison. A distinct tree needs every version.
+            if !original.ptr_eq(&live[name]) {
+                for (id, row) in original {
+                    Entry::check_version(live, name, *id, Some(row.version))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn decision(&self) -> Decision {
         Decision {
             action: self.entry.call.action.clone(),
@@ -20,7 +57,7 @@ impl App {
     // Both the original action reads and the control that offered it matter.
     // Recheck the actor's grants, fixed arguments, defaults and exact output.
     pub(super) fn recheck(&self, pending: &Proposal, state: &State) -> Result<Execution> {
-        pending.entry.check_observations(state)?;
+        pending.check_reads(state)?;
         let projection = self.screen(state, pending.author.role, false)?;
         let decision = pending.decision();
         let choice = projection
@@ -43,7 +80,7 @@ impl App {
             &[],
         )?;
         ensure!(
-            trial.wait.is_none() && trial.entry == pending.entry,
+            trial.wait.is_none() && Proposal::retain(&trial.entry) == pending.entry,
             "This proposal would produce different changes. Request a fresh draft."
         );
         Ok(trial)
@@ -144,7 +181,13 @@ impl App {
                         label: option.label.clone(),
                         fields,
                         choice_hash: digest(option)?,
-                        entry: trial.entry.clone(),
+                        scans: trial
+                            .entry
+                            .table_sizes
+                            .keys()
+                            .map(|name| (name.clone(), base.state[name].clone()))
+                            .collect(),
+                        entry: Proposal::retain(&trial.entry),
                     }));
                 } else {
                     next.state = trial.state;

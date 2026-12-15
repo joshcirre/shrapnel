@@ -572,7 +572,7 @@ fn a_point_edit_preserves_the_original_tree_and_its_ordered_wire_format() {
         .unwrap()
         .get_mut(&2)
         .unwrap()
-        .fields
+        .fields_mut()
         .insert("price".into(), json!(500));
     assert_eq!(after["items"][&2].fields["price"], 7);
     assert_eq!(seed["items"][&2].fields["price"], 7);

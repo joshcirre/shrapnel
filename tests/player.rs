@@ -217,7 +217,7 @@ fn run_import_uses_a_pinned_seed_and_the_actual_buttons_at_each_checkpoint() {
         .unwrap()
         .get_mut(&8041)
         .unwrap()
-        .fields
+        .fields_mut()
         .insert("charges".into(), json!(0));
     let grants = app.grants();
     assert!(
