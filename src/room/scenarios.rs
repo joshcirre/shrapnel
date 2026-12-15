@@ -14,6 +14,12 @@ impl App {
     }
 
     pub fn scenario(&self, title: &str) -> Result<()> {
+        self.record(title).map(|_| ())
+    }
+
+    /// Return the verified session behind a successful regression test.
+    /// Rejected attempts and assertions are not committed events.
+    pub fn record(&self, title: &str) -> Result<Journal> {
         let steps = self
             .program
             .scenarios
@@ -26,7 +32,7 @@ impl App {
                 .with_context(|| location.clone())?;
         }
         journal.verify(self)?;
-        Ok(())
+        Ok(journal)
     }
 
     pub(super) fn run_step(&self, journal: &mut Journal, step: &ScenarioStep) -> Result<()> {
@@ -64,7 +70,9 @@ impl App {
                 let options = self.screen(&base.state, actor.role, false)?;
                 let expected = Decision {
                     action: action.clone(),
-                    args: self.program.literal_values(args, &base.state)?,
+                    args: self
+                        .program
+                        .scenario_values(args, &base.state, &Row::new())?,
                 };
                 let (index, choice) = options
                     .choices
@@ -101,6 +109,48 @@ impl App {
             ScenarioStep::Pending => {
                 self.recheck(draft()?, &base.state)
                     .context("Expected a reviewable proposal")?;
+                return Ok(());
+            }
+            ScenarioStep::Preview {
+                action,
+                effect,
+                args,
+            } => {
+                let pending = draft()?;
+                ensure!(
+                    &pending.entry.call.action == action,
+                    "Expected a draft of {action}"
+                );
+                self.recheck(pending, &base.state)
+                    .context("Expected a reviewable proposal")?;
+                let mut previews = pending
+                    .entry
+                    .effects
+                    .iter()
+                    .filter(|item| item.preview && &item.effect == effect);
+                let actual = previews
+                    .next()
+                    .with_context(|| format!("Missing preview of {effect}"))?;
+                ensure!(
+                    previews.next().is_none(),
+                    "Expected just one preview of {effect}"
+                );
+                // Bind the actual submitted values, including those from an
+                // external responder. Never substitute the reference answer.
+                let vars = pending
+                    .entry
+                    .call
+                    .args
+                    .iter()
+                    .map(|(key, value)| (format!("draft.{key}"), value.clone()))
+                    .collect();
+                let expected = self.program.scenario_values(args, &base.state, &vars)?;
+                for (key, value) in expected {
+                    ensure!(
+                        actual.args.get(&key) == Some(&value),
+                        "Preview of {effect} differs at {key}"
+                    );
+                }
                 return Ok(());
             }
             ScenarioStep::Stale => {

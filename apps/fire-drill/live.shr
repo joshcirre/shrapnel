@@ -45,7 +45,7 @@ workspace Response {
     human late_batch()
     expect stale
     agent notify(customers: 3, minutes: 10, message: "Three customers are affected. We are checking recovery.")
-    expect pending
+    expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)
     approve
     expect clear
     expect "Accounts reported" == 3

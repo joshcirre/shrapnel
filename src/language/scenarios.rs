@@ -13,6 +13,11 @@ pub enum ScenarioStep {
     Approve,
     Reject(String),
     Pending,
+    Preview {
+        action: String,
+        effect: String,
+        args: Assignments,
+    },
     Stale,
     Clear,
     Metric(String, i64),
@@ -32,6 +37,7 @@ impl Parser<'_> {
         };
         let mut steps = vec![];
         let mut assertions = 0;
+        let mut pending = None;
         self.expect("{")?;
         while !self.eat("}") {
             let mut location = self.position();
@@ -63,6 +69,9 @@ impl Parser<'_> {
                     } else {
                         None
                     };
+                    if blocked.is_none() && (role == "agent" || def.proposal) {
+                        pending = Some(action.clone());
+                    }
                     ScenarioStep::Choose {
                         agent: role == "agent",
                         action,
@@ -78,14 +87,40 @@ impl Parser<'_> {
                     assertions += 1;
                     match self.take()?.as_str() {
                         "pending" => ScenarioStep::Pending,
+                        "preview" => {
+                            let action = pending.as_ref().context(
+                                "Place expect preview after a draft and before its review",
+                            )?;
+                            let effect = self.dotted()?;
+                            let signature = p
+                                .effects
+                                .get(&effect)
+                                .with_context(|| format!("Unknown effect {effect}"))?;
+                            let scope = p.actions[action]
+                                .params
+                                .iter()
+                                .map(|(key, kind)| (format!("draft.{key}"), kind.clone()))
+                                .collect();
+                            let preview = ContextTypes {
+                                program: p,
+                                contract: &contract,
+                                scope,
+                            };
+                            ScenarioStep::Preview {
+                                action: action.clone(),
+                                effect,
+                                args: self.args(&preview, signature)?,
+                            }
+                        }
                         "stale" => ScenarioStep::Stale,
                         "clear" => ScenarioStep::Clear,
                         "blocked" => bail!(
                             "Place expect blocked immediately after an agent or human decision"
                         ),
                         metric => {
-                            let label: String = serde_json::from_str(metric)
-                                .context("Expected pending, stale, clear or a quoted metric")?;
+                            let label: String = serde_json::from_str(metric).context(
+                                "Expected pending, preview, stale, clear or a quoted metric",
+                            )?;
                             self.expect("==")?;
                             let negative = self.eat("-");
                             let number = self
@@ -100,6 +135,9 @@ impl Parser<'_> {
                 }
                 _ => bail!("Expected agent, human, approve, reject or expect in {title}"),
             };
+            if matches!(step, ScenarioStep::Approve | ScenarioStep::Reject(_)) {
+                pending = None;
+            }
             steps.push((location, step));
         }
         ensure!(assertions > 0, "Scenario {title} needs an expectation");

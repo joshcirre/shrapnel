@@ -195,3 +195,100 @@ fn offline_example_failures_point_to_the_actual_call_or_assertion_after_imports(
         assert!(line.contains(expected), "{case}");
     }
 }
+
+#[test]
+fn preview_assertions_check_the_actual_draft_and_an_exactly_once_effect() {
+    let call = "emit Support.post(customers, minutes, message)";
+    let preview =
+        "expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)";
+    assert!(LIVE.contains(preview));
+    for (before, after, expected) in [
+        ("draft.minutes", "draft.customers + 1", "differs at minutes"),
+        ("draft.minutes", "draft.message", "Expected Int"),
+        ("draft.minutes", "draft.missing", "Unknown value draft"),
+        (
+            "expect preview Support.post",
+            "expect preview Unknown.send",
+            "Unknown effect",
+        ),
+        (
+            "expect preview Support.post",
+            "approve expect preview Support.post",
+            "before its review",
+        ),
+        (
+            call,
+            "emit Support.post(customers, minutes, \"Different wording\")",
+            "differs at message",
+        ),
+        (call, &format!("{call} {call}"), "Expected just one preview"),
+        (call, "", "Missing preview of Support.post"),
+        (
+            "Support.post: preview",
+            "Support.post: outbox",
+            "Missing preview of Support.post",
+        ),
+    ] {
+        let source = LIVE.replace(before, after);
+        let image = Image {
+            grants: compile(LIVE).unwrap().grants(),
+            source,
+            seed: INPUT.into(),
+        };
+        let error = image.compile().err().expect("a failing assertion");
+        assert!(
+            format!("{error:#}").contains(expected),
+            "{after}: {error:#}"
+        );
+        assert!(
+            error
+                .downcast_ref::<shrapnel::language::Location>()
+                .is_some(),
+            "{after}"
+        );
+    }
+    assert_eq!(
+        fingerprint(LIVE),
+        fingerprint(&LIVE.replace(preview, "expect pending"))
+    );
+}
+
+#[test]
+fn record_saves_only_verified_scenario_events_and_refuses_to_replace_any_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.sqlite");
+    let record = |scenario: &str| {
+        Command::new(BIN)
+            .args([
+                "--app",
+                "apps/fire-drill/live.shr",
+                "record",
+                scenario,
+                "--out",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    assert!(!record("Missing scenario").status.success());
+    assert!(!path.exists());
+    let saved = record("A wrong follow-up interval leaves the original draft intact");
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let report: Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(report["journal"]["events"], 2);
+    let contents = fs::read(&path).unwrap();
+    assert!(
+        !record("An unrelated handoff leaves the draft valid")
+            .status
+            .success()
+    );
+    assert_eq!(contents, fs::read(&path).unwrap());
+    assert_eq!(
+        shrapnel::room::storage::Database::verify(&path).unwrap(),
+        report["journal"]
+    );
+}

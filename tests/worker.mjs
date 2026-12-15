@@ -83,6 +83,9 @@ test('native → SQLite-backed Durable Object → native, with restarts and matc
     const report = JSON.parse(execFileSync(bin,['--app',copy,'verify-session'],{cwd:root}));
     assert.deepEqual(report,verified);
     const resumed = await start(t,{keys,db:copy,restart:true});
+    const comparison = JSON.parse(execFileSync(bin,['--app','apps/fire-drill/live.shr','compare','--from',copy],{cwd:root}));
+    assert.equal(comparison.matches,true);
+    assert.deepEqual(comparison.recording,verified);
     try { await scenario.resumed(resumed.url,verified); }
     finally { await resumed.close(); }
 

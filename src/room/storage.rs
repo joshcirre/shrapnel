@@ -113,7 +113,7 @@ impl Database {
         Ok((image, journal.events))
     }
 
-    fn recover(path: &Path) -> Result<(Image, App, Journal)> {
+    pub(super) fn recover(path: &Path) -> Result<(Image, App, Journal)> {
         let image = Self::read_image(path)?;
         let app = image.compile()?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;

@@ -61,6 +61,21 @@ enum Command {
     },
     /// Recheck every event in a saved shared .sqlite session
     VerifySession,
+    /// Run a named scenario and save its verified decisions as a new shared session
+    Record {
+        scenario: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Check a candidate program against a verified session, without saving changes
+    Compare {
+        /// A shared .sqlite recording, including its original seed and grants
+        #[arg(long)]
+        from: PathBuf,
+        /// Include the first differing values or error text in the private report
+        #[arg(long)]
+        values: bool,
+    },
     /// Save an independently verified SQLite copy of the Postgres session
     #[cfg(feature = "cloud")]
     Snapshot {
@@ -234,6 +249,29 @@ fn run(cli: Cli) -> Result<Value> {
         );
         return shrapnel::room::storage::Database::verify(&app_path);
     }
+    if let Command::Compare { from, values } = cli.command {
+        ensure!(
+            cli.db.is_none()
+                && cli.allow.is_none()
+                && (app_path.extension().is_some_and(|s| s == "shr")
+                    || app_path.as_os_str() == "@embedded"),
+            "Use --app candidate.shr compare --from recorded.sqlite. The recording supplies its seed and grants."
+        );
+        let candidate = compile_file(&app_path).with_context(|| app_path.display().to_string())?;
+        return shrapnel::room::storage::Database::compare(&from, candidate, values);
+    }
+    if let Command::Record { scenario, out } = cli.command {
+        ensure!(
+            cli.db.is_none()
+                && !app_path.extension().is_some_and(|s| s == "sqlite")
+                && out.extension().is_some_and(|s| s == "sqlite"),
+            "Record a scenario from source with --out NEW.sqlite. Omit --db."
+        );
+        let image = live::image(&app_path, cli.allow)?;
+        let journal = image.compile()?.record(&scenario)?;
+        let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
+        return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
+    }
     if let Command::Pack(options) = cli.command {
         ensure!(
             cli.allow.is_none() && cli.db.is_none(),
@@ -366,6 +404,8 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Keys { .. }
         | Command::Worker(_)
         | Command::VerifySession
+        | Command::Record { .. }
+        | Command::Compare { .. }
         | Command::Check
         | Command::Tools
         | Command::Play { .. }
@@ -439,6 +479,7 @@ fn diagnostic(e: &anyhow::Error) -> Value {
 
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
+    let comparing = matches!(cli.command, Command::Compare { .. });
     let result = if let Command::Test { paths, json } = cli.command {
         tester::run(paths, cli.app, cli.db, cli.allow, json)
     } else if let Command::Trial(options) = cli.command {
@@ -451,7 +492,7 @@ fn main() -> std::process::ExitCode {
     } else {
         run(cli).map(|value| {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());
-            true
+            !comparing || value["matches"] == true
         })
     };
     match result {

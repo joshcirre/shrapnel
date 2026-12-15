@@ -76,13 +76,20 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 | --- | --- |
 | `expect blocked "reason"` | The immediately preceding `agent` or `human` decision fails validation with exactly this message. The room stays at the same step. |
 | `expect pending` | Exactly one draft is still reviewable. |
+| `expect preview Queue.assign(ticket: 43, team: Team.Identity, urgent: true)` | One fresh draft contains exactly one preview of the named effect with these typed arguments. |
 | `expect stale` | An attempt to approve the only draft returns `stale_proposal`. |
 | `expect clear` | The review queue is empty. |
 | `expect "Updates sent" == 1` | The metric on the reviewer's screen has that value. |
 
 Run `./shr test apps/fire-drill/live.shr` for the five live cases. Use `./shr test apps/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./shr test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
-Use [`./fire-drill trial`](trials.md) to have an external agent answer the same scenario, including interruptions by the human. The runner can save a verified session and grade the declared outcomes.
+To check the actual follow-up time and wording, use the values the responder proposed. `draft` is in scope inside `expect preview` for the pending action. All arguments are checked against the effect signature. A missing or duplicate preview of that effect fails the test. Other named effects are independent.
+
+```text
+expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)
+```
+
+Use [`./fire-drill trial`](trials.md) to have an external agent answer the same scenario, including interruptions by the human. The runner can save a verified session and grade the declared outcomes. Use [`record` and `compare`](compare.md) to test a code change against a prior session.
 
 ### What invalidates a draft
 

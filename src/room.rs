@@ -2,6 +2,8 @@
 //! native server, the Worker, and the language's executable scenarios.
 //! Transport supplies identity and durable storage, never application rules.
 mod access;
+#[cfg(feature = "native")]
+mod compare;
 mod decisions;
 mod journal;
 #[cfg(feature = "cloud")]

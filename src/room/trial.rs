@@ -30,6 +30,7 @@ impl ScenarioStep {
         matches!(
             self,
             Self::Pending
+                | Self::Preview { .. }
                 | Self::Stale
                 | Self::Clear
                 | Self::Metric(..)

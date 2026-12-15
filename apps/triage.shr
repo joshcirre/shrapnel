@@ -28,7 +28,7 @@ workspace Triage {
   scenario "Two people handle different tickets" {
     agent route(id: 43, team: Team.Identity, urgent: true)
     human route(id: 42, team: Team.Payments, urgent: false)
-    expect pending
+    expect preview Queue.assign(ticket: 43, team: Team.Identity, urgent: true)
     approve
     expect "Assigned" == 2
     expect "Urgent" == 1

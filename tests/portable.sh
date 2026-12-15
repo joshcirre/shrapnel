@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p target
 work=$(mktemp -d "$PWD/target/portable-XXXXXX")
-trap 'rm -f "$work/host.sqlite" "$work/linux.sqlite" "$work/paused.sqlite" "$work/turn.json" "$work/agent.json" "$work/index.html"; rmdir "$work"' EXIT
+trap 'rm -f "$work/host.sqlite" "$work/linux.sqlite" "$work/paused.sqlite" "$work/turn.json" "$work/agent.json" "$work/index.html" "$work/record.sqlite"; rmdir "$work"' EXIT
 ./shr --db "$work/host.sqlite" fork night
 ./shr --app "$work/host.sqlite" agent night handoff '{"id":42,"next":"Maya"}' >/dev/null
 cp "$work/host.sqlite" "$work/linux.sqlite"
@@ -30,6 +30,11 @@ echo "Resumed in Linux and verified the completed journal on the original host."
 # target tree, writable filesystem or network is needed for a language test.
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
   shrapnel:local --app @embedded test | grep '5 passed, 0 failed'
+docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
+  --user "$(id -u):$(id -g)" -v "$work:/work" shrapnel:local --app @embedded \
+  record "A late batch invalidates the original draft" --out /work/record.sqlite
+./shr --app apps/fire-drill/live.shr compare --from "$work/record.sqlite" | grep '"matched_events": 4'
+echo "The native candidate matched all four decisions recorded in Linux."
 
 # A browser-compatible checkpoint needs no database. Give an isolated native
 # agent only the original choice and compare the resulting run on the host.

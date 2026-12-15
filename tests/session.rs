@@ -602,6 +602,7 @@ fn previews_are_private_rehearsals_at_an_exact_checkpoint_and_never_reach_storag
     let mut private = image();
     private.source = private
         .source
+        .replace("expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)", "expect pending")
         .replace("Support.post: preview", "Support.post: outbox");
     let private = private.compile().unwrap();
     let mut log = Journal::new(&private);
@@ -609,4 +610,108 @@ fn previews_are_private_rehearsals_at_an_exact_checkpoint_and_never_reach_storag
     assert_eq!(hidden.status, 200);
     assert_eq!(hidden.body["previews"], json!([]));
     assert!(!hidden.body.to_string().contains("Investigating."));
+}
+
+#[test]
+fn an_edited_program_is_checked_against_the_verified_original_including_forks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("incident.sqlite");
+    let mut db = open(&file);
+    let choose = |at, name| change(at, json!({"kind":"choose","choice":name}));
+    let in_fork = |mut request: Value| {
+        request["room"] = json!("other");
+        request["id"] = json!(format!("other-{}", request["id"].as_str().unwrap()));
+        request
+    };
+    send(&mut db, &agent(), notify(0, 2), 200);
+    send(&mut db, &reviewer(), choose(1, "handoff"), 200);
+    send(&mut db, &reviewer(), approve(2, 1), 200);
+    let mut fork = change(1, json!({"kind":"fork","name":"other"}));
+    fork["id"] = json!("forked");
+    send(&mut db, &reviewer(), fork, 200);
+    send(&mut db, &reviewer(), in_fork(choose(2, "late_batch")), 200);
+    send(&mut db, &agent(), in_fork(notify(3, 3)), 200);
+    send(&mut db, &reviewer(), in_fork(approve(4, 4)), 200);
+    drop(db);
+    let original = std::fs::read(&file).unwrap();
+    let compare = |from: &str, to: &str, values| {
+        assert!(LIVE.contains(from));
+        Database::compare(&file, compile(&LIVE.replace(from, to)).unwrap(), values).unwrap()
+    };
+    // Rephrasing a pure condition and changing presentation are both fine.
+    for report in [
+        compare("minutes <= 15", "minutes < 16", false),
+        compare("tone danger", "tone warning", false),
+    ] {
+        assert_eq!(report["matches"], true, "{report}");
+        assert_eq!(report["matched_events"], 7);
+        assert_ne!(
+            report["candidate_fingerprint"],
+            report["recording"]["fingerprint"]
+        );
+    }
+    let diff = compare(
+        "require customers == traffic.",
+        "require customers < 3 else \"Private reason\" require customers == traffic.",
+        false,
+    );
+    assert_eq!(diff["matched_events"], 5);
+    assert_eq!(
+        diff["first_difference"],
+        json!({"kind":"blocked","room":"other","at":3,"seq":6,"action":"notify"})
+    );
+    assert!(!diff.to_string().contains("Private reason"));
+    let diff = compare("owner: \"Maya\"", "owner: \"Morgan\"", true);
+    assert_eq!(diff["first_difference"]["kind"], "record");
+    assert_eq!(diff["first_difference"]["table"], "shift");
+    assert_eq!(diff["first_difference"]["seq"], 2);
+    assert_eq!(diff["first_difference"]["candidate"], "Morgan");
+    for (from, to, kind) in [
+        ("workspace Response", "workspace Other", "schema"),
+        (
+            "table shift { id: Int, owner: Text }",
+            "table shift { id: Int, owner: Text, present: Bool }",
+            "schema",
+        ),
+        ("default 10", "default 8", "choice"),
+        ("action late_batch", "proposal late_batch", "review"),
+        ("name: source.account", "name: \"Anonymous\"", "facts"),
+        (
+            "metric \"Updates sent\" 0",
+            "metric \"Updates sent\" 4",
+            "metric",
+        ),
+        ("caption \"CSV export", "caption \"All exports", "evidence"),
+        ("screen \"Fire Drill\"", "screen \"Alert\"", "title"),
+    ] {
+        let diff = compare(from, to, false);
+        assert_eq!(diff["first_difference"]["kind"], kind, "{diff}");
+        assert_eq!(diff["first_difference"]["seq"], 0);
+    }
+    let diff = compare(
+        "needs traffic.read, updates.write",
+        "needs traffic.read, updates.write, shift.read",
+        false,
+    );
+    assert_eq!(diff["matches"], true);
+    let extra = LIVE
+        .replace(
+            "effect Support.post",
+            "effect Extra.send() effect Support.post",
+        )
+        .replace(
+            "needs traffic.read, updates.write",
+            "needs Extra.send, traffic.read, updates.write",
+        );
+    let diff = Database::compare(&file, compile(&extra).unwrap(), false).unwrap();
+    assert_eq!(
+        diff["first_difference"],
+        json!({"kind":"capability","seq":0,"requested":"Extra.send"})
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    rusqlite::Connection::open(&file)
+        .unwrap()
+        .execute("DELETE FROM turns WHERE seq=4", [])
+        .unwrap();
+    assert!(Database::compare(&file, compile(LIVE).unwrap(), false).is_err());
 }

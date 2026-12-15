@@ -63,6 +63,10 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
     assert.deepEqual(report,result);
     assert.equal((await stat(out)).mode & 0o077,0);
     assert.deepEqual(JSON.parse(execFileSync(bin,['--app',out,'verify-session'],{cwd})),result);
+    const regression = JSON.parse(execFileSync(binary,['--app','@embedded','compare','--from',out],{cwd}));
+    assert.equal(regression.matches,true);
+    assert.equal(regression.matched_events,13);
+    assert.deepEqual(regression.recording,result);
     assert.ok(spawnSync(binary,['snapshot','--out',out],{env,cwd}).status>0);
     const reopened = await start(t,{db:out,restart:true,keys});
     assert.deepEqual(await verify(reopened.url),result);

@@ -211,3 +211,82 @@ fn typed_evidence_is_explicit_and_available_only_in_the_agent_projection() {
         );
     }
 }
+
+#[test]
+fn matching_metrics_can_hide_a_changed_support_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("trial.sqlite");
+    invoke(
+        &["--save", db.to_str().unwrap()],
+        &[draft(0, 2), draft(2, 3)],
+        true,
+    );
+    let original = std::fs::read(&db).unwrap();
+    let candidate = dir.path().join("candidate.shr");
+    let broken = include_str!("../apps/fire-drill/live.shr").replace(
+        "emit Support.post(customers, minutes, message)",
+        "if customers == 3 and minutes == 8 { emit Support.post(customers, minutes + 1, message) }
+         else { emit Support.post(customers, minutes, message) }",
+    );
+    std::fs::write(&candidate, broken).unwrap();
+    let seed = candidate.with_extension("seed.json");
+    std::fs::write(&seed, include_str!("../apps/fire-drill/live.seed.json")).unwrap();
+    // The written scenarios use a ten-minute interval. This recording uses
+    // eight and catches a change that only affects those inputs.
+    let check = Command::new(BIN)
+        .arg("test")
+        .arg(&candidate)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+    std::fs::write(&seed, "Not the recording's seed.").unwrap();
+    for show in [false, true] {
+        let mut cmd = Command::new(BIN);
+        cmd.arg("--app")
+            .arg(&candidate)
+            .arg("compare")
+            .arg("--from")
+            .arg(&db);
+        if show {
+            cmd.arg("--values");
+        }
+        let result = cmd.output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            result.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["recording"]["verified"], true);
+        assert_eq!(report["matches"], false);
+        assert_eq!(report["matched_events"], 2);
+        let diff = &report["first_difference"];
+        assert_eq!(diff["kind"], "effect");
+        assert_eq!(diff["effect"], "Support.post");
+        assert_eq!(diff["path"], json!([0, "args", "minutes"]));
+        assert_eq!(diff["seq"], 3);
+        assert_eq!(diff["at"], 2);
+        if show {
+            assert_eq!(diff["recorded"], 8);
+            assert_eq!(diff["candidate"], 9);
+        } else {
+            assert!(diff.get("recorded").is_none() && diff.get("candidate").is_none());
+        }
+        assert!(!report.to_string().contains("CSV recovery"));
+    }
+    let result = Command::new(BIN)
+        .args(["--app", DRILL, "compare", "--from"])
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["matches"], true);
+    assert_eq!(report["matched_events"], 4);
+    assert_eq!(original, std::fs::read(&db).unwrap());
+}

@@ -77,6 +77,13 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     const report = JSON.parse(result.stdout.trim().split('\n').at(-1));
     assert.equal(report.passed,true);
     assert.deepEqual(run(['--app',db,'verify-session']),report.journal);
+    const compare = run(['--app','@embedded','compare','--from',db]);
+    assert.equal(compare.matches,true);
+    assert.deepEqual(compare.recording,report.journal);
+    const baseline = run(['record','Two people handle different tickets','--out','tickets.sqlite']);
+    assert.equal(baseline.journal.events,3);
+    assert.equal(run(['compare','--from','tickets.sqlite']).matched_events,3);
+    assert.equal(run(['--app','tickets.sqlite','verify-session']).digest,baseline.journal.digest);
     const packed = run(['--app',db,'worker','--out','trial-worker']);
     assert.equal(packed.events,4);
     assert.equal(packed.base_digest,report.journal.digest);

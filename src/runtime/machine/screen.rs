@@ -315,9 +315,14 @@ impl Machine<'_> {
 
 impl Program {
     #[cfg(feature = "sessions")]
-    pub(crate) fn literal_values(&self, expressions: &Assignments, state: &State) -> Result<Row> {
+    pub(crate) fn scenario_values(
+        &self,
+        expressions: &Assignments,
+        state: &State,
+        vars: &Row,
+    ) -> Result<Row> {
         let grants = Names::new();
-        Machine::new(self, state, 0, &[], &grants, "web").values(expressions, &Row::new())
+        Machine::new(self, state, 0, &[], &grants, "web").values(expressions, vars)
     }
     // Example arguments have an empty capability set. Only pure expressions
     // can produce inputs and expected numbers.

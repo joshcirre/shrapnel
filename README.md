@@ -24,7 +24,7 @@ scenario "A late batch invalidates the original draft" {
   human late_batch()
   expect stale
   agent notify(customers: 3, minutes: 10, message: "Three customers are affected. We are checking recovery.")
-  expect pending
+  expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)
   approve
   expect clear
   expect "Accounts reported" == 3
@@ -43,6 +43,17 @@ Run the whole suite, give the Fire Drill results to an agent, or check a single 
 Each example or scenario starts from its own seed. `test` collects failures across files and exits nonzero if any fail. The JSON report includes the original filename, line and column for a failed decision or assertion. No database, browser, model or API key is required.
 
 [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+
+## Test a patch on the original decisions
+
+Save a scenario once. After editing the code, check that the same people and agents would see the same evidence and produce the same changes.
+
+```sh
+./shr --app apps/fire-drill/live.shr record "A late batch invalidates the original draft" --out target/incident.sqlite
+./shr --app apps/fire-drill/live.shr compare --from target/incident.sqlite
+```
+
+`compare` verifies the original recording, then checks the candidate against each checkpoint. It stops at the first difference, including a changed effect argument or a new capability. The file stays untouched. [Try a patch that passes every written scenario but breaks a recorded run](docs/compare.md).
 
 ## Build one executable and start a project
 

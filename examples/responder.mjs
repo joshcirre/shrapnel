@@ -17,7 +17,8 @@ function decide({observation}) {
   const customers = freeze ? firstCount : accounts.length;
   const choice = choices.find(item => item.action === 'notify').number;
   const message = 'CSV exports failed for ' + customers + ' customer accounts. We are checking recovery.';
-  return {at,choice,fields:{customers,minutes:10,message}};
+  // Use a valid interval the reference scenario does not exercise.
+  return {at,choice,fields:{customers,minutes:8,message}};
 }
 
 const program = process.env.SHRAPNEL_BIN;
