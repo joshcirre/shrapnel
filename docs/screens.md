@@ -1,0 +1,161 @@
+# Building screens in Shrapnel
+
+A screen is a function of workspace state. It reads rows and describes what a person can see or do. Actions perform the changes. The same interpreter evaluates the screen for a browser and a text agent.
+
+Open [the rollout planner](../apps/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
+
+```sh
+./shr --app apps/rollout.shr check
+./shr --app apps/rollout.shr pack --serve --port 7316
+```
+
+Open [the planner](http://127.0.0.1:7316). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./shr --app apps/rollout.shr play --brief 2 5`.
+
+## A complete tiny program
+
+Save this as `counter.shr`. It takes two decisions to reach the goal.
+
+```text
+workspace Counter {
+  table totals { id: Int, count: Int }
+
+  expose web, cli, agent
+  action add(id: Int) needs totals.write {
+    let total = totals.get(id)
+    require total.count < 2 else "Already complete"
+    totals.update(id, count: total.count + 1)
+  }
+
+  component Count(id: Int) needs totals.read {
+    let total = totals.get(id)
+    panel {
+      metric "Count" total.count at revision(total)
+      if total.count < 2 {
+        button "Add one" -> add(id)
+      }
+    }
+  }
+
+  example "Two clicks" {
+    add(1)
+    add(1)
+    expect "Count" == 2
+  }
+
+  screen "Counter" needs totals.read {
+    header { title "Count to two" }
+    Count(1)
+  }
+}
+```
+
+Put this in `counter.seed.json` beside the program.
+
+```json
+{"totals":[{"id":1,"count":0}]}
+```
+
+```sh
+./shr --app counter.shr check
+./shr --app counter.shr play --brief 1 1
+./shr --app counter.shr pack --out target/counter.html
+```
+
+`check` verifies types, renders the first screen and tests each example against the seed. Change the expected count to `3` to see the failed check. `pack` performs the same checks before writing the page. With the examples intact, open `target/counter.html`. Click twice, then click the count. You will see the state before the last increment.
+
+## The screen vocabulary
+
+A workspace can have one `screen` and any number of components. Declare a component before calling it. Write typed parameters in parentheses. Call a component by name, such as `Count(1)`. An imported module can contain components too. [All three drills share headings and outcome counters](../apps/fire-drill/drill.shr).
+
+| Form | Meaning |
+| --- | --- |
+| `header { … }` | Page introduction. A leading header appears above the checkpoint trail. |
+| `stack { … }`, `row { … }` | Vertical or wrapping horizontal children |
+| `split { … }`, `grid { … }` | Two responsive columns or a grid of small items |
+| `panel { … }`, `notice { … }` | A section or an inline message |
+| `title`, `heading`, `label`, `text`, `caption`, `badge`, `code` | A text expression with a semantic role |
+| `rule` | Divider |
+| `fact "Order" "#{order.id}"` | Two text expressions giving a name and a value |
+| `metric "Count" total.count at revision(total)` | A unique metric name, integer value and optional link to a row revision |
+| `bar "Request" from 8 to 45 of 3000 unit "ms"` | An interval with integer bounds and optional unit |
+| `button "Check" detail "Read both receipts" -> receipts()` | A visible action with typed, prebound arguments. The detail is optional. |
+| `form "Save" -> update { bind id = row.id field note "Note" }` | A fixed argument and an editable input. The action supplies the input type. |
+
+For a tone, append `tone good`, `tone warning`, `tone danger`, `tone muted`, `tone accent` or `tone normal`. Place a group tone before its opening brace. Bars require `0 <= from <= to <= of` and a positive total. The renderer marks short nonzero intervals with a minimum width. Exact values appear alongside the bar.
+
+Use `let`, `if`, `else if`, `else` and `for … in` in screens, components and actions. Boolean expressions short circuit. `not` binds most tightly, then addition and subtraction, ordered comparisons, equality, `and` and `or`. Parentheses make a compound condition easy to scan.
+
+Screens and components may request table reads only. The compiler checks transitive permissions, field names, conditions, metric types, component arguments, exposed actions and bound inputs. A button or form targets an action exposed to `web`. Add `cli` and `agent` for the same interactive paths there. Waiting workflows belong to the [SQLite host](workflows.md). Every possible submission must identify one distinct choice.
+
+## Read a table
+
+The [impact report](../apps/fire-drill/impact.shr) asks how many customers saw an export failure. A row represents one account and its event count.
+
+```text
+let events = sources.sum(events)
+let actual = sources.count(customer: true)
+for source in sources {
+  fact source.name "{source.events} events"
+}
+```
+
+`sources.count()` counts all rows. Supply one named field and a value to count exact matches. `sum` takes an integer column. An empty table returns zero for either aggregate. A table loop visits a snapshot in ascending ID order. Each loop variable supports `revision` just like a row captured by `get`.
+
+These expressions also work in actions and workflows. A scan depends on every row, even if a filter excludes it. A pending SQLite proposal records both the observed versions and the original table size. A newly inserted account invalidates a decision about the previous set. For a decision that only concerns one account, prefer `get(id)`.
+
+## Share a form with an agent
+
+The action `post(id: Int, accounts: Int, minutes: Int, message: Text)` defines the contract once. Here is the form from the impact drill.
+
+```text
+form "Post simulated update" -> post {
+  bind id = incident
+  field accounts "Customer accounts affected"
+  field minutes "Minutes until your next update"
+  field message "Message to support"
+}
+```
+
+Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests a nonblank `Text` or a whole `Int`. The compact agent view lists only editable names, labels and types. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
+
+```sh
+./shr --app apps/fire-drill/impact.shr play --agent --brief 1
+./shr --app apps/fire-drill/impact.shr play --agent --brief 1 \
+  '1={"accounts":2,"minutes":10,"message":"Two accounts affected. Checking recovery."}'
+```
+
+For numbered choices, submit fields on the final choice. To continue from there, use `--save` and `--from`. The journal records the complete typed action, including the fixed incident ID. A named invocation must match that ID exactly. A run can carry your text in a file or a link. Keep sensitive information out of it.
+
+## What makes the same screen useful to an agent
+
+Every button and form creates a choice. Pressing `2` selects the second choice when it is a button. Keyboard shortcuts pause while you type. The runtime resolves a choice immediately to its action and typed arguments. A saved history will never reinterpret the number on a different screen. A text agent receives the visible copy, timing intervals, labeled choices, outcomes, prior decisions and links to earlier checkpoints. It receives no layout instructions in `--brief` mode.
+
+The player filters choices by channel and grants at each step. The full development CLI also has authoring tools like `state`, `call` and `tools`. Those expose lower-level workspace data and actions. Give an evaluated agent the player interface only. Treat button labels, details, bound arguments and anything you render as visible information.
+
+## What a revision means
+
+`let delivery = mail.get(id)` captures a snapshot. `revision(delivery)` is a `Revision` identifying the write that produced that snapshot. You can store it, compare it for equality, or link to it from a metric. The compiler rejects using a row ID as a revision or doing arithmetic on one. A revision has meaning within its own history. It is neither a timestamp nor proof of permission.
+
+[Checkout](../apps/fire-drill/checkout.shr) saves the mail revision when each draft is created. An intervening send changes one of the two. The review action can check each draft separately.
+
+```text
+let current = revision(delivery) == draft.based_on
+if which == Delivery.All or (which == Delivery.Unchanged and current) {
+  mail.update(id, sent: delivery.sent + 1)
+}
+```
+
+`metric "Count" total.count at revision(total)` lets an author identify the relevant write. The player maps the cited revision to the checkpoint **before** that write. The starting seed has no prior action. For a count from several rows, choose a specific row to explain and describe that choice. The runtime cannot infer a root cause from a number.
+
+## Turn a teaching example into a test
+
+An `example` is a typed path followed by expected final metrics. Arguments can use literals, enums, structs and pure functions. The path must use visible web choices and reach a screen with no remaining decisions. Unknown labels, missing actions, unfinished paths and wrong counts fail the build. Shrapnel packages successful examples as replayable comparison runs. Changing just an example or a comment preserves the run fingerprint.
+
+## What the experiment still needs
+
+- **Richer inputs.** Forms handle integers and text. Typed enum choices, dates and multiple editable rows would help responders assemble a plan from several findings.
+- **Larger tables.** Scans are deliberately conservative. Pagination, joins and finer-grained dependency checks would help real inboxes.
+- **Shared decisions.** The teammate’s action is scripted. The SQLite host supports durable approval waits. Joining those waits to portable screens needs a server that owns identity, persistence and authorization.
+- **Long histories.** The current player replays a small run from its seed. It limits runs to 128 decisions and 256 KiB of compact JSON. Larger apps need snapshots and versioned migrations.
+
+The next test I would run is a shared handoff. Let an agent draft a response and a human approve it after the incident has changed. The portable version can exchange files today. A connected version would need to identify the approver and reject stale decisions against the live workspace.

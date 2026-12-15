@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p target
 work=$(mktemp -d "$PWD/target/portable-XXXXXX")
-trap 'rm -f "$work/host.sqlite" "$work/linux.sqlite" "$work/paused.sqlite"; rmdir "$work"' EXIT
+trap 'rm -f "$work/host.sqlite" "$work/linux.sqlite" "$work/paused.sqlite" "$work/turn.json" "$work/agent.json" "$work/index.html"; rmdir "$work"' EXIT
 ./shr --db "$work/host.sqlite" fork night
 ./shr --app "$work/host.sqlite" agent night handoff '{"id":42,"next":"Maya"}' >/dev/null
 cp "$work/host.sqlite" "$work/linux.sqlite"
@@ -25,3 +25,21 @@ docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
   --app /work/paused.sqlite resume 1 --step 2 true | grep '"status": "completed"'
 ./shr --app "$work/paused.sqlite" replay 1 | grep '"verified": true'
 echo "Resumed in Linux and verified the completed journal on the original host."
+
+# A browser-compatible checkpoint needs no database. Give an isolated native
+# agent only the original choice and compare the resulting run on the host.
+checkout=apps/fire-drill/checkout.shr
+./shr --app "$checkout" play 2 --save "$work/turn.json" >/dev/null
+docker_player() {
+  docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
+    -v "$work:/work" shrapnel:local --app "$checkout" "$@"
+}
+docker_player play --agent --from /work/turn.json 2 2 --save /work/agent.json >/dev/null
+./shr --app "$checkout" play --from "$work/agent.json" | grep '"Payment requests": 1'
+./shr --app "$checkout" play --from "$work/agent.json" | grep '"Duplicate charges": 0'
+echo "Linux finished the payment review. The original host reconstructed its ledger."
+
+# The image carries the portable interpreter too. No compiler or network is needed.
+docker_player pack --title "Fire Drill" --with apps/fire-drill/handoff.shr \
+  --with apps/fire-drill/impact.shr --out /work/index.html
+PLAYER="$work/index.html" node --test tests/player.mjs

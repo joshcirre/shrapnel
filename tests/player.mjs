@@ -1,0 +1,108 @@
+// Compare the actual distributable against the native agent interface.
+// Requires only Node and a completed ./fire-drill build.
+import {test} from 'node:test';
+import {readFileSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+
+const file = process.env.PLAYER || 'site/index.html';
+const page = readFileSync(file, 'utf8');
+const extract = id => page.split('id="' + id + '">')[1].split('</script>')[0];
+const manifest = JSON.parse(extract('manifest'));
+const bytes = Buffer.from(extract('runtime'),'base64');
+const module = new WebAssembly.Module(bytes);
+const runtime = new WebAssembly.Instance(module,{}).exports;
+
+function call(op, request) {
+  const data = Buffer.from(JSON.stringify(request));
+  const ptr = runtime.input(data.byteLength);
+  assert.ok(ptr);
+  new Uint8Array(runtime.memory.buffer, ptr, data.byteLength).set(data);
+  const len = runtime.invoke(op);
+  return JSON.parse(Buffer.from(runtime.memory.buffer,runtime.output(),len).toString('utf8'));
+}
+
+test('the single-file delivery uses an import-free interpreter and carries no local paths', () => {
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  assert.equal(bytes.includes('/Users/'), false);
+  assert.equal(bytes.includes('/home/'), false);
+  assert.equal(page.includes(resolve('.')), false);
+  assert.deepEqual(manifest.apps.map(app => app.workspace), ['Checkout','Handoff','Impact']);
+  assert.equal(JSON.parse(extract('start')),null);
+});
+
+test('the example printed in the screen guide builds and replays outside Fire Drill', t => {
+  const guide = readFileSync('docs/screens.md','utf8');
+  const fenced = kind => guide.split('```' + kind + '\n')[1].split('\n```')[0];
+  const dir = mkdtempSync(resolve(tmpdir(),'shrapnel-counter-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const app = resolve(dir,'counter.shr');
+  const build = (...args) => JSON.parse(execFileSync('target/debug/shrapnel',['--app',app,...args]));
+  writeFileSync(app,fenced('text'));
+  writeFileSync(resolve(dir,'counter.seed.json'),fenced('json'));
+  assert.deepEqual(build('check').verified_examples,['Two clicks']);
+  const final = build('play','--brief','1','1');
+  assert.deepEqual(final.metrics,{Count:2});
+  assert.deepEqual(final.origins,{Count:1});
+  // Template data is embedded as JSON. It must never introduce a script tag.
+  writeFileSync(app,fenced('text').replace('Count to two','</script><script>untrusted</script>'));
+  const wasm = resolve(dir,'player.wasm');
+  const out = resolve(dir,'counter.html');
+  writeFileSync(wasm,bytes);
+  build('pack','--wasm',wasm,'--out',out);
+  assert.equal(readFileSync(out,'utf8').includes('<script>untrusted'),false);
+});
+
+for (const app of manifest.apps) {
+  test(app.workspace + ' · browser and native agent agree at every checkpoint', () => {
+    const first = call(0, {source:app.source, seed:app.seed});
+    const script = 'apps/fire-drill/'+app.workspace.toLowerCase()+'.shr';
+    let endings = 0;
+    function visit(frame) {
+      assert.equal(frame.error,undefined);
+      const steps = frame.run.steps;
+      assert.ok(steps.length <= 4);
+      const args = steps.map(x => x.action + (x.args ? '=' + JSON.stringify(x.args) : ''));
+      const cli = execFileSync('target/debug/shrapnel',['--app',script,'play','--agent', ...args]);
+      assert.deepEqual(frame,JSON.parse(cli.toString()));
+      assert.deepEqual(first,call(1,{run:frame.run,at:0}));
+      if (frame.choices.length === 0) endings++;
+      for (const [index, choice] of frame.choices.entries()) {
+        if (!choice.fields) {
+          visit(call(1,{run:frame.run,choose:[choice.decision]}));
+          continue;
+        }
+        // Open-ended input has no finite set of endings. Exercise each branch
+        // at the boundaries of the useful window and across both count errors.
+        const submit = fields => call(1,{run:frame.run,picks:[index+1],fields});
+        const values = {accounts:2,minutes:10,message:'Two accounts.\nChecking again soon.'};
+        assert.match(submit({...values,id:123}).error,/not an editable field/);
+        assert.equal(submit({...values,minutes:1.5}).field,'minutes');
+        assert.equal(submit({...values,message:'  '}).field,'message');
+        assert.match(submit({...values,minutes:0}).error,/between 1 and 60/);
+        for (const minutes of [1,4,5,10,15,16,60]) {
+          for (const accounts of [0,2,500]) {
+            const result = submit({...values,minutes,accounts});
+            assert.equal(result.metrics['Count error'],Math.abs(2-accounts));
+            assert.equal(result.metrics['Missed window'],Number(minutes < 5 || minutes > 15));
+            assert.equal(result.metrics['Skipped grouping'],Number(!frame.run.steps[0].args.group));
+            visit(result);
+          }
+        }
+      }
+    }
+    visit(first);
+    assert.equal(endings,{Checkout:28,Handoff:36,Impact:42}[app.workspace]);
+    for (const run of Object.values(app.runs)) {
+      const debrief = call(1,{run});
+      assert.equal(debrief.choices.length,0);
+      assert.ok(Object.keys(debrief.metrics).length);
+    }
+    assert.match(call(1,{run:{...first.run,fingerprint:"wrong"}}).error,/different workspace/);
+    assert.match(call(1,{run:{...first.run,metrics:{}}}).error,/unknown field/);
+    assert.match(call(1,{choose:[{action:'absent'}]}).error,/not offered/);
+    assert.deepEqual(call(1,{}),first);
+  });
+}

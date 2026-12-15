@@ -1,0 +1,6 @@
+{
+  "features": [
+    { "id": 1, "name": "Search", "percent": 10 },
+    { "id": 2, "name": "Checkout", "percent": 0 }
+  ]
+}

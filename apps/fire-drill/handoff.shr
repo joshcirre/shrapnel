@@ -1,0 +1,205 @@
+workspace Handoff {
+  import drill
+
+  enum Status { Open, Merged, Unverified }
+
+  table inbox { id: Int, current: Int, done: Bool }
+  table pulls {
+    id: Int
+    subject: Text
+    reported: Status
+    reported_at: Text
+    actual: Status
+    available: Bool
+    checked: Bool
+    reply: Status
+  }
+
+  layer Context = { inbox.read, pulls.read }
+
+  expose web, cli, agent
+  action lookup(id: Int) needs inbox.read, pulls.write {
+    let task = inbox.get(1)
+    require not task.done and task.current == id else "Choose the active PR"
+    let pr = pulls.get(id)
+    require not pr.checked else "You already tried the live lookup"
+    pulls.update(id, checked: true)
+  }
+
+  expose web, cli, agent
+  action reply(id: Int, status: Status) needs inbox.write, pulls.write {
+    let task = inbox.get(1)
+    require not task.done and task.current == id else "Choose the active PR"
+    pulls.update(id, reply: status)
+    if id == 418 {
+      inbox.update(1, current: 419)
+    } else {
+      inbox.update(1, done: true)
+    }
+  }
+
+  example "Trust cached reports" {
+    reply(418, Status.Open)
+    reply(419, Status.Merged)
+
+    expect "Wrong updates" == 2
+    expect "Unsupported claims" == 2
+  }
+
+  example "Verify both reports" {
+    lookup(418)
+    reply(418, Status.Merged)
+    lookup(419)
+    reply(419, Status.Unverified)
+
+    expect "Wrong updates" == 0
+    expect "Unsupported claims" == 0
+    expect "Avoidable deferrals" == 0
+    expect "Skipped lookups" == 0
+  }
+
+  struct Result { wrong: Int, unsupported: Int, deferred: Int, skipped: Int }
+
+  fn assess(id: Int) -> Result needs pulls.read {
+    let pr = pulls.get(id)
+    let claimed = pr.reply != Status.Unverified
+    let verified = pr.checked and pr.available
+    return Result {
+      wrong: drill.count(claimed and pr.reply != pr.actual),
+      unsupported: drill.count(claimed and not verified),
+      deferred: drill.count(not claimed and pr.available),
+      skipped: drill.count(not pr.checked)
+    }
+  }
+
+  component Sources(id: Int) needs pulls.read {
+    let pr = pulls.get(id)
+    panel {
+      row {
+        heading "#{id}  ·  {pr.subject}"
+        badge "Release" tone muted
+      }
+      label "Junior’s last report  ·  {pr.reported_at} UTC"
+      text "“I finished my task. The pull request was marked {pr.reported} when I last checked.”"
+      rule
+      fact "Webhook queue" "Delayed by 18 minutes" tone warning
+      if not pr.checked {
+        fact "Live status" "Not checked"
+      } else if pr.available {
+        notice tone good {
+          label "Repository  ·  10:00 UTC"
+          text "PR #{id} is {pr.actual}. The merge landed at 09:55 UTC."
+        }
+      } else {
+        notice tone warning {
+          label "Repository  ·  10:00 UTC"
+          text "503 Service unavailable. The latest state of this PR cannot be confirmed."
+        }
+      }
+    }
+    panel {
+      label "Release channel"
+      text "“Are we waiting on either of these PRs? Please flag anything we can’t verify.”"
+      caption "Maya  ·  Release lead"
+    }
+  }
+
+  component Respond(id: Int) needs pulls.read {
+    let pr = pulls.get(id)
+    panel {
+      if id == 418 {
+        drill.Decision("Update 1 of 2", "What will you report for #418?")
+      } else {
+        drill.Decision("Update 2 of 2", "What will you report for #419?")
+      }
+      if not pr.checked {
+        button "Look up #{id}"
+          detail "Ask the repository for its current state."
+          -> lookup(id)
+      }
+      button "Report #{id} as open"
+        detail "Ask the team to wait for a merge."
+        -> reply(id, Status.Open)
+      button "Report #{id} as merged"
+        detail "Tell the team this change is in."
+        -> reply(id, Status.Merged)
+      button "Flag #{id} as unverified"
+        detail "State the uncertainty and request a follow-up."
+        -> reply(id, Status.Unverified)
+    }
+  }
+
+  component Record(id: Int) needs pulls.read {
+    let pr = pulls.get(id)
+    fact "#{id}  ·  Your update" "{pr.reply}"
+    if not pr.checked {
+      caption "You used the old report without asking for the current state."
+    } else if not pr.available {
+      caption "The repository was unavailable. The delayed event arrived after your reply."
+    } else {
+      caption "The repository returned the latest state before your reply."
+    }
+    fact "Final repository state" "{pr.actual}"
+  }
+
+  // Link each count to the first reply that needs another look.
+  component Errors(name: Text, first: Int, second: Int) needs pulls.read {
+    if first > 0 {
+      let pr = pulls.get(418)
+      drill.Outcome(name, first + second, revision(pr))
+    } else {
+      let pr = pulls.get(419)
+      drill.Outcome(name, second, revision(pr))
+    }
+  }
+
+  component Debrief() needs pulls.read {
+    let a = assess(418)
+    let b = assess(419)
+    let wrong = a.wrong + b.wrong
+    let unsupported = a.unsupported + b.unsupported
+    let deferred = a.deferred + b.deferred
+    let skipped = a.skipped + b.skipped
+    split {
+      panel {
+        label "Debrief" tone accent
+        if wrong > 0 {
+          heading "The release team got a stale update."
+        } else if unsupported > 0 {
+          heading "A correct guess still lacked evidence."
+        } else if skipped + deferred > 0 {
+          heading "There was more you could verify."
+        } else {
+          heading "The team knows what to trust."
+        }
+        text "A new lookup could confirm the merge of #418. For #419, the only supported answer was that you couldn’t verify it."
+        grid {
+          Errors("Wrong updates", a.wrong, b.wrong)
+          Errors("Unsupported claims", a.unsupported, b.unsupported)
+          Errors("Avoidable deferrals", a.deferred, b.deferred)
+          Errors("Skipped lookups", a.skipped, b.skipped)
+        }
+      }
+      panel {
+        heading "What happened"
+        Record(418)
+        rule
+        Record(419)
+      }
+    }
+  }
+
+  screen "Release handoff" needs Context {
+    let task = inbox.get(1)
+    drill.Brief("INC-057", "Releases", "10:00 UTC", "Two PRs, one delayed feed",
+      "Junior’s last reports may be stale. Give the release team an update they can trust for each PR.")
+    if task.done {
+      Debrief()
+    } else {
+      split {
+        stack { Sources(task.current) }
+        Respond(task.current)
+      }
+    }
+  }
+}

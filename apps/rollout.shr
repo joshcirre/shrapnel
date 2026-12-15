@@ -1,0 +1,44 @@
+workspace Rollout {
+  table features { id: Int, name: Text, percent: Int }
+
+  expose web, cli, agent
+  action set_traffic(id: Int, percent: Int) needs features.write {
+    require percent >= 0 and percent <= 100 else "Choose a percentage from 0 to 100"
+    features.update(id, percent: percent)
+  }
+
+  component Traffic(id: Int) needs features.read {
+    let feature = features.get(id)
+    panel {
+      heading feature.name
+      bar "Traffic" from 0 to feature.percent of 100 unit "%" tone accent
+    }
+  }
+
+  component Controls(id: Int) needs features.read {
+    let feature = features.get(id)
+    panel {
+      label feature.name
+      for percent in [0, 10, 50, 100] {
+        if feature.percent != percent {
+          button "Set {feature.name} to {percent}%" -> set_traffic(id, percent)
+        }
+      }
+    }
+  }
+
+  screen "Traffic planner" needs features.read {
+    header {
+      title "Plan a gradual rollout"
+      text "Change a percentage, rewind and try another plan. The simulation saves your choices in this browser."
+    }
+    split {
+      for feature in features {
+        stack {
+          Traffic(feature.id)
+          Controls(feature.id)
+        }
+      }
+    }
+  }
+}

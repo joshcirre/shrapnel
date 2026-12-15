@@ -1,0 +1,13 @@
+{
+  "inbox": [{ "id": 1, "current": 418, "done": false }],
+  "pulls": [
+    {
+      "id": 418, "subject": "Fix token refresh", "reported": "Open", "reported_at": "09:42",
+      "actual": "Merged", "available": true, "checked": false, "reply": "Unverified"
+    },
+    {
+      "id": 419, "subject": "Reduce checkout retries", "reported": "Merged", "reported_at": "09:51",
+      "actual": "Open", "available": false, "checked": false, "reply": "Unverified"
+    }
+  ]
+}

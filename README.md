@@ -1,6 +1,52 @@
 # Shrapnel
 
-A small, local application language with a Rust interpreter. A program defines its tables, actions, possible external effects and a web view. Each successful action saves a checkpoint. Fork a checkpoint, try edits, and approve individual proposals against the current records on `main`.
+Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
+
+## Play Fire Drill
+
+Two orders time out. Only one customer has been charged. How do you finish both orders without charging anyone twice?
+
+Download [the standalone HTML file](site/index.html) with **Download raw file** on GitHub and open it in a browser. It works offline with no installation. To build from source with Rustup and a C toolchain, run `./fire-drill` and open [the local player](http://127.0.0.1:7313).
+
+1. Press `3` and then `1` to retry both payments and send both drafts.
+2. Click **Duplicate charges**. The player jumps to the decision that caused the duplicate.
+3. Press `2` three times to check receipts, reconcile the payments and send only unchanged drafts. Select **Compare runs**. Both paths started with the same evidence.
+
+The other drills cover a stale PR handoff and a written customer impact report. **View Shrapnel** shows the actual source and the agent's view of the current decision. **Share run** exports the selected checkpoint as a playable HTML file or a small JSON journal.
+
+[Walkthrough](docs/flagship.md) · [Build a screen](docs/screens.md) · [Deploy on a static host](docs/deploy.md) · [Run with Junior](integrations/junior/README.md)
+
+## What the language does
+
+This example in [checkout.shr](apps/fire-drill/checkout.shr) is both an executable test and a comparison run in the player.
+
+```text
+example "Retry everything" {
+  settle(Payment.Retry)
+  deliver(Delivery.All)
+
+  expect "Duplicate charges" == 1
+  expect "Missed orders" == 0
+  expect "Stale sends" == 1
+}
+```
+
+The interpreter checks that each action is offered at that checkpoint. It runs the actions against the seed, then checks the metrics computed from the resulting records. This is also how it verifies a run someone shares with you.
+
+```sh
+./shr --app apps/fire-drill/checkout.shr check
+./shr --app apps/fire-drill/checkout.shr play --agent --brief 3 1
+./shr --app apps/fire-drill/checkout.shr play --agent --brief 2 2 2
+./fire-drill build
+```
+
+`./fire-drill build` packs all three exercises into `site/index.html`. Publish the `site` directory to serve exactly the file you opened locally. Every browser owns its own progress. The file includes all source, fixtures and solutions. Only use data you can share.
+
+The experimental UI framework supplies read-only `screen` and `component` declarations, typed buttons and forms, layouts, trace bars and metrics linked to row revisions. [Impact report](apps/fire-drill/impact.shr) uses a form. [Rollout](apps/rollout.shr) is a small non-incident example. The browser renderer has no drill-specific rules.
+
+## Durable workspaces
+
+For a local app with a writable database, Shrapnel also has a SQLite host. Fork a checkpoint, make changes and approve individual proposals against the current records on `main`.
 
 [Dispatch](apps/dispatch.shr) handles an incident handoff. [Desk](apps/desk.shr) is a support inbox. [Release](apps/release.shr) rehearses making a draft PR ready for review. All three use synthetic data. The local host records proposed effects. It makes no model calls and sends no messages.
 
@@ -20,7 +66,7 @@ Open [Dispatch](http://127.0.0.1:7312) and select **Runs**. The first suggested 
 
 The [program](apps/dispatch.shr) imports [a routing module](apps/routing.shr). Shrapnel bundles both sources, the data and the journal into the SQLite workspace printed at startup. To reopen it after stopping the server, use `./shr --app path/to/Dispatch.sqlite dev`.
 
-Read the [language and workflow guide](docs/workflows.md) for syntax, typed providers, plans and replay. See the [flagship proposal](docs/flagship.md) for a potential first product.
+Read the [language and workflow guide](docs/workflows.md) for syntax, typed providers, plans and replay.
 
 ## Try a review in two minutes
 
@@ -85,7 +131,7 @@ The view builds a list, a detail panel and typed forms. Each row action receives
 1. Copy `apps/desk.shr` and give its workspace a unique name. Tables come first. Each needs an immutable `id: Int`. Fields can also hold `Text`, `Bool`, structs, enumerations and `Vec<T>` collections. Integers must fit the JavaScript safe range. An optional matching `.seed.json` maps table names to arrays of complete rows. A missing seed starts empty.
 2. Declare typed external effects, then actions. `expose` chooses the allowed callers. `needs` accepts a table’s `.read` or `.write` capability and named effects. Write access includes reads. The compiler checks use of each capability. At invocation the host also checks its grants.
 3. Use `table.get(id)` in a `let`, `table.insert(field: value, ...)` for complete rows, and `table.update(id, field: value, ...)` for partial changes. Use a Boolean, `==` or `!=` in `require`. String templates resolve parameters and captured fields. A double slash starts a comment.
-4. Add one optional list view after the actions. Run `./shr --app apps/mine.shr check` to compile and validate fixtures. Use `dev` to open a program with a view or `call` to run any CLI action.
+4. Add a list `view` for the SQLite host or a [screen](docs/screens.md) for the portable player. Run `./shr --app apps/mine.shr check` to compile and validate fixtures. Use `dev` for a view or `pack --serve` for a screen.
 
 Functions support typed returns, conditions and loops. Workflows can wait for typed answers and approvals. The built-in host has no ambient network access from Shrapnel code or custom page components. Changes to the program require a new database, for example `./shr --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Whitespace and comments can change without replacing the compiled program.
 
@@ -139,11 +185,17 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo build --locked
-node --test tests/web.mjs
+./fire-drill build
+cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
+node --test tests/web.mjs tests/player.mjs
+npm ci --prefix integrations/junior
+npm test --prefix integrations/junior
+npm ci --prefix tests/browser
+npm run browsers --prefix tests/browser
+npm test --prefix tests/browser
 tests/portable.sh
 ```
 
-The web test uses Node 26 and starts a temporary loopback host. The portability test requires the Docker image above. It hides the example programs, turns off networking, applies a proposal in a copy and resumes a paused workflow in Linux. It verifies the journal on the original host.
+The JS tests use Node 26. The browser tests run offline in Chromium, Firefox and WebKit. Set `PLAYER_URL` to check a hosted copy too. The portability test requires the Docker image above. It moves a drill from the host into a network-disabled Linux process and back, tests a Linux-built player, applies a SQLite proposal and resumes a paused workflow.
 
-[Parser and type checker](src/language.rs) · [Action interpreter](src/runtime.rs) · [Checkpoint store](src/store.rs) · [Web host](src/web.rs) · [UI](src/index.html) · [Workspace tests](tests/workspace.rs) · [Engine tests](tests/engine.rs)
+[Parser](src/language.rs) · [Screen compiler](src/language/screens.rs) · [Action interpreter](src/runtime.rs) · [Run replay](src/play.rs) · [Browser renderer](src/player) · [Checkpoint store](src/store.rs) · [Web host](src/web.rs) · [Tests](tests)

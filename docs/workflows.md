@@ -51,7 +51,7 @@ This is deterministic replay over a small language. Runs with many waits repeat 
 
 ## Language reference
 
-Programs use declarations in dependency order. A workspace can import a sibling module with `import routing` on its own line. The compiler reads `routing.shr` at build time and embeds its declarations in `module routing { ... }`. A module holds types and functions. It can use names from earlier declarations. Functions cannot be recursive and imports are local to the top-level program.
+Programs use declarations in dependency order. A workspace can import a sibling module with `import routing` on its own line. The compiler reads `routing.shr` at build time and embeds its declarations in `module routing { ... }`. A module holds types, functions and [screen components](screens.md). It can use names from earlier declarations. Functions cannot be recursive and imports are local to the top-level program.
 
 ```text
 enum Team { Payments, Identity, Platform }
@@ -73,7 +73,9 @@ fn validate(item: Recommendation) -> Team fails { Error } {
 
 Construct a record with `Recommendation { team: Team.Identity, evidence: ["Token expired"] }`. Externally an enum is a string and a struct is a JSON object with exactly its declared fields. Vectors are homogeneous arrays. Empty JSON arrays are valid when the schema supplies their type. Literal lists in code require at least one item for inference.
 
-Use `let`, lexical blocks, `if` and `else`, `for item in items`, `return` and `fail`. Comparisons include `==`, `!=`, `<` and `>`. Integer addition and subtraction check the safe range. Text supports interpolation and concatenation. `len(items)` counts elements and `join(lines, " · ")` combines a vector of text. Evaluation has a 100,000-instruction budget per pass. This is a local interpreter with trusted input, not an isolation mechanism.
+Use `let`, lexical blocks, `if`, `else if`, `else`, `for item in items`, `return` and `fail`. Comparisons include `==`, `!=`, `<`, `<=`, `>=` and `>`. Combine conditions with `and`, `or` and `not`. Integer addition and subtraction check the safe range. Text supports interpolation and concatenation. `len(items)` counts elements and `join(lines, " · ")` combines a vector of text. Evaluation has a 100,000-instruction budget per pass. Run trusted programs only.
+
+A loop over a table visits a snapshot in ID order. `issues.count(open: true)` counts open records. `items.sum(price)` sums an integer column. A scan observes all rows and the original size of the table. If a new row appears while an approval is pending, the approval is stale even when the original table was empty. For a narrower dependency, read a single row with `get(id)`.
 
 Functions may read declared tables. Their reads join the caller’s dependency set. Writes and emissions belong in actions and workflows. Only workflows can wait. `fails { Error }` covers explicitly raised enum failures and nested calls. Host errors and legacy `require ... else "message"` guards remain runtime errors.
 

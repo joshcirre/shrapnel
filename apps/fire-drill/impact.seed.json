@@ -1,0 +1,10 @@
+{
+  "incidents": [
+    {"id": 63, "stage": "Alert", "grouped": false, "drafted_at": 1, "accounts": 0, "minutes": 0, "message": ""}
+  ],
+  "sources": [
+    {"id": 1, "name": "Canyon Bikes", "events": 12, "customer": true},
+    {"id": 2, "name": "Marble Studio", "events": 8, "customer": true},
+    {"id": 3, "name": "export-probe", "events": 480, "customer": false}
+  ]
+}

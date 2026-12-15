@@ -1,0 +1,12 @@
+#!/bin/sh
+# The same artifact runs from disk and on a static host.
+set -eu
+cd "$(dirname "$0")"
+if [ "${1-}" = build ]; then
+  shift
+  set -- --out site/index.html "$@"
+else
+  set -- --out target/fire-drill/index.html --serve "$@"
+fi
+exec ./shr --app apps/fire-drill/checkout.shr pack \
+  --title "Fire Drill" --with apps/fire-drill/handoff.shr --with apps/fire-drill/impact.shr "$@"

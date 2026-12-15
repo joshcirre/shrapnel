@@ -1,0 +1,11 @@
+{
+  "name": "shrapnel-junior-fire-drill",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs",
+  "scripts": { "test": "node --test plugin.test.mjs" },
+  "peerDependencies": {
+    "@sentry/junior-plugin-api": "^0.347.0",
+    "zod": "^4.6.7"
+  }
+}

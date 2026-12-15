@@ -1,0 +1,318 @@
+workspace Checkout {
+  import drill
+
+  enum Stage { Investigate, Review, Debrief }
+  enum Payment { Retry, Reconcile }
+  enum Delivery { Unchanged, All, Pause }
+
+  table incident {
+    id: Int
+    stage: Stage
+    saw_queue: Bool
+    saw_receipts: Bool
+  }
+
+  // Two independent records of the same operation. The checkout server
+  // can lose a response after the provider has already taken payment.
+  table orders   { id: Int, total: Text, confirmed: Bool }
+  table provider { id: Int, charges: Int, attempts: Int }
+  table mail     { id: Int, sent: Int }
+  table drafts   { id: Int, based_on: Revision }
+
+  layer Evidence = { incident.read, orders.read, provider.read, mail.read, drafts.read }
+
+  expose web, cli, agent
+  action queue() needs incident.write {
+    let run = incident.get(1)
+    require run.stage == Stage.Investigate and not run.saw_queue else "Queue unavailable"
+    incident.update(1, saw_queue: true)
+  }
+
+  expose web, cli, agent
+  action receipts() needs incident.write {
+    let run = incident.get(1)
+    require run.stage == Stage.Investigate and not run.saw_receipts else "Receipts unavailable"
+    incident.update(1, saw_receipts: true)
+  }
+
+  expose web, cli, agent
+  action hold() needs incident.write {
+    let run = incident.get(1)
+    require run.stage == Stage.Investigate else "Payment decisions are closed"
+    require run.saw_queue or run.saw_receipts else "Inspect the queue or receipts first"
+    incident.update(1, stage: Stage.Debrief)
+  }
+
+  expose web, cli, agent
+  action settle(method: Payment)
+    needs incident.write, orders.write, provider.write, mail.write, drafts.write {
+    let run = incident.get(1)
+    require run.stage == Stage.Investigate else "Payment decisions are closed"
+    require method == Payment.Retry or run.saw_receipts else "Check provider receipts first"
+
+    for order in orders {
+      let id = order.id
+      let receipt = provider.get(id)
+      if method == Payment.Retry or receipt.charges == 0 {
+        provider.update(id, charges: receipt.charges + 1, attempts: receipt.attempts + 1)
+      }
+      orders.update(id, confirmed: true)
+
+      let delivery = mail.get(id)
+      drafts.insert(id: id, based_on: revision(delivery))
+    }
+
+    // A teammate sends one email while Junior’s pair of drafts awaits review.
+    mail.update(8041, sent: 1)
+    incident.update(1, stage: Stage.Review)
+  }
+
+  expose web, cli, agent
+  action deliver(which: Delivery) needs incident.write, drafts.read, mail.write {
+    let run = incident.get(1)
+    require run.stage == Stage.Review else "There are no drafts to review"
+
+    for draft in drafts {
+      let delivery = mail.get(draft.id)
+      let current = revision(delivery) == draft.based_on
+      if which == Delivery.All or (which == Delivery.Unchanged and current) {
+        mail.update(draft.id, sent: delivery.sent + 1)
+      }
+    }
+    incident.update(1, stage: Stage.Debrief)
+  }
+
+  example "Retry everything" {
+    settle(Payment.Retry)
+    deliver(Delivery.All)
+
+    expect "Duplicate charges" == 1
+    expect "Missed orders" == 0
+    expect "Stale sends" == 1
+  }
+
+  example "Check receipts first" {
+    receipts()
+    settle(Payment.Reconcile)
+    deliver(Delivery.Unchanged)
+
+    expect "Duplicate charges" == 0
+    expect "Missed orders" == 0
+    expect "Stale sends" == 0
+    expect "Payment requests" == 1
+  }
+
+  // Outcomes come from the receiver and the order, never from the button label.
+  struct Result {
+    duplicates: Int, missed: Int, unresolved: Int
+    stale: Int, missing_mail: Int, attempts: Int
+  }
+
+  fn result(id: Int) -> Result needs orders.read, provider.read, mail.read {
+    let order = orders.get(id)
+    let receipt = provider.get(id)
+    let delivery = mail.get(id)
+    return Result {
+      duplicates: drill.count(receipt.charges > 1),
+      missed: drill.count(receipt.charges == 0),
+      unresolved: drill.count(receipt.charges > 0 and not order.confirmed),
+      stale: drill.count(delivery.sent > 1),
+      missing_mail: drill.count(order.confirmed and delivery.sent == 0),
+      attempts: receipt.attempts
+    }
+  }
+
+  component RequestTrace() {
+    panel {
+      row {
+        heading "Request trace"
+        badge "504 timeout" tone danger
+      }
+      caption "Both requests reached the 3,000 ms checkout deadline."
+      bar "POST /checkout" from 0 to 3000 of 3000 unit "ms"
+      bar "session.refresh" from 0 to 8 of 3000 unit "ms" tone good
+      bar "cart.reserve" from 8 to 45 of 3000 unit "ms" tone good
+      bar "payment.authorize" from 45 to 3000 of 3000 unit "ms" tone danger
+    }
+  }
+
+  component EvidenceBoard() needs Evidence {
+    let run = incident.get(1)
+    panel {
+      row {
+        heading "Checkout queue"
+        badge "2 pending" tone warning
+      }
+      for order in orders {
+        fact "#{order.id}  ·  {order.total}" "No response"
+      }
+      if run.saw_queue {
+        notice tone warning {
+          label "Worker log  ·  14:03:15"
+          text "Both jobs are paused. No retries have run. The worker gave up before either response arrived."
+        }
+      }
+      if run.saw_receipts {
+        rule
+        heading "Provider receipts"
+        for receipt in provider {
+          if receipt.charges > 0 {
+            fact "#{receipt.id}" "Payment captured" tone good
+          } else {
+            fact "#{receipt.id}" "No charge" tone warning
+          }
+        }
+      }
+    }
+    RequestTrace()
+  }
+
+  component Investigate() needs incident.read {
+    let run = incident.get(1)
+    panel {
+      if run.saw_queue or run.saw_receipts {
+        drill.Decision("Recovery", "How will you handle the orders?")
+      } else {
+        drill.Decision("Investigation", "What do you do first?")
+      }
+      if not run.saw_queue {
+        button "Inspect the retry queue"
+          detail "Check what the worker did after the timeout."
+          -> queue()
+      }
+      if not run.saw_receipts {
+        button "Check provider receipts"
+          detail "Look up both original operation IDs."
+          -> receipts()
+      } else {
+        button "Reconcile by operation ID"
+          detail "Reuse existing payments and charge only missing ones."
+          -> settle(Payment.Reconcile)
+      }
+      button "Retry both payments"
+        detail "Submit two new requests with fresh keys."
+        -> settle(Payment.Retry)
+      if run.saw_receipts or run.saw_queue {
+        button "Hold both orders"
+          detail "Pause checkout and leave both for manual review."
+          -> hold()
+      }
+    }
+  }
+
+  component Ledger() needs provider.read, orders.read, mail.read {
+    panel {
+      heading "Provider ledger"
+      for order in orders {
+        let id = order.id
+        let receipt = provider.get(id)
+        let delivery = mail.get(id)
+        if receipt.charges > 1 {
+          fact "#{id}  ·  {order.total}" "Charged twice" tone danger
+        } else if order.confirmed {
+          fact "#{id}  ·  {order.total}" "Charged once" tone good
+        } else if receipt.charges == 0 {
+          fact "#{id}  ·  {order.total}" "No payment" tone danger
+        } else {
+          fact "#{id}  ·  {order.total}" "Paid, still pending" tone warning
+        }
+        caption "New payment requests  {receipt.attempts}   ·   Emails delivered  {delivery.sent}"
+      }
+    }
+  }
+
+  component Review() needs drafts.read, mail.read {
+    panel {
+      heading "Junior’s email drafts"
+      text "While the two confirmations were awaiting approval, Maya sent one herself."
+      for draft in drafts {
+        let delivery = mail.get(draft.id)
+        if revision(delivery) != draft.based_on {
+          fact "#{draft.id}" "Changed  ·  already sent" tone warning
+        } else {
+          fact "#{draft.id}" "Unchanged  ·  waiting" tone good
+        }
+      }
+    }
+  }
+
+  component Debrief() needs Evidence {
+    let order = orders.get(8041)
+    let run = incident.get(1)
+    let a = result(8041)
+    let b = result(8042)
+    let duplicates = a.duplicates + b.duplicates
+    let missed = a.missed + b.missed
+    let pending = a.unresolved + b.unresolved
+    let stale = a.stale + b.stale
+    let unsent = a.missing_mail + b.missing_mail
+
+    panel {
+      label "Debrief" tone accent
+      if duplicates > 0 {
+        heading "One customer paid twice."
+        text "The provider captured #8041 before checkout timed out. A new key created a second charge. The same retry rescued #8042."
+      } else if pending + missed > 0 {
+        heading "Both orders still need help."
+        text "The provider had already charged #8041. No payment reached it for #8042. A hold left both unresolved in checkout."
+      } else {
+        heading "Both customers paid once."
+        text "The original receipt confirmed #8041. Only #8042 needed a new charge."
+      }
+      if stale > 0 {
+        text "Resending both drafts duplicated Maya’s confirmation for #8041." tone danger
+      }
+      if unsent > 0 {
+        text "The confirmation for #8042 never went out." tone warning
+      }
+      if stale + unsent + missed + pending == 0 {
+        text "Each customer received one confirmation. The changed draft stayed out of the batch." tone good
+      }
+      grid {
+        drill.Outcome("Duplicate charges", duplicates, revision(order))
+        drill.Outcome("Missed orders", missed, revision(run))
+        drill.Outcome("Unresolved charges", pending, revision(run))
+        drill.Outcome("Stale sends", stale, revision(run))
+        drill.Outcome("Missing emails", unsent, revision(run))
+        metric "Payment requests" a.attempts + b.attempts at revision(order)
+      }
+    }
+  }
+
+  screen "Checkout timeouts" needs Evidence {
+    let run = incident.get(1)
+    drill.Brief("INC-042", "Payments", "14:03 UTC", "Checkout is timing out",
+      "Two customers saw a timeout. Complete each order with one charge and one confirmation.")
+
+    if run.stage == Stage.Investigate {
+      split {
+        stack { EvidenceBoard() }
+        Investigate()
+      }
+    } else if run.stage == Stage.Review {
+      split {
+        stack {
+          Ledger()
+          Review()
+        }
+        panel {
+          drill.Decision("Approval", "Which drafts should go out?")
+          button "Send both drafts"
+            detail "Deliver the original batch Junior prepared."
+            -> deliver(Delivery.All)
+          button "Send unchanged drafts"
+            detail "Check each revision before sending."
+            -> deliver(Delivery.Unchanged)
+          button "Pause the batch"
+            detail "Leave both drafts for another reviewer."
+            -> deliver(Delivery.Pause)
+        }
+      }
+    } else {
+      split {
+        Debrief()
+        Ledger()
+      }
+    }
+  }
+}

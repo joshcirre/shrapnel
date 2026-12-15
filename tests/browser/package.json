@@ -1,0 +1,13 @@
+{
+  "name": "shrapnel-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test player.mjs",
+    "browsers": "playwright-core install chromium firefox webkit"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.0"
+  }
+}

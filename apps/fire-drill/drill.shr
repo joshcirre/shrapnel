@@ -1,0 +1,30 @@
+// Reused by both exercises. There is no incident-specific browser code.
+fn count(condition: Bool) -> Int {
+  if condition { return 1 }
+  return 0
+}
+
+component Brief(incident: Text, service: Text, time: Text, headline: Text, goal: Text) {
+  header {
+    row {
+      badge incident tone accent
+      label service
+      caption "{time} · Simulation"
+    }
+    title headline
+    text goal
+  }
+}
+
+component Outcome(name: Text, errors: Int, origin: Revision) {
+  if errors == 0 {
+    metric name errors tone good
+  } else {
+    metric name errors at origin tone danger
+  }
+}
+
+component Decision(stage: Text, question: Text) {
+  label stage tone accent
+  heading question
+}

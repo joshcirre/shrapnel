@@ -1,0 +1,17 @@
+{
+  "incident": [
+    { "id": 1, "stage": "Investigate", "saw_queue": false, "saw_receipts": false }
+  ],
+  "orders": [
+    { "id": 8041, "total": "$84.00", "confirmed": false },
+    { "id": 8042, "total": "$62.00", "confirmed": false }
+  ],
+  "provider": [
+    { "id": 8041, "charges": 1, "attempts": 0 },
+    { "id": 8042, "charges": 0, "attempts": 0 }
+  ],
+  "mail": [
+    { "id": 8041, "sent": 0 },
+    { "id": 8042, "sent": 0 }
+  ]
+}

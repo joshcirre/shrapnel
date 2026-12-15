@@ -1,0 +1,163 @@
+workspace Impact {
+  import drill
+
+  enum Stage { Alert, Draft, Debrief }
+  table incidents {
+    id: Int
+    stage: Stage
+    grouped: Bool
+    drafted_at: Revision
+    accounts: Int
+    minutes: Int
+    message: Text
+  }
+  table sources { id: Int, name: Text, events: Int, customer: Bool }
+
+  expose web, cli, agent
+  action investigate(group: Bool) needs incidents.write {
+    let incident = incidents.get(63)
+    require incident.stage == Stage.Alert else "Investigation is closed"
+    incidents.update(63, grouped: group, stage: Stage.Draft)
+  }
+
+  expose web, cli, agent
+  action post(id: Int, accounts: Int, minutes: Int, message: Text) needs incidents.write {
+    let incident = incidents.get(id)
+    require incident.stage == Stage.Draft else "Start a draft first"
+    require accounts >= 0 else "The account count cannot be negative."
+    require minutes >= 1 and minutes <= 60 else "Choose a follow-up between 1 and 60 minutes."
+    require message != "" else "Write an update for support."
+    incidents.update(id, accounts: accounts, minutes: minutes, message: message,
+      drafted_at: revision(incident), stage: Stage.Debrief)
+  }
+
+  example "Count events as accounts" {
+    investigate(false)
+    post(63, 500, 30, "We saw 500 failed exports. We are looking into it.")
+    expect "Count error" == 498
+    expect "Skipped grouping" == 1
+    expect "Missed window" == 1
+  }
+
+  example "Separate the monitor" {
+    investigate(true)
+    post(63, 2, 10, "Exports failed for two customer accounts. Most errors came from a monitor. We’re checking recovery.")
+    expect "Count error" == 0
+    expect "Skipped grouping" == 0
+    expect "Missed window" == 0
+  }
+
+  fn distance(a: Int, b: Int) -> Int {
+    if a > b { return a - b }
+    return b - a
+  }
+
+  component Alert(grouped: Bool) needs sources.read {
+    let events = sources.sum(events)
+    panel {
+      row {
+        heading "Export failures"
+        badge "{events} events" tone danger
+      }
+      caption "CSV export  ·  Last 5 minutes"
+      if grouped {
+        for source in sources {
+          if source.customer {
+            fact source.name "{source.events} events"
+          } else {
+            fact source.name "{source.events} events" tone warning
+            caption "Synthetic monitor. Exclude this account from customer impact."
+          }
+        }
+      } else {
+        text "The alert counts every failure, including retries and synthetic traffic."
+      }
+    }
+  }
+
+  component Update(incident: Int) {
+    panel {
+      drill.Decision("Incident channel", "What should support know?")
+      form "Post simulated update" -> post {
+        bind id = incident
+        field accounts "Customer accounts affected"
+        field minutes "Minutes until your next update"
+        field message "Message to support"
+      }
+      caption "Use fictional details. Your message travels with this run."
+    }
+  }
+
+  component Debrief(id: Int) needs incidents.read, sources.read {
+    let report = incidents.get(id)
+    let actual = sources.count(customer: true)
+    let error = distance(report.accounts, actual)
+    let skipped = drill.count(not report.grouped)
+    let timing = drill.count(report.minutes < 5 or report.minutes > 15)
+
+    split {
+      panel {
+        label "Debrief" tone accent
+        if error > 0 {
+          heading "Events and accounts tell different stories."
+        } else if skipped > 0 {
+          heading "Right number, missing evidence."
+        } else if timing > 0 {
+          heading "The team needs a different check-in time."
+        } else {
+          heading "Your numbers match the evidence."
+        }
+        text "The failures came from {actual} customer accounts and one synthetic monitor. The useful follow-up window was 5 to 15 minutes."
+        grid {
+          drill.Outcome("Count error", error, revision(report))
+          drill.Outcome("Skipped grouping", skipped, report.drafted_at)
+          drill.Outcome("Missed window", timing, revision(report))
+        }
+        caption "Count error is the distance between the reported and actual customer counts. Review the message itself with a teammate."
+      }
+      panel {
+        heading "What support received"
+        fact "Accounts affected" "{report.accounts}"
+        fact "Next update" "In {report.minutes} min"
+        notice {
+          label "Your message"
+          text report.message
+        }
+      }
+    }
+  }
+
+  screen "Impact report" needs incidents.read, sources.read {
+    let incident = incidents.get(63)
+    drill.Brief("INC-063", "Exports", "09:15 UTC", "The export alert is spiking",
+      "Report how many customer accounts are affected and tell support when you’ll follow up.")
+
+    if incident.stage == Stage.Debrief {
+      Debrief(incident.id)
+    } else {
+      split {
+        stack {
+          Alert(incident.grouped)
+          panel {
+            label "Support channel"
+            text "“Can we get a fresh update within 15 minutes?”"
+            caption "The next telemetry sample arrives in 5 minutes."
+          }
+        }
+        if incident.stage == Stage.Alert {
+          panel {
+            drill.Decision("Investigation", "How will you estimate impact?")
+            button "Group failures by account"
+              detail "Separate repeated errors and synthetic traffic."
+              -> investigate(true)
+            button "Draft from the alert"
+              detail "Use the event total without checking individual accounts."
+              -> investigate(false)
+          }
+        } else {
+          Update(incident.id)
+        }
+      }
+    }
+  }
+}
