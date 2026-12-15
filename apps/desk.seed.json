@@ -1,0 +1,10 @@
+{
+  "tickets": [
+    {"id":42, "subject":"Missing invitations after workspace transfer", "email":"mira@example.test", "owner":"Ana", "open":true},
+    {"id":43, "subject":"Export a year of invoices", "email":"sam@example.test", "owner":"Ana", "open":true},
+    {"id":44, "subject":"Staging events show up in production", "email":"ren@example.test", "owner":"Leo", "open":true},
+    {"id":45, "subject":"Update our billing contact", "email":"jo@example.test", "owner":"Maya", "open":false},
+    {"id":46, "subject":"Daily digests arrive twice", "email":"bea@example.test", "owner":"Ana", "open":true},
+    {"id":47, "subject":"Restore an archived project", "email":"jules@example.test", "owner":"Maya", "open":true}
+  ]
+}

@@ -1,0 +1,47 @@
+// A local rehearsal using recorded PR facts. No connection to GitHub.
+workspace Release {
+  table pulls {
+    id: Int
+    title: Text
+    head: Text
+    green: Bool
+    draft: Bool
+  }
+
+  effect GitHub.mark_ready(number: Int, head: Text)
+
+  expose web, cli, agent
+  action ready(id: Int) needs pulls.write, GitHub.mark_ready {
+    let pr = pulls.get(id)
+    require pr.draft else "This PR is ready for review"
+    require pr.green else "Wait for checks on {pr.head}"
+
+    pulls.update(id, draft: false)
+    emit GitHub.mark_ready(id, pr.head)
+  }
+
+  expose web, cli
+  action push(id: Int, commit: Text) needs pulls.write {
+    let pr = pulls.get(id)
+    require commit != "" else "Enter a commit"
+    require commit != pr.head else "This commit is already the head"
+    pulls.update(id, head: commit, green: false)
+  }
+
+  expose web, cli
+  action pass_checks(id: Int, commit: Text) needs pulls.write {
+    let pr = pulls.get(id)
+    require commit == pr.head else "Checks belong to another commit"
+    pulls.update(id, green: true)
+  }
+
+  view Drafts from pulls {
+    title title
+    subtitle head
+    show green, draft
+    actions ready, push, pass_checks
+
+    flag green "Checks passed" "Waiting for checks"
+    flag draft "Draft" "Ready for review"
+  }
+}

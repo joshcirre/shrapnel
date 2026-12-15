@@ -1,0 +1,17 @@
+#!/bin/sh
+# Create a new review without touching the default workspace.
+set -eu
+cd "$(dirname "$0")"
+mkdir -p .shrapnel
+directory=$(mktemp -d .shrapnel/review-XXXXXX)
+db="$directory/Desk.sqlite"
+./shr --db "$db" fork night-shift >/dev/null
+desk_demo() {
+  ./shr --app "$db" "$@" >/dev/null
+}
+desk_demo agent night-shift handoff '{"id":42,"next":"Maya"}'
+desk_demo agent night-shift handoff '{"id":43,"next":"Maya"}'
+desk_demo call handoff '{"id":42,"next":"Leo"}'
+echo "Saved a new demo in $db"
+echo "Choose night-shift, then Review. Ticket 42 changed on main. Ticket 43 is ready."
+exec ./shr --app "$db" dev "$@"

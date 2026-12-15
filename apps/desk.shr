@@ -1,0 +1,58 @@
+workspace Desk {
+  table tickets {
+    id: Int
+    subject: Text
+    email: Text
+    owner: Text
+    open: Bool
+  }
+
+  effect Mail.send(to: Text, body: Text)
+
+  expose web, cli
+  action create_ticket(id: Int, subject: Text, email: Text, owner: Text)
+    needs tickets.write {
+    require subject != "" else "Give this ticket a subject"
+    require email != "" else "Enter the customer email"
+    require owner != "" else "Assign a teammate"
+
+    tickets.insert(id: id, subject: subject, email: email, owner: owner, open: true)
+  }
+
+  expose web, cli, agent
+  action handoff(id: Int, next: Text)
+    needs tickets.write, Mail.send {
+    let ticket = tickets.get(id)
+    require ticket.open else "Reopen this ticket before handing it off"
+    require next != "" else "Choose a new owner"
+    require ticket.owner != next else "{next} already owns this ticket"
+
+    tickets.update(id, owner: next)
+    emit Mail.send(ticket.email, "{next} is taking over your case from {ticket.owner}.")
+  }
+
+  expose web, cli
+  action close(id: Int) needs tickets.write {
+    let ticket = tickets.get(id)
+    require ticket.open else "This ticket is already closed"
+    tickets.update(id, open: false)
+  }
+
+  expose web, cli
+  action reopen(id: Int) needs tickets.write {
+    let ticket = tickets.get(id)
+    require ticket.open == false else "This ticket is already open"
+    tickets.update(id, open: true)
+  }
+
+  view Inbox from tickets {
+    title subject
+    subtitle email
+    show owner, open
+    create create_ticket
+    actions handoff, close, reopen
+
+    label handoff.next "New owner"
+    flag open "Open" "Closed"
+  }
+}

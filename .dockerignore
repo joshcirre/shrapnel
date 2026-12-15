@@ -1,0 +1,6 @@
+*
+!src/
+!apps/
+!tests/
+!Cargo.toml
+!Cargo.lock

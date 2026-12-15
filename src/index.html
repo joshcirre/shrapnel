@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shrapnel</title>
+<style>
+:root{
+  --ink:#212521;--muted:#60665f;--paper:#fafaf7;--panel:#fff;--line:#e1e3dc;
+  --soft:#f1f3ed;--accent:#235747;--active:#ebf3ec;--warn:#983921;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums;
+}
+*{box-sizing:border-box}
+body,p,h1,h2,h3{margin:0}
+button,input,select{font:inherit;color:inherit}
+button,input,select,dialog{border:1px solid #c9cdc4;border-radius:7px;background:var(--panel)}
+input,select{display:block;max-width:100%;min-height:38px;padding:6px 10px}
+input:not([type=checkbox]){width:100%}
+input[type=checkbox]{accent-color:var(--accent);width:17px;min-height:17px;margin:0}
+button,select{cursor:pointer}
+button{font-weight:550;font-size:13px;min-height:36px;padding:7px 12px;transition:background .14s,transform .14s}
+button:hover,select:hover{background:var(--soft)}
+button:active{transform:scale(.98)}
+button:disabled{background:var(--soft);color:#747a71;cursor:default;border-color:var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #498670;outline-offset:2px}
+.primary{background:var(--accent);border-color:var(--accent);color:white}
+.primary:hover:enabled{background:#143d30}
+h1{font-size:29px;line-height:1.2;letter-spacing:-.9px;font-weight:620}
+h2{font-size:19px;line-height:1.3;letter-spacing:-.4px;font-weight:610;text-wrap:pretty}
+h3{font-size:15px;line-height:1.4}
+small,.muted,footer{color:var(--muted);font-size:13px}
+code,.id{font:12px/1.55 var(--mono);color:var(--muted)}
+p,small,h2,b,code,span,summary{overflow-wrap:anywhere}
+.wrap{width:min(1080px,92%);margin:auto}
+.flex{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stack{display:grid;gap:16px;align-content:start;min-width:0}
+.between{justify-content:space-between}
+header{background:var(--panel);border-bottom:1px solid var(--line)}
+header>.wrap{padding:15px 0}
+.brand{font-size:17px;letter-spacing:-.5px;font-weight:670}
+.branch{font:13px var(--mono);max-width:200px;min-height:35px}
+.top{margin:38px 0 21px}
+.top p{margin-top:6px}
+nav{display:flex;border-bottom:1px solid var(--line);gap:24px;margin-bottom:22px}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);padding:9px 0;background:transparent}
+nav button[aria-current=true]{color:var(--ink);border-color:var(--ink)}
+nav button:hover{color:var(--ink);background:transparent}
+.panel{border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:0 2px 4px #24352604;min-width:0}
+.split{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);align-items:start;gap:21px}
+.list{overflow:hidden}
+.row{display:grid;grid-template-columns:45px minmax(0,1fr) auto;align-items:center;gap:12px;text-align:left;
+  border:0;background:transparent;border-radius:0;width:100%;padding:16px 18px;font-size:14px}
+.row+.row{border-top:1px solid var(--line)}
+.row[aria-pressed=true]{background:var(--active);box-shadow:inset 3px 0 var(--accent)}
+.row:focus-visible{outline-offset:-3px}
+.row small{display:block;margin-top:3px;font-weight:400}
+.row b{font-weight:570}
+.right{font-size:13px;font-weight:450;text-align:right;max-width:125px}
+.right small{font-size:12px}
+.pad,dialog{padding:22px}
+.rule{height:1px;background:var(--line)}
+.pill{font-size:12px;padding:3px 9px;border-radius:20px;background:var(--soft);color:#464e45}
+.good{color:var(--accent);background:var(--active)}
+.warn{color:var(--warn);background:#fff0e9}
+label{font-size:13px;font-weight:550;display:grid;gap:6px}
+label>input,label>select{font-size:14px;font-weight:400}
+label.flex{cursor:pointer;min-height:36px}
+footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:24px 0 32px;font-size:12px}
+details summary{cursor:pointer;font-weight:550;padding-block:4px}
+details[open] summary{margin-bottom:12px}
+.intent,.field{padding:12px 14px;background:var(--paper);border-radius:7px;display:grid;gap:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.field{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.field del{color:var(--muted)}
+dialog{width:min(92%,480px);box-shadow:0 18px 60px #18231f29;color:var(--ink);border:0;border-radius:14px}
+dialog::backdrop{background:#1f302b57}
+[role=alert]:not(:empty){color:var(--warn);padding:12px;border:1px solid #d68d7a;background:#fff0e9;border-radius:7px;margin-block:12px}
+[role=status]:not(:empty){color:var(--accent);margin-bottom:14px;font-size:13px}
+@media(max-width:810px){
+ .split{grid-template-columns:1fr}
+ .top{margin-top:24px}
+ .row{padding:13px;grid-template-columns:33px minmax(0,1fr) auto;gap:8px}
+ .pad{padding:16px}
+ .right{max-width:78px}
+ .branch{max-width:136px}
+ nav{gap:18px}
+}
+@media(pointer:coarse){button,input,select{min-height:44px}input:not([type=checkbox]),select{font-size:16px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap flex between">
+    <div class="flex brand">
+      <svg width="27" height="27" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="0" y="0" width="28" height="28" rx="8" fill="#235747"/>
+        <path d="M8 20v-5c0-7 12-2 12-9M8 21c0-7 12-2 12-9M8 9V6M20 22v-3" stroke="#e9f8ce" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <span id="brand">Shrapnel</span>
+    </div>
+    <div id="controls" class="flex"></div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="heading" class="flex between top"></div>
+  <nav aria-label="Workspace"></nav>
+  <div id="error" role="alert"></div>
+  <p id="status" role="status"></p>
+  <div id="content">Opening workspace…</div>
+  <footer><span>Shrapnel · Local workspace</span><span>Effects stay in the local log. Nothing is sent.</span></footer>
+</main>
+<dialog aria-labelledby="dialog-title"></dialog>
+<script>
+"use strict"
+const $ = s => document.querySelector(s)
+const modal = $("dialog")
+let data, tab = "rows", selected, busy = false
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag)
+  if (cls) node.className = cls
+  node.append(...children.filter(x => x != null))
+  return node
+}
+const box = (...c) => el("div","stack",...c)
+const line = (...c) => el("div","flex between",...c)
+const words = s => (s[0].toUpperCase()+s.slice(1)).replaceAll("_"," ")
+const readable = value => typeof value === "boolean" ? value ? "Yes" : "No" : String(value)
+function button(label, action, cls) {
+  const item = el("button",cls,label)
+  item.type = "button"
+  item.onclick = () => run(action)
+  return item
+}
+function select(label, items, text = x=>x) {
+  const select = el("select")
+  select.setAttribute("aria-label",label)
+  items.forEach(x => select.add(new Option(text(x),x)))
+  return select
+}
+function input(type, value="") {
+  const i = el("input")
+  i.type=type
+  i.required=true
+  i.value=value
+  return i
+}
+const note = text => el("p","muted",text)
+const code = text => el("code","",text)
+const title = text => el("h2","",text)
+const pill = (s, cls="") => el("span","pill "+cls,s)
+function form(label, onSubmit, ...children) {
+  const f = el("form","stack",...children,el("button","primary",label))
+  f.onsubmit = e => {e.preventDefault();run(onSubmit)}
+  return f
+}
+function openDialog(text,...parts) {
+  const h=title(text)
+  h.id="dialog-title"
+  modal.replaceChildren(box(line(h,button("Cancel",()=>modal.close())),...parts),el("div"))
+  modal.lastChild.setAttribute("role","alert")
+  modal.showModal()
+  modal.querySelector("input")?.focus()
+}
+async function run(action) {
+  if (busy) return
+  busy=true
+  $("#error").textContent=$("#status").textContent=""
+  if(modal.open) modal.lastChild.textContent=""
+  const loading=setTimeout(()=>$("#status").textContent="Working…",380)
+  try { await action() }
+  catch (e) {
+    const alert=modal.open?modal.lastChild:$("#error")
+    alert.textContent="⚠ "+e.message
+    alert.scrollIntoView({block:"nearest"})
+  } finally {
+    clearTimeout(loading)
+    if($("#status").textContent==="Working…") $("#status").textContent=""
+    busy=false
+  }
+}
+async function api(op, params) {
+  const result = await fetch("/api", {method:"POST",headers:{"Content-Type":"application/json","X-Shrapnel":"local"},body:JSON.stringify({op,...params})})
+  const body=await result.json()
+  if (!result.ok) throw new Error(body.error)
+  return body
+}
+async function load(branch="main",message="") {
+  const incoming=await api("state",{branch})
+  if(data?.branch!==branch) tab="rows"
+  data=incoming
+  render()
+  $("#status").textContent=message
+}
+function fork(at) {
+  const name=input("text")
+  name.placeholder="night-shift"
+  name.maxLength=64
+  openDialog("Fork main",note("Start an isolated copy at checkpoint #"+at+". You can review and apply changes later."),
+    form("Create fork",async()=>{
+      const result=await api("fork",{at,name:name.value.trim()})
+      modal.close()
+      await load(result.branch,"Fork created. Your edits stay here until you apply them.")
+    },el("label","","Fork name",name)))
+}
+function render() {
+  const {workspace,branch,branches,view,actions,checkpoint,history,diff}=data
+  document.title=workspace+" · "+branch
+  $("#brand").textContent=workspace
+  const choice=select("Current branch",branches)
+  choice.className="branch"
+  choice.value=branch
+  choice.onchange=()=>run(()=>load(choice.value))
+  const topButtons=[choice,button("Refresh",()=>load(branch))]
+  if (!diff) topButtons.push(button("Fork main",()=>fork(checkpoint)))
+  $("#controls").replaceChildren(...topButtons)
+  const count=diff?.proposals.filter(p=>p.status!=="applied").length
+  const labels={rows:view.name,review:"Review"+(count?" ("+count+")":""),log:"History"}
+  const buttons=(diff?["rows","review","log"]:["rows","log"]).map(key=>{
+    const b=button(labels[key],()=>{tab=key;render()})
+    b.setAttribute("aria-current",String(tab===key))
+    return b
+  })
+  $("nav").replaceChildren(...buttons)
+  const sub=diff?"Fork of main at #"+history[0].parent+" · Checkpoint #"+checkpoint:"Main branch · Checkpoint #"+checkpoint
+  $("#heading").replaceChildren(el("div","",el("h1","",tab==="review"?"Review changes":labels[tab]),note(sub)))
+  if(tab==="rows" && view.create && actions[view.create]){
+    $("#heading").append(button("+ "+words(view.create),()=>openDialog(words(view.create),editor(view.create,null))))
+  }
+  $("#content").replaceChildren(tab==="rows"?inbox():tab==="log"?timeline():review())
+}
+function inbox() {
+  const {view,state,actions}=data
+  const rows=Object.values(state[view.table]).map(r=>r.fields)
+  if (!rows.length) return note("No records yet. Add one to get started.")
+  const row=rows.find(r=>r.id===selected) || rows[0]
+  selected=row.id
+  const list=el("div","panel list")
+  const display=(field,item,withLabel)=>view.flags[field]?.[item[field]?0:1] ?? ((withLabel?words(field)+" · ":"")+readable(item[field]))
+  for(const item of rows) {
+    const values=view.show.map((field,i)=>display(field,item,i!==0))
+    const tail=el("span","right",values[0],...view.show.slice(1).map((k,i)=>el("small","",values[i+1])))
+    tail.title=words(view.show[0])
+    const b=button(code("#"+item.id),()=>{
+      selected=item.id
+      render()
+      const panel=$("#detail")
+      panel.focus({preventScroll:true})
+      if(matchMedia("(max-width:810px)").matches)panel.scrollIntoView({block:"start"})
+    },"row")
+    b.append(el("span","",el("b","",String(item[view.title])),el("small","",String(item[view.subtitle]))),tail)
+    b.setAttribute("aria-pressed",String(selected===item.id))
+    list.append(b)
+  }
+  const details=el("section","panel pad stack",
+    line(code(view.table+" #"+selected),pill(data.branch,"good")),
+    el("div","",title(String(row[view.title])),note(String(row[view.subtitle]))),
+    el("div","flex",...view.show.map(k=>pill(display(k,row,true)))),el("div","rule"))
+  details.id="detail"
+  details.tabIndex=-1
+  const available=view.actions.filter(a=>actions[a])
+  if(available.length) {
+    const choice=select("Action",available,words)
+    const place=box()
+    choice.onchange=()=>place.replaceChildren(editor(choice.value,row))
+    choice.onchange()
+    details.append(el("label","","Action",choice),place)
+  } else details.append(note("Read only with the current grants."))
+  return el("div","split",list,details)
+}
+function editor(action,row) {
+  const {actions,branch,checkpoint}=data
+  const controls=actions[action].filter(([k])=>!row || k!=="id").map(([key,type])=>{
+    const field=type==="Bool"?select(key,["true","false"]):input(type==="Int"?"number":"text")
+    if(!row && key==="id" && type==="Int") {
+      const ids=Object.keys(data.state[data.view.table])
+      field.value=ids.reduce((max,id)=>Math.max(max,Number(id)),0)+1
+    }
+    return {key,type,field}
+  })
+  return form("Preview changes",async()=>{
+    const args=row?{id:row.id}:{}
+    for(const {key,type,field} of controls){
+      args[key]=type==="Int"?Number(field.value):type==="Bool"?field.value==="true":field.value.trim()
+    }
+    const params={branch,action,args,at:checkpoint}
+    const preview=await api("preview",params)
+    if(modal.open)modal.close()
+    openDialog(words(action)+" on "+branch,changes(preview),note("Effects will be recorded locally. Nothing is sent."),
+      button(branch==="main"?"Save to main":"Save to fork",async()=>{
+        const result=await api("call",params)
+        modal.close()
+        selected=args.id
+        await load(branch,"Saved on "+branch+" at #"+result.checkpoint+".")
+      },"primary"))
+  },...controls.map(({key,field})=>el("label","",data.view.labels[action+"."+key]??words(key),field)))
+}
+function changes(entry,current) {
+  const group=box()
+  entry.records.forEach(({before,after,table,id},i)=>{
+    const changed=Object.keys(after||{}).filter(k=>before?.[k]!==after[k])
+    group.append(code(table+" #"+id))
+    for(const k of changed) {
+      group.append(el("div","field",el("small","",words(k)),before?el("del","",readable(before[k])):null,"→",el("b","",readable(after[k]))))
+    }
+    if(current) {
+      const now=current[i]
+      const keys=Object.keys(now||{}).filter(k=>now[k]!==before?.[k])
+      if(keys.length)group.append(note("On main · "+keys.map(k=>words(k)+" = "+readable(now[k])).join(", ")))
+    }
+  })
+  for(const {effect,args} of entry.effects) {
+    group.append(el("div","intent",code(effect),...Object.entries(args).map(([k,v])=>el("div","",el("small","",words(k)+" · "),readable(v)))))
+  }
+  return group
+}
+function review() {
+  const {diff,branch}=data
+  if(!diff.proposals.length)return note("No proposals yet. Edit a record on this fork to review it here.")
+  const selection=new Set()
+  const apply=button("Apply to main",async()=>{
+    const result=await api("apply",{branch,proposals:[...selection]})
+    await load(branch,"Applied "+result.applied.length+" to main at #"+result.checkpoint+".")
+  },"primary")
+  apply.disabled=true
+  const list=box(line(note("Compared with main at #"+diff.main),apply))
+  for(const p of diff.proposals) {
+    const check=input("checkbox")
+    check.disabled=p.status!=="ready"
+    check.onchange=()=>{
+      if(check.checked) selection.add(p.id)
+      else selection.delete(p.id)
+      apply.disabled=selection.size===0
+      apply.textContent=selection.size?"Apply "+selection.size+" to main":"Apply to main"
+    }
+    const heading=words(p.entry.call.action)+" #"+p.id+" · "+p.entry.call.channel
+    list.append(el("section","panel pad stack",
+      line(el("label","flex",check,heading),pill(words(p.status),p.reason?"warn":"good")),
+      p.reason?el("p","warn",p.reason):null,changes(p.entry,p.reason?p.current:null)))
+  }
+  return list
+}
+function timeline() {
+  const list=box()
+  for(const event of [...data.history].reverse()){
+    const name=event.entry?words(event.entry.call.action)+" · "+event.entry.call.channel:event.kind==="seed"?"Initial records":"Forked from #"+event.parent
+    const history=event.entry?el("details","",el("summary","",name),changes(event.entry)):el("b","",name)
+    const item=el("section","panel pad stack",line(code("Checkpoint #"+event.id+(event.proposal?" · From proposal #"+event.proposal:"")),
+      data.branch==="main"?button("Fork here",()=>fork(event.id)):null),history)
+    list.append(item)
+  }
+  return list
+}
+run(()=>load())
+</script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+// Optional host integration check. Build with cargo build before running Node.
+import { strict as assert } from "node:assert"
+import { spawn, execFileSync } from "node:child_process"
+import { once } from "node:events"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+
+test("browser actions preview first, reject stale input and interoperate with the CLI", {timeout:15000}, async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"shrapnel-"))
+  const binary="target/debug/shrapnel"
+  const db=["--db",join(dir,"desk.sqlite")]
+  const child=spawn(binary,[...db,"dev","--port","0"])
+  t.after(async()=>{
+    if(child.exitCode===null) {
+      const exit=once(child,"exit")
+      child.kill()
+      await exit
+    }
+    rmSync(dir,{recursive:true,force:true})
+  })
+  const [log]=await once(child.stderr,"data")
+  const origin=log.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
+  const index=await (await fetch(origin)).text()
+  assert.match(index,/id="content"/)
+  const api=async (body,status=200,headers={"X-Shrapnel":"local"})=>{
+    const response=await fetch(origin+"/api",{method:"POST",headers,body:JSON.stringify(body)})
+    const result=await response.json()
+    assert.equal(response.status,status, JSON.stringify(result))
+    return result
+  }
+  const main={op:"state",branch:"main"}
+  await api(main,400,{})
+  const start=await api(main)
+  const request={branch:"main",action:"handoff",args:{id:42,next:"Maya"},at:start.checkpoint}
+  const preview=await api({op:"preview",...request})
+  assert.equal(preview.effects[0].args.to,"mira@example.test")
+  assert.deepEqual(await api(main),start)
+  await api({op:"call",...request,channel:"agent"},400)
+  await api({op:"call",...request,args:{id:42,next:"Leo"}})
+  const stale=await api({op:"call",...request},400)
+  assert.match(stale.error,/out of date/)
+  await api({op:"fork",name:"today",at:2})
+  const proposal=JSON.parse(execFileSync(binary,[...db,"agent","today","handoff",'{"id":42,"next":"Maya"}']))
+  const fork=await api({...main,branch:"today"})
+  assert.equal(fork.diff.proposals[0].status,"ready")
+  const approve={op:"apply",branch:"today",proposals:[proposal.checkpoint]}
+  await api(approve)
+  await api(approve,400)
+  const final=await api(main)
+  assert.equal(final.state.tickets["42"].fields.owner,"Maya")
+  assert.equal(final.history.at(-1).entry.effects[0].args.body,"Maya is taking over your case from Leo.")
+})
