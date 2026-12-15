@@ -16,6 +16,7 @@ use std::{
 use tiny_http::{Header, Method, Request, Response, Server};
 
 pub const HTML: &str = include_str!("live/index.html");
+pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
 pub const SCRIPT: &str = concat!(
     "'use strict';\n(() => {\n",
     include_str!("player/render.js"),
@@ -179,12 +180,15 @@ impl Host {
             }
         };
         // Only server-shipped scripts may run. No user string is HTML.
-        let response=Response::from_string(body).with_status_code(status)
-            .with_header(Header::from_bytes("Content-Type",format!("{kind}; charset=utf-8")).unwrap())
-            .with_header(Header::from_bytes("Cache-Control","no-store").unwrap())
-            .with_header(Header::from_bytes("Referrer-Policy","no-referrer").unwrap())
-            .with_header(Header::from_bytes("X-Content-Type-Options","nosniff").unwrap())
-            .with_header(Header::from_bytes("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'").unwrap());
+        let response = Response::from_string(body)
+            .with_status_code(status)
+            .with_header(
+                Header::from_bytes("Content-Type", format!("{kind}; charset=utf-8")).unwrap(),
+            )
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
+            .with_header(Header::from_bytes("Referrer-Policy", "no-referrer").unwrap())
+            .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap())
+            .with_header(Header::from_bytes("Content-Security-Policy", POLICY).unwrap());
         let _ = request.respond(response);
     }
 }
@@ -250,4 +254,38 @@ pub fn serve(
         }
     });
     Ok(Value::Null)
+}
+
+pub fn keys(out: &Path) -> Result<Value> {
+    use std::io::Write;
+    let mut config = Vec::new();
+    for (id, role) in [
+        ("Lead", "reviewer"),
+        ("Junior", "agent"),
+        ("Viewer", "observer"),
+    ] {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|_| anyhow::anyhow!("OS randomness unavailable."))?;
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        config.push(json!({"id":id,"role":role,"key":key}));
+    }
+    let serialized = serde_json::to_string(&config)?;
+    Access::keyed(&serialized)?;
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(out)
+        .context("Choose a new file for the private membership list.")?;
+    writeln!(file, "{serialized}")?;
+    file.sync_all()?;
+    Ok(json!({"file":out,"participants":["Lead","Junior","Viewer"],
+        "warning":"Keep this file private. Supply its contents as SHRAPNEL_MEMBERS."}))
 }

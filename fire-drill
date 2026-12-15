@@ -1,7 +1,12 @@
 #!/bin/sh
-# The same artifact runs from disk and on a static host.
+# Offline player by default. The live host and Worker share a separate program.
 set -eu
 cd "$(dirname "$0")"
+if [ "${1-}" = worker ]; then
+  shift
+  exec ./shr --app apps/fire-drill/live.shr worker "$@"
+fi
+if [ "${1-}" = keys ]; then exec ./shr "$@"; fi
 if [ "${1-}" = live ]; then
   shift
   if [ -z "${SHRAPNEL_MEMBERS:-}" ]; then set -- --demo "$@"; fi

@@ -32,7 +32,7 @@ scenario "A late batch invalidates the original draft" {
 }
 ```
 
-Run `./shr --app apps/fire-drill/live.shr check` to execute the scenarios and replay their journals. [Shared rooms and agent API](docs/sessions.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+Run `./shr --app apps/fire-drill/live.shr check` to execute the scenarios and replay their journals. [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
 ## Play Fire Drill offline
 

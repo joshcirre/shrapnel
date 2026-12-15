@@ -43,3 +43,6 @@ echo "Linux finished the payment review. The original host reconstructed its led
 docker_player pack --title "Fire Drill" --with apps/fire-drill/handoff.shr \
   --with apps/fire-drill/impact.shr --out /work/index.html
 PLAYER="$work/index.html" node --test tests/player.mjs
+
+# A second copy is served by the networked, keyed room adapter on loopback.
+node --test tests/container.mjs

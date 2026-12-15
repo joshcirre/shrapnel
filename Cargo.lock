@@ -476,6 +476,7 @@ dependencies = [
  "anyhow",
  "base64",
  "clap",
+ "getrandom",
  "rpds",
  "rusqlite",
  "serde",

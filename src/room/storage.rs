@@ -102,12 +102,25 @@ impl Database {
     }
 
     pub fn verify(path: &Path) -> Result<Value> {
-        let app = Self::read_image(path)?.compile()?;
+        let (_, app, journal) = Self::recover(path)?;
+        Ok(journal.report(&app))
+    }
+
+    /// Export only a verified prefix. The deployment host must recheck it
+    /// before seeding a new durable object. Credentials are never included.
+    pub fn export(path: &Path) -> Result<(Image, Vec<Event>)> {
+        let (image, _, journal) = Self::recover(path)?;
+        Ok((image, journal.events))
+    }
+
+    fn recover(path: &Path) -> Result<(Image, App, Journal)> {
+        let image = Self::read_image(path)?;
+        let app = image.compile()?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let tx = db.transaction()?;
         let mut journal = Journal::new(&app);
         sync(&tx, &app, &mut journal)?;
-        Ok(journal.report(&app))
+        Ok((image, app, journal))
     }
 
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {

@@ -1,0 +1,90 @@
+// Continue a real agent's pending draft on another host. Every assertion
+// compares a complete wire response, including receipts and replay digests.
+import assert from 'node:assert/strict';
+import {send} from './host.mjs';
+
+export function transcript(keys) {
+  const [human,agent,observer] = ['reviewer','agent','observer'].map(role =>
+    'Bearer '+keys.find(k => k.role === role).key);
+  const view = {op:'view'};
+  const observe = {op:'observe'};
+  const verify = {op:'verify'};
+  const draft = (at,customers) => ({op:'propose',at,choice:1,
+    fields:{customers,minutes:10,message:'Export outage · checking '+customers+' accounts. ☕'}});
+  const change = (at,id,action,room='main') => ({op:'change',room,id,at,action});
+  const accept = (at,proposal) => change(at,'approve-'+at,{kind:'approve',proposal});
+  return {
+    async seed(url) {
+      const first = await send(url,agent,draft(0,2));
+      assert.equal(first.status,200);
+      assert.equal(first.body.event.kind,'proposed');
+    },
+    async run(local,other) {
+      async function same(token,data,status = 200,headers) {
+        const [a,b] = await Promise.all([local,other].map(url=>send(url,token,data,headers)));
+        assert.equal(a.status,status,JSON.stringify(a));
+        assert.deepEqual(b,a);
+        return a.body;
+      }
+      for (const path of ['/','/app.js','/style.css','/config','/health']) {
+        const [one,two] = await Promise.all([local,other].map(url=>fetch(url+path)));
+        assert.equal(two.status,200);
+        assert.equal(await two.text(),await one.text());
+        for (const name of ['content-security-policy','cache-control','referrer-policy','x-content-type-options']) {
+          assert.equal(one.headers.get(name),two.headers.get(name));
+        }
+      }
+      for (const path of ['/program.json','/web.json','/shrapnel.wasm','/source','/.dev.vars']) {
+        assert.equal((await fetch(other+path)).status,404);
+      }
+      await same('Demo lead',view,401);
+      await same(human,view,403,{origin:'https://other.invalid'});
+      await same(human,view,415,{'content-type':'text/plain'});
+      await same(agent,'x'.repeat(16385),413);
+      await same(human,{op:'verify',role:'agent'},400);
+      await same(agent,{op:'observe',actor:'Lead'},400);
+      await same(agent,verify,403);
+      await same(human,observe,403);
+      await same(human,draft(0,2),403);
+      assert.equal((await same(observer,view)).choices.length,0);
+      assert.equal((await same(agent,observe)).reviews[0].status,'ready');
+      assert.equal((await same(agent,draft(0,2))).reused,true);
+      await same(agent,accept(1,1),403);
+      await same(human,change(1,'late',{kind:'choose',choice:'late_batch'}));
+      assert.equal((await same(human,view)).reviews[0].status,'stale');
+      await same(human,accept(1,1),409);
+      await same(human,accept(2,1),409);
+      await same(agent,draft(2,2),422);
+      // Independent identical HTTP requests must produce one new event.
+      for (const url of [local,other]) {
+        const receipts = await Promise.all(Array.from({length:8},() => send(url,agent,draft(2,3))));
+        assert.ok(receipts.every(r=>r.status===200 && r.body.revision===3),JSON.stringify(receipts));
+        assert.equal(receipts.filter(r=>!r.body.reused).length,1);
+      }
+      const updated = await same(human,view);
+      assert.equal(updated.reviews[0].changes[0].to,3);
+      await same(human,accept(3,3));
+      assert.equal((await same(human,view)).metrics['Updates sent'],1);
+      const fork = await same(human,change(1,'fork',{kind:'fork',name:'other'}));
+      assert.equal(fork.room,'other');
+      assert.equal((await same(human,{...view,room:'other'})).reviews.length,0);
+      await same(agent,{...draft(2,2),room:'other'});
+      await same(human,change(3,'owner',{kind:'choose',choice:'handoff'},'other'));
+      await same(human,change(4,'return',{kind:'reject',proposal:3,reason:'Mention recovery.'},'other'));
+      await same(agent,{...draft(5,2),room:'other'});
+      await same(human,change(6,'other-approval',{kind:'approve',proposal:6},'other'));
+      assert.equal((await same(human,{...view,room:'other'})).metrics['Accounts reported'],2);
+      const result = await same(human,verify);
+      assert.equal(result.events,10);
+      assert.equal(result.rooms,2);
+      return result;
+    },
+    async resumed(url,expected) {
+      assert.deepEqual((await send(url,human,verify)).body,expected);
+      assert.equal((await send(url,agent,draft(0,2))).body.reused,true);
+      const current = (await send(url,human,view)).body;
+      assert.equal(current.metrics['Accounts reported'],3);
+      assert.equal(current.revision,4);
+    }
+  };
+}

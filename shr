@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-# Only a pack command with the default runtime needs a Wasm toolchain.
+# Only packaging commands with their default runtime need Wasm.
 # A file, branch or action named "pack" is an ordinary argument.
 subcommand=
 skip_value=no
@@ -19,7 +19,7 @@ for argument in "$@"; do
     *) if [ -z "$subcommand" ]; then subcommand=$argument; fi ;;
   esac
 done
-if [ "$subcommand" = pack ]; then
+if [ "$subcommand" = pack ] || [ "$subcommand" = worker ]; then
   if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
     rustup target add wasm32-unknown-unknown
   fi
@@ -28,8 +28,14 @@ if [ "$subcommand" = pack ]; then
   separator=$(printf '\037')
   flags=${CARGO_ENCODED_RUSTFLAGS:-$(printf '%s' "${RUSTFLAGS:-}" | tr ' ' '\037')}
   flags="${flags:+$flags$separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+  output=target
+  features=
+  if [ "$subcommand" = worker ]; then
+    output=target/room-runtime
+    features=sessions
+  fi
   CARGO_ENCODED_RUSTFLAGS="$flags$separator--remap-path-prefix=$PWD=/shrapnel" \
     cargo build --quiet --locked --profile web --lib --no-default-features \
-      --target wasm32-unknown-unknown --target-dir target
+      --features "$features" --target wasm32-unknown-unknown --target-dir "$output"
 fi
 exec cargo run --locked --quiet -- "$@"

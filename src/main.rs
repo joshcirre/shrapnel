@@ -1,6 +1,7 @@
 mod live;
 mod pack;
 mod web;
+mod worker;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -35,6 +36,13 @@ struct Cli {
 enum Command {
     /// Host a shared screen with a durable journal and human approval
     Serve(live::Options),
+    /// Build a Cloudflare Worker and a SQLite-backed Durable Object
+    Worker(worker::Options),
+    /// Generate independent reviewer, agent and observer credentials locally
+    Keys {
+        #[arg(long, default_value = ".shrapnel/members.json")]
+        out: PathBuf,
+    },
     /// Recheck every event in a saved shared .sqlite session
     VerifySession,
     /// Compile without opening a database
@@ -165,6 +173,16 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    if let Command::Keys { out } = cli.command {
+        return live::keys(&out);
+    }
+    if let Command::Worker(options) = cli.command {
+        ensure!(
+            cli.db.is_none(),
+            "Use --app file.sqlite to package a saved session"
+        );
+        return worker::build(cli.app, cli.allow, options);
+    }
     if let Command::Serve(options) = cli.command {
         return live::serve(cli.app, cli.db, cli.allow, options);
     }
@@ -303,6 +321,8 @@ fn run(cli: Cli) -> Result<Value> {
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
         Command::Serve(_)
+        | Command::Keys { .. }
+        | Command::Worker(_)
         | Command::VerifySession
         | Command::Check
         | Command::Tools

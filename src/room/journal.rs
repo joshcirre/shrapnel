@@ -77,6 +77,10 @@ impl Journal {
             digest,
         };
         let size = serde_json::to_vec(&event)?.len();
+        ensure!(
+            size <= 128 * 1024,
+            "The resolved decision exceeded 128 KiB."
+        );
         if self.len() >= MAX_EVENTS || self.bytes + size > MAX_LOG_BYTES {
             return Err(problem(
                 409,
@@ -142,7 +146,7 @@ impl Journal {
         Ok(replay.report(app))
     }
 
-    pub(super) fn report(&self, app: &App) -> Value {
+    pub(crate) fn report(&self, app: &App) -> Value {
         json!({"verified":true,"events":self.len(),"rooms":self.rooms.len(),"bytes":self.bytes,
             "fingerprint":app.fingerprint,"digest":self.events.last().map(|e|&e.digest)})
     }

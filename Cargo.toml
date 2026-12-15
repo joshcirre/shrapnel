@@ -13,12 +13,13 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http"]
+native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http", "dep:getrandom"]
 sessions = ["dep:subtle"]
 
 [dependencies]
 anyhow = "1"
 base64 = { version = "0.22", optional = true }
+getrandom = { version = "0.4", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 rusqlite = { version = "0.37", features = ["bundled"], optional = true }
 serde = { version = "1", features = ["derive"] }
