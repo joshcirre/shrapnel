@@ -394,7 +394,9 @@ function editor(action,row) {
   const {actions,branch,checkpoint}=data
   const controls=actions[action].filter(([k])=>!row || k!=="id").map(([key,type])=>{
     const name=action+"."+key
-    const control=typedField(data.view.labels[name]??words(key),data.inputs[action].properties[key],data.view.defaults?.[name])
+    const value=data.view.defaults?.[name]
+    const initial=value?.from?row?.[value.from]:value
+    const control=typedField(data.view.labels[name]??words(key),data.inputs[action].properties[key],initial)
     const field=control.field
     if(!row && key==="id" && type==="Int") {
       const ids=Object.keys(data.state[data.view.table])

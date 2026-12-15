@@ -98,7 +98,7 @@ fn the_model_sees_only_requested_evidence_and_cannot_continue_an_approval() {
         path,
         &["1"],
         r#"{"id":1,"step":2,"value":{"needs_deployment":true,"needs_ownership":false,"needs_timing":false}}
-{"id":1,"step":3,"value":{"answerable":true,"next_step":"Compare refresh timing by version."}}
+{"id":1,"step":3,"value":{"answerable":true,"metric":"refresh latency","baseline":"BeforeRelease"}}
 {"id":1,"step":4,"value":true}
 "#,
     );
@@ -118,6 +118,12 @@ fn the_model_sees_only_requested_evidence_and_cannot_continue_an_approval() {
     let pending = saved(path, &["runs", "1"]);
     assert_eq!(pending["wait"]["step"], 4);
     assert_eq!(pending["wait"]["args"]["channel"], "#checkout");
+    assert!(
+        pending["wait"]["args"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Compare refresh latency before and after this release.")
+    );
     assert!(pending["checkpoint"].is_null());
     assert_eq!(pending["entry"]["effects"], json!([]));
     let accepted = saved(path, &["resume", "1", "--step", "4", "true"]);
@@ -220,7 +226,7 @@ fn insufficient_evidence_stops_before_a_draft_or_write() {
         &["1"],
         r#"{"id":1,"step":1,"value":{"intent":"Question","source":"Runbook"}}
 {"id":1,"step":2,"value":{"needs_deployment":false,"needs_ownership":false,"needs_timing":false}}
-{"id":1,"step":3,"value":{"answerable":false,"next_step":"An unsupported claim."}}
+{"id":1,"step":3,"value":{"answerable":false,"metric":"unavailable","baseline":"SimilarLoad"}}
 "#,
     );
     assert_eq!(stop.last().unwrap()["status"], "failed");
@@ -278,4 +284,37 @@ fn instructions_must_be_static_and_manual_waits_are_never_model_requests() {
     assert_eq!(result.len(), 1);
     assert_eq!(result[0]["reason"], "manual");
     assert_eq!(saved(path, &["runs", "1"]), start);
+}
+
+#[test]
+fn view_defaults_are_literals_or_text_from_the_selected_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let source = include_str!("../apps/desk.shr");
+    let save = |suffix: &str| {
+        fs::write(
+            path.join("test.shr"),
+            source.replace("label handoff.next \"New owner\"", suffix),
+        )
+        .unwrap();
+    };
+    let check = &["--app", "test.shr", "check"];
+    save(
+        r#"label handoff.next "New owner" default from owner
+            label create_ticket.owner "Owner" default "On call""#,
+    );
+    let defaults = &command(path, check)["view"]["defaults"];
+    assert_eq!(defaults["handoff.next"], json!({"from":"owner"}));
+    assert_eq!(defaults["create_ticket.owner"], "On call");
+
+    for invalid in [
+        r#"label handoff.next "Owner" default from open"#,
+        r#"label handoff.next "Owner" default from missing"#,
+        r#"label create_ticket.owner "Owner" default from owner"#,
+        r#"label create_ticket.id "Ticket" default "42""#,
+        r#"label handoff.next "Owner" default from"#,
+    ] {
+        save(invalid);
+        assert!(!run(path, check, "").status.success(), "{invalid}");
+    }
 }

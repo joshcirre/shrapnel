@@ -64,7 +64,7 @@ try {
       // model saw in the journal, including lookups before a late refusal.
       const sources = new Set(run.entry.records.map(row=>row.table).filter(table=>table!=='issues'));
       for (const {request} of run.entry.answers ?? []) {
-        for (const [,tag] of (request.args.evidence ?? '').matchAll(/\[(Trace|Release|Runbook) #/g)) {
+        for (const [,tag] of (request.args.evidence ?? '').matchAll(/^\[(Trace|Release|Runbook)(?: at |\])/gm)) {
           sources.add(tag.toLowerCase()+'s');
         }
       }

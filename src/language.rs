@@ -105,6 +105,13 @@ pub struct Program {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum InputDefault {
+    Literal(String),
+    Column { from: String },
+}
+
+#[derive(Debug, Serialize)]
 pub struct View {
     pub name: String,
     pub table: String,
@@ -113,7 +120,7 @@ pub struct View {
     pub show: Vec<String>,
     pub labels: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub defaults: BTreeMap<String, String>,
+    pub defaults: BTreeMap<String, InputDefault>,
     pub flags: BTreeMap<String, [String; 2]>,
     pub create: Option<String>,
     pub actions: Vec<String>,
@@ -414,8 +421,21 @@ impl<'source> Parser<'source> {
                             .contains(&(arg.to_owned(), Kind::Text)),
                         "A view default requires a Text field"
                     );
-                    let initial: String = serde_json::from_str(self.take()?)
-                        .context("Use a quoted default for a text field")?;
+                    let initial = if self.eat("from") {
+                        let from = self.name()?;
+                        ensure!(
+                            actions.iter().any(|a| a == action)
+                                && create.as_deref() != Some(action)
+                                && columns.contains(&(from.clone(), Kind::Text)),
+                            "Use a Text column from {table} on an existing row"
+                        );
+                        InputDefault::Column { from }
+                    } else {
+                        InputDefault::Literal(
+                            serde_json::from_str(self.take()?)
+                                .context("Use a quoted default or default from a Text column")?,
+                        )
+                    };
                     defaults.insert(key.clone(), initial);
                 }
                 ensure!(labels.insert(key, text).is_none(), "Duplicate input label");

@@ -37,7 +37,7 @@ FIRST
 docker run --rm -i --network=none --read-only --user "$(id -u):$(id -g)" \
   --tmpfs /desk/apps:ro -v "$work:/work" "$image" --app /work/junior.sqlite drive 1 <<'REST' > "$work/requests.jsonl"
 {"id":1,"step":2,"value":{"needs_deployment":false,"needs_ownership":false,"needs_timing":false}}
-{"id":1,"step":3,"value":{"answerable":true,"next_step":"Compare refresh latency."}}
+{"id":1,"step":3,"value":{"answerable":true,"metric":"refresh latency","baseline":"SuccessfulRequests"}}
 REST
 grep '"reason":"approval"' "$work/requests.jsonl"
 ./shr --app "$work/junior.sqlite" resume 1 --step 4 true | grep '"preview": true'

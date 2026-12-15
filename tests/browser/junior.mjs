@@ -16,7 +16,7 @@ async function desk(t) {
   const history = [];
   const replies = [{intent:'Question',source:'Trace'},null,
     {needs_deployment:true,needs_ownership:false,needs_timing:false},
-    {answerable:true,next_step:'Compare latency by version. <script>bad()</script>'}];
+    {answerable:true,metric:'latency <script>bad()</script>',baseline:'BeforeRelease'}];
   const model = createServer(async (req,res)=>{
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -68,6 +68,10 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
     const click=name=>page.getByRole('button',{name,exact:true}).first().click();
     await page.goto(origin);
     const question=page.getByLabel('What should Junior investigate?');
+    assert.match(await question.inputValue(),/deployment/);
+    await page.getByRole('button',{name:/CSV export 811/}).click();
+    assert.match(await question.inputValue(),/team owns the queue/);
+    await page.getByRole('button',{name:/Checkout timed out/}).click();
     assert.match(await question.inputValue(),/deployment/);
     await question.fill('What was slow, and what was deployed?');
     await click('Preview request');

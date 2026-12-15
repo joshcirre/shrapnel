@@ -112,7 +112,9 @@ Use `let answer = await Service.method(...)` for returning effects and `emit Ser
 
 ### A model host
 
-In [Junior](../apps/junior.shr), `Model.choose` takes a question and returns a struct. The `provide` block declares the instruction as quoted text. Join literal fragments with `+` to keep longer prompts readable. Runtime inputs remain separate from that instruction. The compiler checks the return type and builds the JSON schema. An app can set an editable text default in its local `view` with `label investigate.question "Question" default "Which span was slow?"`.
+In [Junior](../apps/junior.shr), `Model.choose` takes a question and returns a struct. The `provide` block declares the instruction as quoted text. Join literal fragments with `+` to keep longer prompts readable. Runtime inputs remain separate from that instruction. The compiler checks the return type and builds the JSON schema.
+
+An editable text field in a local `view` can start with a literal or a value from the selected record. Use `label investigate.question "Question" default "Which span was slow?"` for a fixed suggestion. Use `label investigate.question "Question" default from suggestion` to take it from a `Text` column. Only an existing row has columns to read. These defaults apply to the form. CLI callers supply the complete argument list.
 
 Use `./shr --app saved.sqlite drive 1` to connect a process to model waits in an existing run. The journal is verified first. Each stdout line has `kind: "model"`, a run `id` and a `request` with the effect name, step, provider, instruction, arguments and result schema. Reply on stdin with one line of at most 16 KiB. The first answer for run 1 in Junior could look like this.
 

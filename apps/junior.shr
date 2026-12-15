@@ -1,14 +1,22 @@
 // Junior investigates one issue with at most two evidence lookups.
 // A model can propose a next step. Only Shrapnel formats the measured facts.
 workspace Junior {
-  table issues { id: Int, title: Text, channel: Text, reviewed: Bool, last_reply: Text }
+  table issues {
+    id: Int
+    title: Text
+    channel: Text
+    suggestion: Text
+    reviewed: Bool
+    last_reply: Text
+  }
   table traces {
     id: Int
     time: Text
+    unit: Text
     first: Text
-    first_ms: Int
+    first_duration: Int
     second: Text
-    second_ms: Int
+    second_duration: Int
   }
   table releases { id: Int, details: Text }
   table runbooks { id: Int, details: Text }
@@ -22,7 +30,8 @@ workspace Junior {
     needs_ownership: Bool
     needs_timing: Bool
   }
-  struct Draft { answerable: Bool, next_step: Text }
+  enum Baseline { BeforeRelease, SuccessfulRequests, SimilarLoad }
+  struct Draft { answerable: Bool, metric: Text, baseline: Baseline }
 
   effect Model.choose(question: Text) -> Lookup
   effect Model.follow(question: Text, evidence: Text) -> Missing
@@ -47,35 +56,46 @@ workspace Junior {
       "Ignore background context. A time reference alone does not require a trace. Build and rollout questions need deployment data.",
     Model.draft: model "You are Junior, an on-call assistant. " +
       "Set answerable to true when the issue and evidence contain the information requested. " +
-      "If any requested facts are outside the supplied evidence return false. Suggest one specific read-only check in next_step. " +
-      "Use 18 words or fewer. Never claim to have taken action.",
+      "The owning team is the contact for a service. A team name is enough for ownership and contact questions. " +
+      "If any requested facts are outside the supplied evidence return false. " +
+      "Propose one read-only comparison. In metric name just the measurement in two to five words, " +
+      "for example compression time, authorization latency, error rate or queue depth. No numbers or instructions. " +
+      "Choose BeforeRelease if release evidence is supplied, SimilarLoad for capacity issues, " +
+      "or SuccessfulRequests for the same operation in other healthy requests.",
     Review.approve: approval,
     Chat.post: preview
   }
 
   layer Evidence = { traces.read, releases.read, runbooks.read }
 
+  fn trace_label(time: Text) -> Text {
+    if time == "" { return "[Trace]" }
+    return "[Trace at {time}]"
+  }
+
   fn timing(id: Int) -> Text needs traces.read {
     let t = traces.get(id)
-    let label = "[Trace #{id} at {t.time}]"
-    if t.first_ms == t.second_ms {
-      return "{label} {t.first} and {t.second} each took {t.first_ms} ms."
+    let label = trace_label(t.time)
+    if t.first_duration == t.second_duration {
+      return "{label} {t.first} and {t.second} each took {t.first_duration} {t.unit}."
     }
-    if t.first_ms > t.second_ms {
-      return "{label} {t.first} was slower ({t.first_ms} ms). {t.second} took {t.second_ms} ms."
+    if t.first_duration > t.second_duration {
+      return "{label} {t.first} was slower ({t.first_duration} {t.unit}). {t.second} took {t.second_duration} {t.unit}."
     }
-    return "{label} {t.second} was slower ({t.second_ms} ms). {t.first} took {t.first_ms} ms."
+    return "{label} {t.second} was slower ({t.second_duration} {t.unit}). {t.first} took {t.first_duration} {t.unit}."
   }
 
   fn inspect(id: Int, source: Source) -> Text needs Evidence fails { Problem } {
     if source == Source.Trace { return timing(id) }
     if source == Source.Release {
       let release = releases.get(id)
-      return "[Release #{id}] {release.details}"
+      if release.details == "" { fail Problem.InsufficientEvidence }
+      return "[Release] {release.details}"
     }
     if source == Source.Runbook {
       let runbook = runbooks.get(id)
-      return "[Runbook #{id}] {runbook.details}"
+      if runbook.details == "" { fail Problem.InsufficientEvidence }
+      return "[Runbook] {runbook.details}"
     }
     fail Problem.UnsupportedQuestion
   }
@@ -93,6 +113,16 @@ workspace Junior {
     return ""
   }
 
+  fn suggestion(draft: Draft, has_release: Bool) -> Text {
+    if has_release and draft.baseline == Baseline.BeforeRelease {
+      return "Compare {draft.metric} before and after this release."
+    }
+    if draft.baseline == Baseline.SimilarLoad {
+      return "Compare {draft.metric} with a healthy period under similar load."
+    }
+    return "Compare {draft.metric} with the same operation in successful requests."
+  }
+
   expose web, cli
   workflow investigate(id: Int, question: Text)
     needs { issues.write, Evidence, Model.choose, Model.follow, Model.draft, Review.approve, Chat.post }
@@ -106,9 +136,10 @@ workspace Junior {
     let evidence = first + supplement(id, lookup.source, missing)
     let draft = await Model.draft(question, issue.title, evidence)
     if not draft.answerable { fail Problem.InsufficientEvidence }
-    if draft.next_step == "" { fail Problem.EmptyDraft }
+    if draft.metric == "" { fail Problem.EmptyDraft }
+    let check = suggestion(draft, lookup.source == Source.Release or missing.needs_deployment)
 
-    let body = "{issue.title}\n{evidence}\n\nSuggested check\n{draft.next_step}"
+    let body = "{issue.title}\n{evidence}\n\nSuggested check\n{check}"
     let approved = await Review.approve(issue.channel, body)
     if approved {
       issues.update(id, reviewed: true, last_reply: body)
@@ -122,7 +153,6 @@ workspace Junior {
     show reviewed
     actions investigate
     flag reviewed "Reply reviewed" "Open"
-    label investigate.question "What should Junior investigate?"
-      default "What was the slowest operation, and which deployment could explain it?"
+    label investigate.question "What should Junior investigate?" default from suggestion
   }
 }

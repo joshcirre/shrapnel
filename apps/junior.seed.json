@@ -1,11 +1,11 @@
 {
   "issues": [
-    {"id": 42, "title": "Checkout timed out after sign-in at 14:06 UTC", "channel": "#checkout", "reviewed": false, "last_reply": ""},
-    {"id": 43, "title": "CSV export 811 queued at 09:44 UTC", "channel": "#exports", "reviewed": false, "last_reply": ""}
+    {"id": 42, "title": "Checkout timed out after sign-in at 14:06 UTC", "channel": "#checkout", "suggestion": "What was the slowest operation, and which deployment could explain it?", "reviewed": false, "last_reply": ""},
+    {"id": 43, "title": "CSV export 811 queued at 09:44 UTC", "channel": "#exports", "suggestion": "How long did the job wait for a worker, and which team owns the queue?", "reviewed": false, "last_reply": ""}
   ],
   "traces": [
-    {"id": 42, "time": "14:06 UTC", "first": "Token refresh", "first_ms": 4810, "second": "Payment authorization", "second_ms": 82},
-    {"id": 43, "time": "09:44 UTC", "first": "CSV generation", "first_ms": 410, "second": "Waiting for a worker", "second_ms": 92000}
+    {"id": 42, "time": "14:06 UTC", "unit": "ms", "first": "Token refresh", "first_duration": 4810, "second": "Payment authorization", "second_duration": 82},
+    {"id": 43, "time": "09:44 UTC", "unit": "ms", "first": "CSV generation", "first_duration": 410, "second": "Waiting for a worker", "second_duration": 92000}
   ],
   "releases": [
     {"id": 42, "details": "At 14:02 UTC, identity v91 enabled eager token refresh. There was no payment service deploy."},

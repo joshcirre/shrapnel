@@ -17,6 +17,8 @@ Open [the local desk](http://127.0.0.1:7317/), preview the question for issue 42
 
 The [Shrapnel workflow](apps/junior.shr) owns the decisions. A [small adapter](examples/local-model.mjs) handles inference. See [setup, evaluation and the path to a production integration](docs/junior.md). For an existing Junior installation that should call Fire Drill as a tool, see the [separate plugin](integrations/junior/README.md).
 
+For measured data, [capture a local export with the Sentry SDK](docs/junior.md#investigate-a-local-sentry-trace). Junior can compare the two longest recorded child spans from a single trace without a Sentry account.
+
 ## Review a live Fire Drill
 
 An agent drafts an update for two customers. A third customer reports a failure before you click **Approve**. Shrapnel remembers what the agent read and blocks the outdated decision. A change to the on-call lead leaves the same draft valid.

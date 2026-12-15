@@ -9,6 +9,7 @@ const help = `Usage:
   ./junior ask 42 "What changed in the latest release?"
   ./junior continue RUN_ID
   ./junior dev
+  ./junior import-trace FILE.json --db NEW.sqlite
   ./junior fetch-model   Download and verify Qwen3 4B Instruct (2.50 GB)
 
 Options:
@@ -18,7 +19,8 @@ Options:
   --listen PORT   Local review desk port for dev, default 7317
   --json          Print the full run as JSON on stdout
 
-Only fictional local issues 42 and 43 are seeded. No external messages are sent.`;
+The default issues (42 and 43) are fictional. Import a local trace as issue 1
+in a separate journal. All outgoing messages are previews.`;
 
 function shr(...args) {
   const result = execFileSync(binary,args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','inherit'],maxBuffer:4194304});
@@ -47,8 +49,22 @@ async function main() {
   const model = resolve(values.model ?? defaultModel);
   const db = resolve(values.db ?? resolve(root,'.shrapnel/Junior.sqlite'));
   if (!db.endsWith('.sqlite')) throw new Error('Use a .sqlite journal.');
+  const journal = relative(process.cwd(),db);
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(journal)) throw new Error('Use a file name without control characters.');
+  const file = /^[A-Za-z0-9_./-]+$/.test(journal) ? journal : "'" + journal.replaceAll("'","'\\''") + "'";
   const [verb,identifier,question] = positionals;
   process.umask(0o077);
+  if (verb === 'import-trace') {
+    if (!values.db || positionals.length !== 2 || values.listen !== undefined ||
+        values.port !== undefined || values.model !== undefined) throw new Error(help);
+    const {importTrace} = await import('./junior-trace.mjs');
+    const report = importTrace(identifier,db,shr);
+    if (values.json) return console.log(JSON.stringify(report));
+    console.log('Saved the two longest of '+report.spans+' recorded child spans as issue 1 in '+JSON.stringify(db));
+    console.log('Inspect   ./junior ask 1 "Which recorded span was slowest, and how long did it take?" --db '+file);
+    console.log('Review    ./junior dev --db '+file);
+    return;
+  }
   if (verb === 'dev' && positionals.length === 1 && !values.json) {
     const listen = values.listen === '0' ? 0 : number(values.listen ?? '7317');
     mkdirSync(dirname(db),{recursive:true});
@@ -59,8 +75,6 @@ async function main() {
   if (!start && !(verb === 'continue' && positionals.length === 2)) throw new Error(help);
   const n = number(identifier);
   const display = (value) => JSON.stringify(value,null,2);
-  const journal = relative(process.cwd(),db);
-  const file = /^[A-Za-z0-9_./-]+$/.test(journal) ? journal : "'" + journal.replaceAll("'","'\\''") + "'";
   const saved = (...args) => shr('--app',db,...args);
   if (start) mkdirSync(dirname(db),{recursive:true});
   const run = start
