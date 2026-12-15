@@ -76,20 +76,38 @@ impl Machine<'_> {
             .context("Expected an integer")
     }
 
-    pub(super) fn render(&mut self, display: &Display, vars: &Row) -> Result<()> {
+    pub(super) fn render(&mut self, display: &Display, vars: &mut Row) -> Result<()> {
+        // Replaying an intermediate checkpoint still evaluates expressions,
+        // validates ranges and collects choices. Only the final projection
+        // needs a JSON tree for the renderer.
         let node = match display {
             Display::Group(kind, tone, body) => {
                 let start = self.projection.elements.len();
-                self.block(body, &mut vars.clone())?;
+                self.nested(body, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
                 let children = self.projection.elements.split_off(start);
-                json!({"kind":kind, "tone":tone, "children":children})
+                let mut node = json!({"kind":kind, "tone":tone});
+                node["children"] = Value::Array(children);
+                node
             }
             Display::Copy(kind, expr, tone) => {
-                json!({"kind":kind, "tone":tone, "text":self.text(expr,vars)?})
+                let text = self.text(expr, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":kind, "tone":tone, "text":text})
             }
+            Display::Rule if !self.paint => return Ok(()),
             Display::Rule => json!({"kind":"rule"}),
             Display::Fact(label, value, tone) => {
-                json!({"kind":"fact", "tone":tone, "text":self.text(label,vars)?, "value":self.text(value,vars)?})
+                let text = self.text(label, vars)?;
+                let value = self.text(value, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":"fact", "tone":tone, "text":text, "value":value})
             }
             Display::Metric(label, value, origin, tone) => {
                 let text = self.text(label, vars)?;
@@ -104,6 +122,9 @@ impl Machine<'_> {
                 if let Some(origin) = origin {
                     let revision = self.number(origin, vars)?;
                     self.projection.revisions.insert(text.clone(), revision);
+                }
+                if !self.paint {
+                    return Ok(());
                 }
                 json!({"kind":"metric", "tone":tone, "text":text, "value":value})
             }
@@ -127,7 +148,11 @@ impl Machine<'_> {
                     .map(|u| self.text(u, vars))
                     .transpose()?
                     .unwrap_or_default();
-                json!({"kind":"bar","text":self.text(name,vars)?, "tone":tone, "from":from,"to":to,"of":of,"unit":unit})
+                let text = self.text(name, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":"bar","text":text, "tone":tone, "from":from,"to":to,"of":of,"unit":unit})
             }
             Display::Button {
                 label,
@@ -173,6 +198,9 @@ impl Machine<'_> {
                     "form"
                 };
                 self.projection.choices.push(choice);
+                if !self.paint {
+                    return Ok(());
+                }
                 json!({"kind":kind, "index":index})
             }
             Display::Use(name, args) => {
@@ -218,6 +246,16 @@ impl Program {
 
     /// Only the visible tree and bound decisions cross the player boundary.
     pub fn project(&self, state: &State, grants: &Names, channel: &str) -> Result<Projection> {
+        self.project_frame(state, grants, channel, true)
+    }
+
+    pub(crate) fn project_frame(
+        &self,
+        state: &State,
+        grants: &Names,
+        channel: &str,
+        paint: bool,
+    ) -> Result<Projection> {
         let screen = self
             .screen
             .as_ref()
@@ -226,6 +264,7 @@ impl Program {
             bail!("Missing grant {need} for screen");
         }
         let mut m = Machine::new(self, state, 0, &[], grants, channel);
+        m.paint = paint;
         m.block(&screen.body, &mut Row::new())
             .with_context(|| format!("Rendering {}", screen.title))?;
         Ok(m.projection)

@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub type Row = BTreeMap<String, Value>;
-pub type State = BTreeMap<String, BTreeMap<i64, Record>>;
+// Retain the original sorted, JSON-compatible tables. Snapshots share
+// unchanged nodes, so a one-row edit only copies its search path.
+pub type Table = rpds::RedBlackTreeMapSync<i64, Record>;
+pub type State = BTreeMap<String, Table>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
@@ -56,7 +59,7 @@ pub struct Entry {
 impl Entry {
     pub fn check_table_sizes(&self, live: &State) -> Result<()> {
         for (table, expected) in &self.table_sizes {
-            let actual = live[table].len();
+            let actual = live[table].size();
             ensure!(
                 actual == *expected,
                 "Table {table} changed from {expected} to {actual} rows. Review the updated set."
@@ -201,22 +204,18 @@ impl Program {
         let mut rows: BTreeMap<String, Vec<Row>> = serde_json::from_str(source)?;
         let mut state = State::new();
         for (table, fields) in &self.tables {
-            let mut items = BTreeMap::new();
+            let mut items = Table::new_sync();
             for row in rows.remove(table).unwrap_or_default() {
                 self.validate(fields, &row)
                     .with_context(|| format!("Invalid {table} seed"))?;
                 let id = row["id"].as_i64().unwrap();
-                ensure!(
-                    items
-                        .insert(
-                            id,
-                            Record {
-                                version: 1,
-                                fields: row
-                            }
-                        )
-                        .is_none(),
-                    "Duplicate {table} ID {id}"
+                ensure!(!items.contains_key(&id), "Duplicate {table} ID {id}");
+                items.insert_mut(
+                    id,
+                    Record {
+                        version: 1,
+                        fields: row,
+                    },
                 );
             }
             state.insert(table.clone(), items);

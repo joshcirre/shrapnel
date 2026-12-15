@@ -227,7 +227,9 @@ impl Player {
         let mut state = self.seed.clone();
         let mut history = vec![];
         let mut inputs = BTreeMap::new();
-        let mut projection = self.app.project(&state, &self.grants, channel)?;
+        let mut projection = self
+            .app
+            .project_frame(&state, &self.grants, channel, count == 0)?;
         let prefix = run.steps.len();
         for i in 0..count {
             if i >= prefix {
@@ -276,7 +278,9 @@ impl Player {
                 .app
                 .plan(&state, i as i64 + 2, call, &self.grants)
                 .with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
-            projection = self.app.project(&state, &self.grants, channel)?;
+            projection = self
+                .app
+                .project_frame(&state, &self.grants, channel, i + 1 == count)?;
         }
         ensure!(
             serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,

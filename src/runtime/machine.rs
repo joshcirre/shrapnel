@@ -1,12 +1,12 @@
 use super::*;
 use crate::language::Assignments;
 use anyhow::bail;
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 pub(super) mod screen;
 
 struct Machine<'a> {
     app: &'a Program,
-    state: State,
+    state: Cow<'a, State>,
     version: i64,
     seen: BTreeSet<(String, i64)>,
     scans: Names,
@@ -17,6 +17,7 @@ struct Machine<'a> {
     grants: &'a Names,
     channel: &'a str,
     projection: Projection,
+    paint: bool,
 }
 
 enum Flow {
@@ -28,7 +29,7 @@ enum Flow {
 impl<'a> Machine<'a> {
     fn new(
         app: &'a Program,
-        state: &State,
+        state: &'a State,
         version: i64,
         answers: &'a [Answer],
         grants: &'a Names,
@@ -36,7 +37,7 @@ impl<'a> Machine<'a> {
     ) -> Self {
         Self {
             app,
-            state: state.clone(),
+            state: Cow::Borrowed(state),
             version,
             answers,
             grants,
@@ -47,6 +48,7 @@ impl<'a> Machine<'a> {
             cursor: 0,
             budget: 100_000,
             projection: Projection::default(),
+            paint: true,
         }
     }
     fn tick(&mut self) -> Result<()> {
@@ -63,11 +65,11 @@ impl<'a> Machine<'a> {
             .collect()
     }
 
-    fn scan(&mut self, table: &str) -> Result<&BTreeMap<i64, Record>> {
+    fn scan(&mut self, table: &str) -> Result<&Table> {
         let rows = &self.state[table];
         self.budget = self
             .budget
-            .checked_sub(rows.len())
+            .checked_sub(rows.size())
             .context("Instruction budget exhausted")?;
         // A projection never becomes a proposal. For a persistent action,
         // record all dependencies, including rows excluded by a filter.
@@ -197,7 +199,7 @@ impl<'a> Machine<'a> {
                 .context("Expected vector")?
                 .len()
                 .into(),
-            Expr::Count(table, None) => self.scan(table)?.len().into(),
+            Expr::Count(table, None) => self.scan(table)?.size().into(),
             Expr::Count(table, Some((field, expr))) => {
                 let expected = self.eval(expr, vars)?;
                 self.scan(table)?
@@ -220,6 +222,19 @@ impl<'a> Machine<'a> {
         })
     }
 
+    // Layout and condition blocks commonly introduce no locals. Only a
+    // declaration in this scope can require an independent variable map.
+    fn nested(&mut self, steps: &[Step], vars: &mut Row) -> Result<Flow> {
+        if steps
+            .iter()
+            .any(|step| matches!(step, Step::Bind(..) | Step::Get(..) | Step::Await(..)))
+        {
+            self.block(steps, &mut vars.clone())
+        } else {
+            self.block(steps, vars)
+        }
+    }
+
     fn block(&mut self, steps: &[Step], vars: &mut Row) -> Result<Flow> {
         for step in steps {
             self.tick()?;
@@ -236,7 +251,7 @@ impl<'a> Machine<'a> {
                     } else {
                         no
                     };
-                    let flow = self.block(branch, &mut vars.clone())?;
+                    let flow = self.nested(branch, vars)?;
                     if !matches!(flow, Flow::Next) {
                         return Ok(flow);
                     }
@@ -258,10 +273,10 @@ impl<'a> Machine<'a> {
                 Step::ForRows(name, table, body) => {
                     // Freeze the records at loop entry, in ascending ID order.
                     // Writes in the body cannot extend or change this iteration.
-                    let rows: Vec<_> = self.scan(table)?.values().cloned().collect();
-                    for record in rows {
+                    let rows = self.scan(table)?.clone();
+                    for record in rows.values() {
                         let mut nested = vars.clone();
-                        Self::bind_record(&mut nested, name, &record);
+                        Self::bind_record(&mut nested, name, record);
                         let flow = self.block(body, &mut nested)?;
                         if !matches!(flow, Flow::Next) {
                             return Ok(flow);
@@ -337,6 +352,7 @@ impl<'a> Machine<'a> {
                     let changes = self.values(assignments, vars)?;
                     let record = self
                         .state
+                        .to_mut()
                         .get_mut(table)
                         .unwrap()
                         .get_mut(&id)
@@ -353,14 +369,9 @@ impl<'a> Machine<'a> {
                         version: self.version,
                         fields,
                     };
-                    ensure!(
-                        self.state
-                            .get_mut(table)
-                            .unwrap()
-                            .insert(id, record)
-                            .is_none(),
-                        "{table} #{id} already exists"
-                    );
+                    let rows = self.state.to_mut().get_mut(table).unwrap();
+                    ensure!(!rows.contains_key(&id), "{table} #{id} already exists");
+                    rows.insert_mut(id, record);
                 }
             }
         }
@@ -417,13 +428,13 @@ impl Program {
             .collect();
         let effects = m.effects;
         Ok(Execution {
-            state: m.state,
+            state: m.state.into_owned(),
             entry: Entry {
                 table_sizes: m
                     .scans
                     .into_iter()
                     .map(|table| {
-                        let size = state[&table].len();
+                        let size = state[&table].size();
                         (table, size)
                     })
                     .collect(),

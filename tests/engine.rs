@@ -541,3 +541,39 @@ fn table_reads_require_grants_and_aggregates_check_their_columns() {
     l.ok(&["call", "add", r#"{"id":1}"#]);
     l.fails(&["call", "report"], "Integer out of range");
 }
+
+#[test]
+fn a_point_edit_preserves_the_original_tree_and_its_ordered_wire_format() {
+    let program = compile(INVENTORY).unwrap();
+    let seed = program
+        .seed(r#"{"items":[{"id":9,"price":99,"sold":false},{"id":2,"price":7,"sold":true}]}"#)
+        .unwrap();
+    let original = serde_json::to_string(&seed).unwrap();
+    assert_eq!(
+        original,
+        r#"{"items":{"2":{"version":1,"fields":{"id":2,"price":7,"sold":true}},"9":{"version":1,"fields":{"id":9,"price":99,"sold":false}}}}"#
+    );
+    let (after, _) = program
+        .plan(
+            &seed,
+            2,
+            shrapnel::runtime::Call {
+                channel: "cli".into(),
+                action: "duplicate".into(),
+                args: Default::default(),
+            },
+            &program.grants(),
+        )
+        .unwrap();
+    assert_eq!(after["items"].size(), 4);
+    assert_eq!(serde_json::to_string(&seed).unwrap(), original);
+    let mut copy = after.clone();
+    copy.get_mut("items")
+        .unwrap()
+        .get_mut(&2)
+        .unwrap()
+        .fields
+        .insert("price".into(), json!(500));
+    assert_eq!(after["items"][&2].fields["price"], 7);
+    assert_eq!(seed["items"][&2].fields["price"], 7);
+}
