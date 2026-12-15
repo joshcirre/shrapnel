@@ -4,3 +4,9 @@
 /.wrangler/
 /tests/browser/node_modules/
 /integrations/junior/node_modules/
+/integrations/mcp/node_modules/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example

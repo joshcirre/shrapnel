@@ -2,7 +2,39 @@
 
 Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
 
-## Play Fire Drill
+## Review a live Fire Drill
+
+An agent drafts an update for two customers. A third customer reports a failure before you click **Approve**. Shrapnel remembers what the agent read and blocks the outdated decision. A change to the on-call lead leaves the same draft valid.
+
+With Rustup and a C toolchain installed, run the following from this checkout.
+
+```sh
+./fire-drill live
+```
+
+Open [the review room](http://127.0.0.1:7316). Click **Run demo agent**, **Receive a late batch**, then **Request fresh draft**. Review the projected changes before approving. Click a history entry and **Fork here** to try the handoff instead. The demo uses the form defaults and a simulated support channel. Everything stays local.
+
+This is an executable test from [the application](apps/fire-drill/live.shr).
+
+```text
+scenario "A late batch invalidates the original draft" {
+  agent notify(2, 10, "Two customer accounts affected.")
+  expect pending
+  expect "Updates sent" == 0
+  human late_batch()
+  expect stale
+  agent notify(3, 10, "Three customers are affected. We are checking recovery.")
+  expect pending
+  approve
+  expect clear
+  expect "Accounts reported" == 3
+  expect "Updates sent" == 1
+}
+```
+
+Run `./shr --app apps/fire-drill/live.shr check` to execute the scenarios and replay their journals. [Shared rooms and agent API](docs/sessions.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+
+## Play Fire Drill offline
 
 Two orders time out. Only one customer has been charged. How do you finish both orders without charging anyone twice?
 
@@ -187,15 +219,17 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
-node --test tests/web.mjs tests/player.mjs
+node --test tests/web.mjs tests/player.mjs tests/live.mjs
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
+npm ci --prefix integrations/mcp
+npm test --prefix integrations/mcp
 npm ci --prefix tests/browser
 npm run browsers --prefix tests/browser
 npm test --prefix tests/browser
 tests/portable.sh
 ```
 
-The JS tests use Node 26. The browser tests run offline in Chromium, Firefox and WebKit. Set `PLAYER_URL` to check a hosted copy too. The portability test requires the Docker image above. It moves a drill from the host into a network-disabled Linux process and back, tests a Linux-built player, applies a SQLite proposal and resumes a paused workflow.
+The JS tests use Node 26. The browser tests cover the offline file and a live loopback host in Chromium, Firefox and WebKit. Set `PLAYER_URL` to check a hosted static copy too. The portability test requires the Docker image above. It moves a drill from the host into a network-disabled Linux process and back, tests a Linux-built player, applies a SQLite proposal and resumes a paused workflow.
 
 [Parser](src/language.rs) · [Screen compiler](src/language/screens.rs) · [Action interpreter](src/runtime.rs) · [Run replay](src/play.rs) · [Browser renderer](src/player) · [Checkpoint store](src/store.rs) · [Web host](src/web.rs) · [Tests](tests)

@@ -1,0 +1,61 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {Client} from '@modelcontextprotocol/client';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
+import {start, send, members} from '../../tests/host.mjs';
+
+async function launch(t,url,key) {
+  const client = new Client({name:'room-integration-test',version:'1.0.0'});
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args:[fileURLToPath(new URL('./server.mjs',import.meta.url)),...key ? [] : ['--demo']],
+    env:{SHRAPNEL_URL:url,...key ? {SHRAPNEL_AGENT_KEY:key} : {}}
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  const {tools} = await client.listTools();
+  assert.deepEqual(tools.map(t=>t.name).sort(),['shrapnel_observe','shrapnel_propose']);
+  assert.equal(tools.find(t=>t.name==='shrapnel_observe').annotations.readOnlyHint,true);
+  assert.doesNotMatch(JSON.stringify(tools),/Authorization|SHRAPNEL_AGENT_KEY|Bearer /);
+  return (name,args={}) => client.callTool({name:'shrapnel_'+name,arguments:args});
+}
+
+test('a real MCP client observes, submits, retries, sees stale evidence and revises without review powers',async t => {
+  const {url} = await start(t);
+  const tool = await launch(t,url);
+  const observe = async () => (await tool('observe')).structuredContent;
+  const view = await observe();
+  assert.equal(view.at,0);
+  assert.match(view.evidence.join(' '),/Synthetic monitor/);
+  assert.equal(view.choices[0].fields[0].default,2);
+  assert.equal(view.choices[0].mode,'propose');
+  const input = {at:0,choice:1,fields:{customers:2,minutes:10,message:'Exports are failing.'}};
+  assert.equal((await tool('propose',{...input,action:'approve'})).isError,true);
+  assert.equal((await tool('propose',input)).structuredContent.event.kind,'proposed');
+  assert.equal((await tool('propose',input)).structuredContent.reused,true);
+  const human = (at,action) => send(url,'Demo lead',{op:'change',id:'lead-'+at,at,room:'main',action});
+  assert.equal((await human(1,{kind:'choose',choice:'late_batch'})).status,200);
+  const failed = await tool('propose',{...input,at:1});
+  assert.equal(failed.isError,true);
+  assert.equal(JSON.parse(failed.content[0].text).code,'stale_checkpoint');
+  const updated = await observe();
+  assert.equal(updated.reviews[0].status,'stale');
+  assert.equal(updated.choices[0].fields[0].default,3);
+  const next = await tool('propose',{...input,at:updated.at,fields:{...input.fields,customers:3}});
+  assert.equal(next.structuredContent.event.kind,'revised');
+  assert.equal((await human(3,{kind:'approve',proposal:3})).status,200);
+  assert.equal((await observe()).metrics['Accounts reported'],3);
+});
+
+test('server rejects a reviewer credential even when accidentally installed for the agent',async t => {
+  const keys = members();
+  const {url} = await start(t,{keys});
+  const tool = await launch(t,url,keys[0].key);
+  for (const response of [await tool('observe'),await tool('propose',{at:0,choice:1})]) {
+    assert.equal(response.isError,true);
+    assert.equal(JSON.parse(response.content[0].text).code,'agent_required');
+    assert.ok(!JSON.stringify(response).includes(keys[0].key));
+  }
+  assert.equal((await send(url,'Bearer '+keys[0].key,{op:'view'})).body.revision,0);
+});

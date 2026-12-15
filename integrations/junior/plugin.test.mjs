@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {PluginToolInputError} from '@sentry/junior-plugin-api';
-import {fireDrillPlugin} from './index.mjs';
+import {fireDrillPlugin,shrapnelRoomPlugin} from './index.mjs';
+import {start,members,send} from '../../tests/host.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
 const html = readFileSync(root+'site/index.html','utf8');
@@ -69,3 +70,45 @@ test('browser handoff, isolation, compact evidence and invalid choices', async (
   await assert.rejects(invoke({exercise:'Handoff',runJson:prefix.runJson}),PluginToolInputError);
   assert.throws(()=>tool.prepareArguments({exercise:'Checkout',source:'untrusted'}));
 })
+
+test('an agent can propose only the offered change, and can follow a human review across a restart',async t => {
+  const keys = members();
+  const {url,db,close} = await start(t,{keys});
+  const live = (url,key=keys[2].key) => shrapnelRoomPlugin({url,key}).hooks.tools();
+  const {observe,propose} = live(url);
+  const call = (tool,args = {}) => tool.execute(tool.prepareArguments(args));
+  assert.throws(() => observe.prepareArguments({url:'https://example.org',room:'other'}));
+  const first = await call(observe);
+  assert.equal(first.at,0);
+  assert.equal(first.choices[0].fields[0].default,2);
+  assert.doesNotMatch(JSON.stringify(first),/late_batch|handoff|elements|fingerprint/);
+  assert.deepEqual(observe.privateTraceResult(first),{checkpoint:0,choices:1,pending:0});
+  const fields = {customers:2,minutes:10,message:'Checking export failures.'};
+  const draft = {at:first.at,choice:first.choices[0].number,fields};
+  assert.throws(() => propose.prepareArguments({...draft,role:'reviewer'}));
+  await assert.rejects(call(propose,{...draft,fields:{...fields,customers:500}}),/Exclude the monitor/);
+  await assert.rejects(call(live(url,keys[0].key).propose,draft),err=>err.reason==='agent_required');
+  const result = await call(propose,draft);
+  assert.deepEqual(propose.privateTraceResult(result),{checkpoint:1,kind:'proposed',reused:false});
+  assert.equal((await call(observe)).metrics['Updates sent'],0);
+  await close();
+  const next = await start(t,{db,keys,restart:true});
+  const resumed = live(next.url);
+  assert.equal((await call(resumed.propose,draft)).reused,true);
+  assert.equal((await send(next.url,'Bearer '+keys[0].key,{op:'change',room:'main',at:1,id:'feedback',
+    action:{kind:'reject',proposal:1,reason:'Include affected accounts.'}})).status,200);
+  const latest = await call(resumed.observe);
+  assert.equal(latest.history.at(-1).reason,'Include affected accounts.');
+  assert.equal(latest.reviews.length,0);
+  await assert.rejects(call(resumed.propose,{...draft,at:1}),err=>err.reason==='stale_checkpoint');
+});
+
+test('agent origin and credentials are selected outside tool input',() => {
+  const key = members()[2].key;
+  for (const url of ['http://outside.invalid','https://name:secret@example.org','https://example.org/something','file:///']) {
+    assert.throws(() => shrapnelRoomPlugin({url,key}));
+  }
+  assert.throws(() => shrapnelRoomPlugin({url:'https://example.org',demo:true}));
+  assert.throws(() => shrapnelRoomPlugin({url:'http://localhost:7316',demo:true,key}));
+  assert.throws(() => shrapnelRoomPlugin({url:'http://localhost:7316',room:'wrong/room',key}));
+});

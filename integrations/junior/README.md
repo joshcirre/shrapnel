@@ -54,3 +54,28 @@ Use the previous `runJson` and one new pick to continue a run after a form. Subm
 The tool uses the agent channel. For example, the checkout call with `picks: [2]` returns the same content as `./shr --app apps/fire-drill/checkout.shr play --agent --brief 2`, with the run serialized as `runJson`. The tool records no per-thread progress outside its response. The private trace summary contains the number of decisions and whether the exercise ended.
 
 A fair practice run gives the actor this tool alone. Access to the source tree, answer scripts or seed would reveal later evidence. The included fixtures are intended for teaching. The tests exercise the adapter locally and do not measure Junior’s judgment on real conversations.
+
+## Participate in a live room
+
+`shrapnelRoomPlugin` connects Junior to a running [shared room](../../docs/sessions.md). The server retains the session. Install it separately or alongside the offline player.
+
+```js
+import { defineJuniorPlugins } from "@sentry/junior"
+import { shrapnelRoomPlugin } from "shrapnel-junior-fire-drill"
+
+export const plugins = defineJuniorPlugins([
+  shrapnelRoomPlugin({
+    url: process.env.SHRAPNEL_URL,
+    key: process.env.SHRAPNEL_AGENT_KEY,
+    room: "main"
+  })
+])
+```
+
+Give the plugin one agent key. Configure the trusted HTTPS origin and room in the host. For a local `./fire-drill live` demo only, pass `{url:"http://127.0.0.1:7316", demo:true}`. The server's demo participant is shared by everyone who selects that role. Use a distinct agent identity for each independent responder on a keyed host.
+
+The plugin supplies `observe` and `propose`. Observe first, copy the returned `at` and choice number and fill the named fields. Propose again with identical input after a lost response. After `stale_checkpoint`, observe the new evidence before deciding whether to submit another proposal. A human must approve or return the draft. All events are simulated.
+
+The installer controls the destination. The tool input cannot switch rooms, choose an identity or approve. The client refuses redirects and cleartext connections outside loopback. Private result summaries include counts, checkpoints and receipt status. Review data and text still reach the model and the shared journal. Choose a deployment and model appropriate for the data.
+
+Run `cargo build --locked` before `npm test --prefix integrations/junior` for the live tests. They exercise a real host and Junior's plugin contract in process. No deployed Junior service or Slack account is required.

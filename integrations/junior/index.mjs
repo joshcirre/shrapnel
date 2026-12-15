@@ -2,6 +2,7 @@
 // choice numbers and editable values come from an agent.
 import {defineJuniorPlugin, pluginToolOutputSchema, PluginToolInputError, zodTool} from '@sentry/junior-plugin-api';
 import {z} from 'zod';
+import {RoomError,roomTools} from './room.mjs';
 
 function loadPlayer(html) {
   function read(id) {
@@ -50,7 +51,9 @@ export function fireDrillPlugin({html}) {
       evidence: z.array(z.string()),
       choices: z.array(z.object({
         number:z.int(),label:z.string(),detail:z.string(),
-        fields:z.array(z.object({name:z.string(),label:z.string(),kind:z.enum(['Text','Int'])})).optional()
+        fields:z.array(z.object({
+          name:z.string(),label:z.string(),kind:z.enum(['Text','Int']),default:z.union([z.int(),z.string()]).optional()
+        })).optional()
       })),
       metrics: z.record(z.string(),z.int()),
       origins: z.record(z.string(),z.int()),
@@ -73,5 +76,29 @@ export function fireDrillPlugin({html}) {
   return defineJuniorPlugin({
     manifest:{name:'fire-drill',displayName:'Fire Drill',description:'Practice an offline incident using the same evidence as the human player.'},
     hooks:{tools:() => ({play})}
+  });
+}
+
+export function shrapnelRoomPlugin(options) {
+  const definitions = roomTools(z,options);
+  const tools = Object.fromEntries(Object.entries(definitions).map(([name,definition]) => [name,zodTool({
+    ...definition,
+    outputSchema:pluginToolOutputSchema.extend(definition.outputSchema.shape),
+    privateTraceResult: result => name === 'observe'
+      ? {checkpoint:result.at,choices:result.choices.length,pending:result.reviews.length}
+      : {checkpoint:result.revision,kind:result.event.kind,reused:result.reused},
+    async execute(input) {
+      try { return await definition.execute(input); }
+      catch (error) {
+        if (error instanceof RoomError && error.code !== 'unavailable') {
+          throw new PluginToolInputError(error.message,{reason:error.code});
+        }
+        throw error;
+      }
+    }
+  })]));
+  return defineJuniorPlugin({
+    manifest:{name:'shrapnel-room',displayName:'Shrapnel room',description:'Inspect an incident and propose a change for human review.'},
+    hooks:{tools:() => tools}
   });
 }
