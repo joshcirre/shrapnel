@@ -15,11 +15,18 @@ required-features = ["native"]
 default = ["native"]
 native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http", "dep:getrandom"]
 sessions = ["dep:subtle"]
+embed = ["native"]
+cloud = ["embed", "dep:postgres", "dep:tokio-postgres-rustls"]
+
+[build-dependencies]
+anyhow = "1"
 
 [dependencies]
 anyhow = "1"
 base64 = { version = "0.22", optional = true }
 getrandom = { version = "0.4", optional = true }
+postgres = { version = "0.19.15", optional = true }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring", "webpki-roots"], optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 rusqlite = { version = "0.37", features = ["bundled"], optional = true }
 serde = { version = "1", features = ["derive"] }

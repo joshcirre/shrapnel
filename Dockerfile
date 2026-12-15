@@ -1,7 +1,7 @@
 FROM rust:1.100.0-bookworm AS build
 WORKDIR /build
 RUN rustup target add wasm32-unknown-unknown
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY tests tests
 COPY apps apps

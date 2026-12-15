@@ -1,3 +1,5 @@
+mod bundle;
+use bundle::ident;
 mod declarations;
 mod expressions;
 mod scenarios;
@@ -141,12 +143,6 @@ pub enum Expr {
     Join(Box<Expr>, Box<Expr>),
     Count(String, Option<(String, Box<Expr>)>),
     Sum(String, String),
-}
-
-fn ident(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        && !matches!(s, "true" | "false" | "__proto__")
 }
 
 struct Parser<'a> {
@@ -377,40 +373,26 @@ impl Parser<'_> {
 // Imports are a build-time operation. Store the expanded program so replay never
 // reads modules from a different checkout or needs access to the filesystem.
 pub fn compile_file(path: &std::path::Path) -> Result<Program> {
-    let source = std::fs::read_to_string(path)?;
-    let dir = path
-        .parent()
-        .context("Missing program directory")?
-        .canonicalize()?;
-    let mut bundled = String::new();
-    let mut lines = vec![];
-    let mut emit = |file: &std::path::Path, n: usize, text: &str| {
-        lines.push((file.display().to_string(), n));
-        bundled.push_str(text);
-        bundled.push('\n');
-    };
-    for (n, line) in source.lines().enumerate() {
-        let code = line.split("//").next().unwrap().trim();
-        if let Some(name) = code.strip_prefix("import ") {
-            let name = name.trim();
-            ensure!(ident(name), "Expected a sibling module name");
-            let file = dir
-                .join(format!("{name}.shr"))
-                .canonicalize()
-                .with_context(|| format!("Cannot load module {name}"))?;
-            ensure!(
-                file.parent() == Some(dir.as_path()),
-                "Module must live beside the app"
-            );
-            let text = std::fs::read_to_string(&file)?;
-            emit(path, n + 1, &format!("module {name} {{"));
-            for (index, line) in text.lines().enumerate() {
-                emit(&file, index + 1, line);
-            }
-            emit(&file, text.lines().count().max(1), "}");
-        } else {
-            emit(path, n + 1, line);
-        }
+    #[cfg(feature = "embed")]
+    if path == std::path::Path::new("@embedded") {
+        return compile(include_str!(concat!(env!("OUT_DIR"), "/embedded.shr")));
     }
-    compile_mapped(&bundled, &lines)
+    let file = bundle::read(path)?;
+    compile_mapped(&file.source, &file.lines)
+}
+
+#[cfg(feature = "native")]
+pub fn read_seed(path: &std::path::Path) -> Result<String> {
+    if path == std::path::Path::new("@embedded") {
+        #[cfg(feature = "embed")]
+        return Ok(include_str!(concat!(env!("OUT_DIR"), "/embedded.seed.json")).into());
+        #[cfg(not(feature = "embed"))]
+        bail!("Build with --features embed to include an application.");
+    }
+    let seed = path.with_extension("seed.json");
+    if seed.try_exists()? {
+        Ok(std::fs::read_to_string(seed)?)
+    } else {
+        Ok("{}".into())
+    }
 }

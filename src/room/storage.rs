@@ -123,8 +123,36 @@ impl Database {
         Ok((image, app, journal))
     }
 
+    #[cfg(feature = "cloud")]
+    pub(super) fn snapshot(path: &Path, image: Image, log: &Journal) -> Result<Value> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(path)
+            .context("Choose a new private snapshot file.")?;
+        let mut local = Self::open(path, image)?;
+        let tx = local.db.transaction()?;
+        for event in &log.events {
+            tx.execute(
+                "INSERT INTO turns(seq,event) VALUES(?1,?2)",
+                params![event.seq, serde_json::to_string(event)?],
+            )?;
+        }
+        tx.execute(
+            "UPDATE session SET head=?1,digest=?2 WHERE id=1",
+            params![log.len(), log.last_hash(&local.app)],
+        )?;
+        tx.commit()?;
+        Self::verify(path)
+    }
+
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {
-        let write = matches!(input, Request::Change(_) | Request::Propose { .. });
+        let write = input.writes();
         let tx = self.db.transaction_with_behavior(if write {
             TransactionBehavior::Immediate
         } else {

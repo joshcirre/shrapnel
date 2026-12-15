@@ -4,6 +4,8 @@
 mod access;
 mod decisions;
 mod journal;
+#[cfg(feature = "cloud")]
+pub mod postgres;
 mod scenarios;
 #[cfg(feature = "native")]
 pub mod storage;
@@ -118,6 +120,13 @@ pub enum Request {
         fields: Row,
     },
     Verify {},
+}
+
+#[cfg(feature = "native")]
+impl Request {
+    fn writes(&self) -> bool {
+        matches!(self, Self::Change(_) | Self::Propose { .. })
+    }
 }
 
 fn main_room() -> String {

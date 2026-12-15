@@ -1,5 +1,7 @@
 # Fire Drill
 
+For the multiplayer exercise, run `./fire-drill live` and open [the review room](http://127.0.0.1:7316). The [live drill guide](sessions.md) covers agent proposals, stale evidence, new drafts and approval. The three exercises below also work offline.
+
 Two customers see the same timeout. One of their payments went through. Can you finish both orders without charging either customer twice?
 
 [Download the player](../site/index.html) using **Download raw file** on GitHub, then open it in a browser. The file contains three exercises, the Shrapnel interpreter and the UI. You can disconnect from the network. Everything in the exercises is fictional.

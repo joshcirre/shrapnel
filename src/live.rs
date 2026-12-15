@@ -42,8 +42,14 @@ pub struct Options {
     /// Listen on all container interfaces. Requires SHRAPNEL_MEMBERS.
     #[arg(long)]
     container: bool,
-    #[arg(long, default_value_t = 7316)]
-    port: u16,
+    /// Use Postgres at DATABASE_URL and listen on [::]:PORT.
+    #[arg(long, conflicts_with_all = ["demo","container"])]
+    cloud: bool,
+    /// Use Postgres on a keyed loopback or container host.
+    #[arg(long, conflicts_with_all = ["demo","cloud"])]
+    postgres: bool,
+    #[arg(long)]
+    port: Option<u16>,
 }
 
 pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
@@ -55,7 +61,7 @@ pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
         return Database::read_image(file);
     }
     ensure!(
-        file.extension().is_some_and(|s| s == "shr"),
+        file.extension().is_some_and(|s| s == "shr") || file == Path::new("@embedded"),
         "Use a .shr program or a .sqlite shared session"
     );
     let p = compile_file(file)?;
@@ -65,12 +71,7 @@ pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
         ensure!(subset.is_subset(&grants), "Unknown capability");
         grants = subset;
     }
-    let seed = file.with_extension("seed.json");
-    let seed = if seed.try_exists()? {
-        fs::read_to_string(seed)?
-    } else {
-        "{}".into()
-    };
+    let seed = shrapnel::language::read_seed(file)?;
     Ok(Image {
         source: p.source,
         seed,
@@ -84,10 +85,15 @@ fn header<'a>(request: &'a Request, key: &'static str) -> Option<&'a str> {
     values.next().is_none().then_some(first)
 }
 
+enum Backend {
+    Local(Box<Database>),
+    #[cfg(feature = "cloud")]
+    Postgres(Box<shrapnel::room::postgres::Postgres>),
+}
 struct Host {
     access: Access,
     demo_source: Option<String>,
-    session: Mutex<Database>,
+    session: Mutex<Backend>,
     container: bool,
     port: u16,
 }
@@ -138,10 +144,15 @@ impl Host {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
-        self.session
+        let mut session = self
+            .session
             .lock()
-            .map_err(|_| anyhow::anyhow!("Session unavailable"))?
-            .dispatch(&actor, input)
+            .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+        match &mut *session {
+            Backend::Local(db) => db.dispatch(&actor, input),
+            #[cfg(feature = "cloud")]
+            Backend::Postgres(db) => db.dispatch(&actor, input),
+        }
     }
 
     fn respond(&self, mut request: Request) {
@@ -193,6 +204,31 @@ impl Host {
     }
 }
 
+fn open_local(
+    file: PathBuf,
+    db: Option<PathBuf>,
+    allow: Option<Vec<String>>,
+    demo: bool,
+) -> Result<(Backend, String, Option<String>)> {
+    let definition = image(&file, allow)?;
+    let path = if file.extension().is_some_and(|s| s == "sqlite") {
+        ensure!(db.is_none(), "Omit --db when reopening a session.");
+        file
+    } else if let Some(path) = db {
+        path
+    } else {
+        let workspace = shrapnel::language::compile(&definition.source)?.workspace;
+        let suffix = if demo { "demo" } else { "session" };
+        PathBuf::from(format!(".shrapnel/{workspace}.{suffix}.sqlite"))
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let demo_source = demo.then(|| definition.source.clone());
+    let session = Backend::Local(Box::new(Database::open(&path, definition)?));
+    Ok((session, path.display().to_string(), demo_source))
+}
+
 pub fn serve(
     file: PathBuf,
     db: Option<PathBuf>,
@@ -210,37 +246,53 @@ pub fn serve(
             .context("Set SHRAPNEL_MEMBERS or use --demo on loopback.")?;
         Access::keyed(&config)?
     };
-    let definition = image(&file, allow)?;
-    let path = if file.extension().is_some_and(|s| s == "sqlite") {
-        ensure!(db.is_none(), "Omit --db when reopening a session.");
-        file
-    } else if let Some(path) = db {
-        path
+    let (backend, location, demo_source) = if options.cloud || options.postgres {
+        ensure!(
+            db.is_none(),
+            "Postgres stores the session at DATABASE_URL. Omit --db."
+        );
+        #[cfg(not(feature = "cloud"))]
+        anyhow::bail!("Build with cargo build --release --locked --features cloud for Postgres.");
+        #[cfg(feature = "cloud")]
+        {
+            let (definition, initial) = if file.extension().is_some_and(|s| s == "sqlite") {
+                ensure!(allow.is_none(), "The saved session pins its grants.");
+                Database::export(&file)?
+            } else {
+                (image(&file, allow)?, vec![])
+            };
+            let remote = shrapnel::room::postgres::Postgres::open(definition, initial)?;
+            (Backend::Postgres(Box::new(remote)), "Postgres".into(), None)
+        }
     } else {
-        let workspace = shrapnel::language::compile(&definition.source)?.workspace;
-        let suffix = if options.demo { "demo" } else { "session" };
-        PathBuf::from(format!(".shrapnel/{workspace}.{suffix}.sqlite"))
+        open_local(file, db, allow, options.demo)?
     };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let demo_source = options.demo.then(|| definition.source.clone());
-    let session = Mutex::new(Database::open(&path, definition)?);
-    let bind = if options.container {
+    let session = Mutex::new(backend);
+    let port = match options.port {
+        Some(port) => port,
+        None if options.cloud => std::env::var("PORT")
+            .unwrap_or_else(|_| "3000".to_owned())
+            .parse::<u16>()
+            .context("Set PORT to a port number.")?,
+        None => 7316,
+    };
+    let bind = if options.cloud {
+        "::"
+    } else if options.container {
         "0.0.0.0"
     } else {
         "127.0.0.1"
     };
-    let server = Server::http((bind, options.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let server = Server::http((bind, port)).map_err(|e| anyhow::anyhow!("{e}"))?;
     let port = server.server_addr().to_ip().unwrap().port();
     let host = Host {
         access,
         demo_source,
         session,
-        container: options.container,
+        container: options.container || options.cloud,
         port,
     };
-    eprintln!("Shared session saved at {}", path.display());
+    eprintln!("Shared session saved at {location}");
     eprintln!("Shrapnel is ready at http://127.0.0.1:{port}");
     // Read bodies and send replies independently. Only state transitions
     // hold the database lock. Never hold it while waiting on a client.

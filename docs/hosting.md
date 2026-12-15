@@ -76,3 +76,56 @@ npm exec --yes --package=wrangler@4 -- node --test tests/worker.mjs
 ```
 
 The Worker test starts from a pending native draft, adds evidence, exercises duplicate and stale requests, branches, reviews and restarts. It takes a consistent backup from Wrangler's local SQLite database and reopens it with the native CLI. This test uses the emulator's storage layout. It does not implement an export API for a remote Cloudflare account.
+
+## A native binary with its application included
+
+Build one executable with the program, sibling imports, matching seed, browser UI and bundled SQLite. Choose a trusted `.shr` file at build time.
+
+```sh
+SHRAPNEL_EMBED=apps/fire-drill/live.shr cargo build --release --locked --features embed
+target/release/shrapnel --app @embedded check
+target/release/shrapnel --app @embedded serve --demo
+```
+
+Copy the executable to a compatible operating system and architecture. A copied binary starts with its embedded seed. To carry a running session, move the SQLite file too. Credentials stay separate. Anyone who gets the executable can inspect embedded data. For a different platform, build the same application for that platform.
+
+## Laravel Cloud and other Rust hosts with Postgres
+
+The optional `cloud` feature includes the embedded app and a Postgres journal. The local SQLite build needs no external database drivers. The cloud host reads the [Rust runtime settings documented by Laravel Cloud](https://laravel.com/cloud/docs/deploy-guides/rust), including `PORT` and `DATABASE_URL`. Connect the repository as a Rust project, attach a new Postgres database and configure these settings.
+
+| Setting | Value |
+| --- | --- |
+| Build | `cargo build --release --locked --features cloud --bin shrapnel` |
+| Start | `shrapnel --app @embedded serve --cloud` |
+| Startup check | `/health` |
+| `SHRAPNEL_EMBED` at build time | Defaults to `apps/fire-drill/live.shr` |
+| `SHRAPNEL_MEMBERS` at runtime | Private single-line JSON membership list |
+| `SHRAPNEL_SESSION` at runtime | A stable, unique name for this application's journal, e.g. `exercise-01` |
+
+The server listens on `[::]:$PORT`, with a default port of 3000. Keep the application behind the platform's TLS terminator. The Postgres client uses Rustls with public certificate roots and requires verified TLS for remote hosts. Cleartext requires explicit `sslmode=disable` on loopback or a local socket. The database role needs permission to create and access `shrapnel_sessions` and `shrapnel_events`. Use a dedicated database and a trusted schema. Each application replica has a local cache and one database connection. A write locks the session row, catches up on missing events, rechecks the action, and commits before acknowledging it.
+
+A session name identifies one program and one group. Reusing a name with an incompatible program, seed or grants stops startup. Use a fresh name to start over. No private SQLite file has to survive a server replacement. To test locally with the same Postgres backend and bind only to loopback, use `serve --postgres`.
+
+### Move a session in either direction
+
+With `DATABASE_URL`, `SHRAPNEL_SESSION` and `SHRAPNEL_MEMBERS` set on a trusted machine, use a fresh namespace and a verified native file to seed Postgres. Stop the original writers before cutover.
+
+```sh
+target/release/shrapnel --app .shrapnel/team.sqlite serve --postgres
+```
+
+After the import, the embedded application can resume the journal by name. To return to SQLite, run the following where the database credentials are available. The snapshot command refuses to replace an existing file.
+
+```sh
+target/release/shrapnel snapshot --out .shrapnel/return.sqlite
+target/release/shrapnel --app .shrapnel/return.sqlite verify-session
+target/release/shrapnel --app .shrapnel/return.sqlite serve
+```
+
+To test with disposable Postgres 17 and two independent application processes, run the following. The test covers concurrent approval, restart, IPv6, a source-free working directory and migration back to SQLite. It uses Docker on the development machine. It does not provision a Laravel Cloud account.
+
+```sh
+cargo build --locked
+cargo build --locked --features cloud --target-dir target/cloud
+node --test tests/postgres.mjs
+```

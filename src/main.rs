@@ -45,6 +45,12 @@ enum Command {
     },
     /// Recheck every event in a saved shared .sqlite session
     VerifySession,
+    /// Save an independently verified SQLite copy of the Postgres session
+    #[cfg(feature = "cloud")]
+    Snapshot {
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Compile without opening a database
     Check,
     /// Print the JSON schemas available to a proposing agent
@@ -173,6 +179,14 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    #[cfg(feature = "cloud")]
+    if let Command::Snapshot { out } = cli.command {
+        ensure!(
+            out.extension().is_some_and(|s| s == "sqlite"),
+            "Use a new .sqlite file"
+        );
+        return shrapnel::room::postgres::Postgres::snapshot(&out);
+    }
     if let Command::Keys { out } = cli.command {
         return live::keys(&out);
     }
@@ -212,10 +226,10 @@ fn run(cli: Cli) -> Result<Value> {
     }
     .with_context(|| cli.app.display().to_string())?;
     let file = cli.app.with_extension("seed.json");
-    let seed = if !embedded && file.try_exists()? {
-        fs::read_to_string(&file)?
-    } else {
+    let seed = if embedded {
         "{}".into()
+    } else {
+        shrapnel::language::read_seed(&cli.app)?
     };
     let seed = p.seed(&seed).with_context(|| file.display().to_string())?;
     let mut grants = p.grants();
@@ -320,6 +334,8 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
+        #[cfg(feature = "cloud")]
+        Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
         | Command::Keys { .. }
         | Command::Worker(_)

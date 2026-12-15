@@ -200,6 +200,8 @@ The first checkpoint seeds main. Creating the fork writes checkpoint 2. The two 
 
 ## Portability and Docker
 
+For shared rooms, [the deployment guide](docs/hosting.md) covers an embedded native executable, SQLite, Docker, Cloudflare Durable Objects and an optional Postgres build for Rust hosts such as Laravel Cloud.
+
 The SQLite file holds the original source, compiled program identity, full row snapshots, branch history, proposals and recorded effects. To move it, stop writers before copying the file or use SQLite’s backup facility. Open a trusted copy with `./shr --app copy.sqlite dev`. A compatible Shrapnel executable supplies the interpreter and web host. The copy includes all retained data and is independently writable. There is no remote synchronization, selective export, encryption, schema migration or automatic history pruning.
 
 ```sh
@@ -217,6 +219,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo build --locked
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 node --test tests/web.mjs tests/player.mjs tests/live.mjs

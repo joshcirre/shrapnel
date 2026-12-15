@@ -17,23 +17,27 @@ export function members() {
     .map(([id,role]) => ({id,role,key:randomBytes(32).toString('hex')}));
 }
 
-export async function start(t, {app = drill, db, keys, restart = false} = {}) {
-  if (!db) {
-    const temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
-    t.after(() => rm(temp,{recursive:true,force:true}));
+export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud} = {}) {
+  let temp;
+  if (!db && !postgres) {
+    temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
     db = join(temp,'room.sqlite');
   }
-  const args = restart ? ['--app',db] : ['--app',app,'--db',db];
-  const env = {...process.env};
+  const args = postgres ? ['--app',app,'serve',cloud ? '--cloud' : '--postgres'] :
+    ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port','0',...keys ? [] : ['--demo']];
+  const env = {...process.env,PORT:'0'};
+  if (postgres) Object.assign(env,postgres);
+  else delete env.DATABASE_URL;
   if (keys) env.SHRAPNEL_MEMBERS = JSON.stringify(keys);
   else delete env.SHRAPNEL_MEMBERS;
-  const child = spawn(bin,[...args,'serve','--port','0',...keys ? [] : ['--demo']], {
-    cwd:root,env,stdio:['ignore','ignore','pipe']
+  const child = spawn(binary,args, {
+    cwd,env,stdio:['ignore','ignore','pipe']
   });
   const close = async () => {
     if (child.exitCode === null && child.signalCode === null && child.kill()) await once(child,'exit');
   };
   t.after(close);
+  if (temp) t.after(() => rm(temp,{recursive:true,force:true}));
   let log = '';
   const url = await new Promise((resolve,reject) => {
     const timeout = setTimeout(() => reject(new Error('Timed out starting Shrapnel. ' + log)),10000);

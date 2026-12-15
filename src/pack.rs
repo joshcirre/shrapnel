@@ -38,17 +38,12 @@ pub struct Options {
 
 fn load(path: &Path) -> Result<Value> {
     ensure!(
-        path.extension().is_some_and(|e| e == "shr"),
+        path.extension().is_some_and(|e| e == "shr") || path == Path::new("@embedded"),
         "Pack a .shr file"
     );
     let program = compile_file(path)?;
     let source = program.source.clone();
-    let seed_file = path.with_extension("seed.json");
-    let seed = if seed_file.try_exists()? {
-        fs::read_to_string(seed_file)?
-    } else {
-        "{}".into()
-    };
+    let seed = shrapnel::language::read_seed(path)?;
     ensure!(
         serde_json::to_vec(&json!({"source":source,"seed":seed}))?.len() <= 4 * 1024 * 1024,
         "Bundled program and seed are too large"

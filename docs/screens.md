@@ -116,7 +116,7 @@ form "Post simulated update" -> post {
 }
 ```
 
-Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests a nonblank `Text` or a whole `Int`. The compact agent view lists only editable names, labels and types. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
+Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests a nonblank `Text` or a whole `Int`. An optional `default` can be a typed expression. The compact agent view lists editable names, labels, types and suggestions. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
 
 ```sh
 ./shr --app apps/fire-drill/impact.shr play --agent --brief 1
@@ -151,11 +151,14 @@ if which == Delivery.All or (which == Delivery.Unchanged and current) {
 
 An `example` is a typed path followed by expected final metrics. Arguments can use literals, enums, structs and pure functions. The path must use visible web choices and reach a screen with no remaining decisions. Unknown labels, missing actions, unfinished paths and wrong counts fail the build. Shrapnel packages successful examples as replayable comparison runs. Changing just an example or a comment preserves the run fingerprint.
 
+## Review the same proposal together
+
+Use `audience agent { ... }` and `audience web { ... }` for role-specific screen fragments. Declare the action with `proposal` to require a second participant's approval. In a shared room a human can change the evidence while the draft is pending. See [the live drill](../apps/fire-drill/live.shr) and [the review protocol](sessions.md). Run it with `./fire-drill live`.
+
 ## What the experiment still needs
 
 - **Richer inputs.** Forms handle integers and text. Typed enum choices, dates and multiple editable rows would help responders assemble a plan from several findings.
 - **Larger tables.** Scans are deliberately conservative. Pagination, joins and finer-grained dependency checks would help real inboxes.
-- **Shared decisions.** The teammate’s action is scripted. The SQLite host supports durable approval waits. Joining those waits to portable screens needs a server that owns identity, persistence and authorization.
 - **Long histories.** The current player replays a small run from its seed. It limits runs to 128 decisions and 256 KiB of compact JSON. Larger apps need snapshots and versioned migrations.
 
-The next test I would run is a shared handoff. Let an agent draft a response and a human approve it after the incident has changed. The portable version can exchange files today. A connected version would need to identify the approver and reject stale decisions against the live workspace.
+The shared host uses session-wide roles. Independently managed teams would need per-room access control, retention and a migration policy.
