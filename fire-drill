@@ -2,6 +2,11 @@
 # The same artifact runs from disk and on a static host.
 set -eu
 cd "$(dirname "$0")"
+if [ "${1-}" = live ]; then
+  shift
+  if [ -z "${SHRAPNEL_MEMBERS:-}" ]; then set -- --demo "$@"; fi
+  exec ./shr --app apps/fire-drill/live.shr serve "$@"
+fi
 if [ "${1-}" = build ]; then
   shift
   set -- --out site/index.html "$@"

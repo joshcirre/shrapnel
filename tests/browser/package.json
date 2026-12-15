@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test player.mjs",
+    "test": "node --test player.mjs live.mjs",
+    "test:live": "node --test live.mjs",
     "browsers": "playwright-core install chromium firefox webkit"
   },
   "devDependencies": {

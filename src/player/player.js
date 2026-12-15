@@ -433,41 +433,10 @@ function fromHash() {
 }
 
 function source() {
-  const lines = app.source.split('\n');
-  const screenLine = Math.max(0, lines.findIndex(s => /^\s*screen\s+"/.test(s)));
-  const code = el('pre','source');
-  const actions = el('div','source-tabs');
   const help = el('p','caption','The source contains the full simulation and can reveal the solution.');
-  function display(view) {
-    for (const tab of actions.children) tab.setAttribute('aria-pressed',String(tab.textContent === view));
-    code.replaceChildren();
-    if (view === 'Agent') {
-      try {
-        code.textContent = JSON.stringify(call(2,{run:frame.run}),null,2);
-      } catch (error) {
-        code.textContent = 'This path is unavailable to an agent. ' + error.message;
-      }
-    } else {
-      const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
-      for (const line of slice) {
-        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|\b(?:if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|module|example|expect)\b)/g);
-        pieces.forEach((part,i) => {
-          if (i % 2 === 0) code.append(part);
-          else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));
-        });
-        code.append('\n');
-      }
-    }
-    code.scrollTop = 0;
-    if (view === 'Examples') {
-      const first = [...code.querySelectorAll('.keyword')].find(word => word.textContent === 'example');
-      if (first) code.scrollTop = first.getBoundingClientRect().top - code.getBoundingClientRect().top - 14;
-    }
-  }
   const tabs = Object.keys(app.runs).length ? ['Screen','Program','Examples','Agent'] : ['Screen','Program','Agent'];
-  for (const tab of tabs) actions.append(button('flat', () => display(tab),tab));
-  display('Screen');
-  show('Shrapnel · ' + app.workspace, [help,actions,code], 'wide');
+  const panel = sourcePanel(app.source,tabs,'Screen',() => call(2,{run:frame.run}));
+  show('Shrapnel · ' + app.workspace, [help,...panel], 'wide');
 }
 
 async function start() {

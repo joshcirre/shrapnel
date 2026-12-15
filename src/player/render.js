@@ -61,8 +61,8 @@ function renderForm(item, index, onPick, previous) {
   const inputs = new Map();
   const error = el('div', 'entry-error');
   error.setAttribute('role', 'alert');
-  const fixed = Object.entries(item.decision.args || {});
-  const editing = previous?.action === item.decision.action &&
+  const fixed = Object.entries(item.decision?.args || {});
+  const editing = previous && previous.action === item.decision?.action &&
     fixed.every(([name, value]) => identical(previous.args?.[name], value));
   for (const field of item.fields) {
     const id = 'field-' + index + '-' + field.name;
@@ -70,6 +70,7 @@ function renderForm(item, index, onPick, previous) {
     label.htmlFor = id;
     const input = el(field.kind === 'Int' ? 'input' : 'textarea');
     input.id = id;
+    input.dataset.field = field.name;
     input.autocomplete = 'off';
     input.required = true;
     if (field.kind === 'Int') {
@@ -85,6 +86,7 @@ function renderForm(item, index, onPick, previous) {
       });
     }
     if (editing) input.value = previous.args[field.name];
+    else if (field.default !== undefined) input.value = field.default;
     const problem = el('span', 'entry-error');
     problem.id = id + '-error';
     input.setAttribute('aria-describedby', problem.id);
@@ -99,18 +101,18 @@ function renderForm(item, index, onPick, previous) {
   const submit = el('button', 'solid', item.label, icon('arrow'));
   submit.type = 'submit';
   form.append(error, submit);
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
     submit.disabled = true;
-    const fields = {};
+    const fields = Object.create(null);
     for (const [name, {input, problem}] of inputs) {
       problem.textContent = '';
       input.removeAttribute('aria-invalid');
       fields[name] = input.type === 'number' ? input.valueAsNumber : input.value;
     }
     try {
-      onPick(item, {picks:[index + 1], fields});
+      await onPick(item, {picks:[index + 1], fields});
     } catch (e) {
       const target = inputs.get(e.field);
       if (target) {
@@ -141,7 +143,7 @@ function render(part, frame, onPick, onTrace, previous) {
   if (kind === 'fact' || kind === 'metric') {
     const name = el('span', 'name', text);
     const score = el('strong', 'value', String(value));
-    if (kind === 'metric' && Object.hasOwn(frame.origins, text)) {
+    if (kind === 'metric' && frame.origins && Object.hasOwn(frame.origins, text)) {
       const index = frame.origins[text];
       const link = button(css + ' linked', () => onTrace(index), name, score, icon('back'));
       link.title = 'Review the decision · ' + frame.history[index];
@@ -174,4 +176,41 @@ function render(part, frame, onPick, onTrace, previous) {
     return option;
   }
   throw new Error('This player cannot render ' + kind);
+}
+
+function sourcePanel(source, tabs, initial, agent) {
+  const lines = source.split('\n');
+  const screenLine = Math.max(0, lines.findIndex(s => /^\s*screen\s+"/.test(s)));
+  const code = el('pre','source');
+  const actions = el('div','source-tabs');
+  code.tabIndex = 0;
+  function display(view) {
+    for (const tab of actions.children) tab.setAttribute('aria-pressed',String(tab.textContent === view));
+    code.replaceChildren();
+    if (view === 'Agent') {
+      try {
+        code.textContent = JSON.stringify(agent(),null,2);
+      } catch (error) {
+        code.textContent = 'This path is unavailable to an agent. ' + error.message;
+      }
+    } else {
+      const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
+      for (const line of slice) {
+        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|\b(?:if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview)\b)/g);
+        pieces.forEach((part,i) => {
+          if (i % 2 === 0) code.append(part);
+          else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));
+        });
+        code.append('\n');
+      }
+    }
+    code.scrollTop = 0;
+    if (view === 'Examples' || view === 'Scenarios') {
+      const first = [...code.querySelectorAll('.keyword')].find(word => word.textContent === (view === 'Examples' ? 'example' : 'scenario'));
+      if (first) code.scrollTop = first.getBoundingClientRect().top - code.getBoundingClientRect().top - 14;
+    }
+  }
+  for (const tab of tabs) actions.append(button('flat', () => display(tab),tab));
+  display(initial);
+  return [actions,code];
 }

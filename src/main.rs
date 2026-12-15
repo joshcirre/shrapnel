@@ -1,3 +1,4 @@
+mod live;
 mod pack;
 mod web;
 use anyhow::{Context, Result, ensure};
@@ -32,6 +33,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Host a shared screen with a durable journal and human approval
+    Serve(live::Options),
+    /// Recheck every event in a saved shared .sqlite session
+    VerifySession,
     /// Compile without opening a database
     Check,
     /// Print the JSON schemas available to a proposing agent
@@ -160,6 +165,16 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    if let Command::Serve(options) = cli.command {
+        return live::serve(cli.app, cli.db, cli.allow, options);
+    }
+    if matches!(cli.command, Command::VerifySession) {
+        ensure!(
+            cli.db.is_none() && cli.allow.is_none(),
+            "Use --app path/to/session.sqlite verify-session"
+        );
+        return shrapnel::room::storage::Database::verify(&cli.app);
+    }
     if let Command::Pack(options) = cli.command {
         ensure!(
             cli.allow.is_none() && cli.db.is_none(),
@@ -201,10 +216,16 @@ fn run(cli: Cli) -> Result<Value> {
             "layers":p.layers,"providers":p.providers,"responses":p.outputs,
             "screen":p.screen.as_ref().map(|s|&s.title),"components":p.components.keys().collect::<Vec<_>>()});
         if p.screen.is_some() && !embedded {
-            let player = Player::new(p, seed, grants)?;
-            player.play(Request::default(), "web")?;
-            summary["verified_examples"] =
-                json!(player.examples()?.into_keys().collect::<Vec<_>>());
+            let shared = p.actions.values().any(|a| a.proposal);
+            let app = shrapnel::room::App::new(p, seed, grants)?;
+            summary["verified_scenarios"] = json!(app.scenarios()?);
+            summary["requires_session"] = json!(shared);
+            if !shared {
+                let player = app.into_player()?;
+                player.play(Request::default(), "web")?;
+                summary["verified_examples"] =
+                    json!(player.examples()?.into_keys().collect::<Vec<_>>());
+            }
         }
         return Ok(summary);
     }
@@ -281,7 +302,12 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::Check | Command::Tools | Command::Play { .. } | Command::Pack(_) => unreachable!(),
+        Command::Serve(_)
+        | Command::VerifySession
+        | Command::Check
+        | Command::Tools
+        | Command::Play { .. }
+        | Command::Pack(_) => unreachable!(),
         Command::Dev { port, container } => web::serve(store, port, container),
         Command::Checkpoint { branch } => store.checkpoint(&branch),
         Command::History { branch } => store.history(&branch),

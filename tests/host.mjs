@@ -1,0 +1,59 @@
+// Start the real native server on an OS-assigned loopback port. Never use
+// a developer's credentials or shared database in integration tests.
+import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+export const root = fileURLToPath(new URL('../',import.meta.url));
+export const bin = process.env.SHRAPNEL_BIN || join(root,'target/debug/shrapnel');
+export const drill = 'apps/fire-drill/live.shr';
+
+export function members() {
+  return [['Lead','reviewer'],['Maya','reviewer'],['Junior','agent'],['Viewer','observer']]
+    .map(([id,role]) => ({id,role,key:randomBytes(32).toString('hex')}));
+}
+
+export async function start(t, {app = drill, db, keys, restart = false} = {}) {
+  if (!db) {
+    const temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
+    t.after(() => rm(temp,{recursive:true,force:true}));
+    db = join(temp,'room.sqlite');
+  }
+  const args = restart ? ['--app',db] : ['--app',app,'--db',db];
+  const env = {...process.env};
+  if (keys) env.SHRAPNEL_MEMBERS = JSON.stringify(keys);
+  else delete env.SHRAPNEL_MEMBERS;
+  const child = spawn(bin,[...args,'serve','--port','0',...keys ? [] : ['--demo']], {
+    cwd:root,env,stdio:['ignore','ignore','pipe']
+  });
+  const close = async () => {
+    if (child.exitCode === null && child.signalCode === null && child.kill()) await once(child,'exit');
+  };
+  t.after(close);
+  let log = '';
+  const url = await new Promise((resolve,reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timed out starting Shrapnel. ' + log)),10000);
+    child.on('error',error => { clearTimeout(timeout); reject(error); });
+    child.on('exit',code => { clearTimeout(timeout); reject(new Error('Server exited ' + code + ' ' + log)); });
+    child.stderr.on('data',data => {
+      log += data;
+      const match = log.match(/ready at (http:\/\/127\.0\.0\.1:\d+)\n/);
+      if (match) { clearTimeout(timeout); resolve(match[1]); }
+    });
+  });
+  return {url,db,close};
+}
+
+export async function send(url,authorization,body,headers = {}) {
+  const response = await fetch(url+'/api',{
+    method:'POST',headers:{authorization,'content-type':'application/json',...headers},
+    body:typeof body === 'string' ? body : JSON.stringify(body),
+    signal:AbortSignal.timeout(8000)
+  });
+  const text = await response.text();
+  return {status:response.status,body:response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text};
+}

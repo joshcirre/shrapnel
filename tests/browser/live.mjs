@@ -1,0 +1,174 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium, firefox, webkit} from 'playwright-core';
+import axe from 'axe-core';
+import {start, members} from '../host.mjs';
+
+async function open(t, engine = chromium) {
+  const browser = await engine.launch();
+  t.after(() => browser.close());
+  const errors = [];
+  t.after(() => assert.deepEqual(errors,[]));
+  return async (url,width = 1260) => {
+    const page = await browser.newPage({viewport:{width,height:900}});
+    page.setDefaultTimeout(6000);
+    page.on('pageerror',error => errors.push(String(error)));
+    await page.goto(url);
+    return page;
+  };
+}
+const click = (page,name) => page.getByRole('button',{name,exact:true}).first().click();
+const visible = (page,name) => page.getByText(name,{exact:true}).first().waitFor();
+async function audit(page) {
+  await page.evaluate(axe.source);
+  const result = await page.evaluate(async () => {
+    const report = await window.axe.run(document,{
+      runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
+    });
+    return report.violations.map(v => [v.id,v.nodes.map(n => [n.target,n.failureSummary])]);
+  });
+  assert.deepEqual(result,[]);
+}
+async function fits(page) {
+  const width = await page.evaluate(() => [document.documentElement.scrollWidth,window.innerWidth]);
+  assert.ok(width[0]<=width[1],width.join(' > '));
+}
+
+for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
+  test(name+' · change the evidence, revise, approve, rewind, fork and verify',async t => {
+    const {url} = await start(t);
+    const launch = await open(t,engine);
+    const page = await launch(url,name==='webkit' ? 375 : 1260);
+    await visible(page,'Review an agent draft');
+    await fits(page);
+    if (engine===chromium) await audit(page);
+    await click(page,'View Shrapnel');
+    await click(page,'Scenarios');
+    assert.match(await page.locator('.source').textContent(),/expect stale/);
+    await click(page,'Agent');
+    assert.equal(JSON.parse(await page.locator('.source').textContent()).choices[0].action,'notify');
+    await click(page,'Close');
+    await click(page,'Run demo agent');
+    await visible(page,'Ready for review');
+    assert.match(await page.locator('.changes').textContent(),/Accounts reported.*2Updates sent.*1/);
+    await page.locator('.choice').filter({hasText:'Receive a late batch'}).click();
+    await visible(page,'Approval blocked');
+    assert.equal(await page.getByRole('button',{name:'Approve',exact:true}).isDisabled(),true);
+    assert.equal(await page.locator('.changes').count(),0);
+    if (engine===chromium) await audit(page);
+    await click(page,'Request fresh draft');
+    await visible(page,'Ready for review');
+    assert.match(await page.locator('.fields').textContent(),/3 customer accounts/);
+    await click(page,'Approve');
+    await visible(page,'Support has the update');
+    await fits(page);
+    await page.reload();
+    await visible(page,'Support has the update');
+    await page.locator('.log').filter({hasText:'Draft submitted'}).click();
+    await visible(page,'Step 01');
+    assert.equal(await page.locator('.actions').count(),0);
+    assert.ok(await page.locator('.choice').first().isDisabled());
+    await click(page,'Fork here');
+    await click(page,'Create room');
+    await visible(page,'Review an agent draft');
+    assert.equal(await page.getByLabel('Room',{exact:true}).inputValue(),'take-1');
+    await click(page,'Run demo agent');
+    await visible(page,'Ready for review');
+    // On-call ownership changed, but the draft did not read that record.
+    await page.locator('.choice').filter({hasText:'Hand off to Maya'}).click();
+    await visible(page,'On call · Maya');
+    await click(page,'Approve');
+    await visible(page,'Support has the update');
+    assert.match(await page.locator('#screen').textContent(),/2 customer accounts/);
+    await page.getByLabel('Room',{exact:true}).selectOption('main');
+    await visible(page,'On call · Alex');
+    assert.match(await page.locator('#screen').textContent(),/3 customer accounts/);
+    await click(page,'Verify replay');
+    await visible(page,'Replay verified');
+    assert.match(await page.locator('dialog').textContent(),/8 events replayed across 2 rooms/);
+  });
+}
+
+test('independent agent and reviewer preserve edits, guard against stale fields and exchange feedback',async t => {
+  const {url} = await start(t);
+  const launch = await open(t);
+  const human = await launch(url);
+  const agent = await launch(url+'?as=agent',390);
+  await visible(agent,'Draft an update for support');
+  const message = agent.getByLabel('Message',{exact:true});
+  const minutes = agent.getByLabel('Next update in minutes');
+  const count = agent.getByLabel('Customer accounts',{exact:true});
+  assert.equal(await count.inputValue(),'2');
+  await message.fill('CSV export failed. <b>Checking</b>.');
+  await minutes.fill('40');
+  await click(agent,'Request approval');
+  await agent.locator('form .entry-error:not(:empty)').first().waitFor();
+  assert.match(await agent.locator('#screen form').textContent(),/5 to 15/);
+  await minutes.fill('15');
+  await human.locator('.choice').filter({hasText:'Receive a late batch'}).click();
+  await click(agent,'Review changes');
+  await visible(agent,'Orbit Supply');
+  assert.equal(await count.inputValue(),'3');
+  assert.equal(await minutes.inputValue(),'15');
+  assert.equal(await message.inputValue(),'CSV export failed. <b>Checking</b>.');
+  await message.press('Control+Enter');
+  await visible(human,'Ready for review');
+  assert.equal(await human.locator('.fields b').count(),0);
+  assert.equal(await agent.locator('.actions').count(),0);
+  await click(human,'Return draft');
+  await human.locator('#answer').fill('Please specify the customer count.');
+  await click(human.locator('dialog'),'Return draft');
+  await visible(agent,'Please specify the customer count.');
+  await fits(agent);
+  await audit(agent);
+  await click(agent,'Request approval');
+  await visible(human,'Ready for review');
+  await click(human,'Approve');
+  await visible(agent,'Support has the update');
+});
+
+test('the browser can recover an acknowledged write whose HTTP response never arrived',async t => {
+  const {url} = await start(t);
+  const launch = await open(t);
+  const page = await launch(url);
+  const seen = [];
+  await page.route('**/api',async route => {
+    const input = route.request().postDataJSON();
+    if (input.op !== 'change') return route.continue();
+    seen.push(input.id);
+    if (seen.length > 2) return route.continue();
+    // Commit on the real server, then drop the response at the client.
+    assert.equal((await route.fetch()).status(),200);
+    await route.abort('failed');
+  });
+  await click(page,'Run demo agent');
+  await click(page,'Recover receipt');
+  await visible(page,'Ready for review');
+  assert.equal(seen.length,3);
+  assert.equal(new Set(seen).size,1);
+  assert.equal(await page.locator('.step').textContent(),'Step 01');
+});
+
+test('keyed observer has no write controls, key or hidden evidence in the document or URL',async t => {
+  const keys = members();
+  const {url} = await start(t,{keys});
+  const launch = await open(t);
+  const page = await launch(url,320);
+  await visible(page,'Join a shared room');
+  await page.getByLabel('Participant key').fill('wrong');
+  await click(page,'Join room');
+  await visible(page,'A valid session credential is required.');
+  const observer = keys.at(-1);
+  await page.getByLabel('Participant key').fill(observer.key);
+  await click(page,'Join room');
+  await visible(page,'Viewer · observer');
+  assert.equal(await page.locator('.choice,#screen form,.demo,.fork,.actions').count(),0);
+  assert.ok(!page.url().includes(observer.key));
+  assert.ok(!(await page.content()).includes(observer.key));
+  assert.equal(await page.locator('#key').inputValue(),'');
+  await fits(page);
+  await click(page,'Sign out');
+  assert.equal(await page.getByText('Exports are failing').count(),0);
+  await page.reload();
+  await visible(page,'Join a shared room');
+});

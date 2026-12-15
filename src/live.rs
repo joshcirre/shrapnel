@@ -1,0 +1,253 @@
+//! The local/OCI HTTP adapter for the shared runtime. The static player
+//! stays independent and has no writable API.
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use serde_json::{Value, json};
+use shrapnel::{
+    language::{Names, compile_file},
+    room::{Access, Image, MAX_REQUEST, Reply, parse_request, storage::Database},
+};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+pub const HTML: &str = include_str!("live/index.html");
+pub const SCRIPT: &str = concat!(
+    "'use strict';\n(() => {\n",
+    include_str!("player/render.js"),
+    "\n",
+    include_str!("live/connection.js"),
+    "\n",
+    include_str!("live/review.js"),
+    "\n",
+    include_str!("live/room.js"),
+    "\n})();"
+);
+pub const STYLE: &str = concat!(
+    include_str!("player/style.css"),
+    "\n",
+    include_str!("live/style.css")
+);
+
+#[derive(Args)]
+pub struct Options {
+    /// Local development can switch among simulated participants.
+    #[arg(long, conflicts_with = "container")]
+    demo: bool,
+    /// Listen on all container interfaces. Requires SHRAPNEL_MEMBERS.
+    #[arg(long)]
+    container: bool,
+    #[arg(long, default_value_t = 7316)]
+    port: u16,
+}
+
+pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
+    if file.extension().is_some_and(|s| s == "sqlite") {
+        ensure!(
+            allow.is_none(),
+            "A session database already pins its grants."
+        );
+        return Database::read_image(file);
+    }
+    ensure!(
+        file.extension().is_some_and(|s| s == "shr"),
+        "Use a .shr program or a .sqlite shared session"
+    );
+    let p = compile_file(file)?;
+    let mut grants = p.grants();
+    if let Some(subset) = allow {
+        let subset: Names = subset.into_iter().collect();
+        ensure!(subset.is_subset(&grants), "Unknown capability");
+        grants = subset;
+    }
+    let seed = file.with_extension("seed.json");
+    let seed = if seed.try_exists()? {
+        fs::read_to_string(seed)?
+    } else {
+        "{}".into()
+    };
+    Ok(Image {
+        source: p.source,
+        seed,
+        grants,
+    })
+}
+
+fn header<'a>(request: &'a Request, key: &'static str) -> Option<&'a str> {
+    let mut values = request.headers().iter().filter(|h| h.field.equiv(key));
+    let first = values.next()?.value.as_str();
+    values.next().is_none().then_some(first)
+}
+
+struct Host {
+    access: Access,
+    demo_source: Option<String>,
+    session: Mutex<Database>,
+    container: bool,
+    port: u16,
+}
+
+impl Host {
+    fn allowed(&self, request: &Request) -> bool {
+        let Some(host) = header(request, "Host") else {
+            return false;
+        };
+        if !self.container
+            && host != format!("127.0.0.1:{}", self.port)
+            && host != format!("localhost:{}", self.port)
+        {
+            return false;
+        }
+        if let Some(origin) = header(request, "Origin") {
+            return origin == format!("http://{host}")
+                || (self.container && origin == format!("https://{host}"));
+        }
+        true
+    }
+
+    fn api(&self, req: &mut Request) -> Result<Reply> {
+        let Some(actor) = self
+            .access
+            .authenticate(header(req, "Authorization").unwrap_or_default())
+        else {
+            return Ok(Reply::error(
+                401,
+                "unauthorized",
+                "A valid session credential is required.",
+            ));
+        };
+        if !header(req, "Content-Type").is_some_and(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        }) {
+            return Ok(Reply::error(415, "content_type", "Send JSON."));
+        }
+        let mut body = Vec::new();
+        req.as_reader()
+            .take((MAX_REQUEST + 1) as u64)
+            .read_to_end(&mut body)?;
+        let input = match parse_request(&body) {
+            Ok(input) => input,
+            Err(reply) => return Ok(reply),
+        };
+        self.session
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Session unavailable"))?
+            .dispatch(&actor, input)
+    }
+
+    fn respond(&self, mut request: Request) {
+        let (status, kind, body) = if !self.allowed(&request) {
+            (403, "text/plain", "Invalid origin".to_owned())
+        } else {
+            match (
+                request.method(),
+                request.url().split('?').next().unwrap_or_default(),
+            ) {
+                (&Method::Get, "/") => (200, "text/html", HTML.to_owned()),
+                (&Method::Get, "/app.js") => (200, "text/javascript", SCRIPT.to_owned()),
+                (&Method::Get, "/style.css") => (200, "text/css", STYLE.to_owned()),
+                (&Method::Get, "/config") => (
+                    200,
+                    "application/json",
+                    json!({"demo":self.access.demo()}).to_string(),
+                ),
+                (&Method::Get, "/source") if self.demo_source.is_some() => (
+                    200,
+                    "text/plain",
+                    self.demo_source.clone().unwrap_or_default(),
+                ),
+                (&Method::Get, "/health") => (200, "application/json", r#"{"ok":true}"#.to_owned()),
+                (&Method::Post, "/api") => {
+                    let reply = self.api(&mut request).unwrap_or_else(|_| {
+                        Reply::error(
+                            503,
+                            "unavailable",
+                            "Session storage is unavailable. Retry with the same request ID.",
+                        )
+                    });
+                    (reply.status, "application/json", reply.body.to_string())
+                }
+                _ => (404, "text/plain", "Not found".to_owned()),
+            }
+        };
+        // Only server-shipped scripts may run. No user string is HTML.
+        let response=Response::from_string(body).with_status_code(status)
+            .with_header(Header::from_bytes("Content-Type",format!("{kind}; charset=utf-8")).unwrap())
+            .with_header(Header::from_bytes("Cache-Control","no-store").unwrap())
+            .with_header(Header::from_bytes("Referrer-Policy","no-referrer").unwrap())
+            .with_header(Header::from_bytes("X-Content-Type-Options","nosniff").unwrap())
+            .with_header(Header::from_bytes("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'").unwrap());
+        let _ = request.respond(response);
+    }
+}
+
+pub fn serve(
+    file: PathBuf,
+    db: Option<PathBuf>,
+    allow: Option<Vec<String>>,
+    options: Options,
+) -> Result<Value> {
+    let access = if options.demo {
+        ensure!(
+            !options.container && std::env::var_os("SHRAPNEL_MEMBERS").is_none(),
+            "Demo participants are limited to local practice. Omit --demo when using credentials."
+        );
+        Access::local_demo()
+    } else {
+        let config = std::env::var("SHRAPNEL_MEMBERS")
+            .context("Set SHRAPNEL_MEMBERS or use --demo on loopback.")?;
+        Access::keyed(&config)?
+    };
+    let definition = image(&file, allow)?;
+    let path = if file.extension().is_some_and(|s| s == "sqlite") {
+        ensure!(db.is_none(), "Omit --db when reopening a session.");
+        file
+    } else if let Some(path) = db {
+        path
+    } else {
+        let workspace = shrapnel::language::compile(&definition.source)?.workspace;
+        let suffix = if options.demo { "demo" } else { "session" };
+        PathBuf::from(format!(".shrapnel/{workspace}.{suffix}.sqlite"))
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let demo_source = options.demo.then(|| definition.source.clone());
+    let session = Mutex::new(Database::open(&path, definition)?);
+    let bind = if options.container {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let server = Server::http((bind, options.port)).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let port = server.server_addr().to_ip().unwrap().port();
+    let host = Host {
+        access,
+        demo_source,
+        session,
+        container: options.container,
+        port,
+    };
+    eprintln!("Shared session saved at {}", path.display());
+    eprintln!("Shrapnel is ready at http://127.0.0.1:{port}");
+    // Read bodies and send replies independently. Only state transitions
+    // hold the database lock. Never hold it while waiting on a client.
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for request in server.incoming_requests() {
+                    host.respond(request)
+                }
+            });
+        }
+    });
+    Ok(Value::Null)
+}
