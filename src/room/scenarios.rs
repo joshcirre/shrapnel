@@ -6,16 +6,27 @@ impl App {
     /// path, including field checks, role checks, stale detection and replay.
     pub fn scenarios(&self) -> Result<Vec<String>> {
         let mut verified = vec![];
-        for (title, steps) in &self.program.scenarios {
-            let mut journal = Journal::new(self);
-            for (i, step) in steps.iter().enumerate() {
-                self.run_step(&mut journal, step)
-                    .with_context(|| format!("Scenario {title}, step {}", i + 1))?;
-            }
-            journal.verify(self)?;
+        for title in self.program.scenarios.keys() {
+            self.scenario(title)?;
             verified.push(title.clone());
         }
         Ok(verified)
+    }
+
+    pub fn scenario(&self, title: &str) -> Result<()> {
+        let steps = self
+            .program
+            .scenarios
+            .get(title)
+            .with_context(|| format!("Unknown scenario {title}"))?;
+        let mut journal = Journal::new(self);
+        for (i, (location, step)) in steps.iter().enumerate() {
+            self.run_step(&mut journal, step)
+                .with_context(|| format!("Scenario {title}, step {}", i + 1))
+                .with_context(|| location.clone())?;
+        }
+        journal.verify(self)?;
+        Ok(())
     }
 
     fn run_step(&self, journal: &mut Journal, step: &ScenarioStep) -> Result<()> {
@@ -47,6 +58,7 @@ impl App {
                 agent: as_agent,
                 action,
                 args,
+                ..
             } => {
                 let actor = if *as_agent { &agent } else { &human };
                 let options = self.screen(&base.state, actor.role, false)?;
@@ -60,7 +72,6 @@ impl App {
                     .enumerate()
                     .find(|(_, c)| c.matches(&expected))
                     .with_context(|| format!("{action} is not offered with those arguments"))?;
-                self.program.validate_fields(choice, &expected)?;
                 let fields = choice
                     .fields
                     .iter()
@@ -134,7 +145,23 @@ impl App {
             action,
         };
         let result = journal.dispatch(self, actor, Request::Change(input), |_| Ok(()));
-        ensure!(result.status == 200, "{}", result.body);
+        if let ScenarioStep::Choose {
+            blocked: Some(reason),
+            ..
+        } = step
+        {
+            ensure!(
+                result.status == 422 && result.body["error"] == *reason,
+                "Expected the decision to be blocked with {reason:?}, got {}",
+                result.body
+            );
+            ensure!(
+                journal.room("main")?.revision() == at,
+                "Blocked decision changed the room"
+            );
+        } else {
+            ensure!(result.status == 200, "{}", result.body);
+        }
         Ok(())
     }
 }

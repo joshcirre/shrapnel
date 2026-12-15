@@ -4,8 +4,9 @@ use super::{expressions::ContextTypes, *};
 
 #[derive(Debug, Default)]
 pub struct Example {
-    pub choices: Vec<(String, Assignments)>,
-    pub expected: BTreeMap<String, Expr>,
+    pub location: Location,
+    pub choices: Vec<(Location, String, Assignments)>,
+    pub expected: BTreeMap<String, (Location, Expr)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,11 +65,15 @@ pub enum Display {
 
 impl Parser<'_> {
     pub(super) fn example(&mut self, p: &mut Program) -> Result<()> {
+        let location = self.position();
         self.expect("example")?;
         let name: String =
             serde_json::from_str(&self.take()?).context("Give the example a quoted name")?;
         ensure!(!name.trim().is_empty(), "Empty example name");
-        let mut example = Example::default();
+        let mut example = Example {
+            location,
+            ..Default::default()
+        };
         let contract = Contract::default();
         let cx = ContextTypes {
             program: p,
@@ -77,13 +82,17 @@ impl Parser<'_> {
         };
         self.expect("{")?;
         while !self.eat("}") {
+            let here = self.position();
             if self.eat("expect") {
                 let metric: String =
                     serde_json::from_str(&self.take()?).context("Expected a metric name")?;
                 self.expect("==")?;
                 let target = self.expr(&cx, &Kind::Int)?;
                 ensure!(
-                    example.expected.insert(metric.clone(), target).is_none(),
+                    example
+                        .expected
+                        .insert(metric.clone(), (here, target))
+                        .is_none(),
                     "Duplicate expectation for {metric}"
                 );
             } else {
@@ -100,7 +109,9 @@ impl Parser<'_> {
                     def.channels.contains("web") && !def.workflow,
                     "Expected a web action in {name}"
                 );
-                example.choices.push((action, self.args(&cx, &def.params)?));
+                example
+                    .choices
+                    .push((here, action, self.args(&cx, &def.params)?));
             }
         }
         ensure!(

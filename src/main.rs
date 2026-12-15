@@ -1,5 +1,6 @@
 mod live;
 mod pack;
+mod tester;
 mod web;
 mod worker;
 use anyhow::{Context, Result, ensure};
@@ -20,8 +21,8 @@ use std::{fs, path::PathBuf};
 )]
 struct Cli {
     /// A .shr program or an existing .sqlite workspace
-    #[arg(long, global = true, default_value = "apps/desk.shr")]
-    app: PathBuf,
+    #[arg(long, global = true)]
+    app: Option<PathBuf>,
     /// SQLite history file. Defaults to .shrapnel/<workspace>.sqlite
     #[arg(long, global = true)]
     db: Option<PathBuf>,
@@ -34,6 +35,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Test examples and multi-participant scenarios, without a database
+    Test {
+        /// Program files or directories. Defaults to apps/
+        paths: Vec<PathBuf>,
+        /// Return structured results, including every failure
+        #[arg(long)]
+        json: bool,
+    },
     /// Host a shared screen with a durable journal and human approval
     Serve(live::Options),
     /// Build a Cloudflare Worker and a SQLite-backed Durable Object
@@ -179,6 +188,7 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    let app_path = cli.app.unwrap_or_else(|| PathBuf::from("apps/desk.shr"));
     #[cfg(feature = "cloud")]
     if let Command::Snapshot { out } = cli.command {
         ensure!(
@@ -195,41 +205,41 @@ fn run(cli: Cli) -> Result<Value> {
             cli.db.is_none(),
             "Use --app file.sqlite to package a saved session"
         );
-        return worker::build(cli.app, cli.allow, options);
+        return worker::build(app_path, cli.allow, options);
     }
     if let Command::Serve(options) = cli.command {
-        return live::serve(cli.app, cli.db, cli.allow, options);
+        return live::serve(app_path, cli.db, cli.allow, options);
     }
     if matches!(cli.command, Command::VerifySession) {
         ensure!(
             cli.db.is_none() && cli.allow.is_none(),
             "Use --app path/to/session.sqlite verify-session"
         );
-        return shrapnel::room::storage::Database::verify(&cli.app);
+        return shrapnel::room::storage::Database::verify(&app_path);
     }
     if let Command::Pack(options) = cli.command {
         ensure!(
             cli.allow.is_none() && cli.db.is_none(),
             "Pack uses the source, declared capabilities and seed only. Omit --allow and --db."
         );
-        return pack::build(cli.app, options);
+        return pack::build(app_path, options);
     }
-    let embedded = cli.app.extension().is_some_and(|ext| ext == "sqlite");
+    let embedded = app_path.extension().is_some_and(|ext| ext == "sqlite");
     ensure!(
         !embedded || cli.db.is_none(),
         "A .sqlite workspace already contains its database. Omit --db."
     );
     let p = if embedded {
-        compile(&Store::source(&cli.app)?)
+        compile(&Store::source(&app_path)?)
     } else {
-        compile_file(&cli.app)
+        compile_file(&app_path)
     }
-    .with_context(|| cli.app.display().to_string())?;
-    let file = cli.app.with_extension("seed.json");
+    .with_context(|| app_path.display().to_string())?;
+    let file = app_path.with_extension("seed.json");
     let seed = if embedded {
         "{}".into()
     } else {
-        shrapnel::language::read_seed(&cli.app)?
+        shrapnel::language::read_seed(&app_path)?
     };
     let seed = p.seed(&seed).with_context(|| file.display().to_string())?;
     let mut grants = p.grants();
@@ -327,13 +337,14 @@ fn run(cli: Cli) -> Result<Value> {
             "Add a view to use the database host, or run pack --serve for a screen"
         );
     }
-    let path = if embedded { Some(cli.app) } else { cli.db }
+    let path = if embedded { Some(app_path) } else { cli.db }
         .unwrap_or_else(|| PathBuf::from(".shrapnel").join(format!("{}.sqlite", p.workspace)));
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
+        Command::Test { .. } => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
@@ -397,24 +408,35 @@ fn run(cli: Cli) -> Result<Value> {
     }
 }
 
+fn diagnostic(e: &anyhow::Error) -> Value {
+    let mut error = json!({"error":format!("{e:#}")});
+    if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
+        error["field"] = json!(invalid.field);
+    }
+    if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
+        error["location"] = json!(location);
+    }
+    if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
+        error["failure"] = json!(code.0);
+    }
+    error
+}
+
 fn main() -> std::process::ExitCode {
-    match run(Cli::parse()) {
-        Ok(value) => {
+    let cli = Cli::parse();
+    let result = if let Command::Test { paths, json } = cli.command {
+        tester::run(paths, cli.app, cli.db, cli.allow, json)
+    } else {
+        run(cli).map(|value| {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());
-            std::process::ExitCode::SUCCESS
-        }
+            true
+        })
+    };
+    match result {
+        Ok(true) => std::process::ExitCode::SUCCESS,
+        Ok(false) => std::process::ExitCode::FAILURE,
         Err(e) => {
-            let mut error = json!({"error":format!("{e:#}")});
-            if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
-                error["field"] = json!(invalid.field);
-            }
-            if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
-                error["location"] = json!(location);
-            }
-            if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
-                error["failure"] = json!(code.0);
-            }
-            eprintln!("{error}");
+            eprintln!("{}", diagnostic(&e));
             std::process::ExitCode::FAILURE
         }
     }

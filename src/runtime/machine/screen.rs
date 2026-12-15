@@ -3,7 +3,7 @@ use crate::language::{Display, Example};
 
 /// The portable journal only stores these invocations. A recorded decision
 /// must match an actual button or form at that exact checkpoint.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
     pub action: String,
@@ -62,6 +62,62 @@ pub struct Projection {
     pub metrics: BTreeMap<String, i64>,
     #[serde(skip)]
     pub(crate) revisions: BTreeMap<String, i64>,
+}
+
+impl Projection {
+    fn validate_choices(&self) -> Result<()> {
+        // In small screens the direct check avoids allocating an index.
+        // In a long list the common case is many buttons (or identical
+        // forms) with different record IDs. Hash borrowed decisions once.
+        fn unique(choice: &Choice, valid: bool) -> Result<()> {
+            ensure!(
+                valid,
+                "Two choices offer the same decision for {}. Bind different arguments.",
+                choice.decision.action
+            );
+            Ok(())
+        }
+        let choices = &self.choices;
+        if choices.len() <= 12 {
+            for (index, choice) in choices.iter().enumerate() {
+                unique(
+                    choice,
+                    !choices[..index].iter().any(|other| other.overlaps(choice)),
+                )?;
+            }
+            return Ok(());
+        }
+        let mut exact = std::collections::HashSet::with_capacity(choices.len());
+        let forms = choices.iter().any(|c| !c.fields.is_empty());
+        let mut by_action: BTreeMap<&str, Vec<Vec<&Choice>>> = BTreeMap::new();
+        for choice in choices {
+            unique(choice, exact.insert(&choice.decision))?;
+            if !forms {
+                continue;
+            }
+            // A field is a wildcard. Only groups with different sets of
+            // fixed fields can overlap without being exact duplicates.
+            let groups = by_action.entry(&choice.decision.action).or_default();
+            let mut matching = None;
+            for (i, group) in groups.iter().enumerate() {
+                if group[0]
+                    .decision
+                    .args
+                    .keys()
+                    .eq(choice.decision.args.keys())
+                {
+                    matching = Some(i);
+                } else {
+                    unique(choice, !group.iter().any(|other| other.overlaps(choice)))?;
+                }
+            }
+            match matching {
+                Some(i) => groups[i].push(choice),
+                None => groups.push(vec![choice]),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Machine<'_> {
@@ -199,10 +255,6 @@ impl Machine<'_> {
                 };
                 ensure!(!choice.label.trim().is_empty(), "Empty button for {action}");
                 let index = self.projection.choices.len();
-                ensure!(
-                    !self.projection.choices.iter().any(|c| c.overlaps(&choice)),
-                    "Two choices offer the same decision for {action}. Bind different arguments."
-                );
                 let kind = if choice.fields.is_empty() {
                     "button"
                 } else {
@@ -245,17 +297,22 @@ impl Program {
         let choices = example
             .choices
             .iter()
-            .map(|(action, params)| {
+            .map(|(location, action, params)| {
                 Ok(Decision {
                     action: action.clone(),
-                    args: m.values(params, &vars)?,
+                    args: m.values(params, &vars).with_context(|| location.clone())?,
                 })
             })
             .collect::<Result<_>>()?;
         let targets = example
             .expected
             .iter()
-            .map(|(name, v)| Ok((name.clone(), m.number(v, &vars)?)))
+            .map(|(name, (location, v))| {
+                Ok((
+                    name.clone(),
+                    m.number(v, &vars).with_context(|| location.clone())?,
+                ))
+            })
             .collect::<Result<_>>()?;
         Ok((choices, targets))
     }
@@ -283,6 +340,68 @@ impl Program {
         m.paint = paint;
         m.block(&screen.body, &mut Row::new())
             .with_context(|| format!("Rendering {}", screen.title))?;
+        m.projection.validate_choices()?;
         Ok(m.projection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A faster index cannot weaken the invariant that any complete submission
+    // maps back to exactly one label. Compare with the pairwise definition on
+    // both sides of the threshold, across buttons and partial forms.
+    #[test]
+    fn indexed_choices_agree_with_pairwise_overlap_checks() {
+        let mut checked = 0;
+        for size in [2, 12, 13, 27, 100] {
+            for variation in 0..41 {
+                let mut projection = Projection::default();
+                for i in 0..size {
+                    let mut args = Row::new();
+                    let mut fields = vec![];
+                    for (number, name) in ["id", "value", "count"].into_iter().enumerate() {
+                        let fixed = variation % 5 == 0 || (i + variation + number) % 3 != 0;
+                        if fixed {
+                            let v = if i == size - 1 && variation % 4 == 0 {
+                                0
+                            } else {
+                                i
+                            };
+                            args.insert(name.into(), json!(v));
+                        } else {
+                            fields.push(Field {
+                                name: name.into(),
+                                label: name.into(),
+                                kind: Kind::Int,
+                                default: None,
+                            });
+                        }
+                    }
+                    projection.choices.push(Choice {
+                        label: format!("Test {i}"),
+                        detail: None,
+                        fields,
+                        decision: Decision {
+                            action: format!("act{}", i % (variation % 3 + 1)),
+                            args,
+                        },
+                    });
+                }
+                let expected = projection.choices.iter().enumerate().all(|(i, choice)| {
+                    !projection.choices[..i]
+                        .iter()
+                        .any(|earlier| earlier.overlaps(choice))
+                });
+                assert_eq!(
+                    projection.validate_choices().is_ok(),
+                    expected,
+                    "size {size}, variation {variation}"
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 205);
     }
 }

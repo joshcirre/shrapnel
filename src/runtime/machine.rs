@@ -8,6 +8,7 @@ struct Machine<'a> {
     app: &'a Program,
     state: Cow<'a, State>,
     version: i64,
+    observe: bool,
     seen: BTreeSet<(String, i64)>,
     scans: Names,
     effects: Vec<Effect>,
@@ -39,6 +40,7 @@ impl<'a> Machine<'a> {
             app,
             state: Cow::Borrowed(state),
             version,
+            observe: false,
             answers,
             grants,
             channel,
@@ -73,7 +75,7 @@ impl<'a> Machine<'a> {
             .context("Instruction budget exhausted")?;
         // A projection never becomes a proposal. For a persistent action,
         // record all dependencies, including rows excluded by a filter.
-        if self.version != 0 {
+        if self.observe {
             self.scans.insert(table.to_owned());
             self.seen
                 .extend(rows.keys().map(|id| (table.to_owned(), *id)));
@@ -106,14 +108,16 @@ impl<'a> Machine<'a> {
             Expr::Ref(key) => {
                 let mut path = key.as_str();
                 let mut fields = vec![];
-                while !vars.contains_key(path) {
+                let mut value = loop {
+                    if let Some(value) = vars.get(path) {
+                        break value;
+                    }
                     let (root, field) = path
                         .rsplit_once('.')
                         .with_context(|| format!("Missing {key}"))?;
                     fields.push(field);
                     path = root;
-                }
-                let mut value = &vars[path];
+                };
                 for part in fields.into_iter().rev() {
                     value = value.get(part).context("Missing field")?;
                 }
@@ -288,7 +292,9 @@ impl<'a> Machine<'a> {
                     let record = self.state[table]
                         .get(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
-                    self.seen.insert((table.clone(), id));
+                    if self.observe {
+                        self.seen.insert((table.clone(), id));
+                    }
                     Self::bind_record(vars, binding, record);
                 }
                 Step::Require(pred, message) => {
@@ -341,11 +347,13 @@ impl<'a> Machine<'a> {
                     let provider = self.app.provider(name);
                     ensure!(provider != "disabled", "{name} disabled by provider");
                     let args = self.values(params, vars)?;
-                    self.effects.push(Effect {
-                        effect: name.clone(),
-                        args,
-                        preview: provider == "preview",
-                    });
+                    if self.observe {
+                        self.effects.push(Effect {
+                            effect: name.clone(),
+                            args,
+                            preview: provider == "preview",
+                        });
+                    }
                 }
                 Step::Update(table, key, assignments) => {
                     let id = self.eval(key, vars)?.as_i64().context("Invalid row ID")?;
@@ -357,14 +365,18 @@ impl<'a> Machine<'a> {
                         .unwrap()
                         .get_mut(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
-                    self.seen.insert((table.clone(), id));
+                    if self.observe {
+                        self.seen.insert((table.clone(), id));
+                    }
                     record.version = self.version;
                     record.fields.extend(changes);
                 }
                 Step::Insert(table, assignments) => {
                     let fields = self.values(assignments, vars)?;
                     let id = fields["id"].as_i64().context("Invalid row ID")?;
-                    self.seen.insert((table.clone(), id));
+                    if self.observe {
+                        self.seen.insert((table.clone(), id));
+                    }
                     let record = Record {
                         version: self.version,
                         fields,
@@ -411,10 +423,43 @@ impl Program {
         grants: &Names,
         answers: &[Answer],
     ) -> Result<Execution> {
+        self.interpret(state, version, call, grants, answers, true)
+    }
+
+    /// An offline journal stores only the decisions. Evaluate every guard,
+    /// effect argument and provider, but skip audit data nobody will consume.
+    pub(crate) fn play_step(
+        &self,
+        state: &State,
+        version: i64,
+        call: Call,
+        grants: &Names,
+    ) -> Result<State> {
+        let result = self.interpret(state, version, call, grants, &[], false)?;
+        ensure!(
+            result.wait.is_none(),
+            "Use a workflow run to save this wait"
+        );
+        Ok(result.state)
+    }
+
+    fn interpret(
+        &self,
+        state: &State,
+        version: i64,
+        call: Call,
+        grants: &Names,
+        answers: &[Answer],
+        observe: bool,
+    ) -> Result<Execution> {
         let action = self
             .actions
             .get(&call.action)
             .with_context(|| format!("Unknown action {}", call.action))?;
+        ensure!(
+            observe || !action.proposal,
+            "Proposals require a shared session. Use serve."
+        );
         ensure!(
             action.channels.contains(&call.channel),
             "{} unavailable through {}",
@@ -426,6 +471,7 @@ impl Program {
         }
         self.validate(&action.params, &call.args)?;
         let mut m = Machine::new(self, state, version, answers, grants, &call.channel);
+        m.observe = observe;
         let wait = match m.block(&action.body, &mut call.args.clone())? {
             Flow::Wait(request) => Some(request),
             Flow::Next => None,

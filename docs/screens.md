@@ -6,10 +6,10 @@ Open [the rollout planner](../apps/rollout.shr) for a small application with two
 
 ```sh
 ./shr --app apps/rollout.shr check
-./shr --app apps/rollout.shr pack --serve --port 7316
+./shr --app apps/rollout.shr pack --serve --port 7319
 ```
 
-Open [the planner](http://127.0.0.1:7316). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./shr --app apps/rollout.shr play --brief 2 5`.
+Open [the planner](http://127.0.0.1:7319). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./shr --app apps/rollout.shr play --brief 2 5`.
 
 ## A complete tiny program
 
@@ -66,6 +66,8 @@ Put this in `counter.seed.json` beside the program.
 ## The screen vocabulary
 
 A workspace can have one `screen` and any number of components. Declare a component before calling it. Write typed parameters in parentheses. Call a component by name, such as `Count(1)`. An imported module can contain components too. [All three drills share headings and outcome counters](../apps/fire-drill/drill.shr).
+
+Use names when several arguments look alike. `post(id: 63, accounts: 2, minutes: 10, message: "Checking exports.")` makes the three numbers unambiguous. Calls to user-defined functions, components, effects and actions can use all named or all positional arguments. With names, every parameter appears once, in any order. Arguments are evaluated in declaration order. Adding names or rearranging named arguments preserves the program fingerprint.
 
 | Form | Meaning |
 | --- | --- |

@@ -164,39 +164,70 @@ impl Player {
     }
 
     pub fn examples(&self) -> Result<BTreeMap<String, Run>> {
-        let mut runs = BTreeMap::new();
-        for (name, example) in &self.app.examples {
-            let (choose, expected) = self.app.example_inputs(example, &self.seed)?;
-            let frame = self
-                .play(
-                    Request {
-                        choose,
-                        ..Default::default()
-                    },
-                    "web",
+        self.app
+            .examples
+            .keys()
+            .map(|name| Ok((name.clone(), self.example(name)?)))
+            .collect()
+    }
+    pub fn example(&self, name: &str) -> Result<Run> {
+        let example = self
+            .app
+            .examples
+            .get(name)
+            .with_context(|| format!("Unknown example {name}"))?;
+        let (choose, expected) = self.app.example_inputs(example, &self.seed)?;
+        let mut step = None;
+        let frame = self
+            .play_tracked(
+                Request {
+                    choose,
+                    ..Default::default()
+                },
+                "web",
+                &mut step,
+            )
+            .with_context(|| format!("In example {name}"))
+            .with_context(|| {
+                step.map_or_else(
+                    || example.location.clone(),
+                    |i| example.choices[i].0.clone(),
                 )
-                .with_context(|| format!("In example {name}"))?;
-            ensure!(
-                frame.projection.choices.is_empty(),
+            })?;
+        if !frame.projection.choices.is_empty() {
+            return Err(anyhow::anyhow!(
                 "Example {name} ends before the last decision"
-            );
-            for (metric, target) in expected {
-                let actual = frame
-                    .projection
-                    .metrics
-                    .get(&metric)
-                    .with_context(|| format!("Example {name} did not show metric {metric}"))?;
-                ensure!(
-                    *actual == target,
-                    "Example {name} expected {metric} == {target}, got {actual}"
-                );
-            }
-            runs.insert(name.clone(), frame.run);
+            ))
+            .with_context(|| example.location.clone());
         }
-        Ok(runs)
+        for (metric, target) in expected {
+            let location = || example.expected[&metric].0.clone();
+            let actual = frame
+                .projection
+                .metrics
+                .get(&metric)
+                .with_context(|| format!("Example {name} did not show metric {metric}"))
+                .with_context(location)?;
+            if *actual != target {
+                return Err(anyhow::anyhow!(
+                    "Example {name} expected {metric} == {target}, got {actual}"
+                ))
+                .with_context(location);
+            }
+        }
+        Ok(frame.run)
     }
 
     pub fn play(&self, request: Request, channel: &str) -> Result<Frame> {
+        self.play_tracked(request, channel, &mut None)
+    }
+
+    fn play_tracked(
+        &self,
+        request: Request,
+        channel: &str,
+        step: &mut Option<usize>,
+    ) -> Result<Frame> {
         ensure!(
             matches!(channel, "cli" | "agent" | "web"),
             "Unknown channel"
@@ -231,10 +262,12 @@ impl Player {
             count <= MAX_STEPS,
             "A portable run can contain at most {MAX_STEPS} decisions"
         );
-        ensure!(
-            serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
-            "Run too large"
-        );
+        if !run.steps.is_empty() {
+            ensure!(
+                serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
+                "Run too large"
+            );
+        }
 
         let mut state = self.seed.clone();
         let mut history = vec![];
@@ -244,6 +277,7 @@ impl Player {
             .project_frame(&state, &self.grants, channel, count == 0)?;
         let prefix = run.steps.len();
         for i in 0..count {
+            *step = Some(i);
             if i >= prefix {
                 let n = request.picks[i - prefix];
                 let choice = n
@@ -286,18 +320,20 @@ impl Player {
                 inputs.insert(i, choice.fields.clone());
             }
             // Seed rows have version 1. Steps are numbered from 1 in the UI.
-            (state, _) = self
+            state = self
                 .app
-                .plan(&state, i as i64 + 2, call, &self.grants)
+                .play_step(&state, i as i64 + 2, call, &self.grants)
                 .with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
             projection = self
                 .app
                 .project_frame(&state, &self.grants, channel, i + 1 == count)?;
         }
-        ensure!(
-            serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
-            "Run too large"
-        );
+        if !request.picks.is_empty() || run.steps.is_empty() {
+            ensure!(
+                serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
+                "Run too large"
+            );
+        }
         let mut origins = BTreeMap::new();
         for (name, revision) in &projection.revisions {
             ensure!(

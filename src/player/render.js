@@ -196,7 +196,7 @@ function sourcePanel(source, tabs, initial, agent) {
     } else {
       const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
       for (const line of slice) {
-        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|\b(?:if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview)\b)/g);
+        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|\b(?:if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear)\b)/g);
         pieces.forEach((part,i) => {
           if (i % 2 === 0) code.append(part);
           else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));

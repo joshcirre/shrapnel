@@ -61,13 +61,57 @@ impl Parser<'_> {
     }
     pub(super) fn args(&mut self, cx: &ContextTypes, signature: &Fields) -> Result<Assignments> {
         self.expect("(")?;
-        let mut args = vec![];
+        if self.next_is(":") {
+            return self.named_args(cx, signature);
+        }
+        let mut args = Vec::with_capacity(signature.len());
         for (k, ty) in signature {
             if !args.is_empty() {
                 self.expect(",")?;
             }
+            ensure!(
+                !self.next_is(":"),
+                "Use either named or positional arguments throughout a call"
+            );
             args.push((k.clone(), self.expr(cx, ty)?));
         }
+        self.expect(")")?;
+        Ok(args)
+    }
+
+    // Canonicalize to declaration order so spelling out parameter names or
+    // reordering them preserves both evaluation order and program identity.
+    fn named_args(&mut self, cx: &ContextTypes, signature: &Fields) -> Result<Assignments> {
+        let mut values = BTreeMap::new();
+        while self.peek() != ")" {
+            ensure!(
+                self.next_is(":"),
+                "Use either named or positional arguments throughout a call"
+            );
+            let name = self.name()?;
+            self.expect(":")?;
+            let (_, ty) = signature
+                .iter()
+                .find(|(k, _)| *k == name)
+                .with_context(|| format!("Unknown argument {name}"))?;
+            ensure!(!values.contains_key(&name), "Repeated argument {name}");
+            let value = self
+                .expr(cx, ty)
+                .with_context(|| format!("Argument {name}"))?;
+            values.insert(name, value);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        let args = signature
+            .iter()
+            .map(|(name, _)| {
+                let value = values
+                    .remove(name)
+                    .with_context(|| format!("Missing argument {name}"))?;
+                Ok((name.clone(), value))
+            })
+            .collect::<Result<_>>()?;
         self.expect(")")?;
         Ok(args)
     }

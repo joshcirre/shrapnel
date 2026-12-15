@@ -78,7 +78,7 @@ pub struct Program {
     #[serde(skip)]
     pub examples: BTreeMap<String, Example>,
     #[serde(skip)]
-    pub scenarios: BTreeMap<String, Vec<ScenarioStep>>,
+    pub scenarios: BTreeMap<String, Vec<(Location, ScenarioStep)>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -151,7 +151,7 @@ struct Parser<'a> {
     module: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Location {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -173,8 +173,9 @@ pub fn compile(source: &str) -> Result<Program> {
 }
 
 fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
+    let source_lines: Vec<_> = source.lines().collect();
     let locate = |line: usize, byte: usize| {
-        let code = source.lines().nth(line - 1).unwrap_or_default();
+        let code = source_lines.get(line - 1).copied().unwrap_or_default();
         let column = code[..byte - 1].chars().count() + 1;
         match lines.get(line - 1) {
             Some((file, original)) => Location {
@@ -189,8 +190,8 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
             },
         }
     };
-    let mut words = Vec::new();
-    for (line, s) in source.lines().enumerate() {
+    let mut words = Vec::with_capacity(source.len() / 6);
+    for (line, s) in source_lines.iter().enumerate() {
         let mut rest = s.trim_start();
         while !rest.is_empty() && !rest.starts_with("//") {
             let column = s.len() - rest.len() + 1;
@@ -229,9 +230,9 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
         }
     }
     words.push((
-        source.lines().count().max(1),
+        source_lines.len().max(1),
         "<end>",
-        source.lines().last().unwrap_or_default().len() + 1,
+        source_lines.last().copied().unwrap_or_default().len() + 1,
     ));
     let mut parser = Parser {
         words,
@@ -245,13 +246,40 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
             let (line, _, column) = parser.words[parser.pos];
             locate(line, column)
         })?;
+    for example in program.examples.values_mut() {
+        example.location = locate(example.location.line, example.location.column);
+        for (location, _, _) in &mut example.choices {
+            *location = locate(location.line, location.column);
+        }
+        for (location, _) in example.expected.values_mut() {
+            *location = locate(location.line, location.column);
+        }
+    }
+    for steps in program.scenarios.values_mut() {
+        for (location, _) in steps {
+            *location = locate(location.line, location.column);
+        }
+    }
     program.source = source.to_owned();
     Ok(program)
 }
 
 impl Parser<'_> {
+    fn position(&self) -> Location {
+        let (line, _, column) = self.words[self.pos];
+        Location {
+            line,
+            column,
+            file: None,
+        }
+    }
     fn peek(&self) -> &str {
         self.words[self.pos].1
+    }
+    fn next_is(&self, word: &str) -> bool {
+        self.words
+            .get(self.pos + 1)
+            .is_some_and(|token| token.1 == word)
     }
     fn take(&mut self) -> Result<String> {
         ensure!(self.peek() != "<end>", "Unexpected end of source");

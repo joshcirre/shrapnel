@@ -73,6 +73,28 @@ fn main() {
         .collect::<Vec<_>>();
     let state = small.seed(&json!({"rows":data}).to_string()).unwrap();
     let grants = small.grants();
+    let list = compile(&SMALL.replace(
+        "button \"Increment\" -> click(row.id)",
+        "for item in rows { button item.name -> click(item.id) }",
+    ))
+    .unwrap();
+    let scan_app = compile(&SMALL.replace(
+        "let row = rows.get(id)",
+        "require rows.count() == 1000 else \"Missing account\" let row = rows.get(id)",
+    ))
+    .unwrap();
+    let scan = player(scan_app, &json!({"rows":data}).to_string());
+    let list_buttons = || list.project(black_box(&state), &grants, "agent").unwrap();
+    let scan_then_edit = || {
+        scan.play(
+            Request {
+                picks: vec![1],
+                ..Default::default()
+            },
+            "agent",
+        )
+        .unwrap()
+    };
     let call = Call {
         action: "click".into(),
         channel: "agent".into(),
@@ -102,6 +124,8 @@ fn main() {
             .unwrap()
     };
     assert_eq!(recover()["metrics"]["Duplicate charges"], 0);
+    assert_eq!(list_buttons().choices.len(), 1000);
+    assert_eq!(scan_then_edit().projection.metrics["Count"], 1);
     assert_eq!(history().history.len(), 100);
     assert_eq!(
         small.plan(&state, 2, call.clone(), &grants).unwrap().0["rows"][&1].fields["clicks"],
@@ -119,6 +143,8 @@ fn main() {
         }),
         measure("checkout_three_choices_brief", recover),
         measure("rollout_100_choices", history),
+        measure("list_1000_buttons", list_buttons),
+        measure("player_count_then_edit_1000", scan_then_edit),
     ];
     println!(
         "{}",

@@ -413,7 +413,7 @@ fn hidden_controls_and_new_suggestions_are_rechecked_even_when_the_action_read_s
 #[test]
 fn language_scenarios_exercise_the_real_guards_and_do_not_leak_state_between_cases() {
     let app = image().compile().unwrap();
-    assert_eq!(app.scenarios().unwrap().len(), 3);
+    assert_eq!(app.scenarios().unwrap().len(), 5);
     assert!(app.into_player().is_err());
     for (old, new, expected) in [
         (
@@ -428,18 +428,18 @@ fn language_scenarios_exercise_the_real_guards_and_do_not_leak_state_between_cas
             "Expected Accounts reported == 7",
         ),
         (
-            "agent notify(2, 10,",
-            "agent notify(2, 99,",
+            "agent notify(customers: 2, minutes: 10, message:",
+            "agent notify(customers: 2, minutes: 99, message:",
             "5 to 15 minutes",
         ),
         (
-            "agent notify(2, 10,",
-            "human notify(2, 10,",
+            "agent notify(customers: 2, minutes: 10, message:",
+            "human notify(customers: 2, minutes: 10, message:",
             "not available to human",
         ),
         (
-            "agent notify(2, 10,",
-            "agent notify(true, 10,",
+            "agent notify(customers: 2, minutes: 10, message:",
+            "agent notify(customers: true, minutes: 10, message:",
             "Expected Int",
         ),
         ("default total", r#"default "two""#, "Expected Int"),

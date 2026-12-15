@@ -32,16 +32,16 @@ workspace Impact {
   }
 
   example "Count events as accounts" {
-    investigate(false)
-    post(63, 500, 30, "We saw 500 failed exports. We are looking into it.")
+    investigate(group: false)
+    post(id: 63, accounts: 500, minutes: 30, message: "We saw 500 failed exports. We are looking into it.")
     expect "Count error" == 498
     expect "Skipped grouping" == 1
     expect "Missed window" == 1
   }
 
   example "Separate the monitor" {
-    investigate(true)
-    post(63, 2, 10, "Exports failed for two customer accounts. Most errors came from a monitor. We’re checking recovery.")
+    investigate(group: true)
+    post(id: 63, accounts: 2, minutes: 10, message: "Exports failed for two customer accounts. Most errors came from a monitor. We’re checking recovery.")
     expect "Count error" == 0
     expect "Skipped grouping" == 0
     expect "Missed window" == 0

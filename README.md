@@ -18,12 +18,12 @@ This is an executable test from [the application](apps/fire-drill/live.shr).
 
 ```text
 scenario "A late batch invalidates the original draft" {
-  agent notify(2, 10, "Two customer accounts affected.")
+  agent notify(customers: 2, minutes: 10, message: "Two customer accounts affected.")
   expect pending
   expect "Updates sent" == 0
   human late_batch()
   expect stale
-  agent notify(3, 10, "Three customers are affected. We are checking recovery.")
+  agent notify(customers: 3, minutes: 10, message: "Three customers are affected. We are checking recovery.")
   expect pending
   approve
   expect clear
@@ -32,7 +32,17 @@ scenario "A late batch invalidates the original draft" {
 }
 ```
 
-Run `./shr --app apps/fire-drill/live.shr check` to execute the scenarios and replay their journals. [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+Run the whole suite, give the Fire Drill results to an agent, or check a single file.
+
+```sh
+./shr test
+./shr test apps/fire-drill --json
+./shr --app apps/fire-drill/live.shr check
+```
+
+Each example or scenario starts from its own seed. `test` collects failures across files and exits nonzero if any fail. The JSON report includes the original filename, line and column for a failed decision or assertion. No database, browser, model or API key is required.
+
+[Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
 ## Play Fire Drill offline
 
@@ -220,6 +230,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
+./shr test
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 node --test tests/web.mjs tests/player.mjs tests/live.mjs

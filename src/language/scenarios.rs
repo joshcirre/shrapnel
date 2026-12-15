@@ -8,6 +8,7 @@ pub enum ScenarioStep {
         agent: bool,
         action: String,
         args: Assignments,
+        blocked: Option<String>,
     },
     Approve,
     Reject(String),
@@ -33,6 +34,7 @@ impl Parser<'_> {
         let mut assertions = 0;
         self.expect("{")?;
         while !self.eat("}") {
+            let mut location = self.position();
             let step = match self.name()?.as_str() {
                 role @ ("agent" | "human") => {
                     let action = self.name()?;
@@ -45,10 +47,27 @@ impl Parser<'_> {
                         def.channels.contains(channel) && !def.workflow,
                         "{action} is not available to {role} in a scenario"
                     );
+                    let args = self.args(&cx, &def.params)?;
+                    let blocked = if self.peek() == "expect" && self.next_is("blocked") {
+                        location = self.position();
+                        self.expect("expect")?;
+                        self.expect("blocked")?;
+                        let reason: String = serde_json::from_str(&self.take()?)
+                            .context("Give the exact rejection message after expect blocked")?;
+                        ensure!(
+                            !reason.trim().is_empty(),
+                            "Expected a nonempty rejection message"
+                        );
+                        assertions += 1;
+                        Some(reason)
+                    } else {
+                        None
+                    };
                     ScenarioStep::Choose {
                         agent: role == "agent",
                         action,
-                        args: self.args(&cx, &def.params)?,
+                        args,
+                        blocked,
                     }
                 }
                 "approve" => ScenarioStep::Approve,
@@ -61,6 +80,9 @@ impl Parser<'_> {
                         "pending" => ScenarioStep::Pending,
                         "stale" => ScenarioStep::Stale,
                         "clear" => ScenarioStep::Clear,
+                        "blocked" => bail!(
+                            "Place expect blocked immediately after an agent or human decision"
+                        ),
                         metric => {
                             let label: String = serde_json::from_str(metric)
                                 .context("Expected pending, stale, clear or a quoted metric")?;
@@ -78,7 +100,7 @@ impl Parser<'_> {
                 }
                 _ => bail!("Expected agent, human, approve, reject or expect in {title}"),
             };
-            steps.push(step);
+            steps.push((location, step));
         }
         ensure!(assertions > 0, "Scenario {title} needs an expectation");
         ensure!(

@@ -57,7 +57,30 @@ audience web {
 - An observer sees common elements, history and reviews. No actions are available.
 - An application containing `proposal` requires a shared host. The offline player rejects it. For a program that needs to pause for a real provider answer, use the [workflow host](workflows.md). Live Fire Drill uses `provide { Support.post: preview }`. Approval records an update inside the simulation and does not contact support.
 
-Place a `scenario` alongside the program's actions and screen. `agent` and `human` choose an action by name with typed arguments. `approve` and `reject "reason"` use a different reviewer. `expect pending` rechecks the draft, `expect stale` attempts approval and demands a rejection, `expect clear` requires an empty queue and `expect "Metric" == 1` checks the reviewer's actual projection. Each scenario starts from a fresh seed. Each completed journal is replayed. Run `./shr --app apps/fire-drill/live.shr check` to check all three cases without creating a database.
+## Test a conversation
+
+Place a `scenario` alongside the program's actions and screen. `agent` and `human` choose actions visible to their role at that step. `approve` and `reject "reason"` use a different reviewer. Every scenario starts from a fresh seed and replays its completed journal.
+
+```text
+scenario "A wrong follow-up interval leaves the original draft intact" {
+  agent notify(customers: 2, minutes: 10, message: "Checking CSV exports.")
+  agent notify(customers: 2, minutes: 30, message: "Checking CSV exports.")
+  expect blocked "Choose a follow-up in 5 to 15 minutes."
+  expect pending
+  approve
+  expect "Updates sent" == 1
+}
+```
+
+| Assertion | What must happen |
+| --- | --- |
+| `expect blocked "reason"` | The immediately preceding `agent` or `human` decision fails validation with exactly this message. The room stays at the same step. |
+| `expect pending` | Exactly one draft is still reviewable. |
+| `expect stale` | An attempt to approve the only draft returns `stale_proposal`. |
+| `expect clear` | The review queue is empty. |
+| `expect "Updates sent" == 1` | The metric on the reviewer's screen has that value. |
+
+Run `./shr test apps/fire-drill/live.shr` for the five live cases. Use `./shr test apps/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./shr test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
 ### What invalidates a draft
 

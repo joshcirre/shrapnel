@@ -1,0 +1,197 @@
+use serde_json::Value;
+use shrapnel::{language::compile, room::Image};
+use std::{fs, process::Command};
+
+const LIVE: &str = include_str!("../apps/fire-drill/live.shr");
+const INPUT: &str = include_str!("../apps/fire-drill/live.seed.json");
+const BIN: &str = env!("CARGO_BIN_EXE_shrapnel");
+
+fn fingerprint(source: &str) -> String {
+    let grants = compile(source).unwrap().grants();
+    Image {
+        source: source.into(),
+        seed: INPUT.into(),
+        grants,
+    }
+    .compile()
+    .unwrap()
+    .fingerprint
+}
+
+#[test]
+fn named_arguments_are_checked_and_canonical_across_declaration_order() {
+    let positional = "emit Support.post(customers, minutes, message)";
+    let named = "emit Support.post(message: message, minutes: minutes, customers: customers,)";
+    assert!(LIVE.contains(positional));
+    assert_eq!(
+        fingerprint(LIVE),
+        fingerprint(&LIVE.replace(positional, named))
+    );
+    for (args, message) in [
+        (
+            "minutes: minutes, message: message",
+            "Missing argument customers",
+        ),
+        (
+            "customers: customers, customers: customers",
+            "Repeated argument customers",
+        ),
+        ("seconds: minutes", "Unknown argument seconds"),
+        ("customers: true", "Expected Int"),
+        (
+            "customers, minutes: minutes, message: message",
+            "named or positional",
+        ),
+        (
+            "customers: customers, minutes, message",
+            "named or positional",
+        ),
+    ] {
+        let source = LIVE.replace(positional, &format!("emit Support.post({args})"));
+        let error = compile(&source).unwrap_err();
+        assert!(format!("{error:#}").contains(message), "{error:#}");
+        assert!(
+            error
+                .downcast_ref::<shrapnel::language::Location>()
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn runner_collects_independent_failures_with_paths_and_step_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("live.shr");
+    let bad = LIVE
+        .replace(
+            r#"expect "Accounts reported" == 3"#,
+            r#"expect "Accounts reported" == 91"#,
+        )
+        .replace(
+            "expect blocked \"Count customer accounts again. Exclude the monitor.\"",
+            "expect blocked \"Unrelated failure\"",
+        );
+    fs::write(&app, &bad).unwrap();
+    fs::write(app.with_extension("seed.json"), INPUT).unwrap();
+    fs::write(dir.path().join("broken.shr"), "workspace Bad { wrong }").unwrap();
+    let output = Command::new(BIN)
+        .args(["test", "--json", "."])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["files"], 2);
+    assert_eq!(data["passed"], 3);
+    assert_eq!(data["failed"], 3);
+    let tests = data["suites"][1]["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 5);
+    let failures: Vec<_> = tests
+        .iter()
+        .filter(|case| case["passed"] == false)
+        .collect();
+    assert_eq!(failures.len(), 2);
+    for case in failures {
+        let location = &case["diagnostic"]["location"];
+        let line = location["line"].as_u64().unwrap() as usize;
+        let source = bad.lines().nth(line - 1).unwrap();
+        assert!(
+            source.contains("91") || source.contains("Unrelated failure"),
+            "{source}"
+        );
+        assert!(location["file"].as_str().unwrap().ends_with("live.shr"));
+        assert_eq!(location["column"], 5);
+    }
+    assert!(!dir.path().join(".shrapnel").exists());
+}
+
+#[test]
+fn runner_checks_the_workspace_without_counting_module_files_as_tests() {
+    let result = Command::new(BIN)
+        .args(["test", "apps/fire-drill", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["files"], 4);
+    assert_eq!(report["passed"], 11);
+    let only = Command::new(BIN)
+        .args(["--app", "apps/fire-drill/live.shr", "test"])
+        .output()
+        .unwrap();
+    assert!(only.status.success());
+    assert!(
+        String::from_utf8(only.stdout)
+            .unwrap()
+            .contains("5 passed, 0 failed")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let empty = Command::new(BIN)
+        .args(["test", "."])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!empty.status.success());
+}
+
+#[test]
+fn a_guard_expectation_fails_if_the_decision_was_applied_instead() {
+    let valid = LIVE.replace("customers: 500, minutes: 10", "customers: 2, minutes: 10");
+    let image = Image {
+        source: valid,
+        seed: INPUT.into(),
+        grants: compile(LIVE).unwrap().grants(),
+    };
+    let error = image.compile().err().unwrap();
+    assert!(format!("{error:#}").contains("Expected the decision to be blocked"));
+}
+
+#[test]
+fn offline_example_failures_point_to_the_actual_call_or_assertion_after_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("impact.shr");
+    let source = include_str!("../apps/fire-drill/impact.shr")
+        .replace("accounts: 500, minutes: 30", "accounts: 500, minutes: 61")
+        .replace(
+            r#"expect "Count error" == 0"#,
+            r#"expect "Count error" == 9"#,
+        );
+    fs::write(&file, &source).unwrap();
+    fs::write(
+        dir.path().join("drill.shr"),
+        include_str!("../apps/fire-drill/drill.shr"),
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("seed.json"),
+        include_str!("../apps/fire-drill/impact.seed.json"),
+    )
+    .unwrap();
+    let output = Command::new(BIN)
+        .args(["test", "--json"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["failed"], 2);
+    for (case, expected) in report["suites"][0]["tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["minutes: 61", "== 9"])
+    {
+        let at = &case["diagnostic"]["location"];
+        assert!(at["file"].as_str().unwrap().ends_with("impact.shr"));
+        assert_eq!(at["column"], 5);
+        let line = source
+            .lines()
+            .nth(at["line"].as_u64().unwrap() as usize - 1)
+            .unwrap();
+        assert!(line.contains(expected), "{case}");
+    }
+}

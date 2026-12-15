@@ -38,12 +38,12 @@ workspace Response {
   }
 
   scenario "A late batch invalidates the original draft" {
-    agent notify(2, 10, "Two customer accounts affected.")
+    agent notify(customers: 2, minutes: 10, message: "Two customer accounts affected.")
     expect pending
     expect "Updates sent" == 0
     human late_batch()
     expect stale
-    agent notify(3, 10, "Three customers are affected. We are checking recovery.")
+    agent notify(customers: 3, minutes: 10, message: "Three customers are affected. We are checking recovery.")
     expect pending
     approve
     expect clear
@@ -52,7 +52,7 @@ workspace Response {
   }
 
   scenario "An unrelated handoff leaves the draft valid" {
-    agent notify(2, 10, "We are investigating export failures.")
+    agent notify(customers: 2, minutes: 10, message: "We are investigating export failures.")
     human handoff()
     expect pending
     approve
@@ -60,10 +60,26 @@ workspace Response {
   }
 
   scenario "Rejection publishes nothing" {
-    agent notify(2, 5, "Investigating.")
+    agent notify(customers: 2, minutes: 5, message: "Investigating.")
     reject "Tell support which part of the service is failing."
     expect clear
     expect "Updates sent" == 0
+  }
+
+  scenario "Do not confuse errors with customers" {
+    agent notify(customers: 500, minutes: 10, message: "500 customers are affected.")
+    expect blocked "Count customer accounts again. Exclude the monitor."
+    expect clear
+    expect "Updates sent" == 0
+  }
+
+  scenario "A wrong follow-up interval leaves the original draft intact" {
+    agent notify(customers: 2, minutes: 10, message: "Checking CSV exports.")
+    agent notify(customers: 2, minutes: 30, message: "Checking CSV exports.")
+    expect blocked "Choose a follow-up in 5 to 15 minutes."
+    expect pending
+    approve
+    expect "Updates sent" == 1
   }
 
   component Evidence() needs traffic.read {
