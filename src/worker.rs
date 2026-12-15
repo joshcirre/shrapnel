@@ -1,7 +1,7 @@
 //! Build a private Worker bundle. Never put this directory under the public
 //! static site. It contains the trusted program, seed and any imported events.
 use crate::live;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::room::{MAX_REQUEST, storage::Database};
@@ -16,11 +16,8 @@ pub struct Options {
     #[arg(long, default_value = "shrapnel-room")]
     name: String,
     /// Path to the sessions build of the Rust interpreter
-    #[arg(
-        long,
-        default_value = "target/room-runtime/wasm32-unknown-unknown/web/shrapnel.wasm"
-    )]
-    wasm: PathBuf,
+    #[arg(long)]
+    wasm: Option<PathBuf>,
 }
 
 pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Result<Value> {
@@ -34,13 +31,7 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
         "Choose a Worker name with lowercase letters, digits and interior dashes."
     );
-    let wasm =
-        fs::read(wasm).context("Missing session runtime. Use ./shr to build it automatically.")?;
-    let marker = b"shrapnel_room_v1";
-    ensure!(
-        wasm.starts_with(b"\0asm\x01\0\0\0") && wasm.windows(marker.len()).any(|w| w == marker),
-        "Expected the sessions WebAssembly runtime."
-    );
+    let wasm = crate::assets::sessions(wasm.as_deref())?;
     let (image, events) = if file.extension().is_some_and(|s| s == "sqlite") {
         ensure!(
             allow.is_none(),

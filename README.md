@@ -44,6 +44,24 @@ Each example or scenario starts from its own seed. `test` collects failures acro
 
 [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
+## Build one executable and start a project
+
+`./shr dist` builds a native CLI with SQLite, Fire Drill, the browser UI and both WebAssembly runtimes inside it. Copy `target/dist/shrapnel` to a compatible machine. Only the build machine needs Rust. From a directory containing just that executable, try the following.
+
+```sh
+./shrapnel new my-inbox
+cd my-inbox
+../shrapnel test
+../shrapnel play --agent --brief
+../shrapnel pack --out inbox.html
+../shrapnel worker --out target/worker
+../shrapnel serve --demo
+```
+
+Open [the local inbox](http://127.0.0.1:7316). Switch to **Demo agent** and propose an assignment. Switch to **Lead** to see its projected impact. The starter comes from [Triage](apps/triage.shr). Edit `app.shr` and `app.seed.json`. Use a fresh `--db` after changing the program or seed. To try the bundled incident instead, run `../shrapnel --app @embedded serve --demo --port 7317`.
+
+The HTML file is self-contained. The Worker directory is a **private server bundle** for a keyed room. For platform-specific steps and a build with Postgres, see [hosting](docs/hosting.md).
+
 ## Put your agent in the scenario
 
 `./fire-drill trial` runs the human turns from the same test. Your process receives each agent observation over JSON Lines and answers with a choice. The runner hides suggested answers, checks the outcome, then verifies the journal. This [small Node responder](examples/responder.mjs) works without an API key.
@@ -243,6 +261,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
 ./shr test
+./shr dist
+node --test tests/standalone.mjs
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 node --test tests/web.mjs tests/player.mjs tests/live.mjs

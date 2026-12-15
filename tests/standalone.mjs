@@ -1,0 +1,91 @@
+// Integration check for ./shr dist. The copied executable must work
+// without Rust, a package manager, source tree or adjacent runtime files.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,copyFile,chmod,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {root,start,send} from './host.mjs';
+
+test('a single executable builds and serves a new app outside its checkout',async t => {
+  const work = await mkdtemp(join(tmpdir(),'shrapnel standalone '));
+  const binary = join(work,'shrapnel');
+  await copyFile(process.env.SHRAPNEL_DIST_BIN || join(root,'target/dist/shrapnel'),binary);
+  await chmod(binary,0o700);
+  const env = {PATH:'',HOME:work};
+  const cwd = join(work,'agent-inbox');
+  const run = (args,c=cwd) => JSON.parse(execFileSync(binary,args,{cwd:c,env,encoding:'utf8'}));
+  try {
+    assert.ok(!(await readFile(binary)).includes(root));
+    assert.equal(run(['--app','@embedded','test','--json'],work).failed,0);
+    assert.equal(run(['new','agent-inbox'],work).workspace,'AgentInbox');
+    // Add a sibling module. Both target runtimes need the expanded source.
+    const code = await readFile(join(cwd,'app.shr'),'utf8');
+    await writeFile(join(cwd,'app.shr'),code.replace('workspace AgentInbox {',
+      'workspace AgentInbox {\n  import defaults').replace('default ticket.customers >= 10','default defaults.urgent(ticket.customers)'));
+    await writeFile(join(cwd,'defaults.shr'),'fn urgent(count: Int) -> Bool { return count >= 10 }\n');
+    assert.equal(run(['test','--json']).passed,3);
+    const frame = run(['play','--agent','--brief']);
+    assert.equal(frame.run.workspace,'AgentInbox');
+    assert.equal(frame.choices[1].fields[1].default,true);
+    const player = run(['pack','--out','offline.html']);
+    const page = await readFile(join(cwd,player.page),'utf8');
+    const embedded = id => page.split('id="'+id+'">')[1].split('</script>')[0];
+    const offline = Buffer.from(embedded('runtime'),'base64');
+    const app = JSON.parse(embedded('manifest')).apps[0];
+    assert.match(app.source,/module defaults/);
+    const module = await WebAssembly.compile(offline);
+    assert.deepEqual(WebAssembly.Module.imports(module),[]);
+    const {exports:api} = await WebAssembly.instantiate(module);
+    const call = (op,data) => {
+      const bytes = Buffer.from(JSON.stringify(data));
+      const offset = api.input(bytes.length);
+      new Uint8Array(api.memory.buffer,offset,bytes.length).set(bytes);
+      const size = api.invoke(op);
+      return JSON.parse(Buffer.from(api.memory.buffer,api.output(),size).toString('utf8'));
+    };
+    assert.equal(call(0,{source:app.source,seed:app.seed}).title,'AgentInbox');
+    assert.deepEqual(call(2,{}),frame);
+
+    const bundle = run(['worker','--out','worker','--name','triage-test']);
+    assert.equal(bundle.events,0);
+    const dir = join(cwd,'worker');
+    const runtime = await readFile(join(dir,'shrapnel.wasm'));
+    const shared = await WebAssembly.compile(runtime);
+    assert.ok(WebAssembly.Module.exports(shared).some(e=>e.name==='shrapnel_room_v1'));
+    assert.equal(JSON.parse(await readFile(join(dir,'program.json'),'utf8')).image.source,app.source);
+    for (const wasm of [offline,runtime]) {
+      assert.ok(!wasm.includes(root));
+      assert.ok(!wasm.includes('/Users/'));
+      assert.ok(!wasm.includes('/home/'));
+    }
+    // A user-supplied runtime has priority. Swapping the two targets must fail.
+    await writeFile(join(cwd,'offline.wasm'),offline);
+    for(const args of [['pack','--wasm','worker/shrapnel.wasm'],['worker','--wasm','offline.wasm']]) {
+      const result = spawnSync(binary,args,{cwd,env,encoding:'utf8'});
+      assert.ok(result.status>0);
+      assert.match(result.stderr,/Expected the .* WebAssembly runtime/);
+    }
+    const db = join(cwd,'drill.sqlite');
+    const result = spawnSync(binary,['--app','@embedded','trial','--save',db],{
+      cwd,env,encoding:'utf8',input:[2,3].map((customers,i) => JSON.stringify({
+        at:i*2,choice:1,fields:{customers,minutes:10,message:'Checking exports.'}
+      })).join('\n')+'\n'
+    });
+    assert.equal(result.status,0,result.stderr);
+    const report = JSON.parse(result.stdout.trim().split('\n').at(-1));
+    assert.equal(report.passed,true);
+    assert.deepEqual(run(['--app',db,'verify-session']),report.journal);
+    const packed = run(['--app',db,'worker','--out','trial-worker']);
+    assert.equal(packed.events,4);
+    assert.equal(packed.base_digest,report.journal.digest);
+    const server = await start(t,{cwd,app:'app.shr',binary,db:join(cwd,'team.sqlite')});
+    try {
+      const view = await send(server.url,'Demo agent',{op:'observe'});
+      assert.equal(view.status,200);
+      assert.equal(view.body.workspace,'AgentInbox');
+      assert.deepEqual(view.body.facts,frame.facts);
+    } finally {await server.close();}
+  } finally {await rm(work,{recursive:true,force:true});}
+});

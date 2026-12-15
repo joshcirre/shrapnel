@@ -1,5 +1,7 @@
+mod assets;
 mod live;
 mod pack;
+mod project;
 mod tester;
 mod trial;
 mod web;
@@ -21,7 +23,7 @@ use std::{fs, path::PathBuf};
     about = "Run a Shrapnel workspace. All effects are recorded locally."
 )]
 struct Cli {
-    /// A .shr program or an existing .sqlite workspace
+    /// A .shr file, a saved .sqlite or @embedded. Defaults to app.shr in a new project.
     #[arg(long, global = true)]
     app: Option<PathBuf>,
     /// SQLite history file. Defaults to .shrapnel/<workspace>.sqlite
@@ -36,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create a runnable project with typed forms, an agent trial and tests
+    New { directory: PathBuf },
     /// Test examples and multi-participant scenarios, without a database
     Test {
         /// Program files or directories. Defaults to apps/
@@ -191,7 +195,17 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
-    let app_path = cli.app.unwrap_or_else(|| PathBuf::from("apps/desk.shr"));
+    if let Command::New { directory } = cli.command {
+        ensure!(
+            cli.app.is_none() && cli.db.is_none() && cli.allow.is_none(),
+            "Use new with just the destination directory."
+        );
+        return project::new(&directory);
+    }
+    let app_path = cli
+        .app
+        .or_else(project::local_app)
+        .unwrap_or_else(|| PathBuf::from("apps/desk.shr"));
     #[cfg(feature = "cloud")]
     if let Command::Snapshot { out } = cli.command {
         ensure!(
@@ -345,7 +359,7 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::Test { .. } | Command::Trial(_) => unreachable!(),
+        Command::New { .. } | Command::Test { .. } | Command::Trial(_) => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
@@ -428,7 +442,12 @@ fn main() -> std::process::ExitCode {
     let result = if let Command::Test { paths, json } = cli.command {
         tester::run(paths, cli.app, cli.db, cli.allow, json)
     } else if let Command::Trial(options) = cli.command {
-        trial::run(options, cli.app, cli.db, cli.allow)
+        trial::run(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
     } else {
         run(cli).map(|value| {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());

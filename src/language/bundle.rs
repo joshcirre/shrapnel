@@ -14,9 +14,12 @@ pub(super) struct Bundle {
 
 pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
     let source = std::fs::read_to_string(path)?;
+    // The parent of a bare "app.shr" is an empty path. Resolve sibling
+    // modules against the current directory in that case.
     let dir = path
         .parent()
         .context("Missing program directory")?
+        .join(".")
         .canonicalize()?;
     let mut bundled = String::new();
     let mut lines = vec![];

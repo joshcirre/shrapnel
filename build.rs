@@ -6,8 +6,38 @@ mod bundle;
 
 fn main() -> anyhow::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
+    #[cfg(feature = "native")]
+    runtimes()?;
     #[cfg(feature = "embed")]
     embed()?;
+    Ok(())
+}
+
+// Development builds load assets from disk. The distribution build carries
+// both modules, so copying a single executable preserves pack and worker.
+#[cfg(feature = "native")]
+fn runtimes() -> anyhow::Result<()> {
+    use std::{env, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=SHRAPNEL_WEB_TARGET");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let target = env::var_os("SHRAPNEL_WEB_TARGET").map(PathBuf::from);
+    for (name, folder) in [("player.wasm", ""), ("sessions.wasm", "room-runtime")] {
+        let bytes = if let Some(target) = &target {
+            let file = target
+                .join(folder)
+                .join("wasm32-unknown-unknown/web/shrapnel.wasm");
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes = fs::read(&file)?;
+            anyhow::ensure!(
+                bytes.starts_with(b"\0asm\x01\0\0\0"),
+                "Expected a Wasm runtime for {name}"
+            );
+            bytes
+        } else {
+            Vec::new()
+        };
+        fs::write(out.join(name), bytes)?;
+    }
     Ok(())
 }
 

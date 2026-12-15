@@ -129,7 +129,7 @@ pub fn run(
     ensure!(db.is_none(), "Tests always use fresh seeds. Omit --db.");
     paths.extend(app);
     if paths.is_empty() {
-        paths.push("apps".into());
+        paths.push(crate::project::local_app().unwrap_or_else(|| "apps".into()));
     }
     let mut files = BTreeSet::new();
     for path in paths {

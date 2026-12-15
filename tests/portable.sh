@@ -26,6 +26,11 @@ docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
 ./shr --app "$work/paused.sqlite" replay 1 | grep '"verified": true'
 echo "Resumed in Linux and verified the completed journal on the original host."
 
+# The distribution also carries an app and both runtimes. No checkout,
+# target tree, writable filesystem or network is needed for a language test.
+docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
+  shrapnel:local --app @embedded test | grep '5 passed, 0 failed'
+
 # A browser-compatible checkpoint needs no database. Give an isolated native
 # agent only the original choice and compare the resulting run on the host.
 checkout=apps/fire-drill/checkout.shr

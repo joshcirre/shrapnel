@@ -2,6 +2,14 @@
 set -eu
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
+if [ "${1-}" = dist ]; then
+  case "$#:${2-}" in
+    1:) native_features=embed; native_target=target ;;
+    2:--cloud) native_features=cloud; native_target=target/cloud ;;
+    2:--help|2:-h) echo 'Usage: ./shr dist [--cloud]   Build the portable CLI with both web runtimes.'; exit 0 ;;
+    *) echo 'Usage: ./shr dist [--cloud]' >&2; exit 2 ;;
+  esac
+fi
 
 # Only packaging commands with their default runtime need Wasm.
 # A file, branch or action named "pack" is an ordinary argument.
@@ -19,7 +27,7 @@ for argument in "$@"; do
     *) if [ -z "$subcommand" ]; then subcommand=$argument; fi ;;
   esac
 done
-if [ "$subcommand" = pack ] || [ "$subcommand" = worker ]; then
+if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "${1-}" = dist ]; then
   if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
     rustup target add wasm32-unknown-unknown
   fi
@@ -28,14 +36,23 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ]; then
   separator=$(printf '\037')
   flags=${CARGO_ENCODED_RUSTFLAGS:-$(printf '%s' "${RUSTFLAGS:-}" | tr ' ' '\037')}
   flags="${flags:+$flags$separator}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-  output=target
-  features=
-  if [ "$subcommand" = worker ]; then
-    output=target/room-runtime
-    features=sessions
+  flags="$flags$separator--remap-path-prefix=$PWD=/shrapnel"
+  build_shrapnel_web() {
+    CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --quiet --locked --profile web --lib \
+      --no-default-features --features "$1" --target wasm32-unknown-unknown --target-dir "$2"
+  }
+  if [ "${1-}" = dist ]; then
+    build_shrapnel_web '' target
+    build_shrapnel_web sessions target/room-runtime
+    SHRAPNEL_WEB_TARGET="$PWD/target" CARGO_ENCODED_RUSTFLAGS="$flags" \
+      cargo build --locked --profile dist --target-dir "$native_target" --features "$native_features"
+    "$native_target/dist/shrapnel" --app @embedded test
+    echo "Built $PWD/$native_target/dist/shrapnel"
+    exit 0
+  elif [ "$subcommand" = worker ]; then
+    build_shrapnel_web sessions target/room-runtime
+  else
+    build_shrapnel_web '' target
   fi
-  CARGO_ENCODED_RUSTFLAGS="$flags$separator--remap-path-prefix=$PWD=/shrapnel" \
-    cargo build --quiet --locked --profile web --lib --no-default-features \
-      --features "$features" --target wasm32-unknown-unknown --target-dir "$output"
 fi
 exec cargo run --locked --quiet -- "$@"

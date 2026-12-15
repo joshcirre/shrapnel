@@ -24,11 +24,8 @@ pub struct Options {
     #[arg(long, default_value = "target/site/index.html")]
     out: PathBuf,
     /// Path to the matching WebAssembly interpreter
-    #[arg(
-        long,
-        default_value = "target/wasm32-unknown-unknown/web/shrapnel.wasm"
-    )]
-    wasm: PathBuf,
+    #[arg(long)]
+    wasm: Option<PathBuf>,
     /// Serve the result on loopback after building
     #[arg(long)]
     serve: bool,
@@ -65,12 +62,7 @@ pub fn build(app: PathBuf, options: Options) -> Result<Value> {
         options.out.extension().is_some_and(|e| e == "html"),
         "Output must be an .html file"
     );
-    let wasm = fs::read(&options.wasm)
-        .context("Missing player runtime. Use ./shr to build it automatically.")?;
-    ensure!(
-        wasm.starts_with(b"\0asm\x01\0\0\0"),
-        "Invalid WebAssembly runtime"
-    );
+    let wasm = crate::assets::player(options.wasm.as_deref())?;
     let mut workspaces = BTreeSet::new();
     let mut apps = vec![];
     for file in std::iter::once(app).chain(options.others) {
