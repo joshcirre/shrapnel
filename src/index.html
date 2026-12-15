@@ -88,6 +88,11 @@ dialog::backdrop{background:#1f302b57}
 }
 @media(pointer:coarse){button,input,select{min-height:44px}input:not([type=checkbox]),select{font-size:16px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+textarea{font:inherit;color:inherit;border:1px solid #c9cdc4;border-radius:7px;min-height:74px;resize:vertical;padding:9px 10px}
+textarea:focus-visible{outline:3px solid #498670;outline-offset:2px}
+nav{overflow:auto}
+nav button{white-space:nowrap}
+p.warn{padding:10px;border-radius:7px}
 </style>
 </head>
 <body>
@@ -126,7 +131,7 @@ function el(tag, cls, ...children) {
 const box = (...c) => el("div","stack",...c)
 const line = (...c) => el("div","flex between",...c)
 const words = s => (s[0].toUpperCase()+s.slice(1)).replaceAll("_"," ")
-const readable = value => typeof value === "boolean" ? value ? "Yes" : "No" : String(value)
+const readable = value => typeof value==="object"?JSON.stringify(value):typeof value === "boolean" ? value ? "Yes" : "No" : String(value)
 function button(label, action, cls) {
   const item = el("button",cls,label)
   item.type = "button"
@@ -216,8 +221,13 @@ function render() {
   if (!diff) topButtons.push(button("Fork main",()=>fork(checkpoint)))
   $("#controls").replaceChildren(...topButtons)
   const count=diff?.proposals.filter(p=>p.status!=="applied").length
-  const labels={rows:view.name,review:"Review"+(count?" ("+count+")":""),log:"History"}
-  const buttons=(diff?["rows","review","log"]:["rows","log"]).map(key=>{
+  const waiting=data.runs.filter(r=>r.wait).length
+  const labels={runs:"Runs"+(waiting?" ("+waiting+")":""),rows:view.name,review:"Review"+(count?" ("+count+")":""),log:"History"}
+  const tabs=["rows"]
+  if(data.workflows.length)tabs.push("runs")
+  if(diff)tabs.push("review")
+  tabs.push("log")
+  const buttons=tabs.map(key=>{
     const b=button(labels[key],()=>{tab=key;render()})
     b.setAttribute("aria-current",String(tab===key))
     return b
@@ -228,7 +238,7 @@ function render() {
   if(tab==="rows" && view.create && actions[view.create]){
     $("#heading").append(button("+ "+words(view.create),()=>openDialog(words(view.create),editor(view.create,null))))
   }
-  $("#content").replaceChildren(tab==="rows"?inbox():tab==="log"?timeline():review())
+  $("#content").replaceChildren(tab==="rows"?inbox():tab==="log"?timeline():tab==="runs"?runs():review())
 }
 function inbox() {
   const {view,state,actions}=data
@@ -269,32 +279,126 @@ function inbox() {
   } else details.append(note("Read only with the current grants."))
   return el("div","split",list,details)
 }
+function typedField(label,schema) {
+  if (schema.type==="object") {
+    const items=Object.entries(schema.properties).map(([k,v])=>[k,typedField(words(k),v)])
+    return {node:box(label?el("b","",label):null,...items.map(([,control])=>control.node)),
+      read:()=>Object.fromEntries(items.map(([k,control])=>[k,control.read()]))}
+  }
+  const type=schema.type
+  const lines=type==="array" && schema.items.type==="string"
+  const field=schema.enum?select(label,schema.enum):
+    type==="boolean"?select(label,["true","false"]):
+    type==="array"?el("textarea"):input(type==="integer"?"number":"text")
+  if(type==="array") field.placeholder=lines?"One per line":"JSON array"
+  return {field,node:el("label","",label,field),read:()=>{
+    const value=field.value.trim()
+    if(lines)return value.split("\n").map(s=>s.trim()).filter(Boolean)
+    if(type==="array")return JSON.parse(value)
+    if(type==="integer")return Number(value)
+    if(type==="boolean")return value==="true"
+    return value
+  }}
+}
+
+function summary(values) {
+  return el("div","intent",...Object.entries(values).map(([k,v])=>el("div","",el("small","",words(k)+" · "),readable(v))))
+}
+function runNote(r) {
+  if(r.failure)return "Run #"+r.id+" stopped · "+r.failure
+  return "Run #"+r.id+(r.wait?" is waiting for "+r.wait.effect: " finished at checkpoint #"+r.checkpoint)+"."
+}
+function branchRun(r) {
+  const name=input("text")
+  name.placeholder="alternative"
+  const prefix=[]
+  for(const answer of r.entry.answers || []) {
+    if(answer.request.provider==="approval")break
+    prefix.push(answer)
+  }
+  const options=select("Reuse answers",["0",...prefix.map(a=>String(a.request.step))],
+    s=>s==="0"?"Start without answers":"Through "+prefix[Number(s)-1].request.effect+" · Step "+s)
+  openDialog("Fork run #"+r.id,note("Start at checkpoint #"+r.base+". Approval always requires a new decision."),form("Create fork",async()=>{
+    const result=await api("branch",{id:r.id,after:Number(options.value),name:name.value.trim()})
+    modal.close()
+    data=await api("state",{branch:result.branch})
+    tab="runs"
+    render()
+    $("#status").textContent=runNote(result)
+  },el("label","","Fork name",name),el("label","","Reuse answers",options)))
+}
+
+function runs() {
+  if(!data.runs.length)return note("Start a workflow from "+data.view.name+" to see its requests and recorded answers.")
+  const list=box()
+  for(const r of data.runs){
+    const {call,answers=[]}=r.entry
+    const rec=el("section","panel pad stack",
+      line(title(words(call.action)+" · Run #"+r.id),pill(words(r.status),r.failure?"warn":"good")),
+      code("From #"+r.base+(r.parent?" · Fork of run #"+r.parent:"")+" · "+call.channel+" · "+JSON.stringify(call.args)))
+    if(answers.length){
+      const log=el("details","",el("summary","",answers.length+" recorded "+(answers.length===1?"answer":"answers")))
+      for(const answer of answers)log.append(code(answer.request.effect),summary({...answer.request.args,reply:answer.value}))
+      rec.append(log)
+    }
+    if(r.failure)rec.append(el("p","warn","Stopped · "+r.failure))
+    if(r.wait) {
+      const w=r.wait
+      const reply=async value=>{
+        const result=await api("resume",{id:r.id,step:w.step,reply:value})
+        await load(data.branch,runNote(result))
+      }
+      const request=box(el("h3","","Step "+w.step+" · "+w.effect),summary(w.args))
+      if(w.provider==="approval"){
+        request.append(note(data.branch==="main"?"Approving continues this run on main.":"Approving continues this run on the fork. Review changes separately to apply them to main."),
+          el("div","flex",button("Approve",()=>reply(true),"primary"),button("Decline",()=>reply(false))))
+      }else{
+        const f=typedField("Reply",w.schema)
+        request.append(form("Save reply and continue",()=>reply(f.read()),f.node))
+      }
+      rec.append(request)
+    }else if(r.checkpoint){
+      rec.append(el("details","",el("summary","","Changes at #"+r.checkpoint),changes(r.entry)))
+    }
+    rec.append(el("div","rule"),el("div","flex",
+      button("Verify replay",async()=>{
+        const result=await api("replay",{id:r.id})
+        openDialog("Replay verified",note("Reconstructed run #"+r.id+" with "+result.reused+" saved replies. No new checkpoint or external write."),changes(result.run.entry))
+      }),
+      button("Fork run",()=>branchRun(r))))
+    list.append(rec)
+  }
+  return list
+}
+
 function editor(action,row) {
   const {actions,branch,checkpoint}=data
   const controls=actions[action].filter(([k])=>!row || k!=="id").map(([key,type])=>{
-    const field=type==="Bool"?select(key,["true","false"]):input(type==="Int"?"number":"text")
+    const control=typedField(data.view.labels[action+"."+key]??words(key),data.inputs[action].properties[key])
+    const field=control.field
     if(!row && key==="id" && type==="Int") {
       const ids=Object.keys(data.state[data.view.table])
       field.value=ids.reduce((max,id)=>Math.max(max,Number(id)),0)+1
     }
-    return {key,type,field}
+    return {key,...control}
   })
   return form("Preview changes",async()=>{
     const args=row?{id:row.id}:{}
-    for(const {key,type,field} of controls){
-      args[key]=type==="Int"?Number(field.value):type==="Bool"?field.value==="true":field.value.trim()
+    for(const {key,read} of controls){
+      args[key]=read()
     }
     const params={branch,action,args,at:checkpoint}
     const preview=await api("preview",params)
     if(modal.open)modal.close()
-    openDialog(words(action)+" on "+branch,changes(preview),note("Effects will be recorded locally. Nothing is sent."),
-      button(branch==="main"?"Save to main":"Save to fork",async()=>{
+    openDialog(words(action)+" on "+branch,changes(preview),preview.wait?box(code("First wait · "+preview.wait.effect),summary(preview.wait.args)):null,note("Effects will be recorded locally. Nothing is sent."),
+      button(preview.wait?"Start workflow":branch==="main"?"Save to main":"Save to fork",async()=>{
         const result=await api("call",params)
         modal.close()
         selected=args.id
+        if(result.status){tab="runs";await load(branch,runNote(result));return}
         await load(branch,"Saved on "+branch+" at #"+result.checkpoint+".")
       },"primary"))
-  },...controls.map(({key,field})=>el("label","",data.view.labels[action+"."+key]??words(key),field)))
+  },...controls.map(c=>c.node))
 }
 function changes(entry,current) {
   const group=box()
@@ -313,12 +417,27 @@ function changes(entry,current) {
   for(const {effect,args} of entry.effects) {
     group.append(el("div","intent",code(effect),...Object.entries(args).map(([k,v])=>el("div","",el("small","",words(k)+" · "),readable(v)))))
   }
+  if(entry.answers?.length){
+    const evidence=el("details","",el("summary","","Recorded inputs and approvals"))
+    for(const a of entry.answers)evidence.append(code(a.request.effect),summary({...a.request.args,reply:a.value}))
+    group.append(evidence)
+  }
   return group
 }
 function review() {
   const {diff,branch}=data
   if(!diff.proposals.length)return note("No proposals yet. Edit a record on this fork to review it here.")
   const selection=new Set()
+  const boxes=new Map()
+  function updateChecks(){
+    for(const p of diff.proposals){
+      const check=boxes.get(p.id)
+      check.disabled=!["ready","dependent"].includes(p.status) || !p.prerequisites.every(id=>selection.has(id))
+      if(check.disabled){check.checked=false;selection.delete(p.id)}
+    }
+    apply.disabled=selection.size===0
+    apply.textContent=selection.size?"Apply "+selection.size+" to main":"Apply to main"
+  }
   const apply=button("Apply to main",async()=>{
     const result=await api("apply",{branch,proposals:[...selection]})
     await load(branch,"Applied "+result.applied.length+" to main at #"+result.checkpoint+".")
@@ -327,18 +446,20 @@ function review() {
   const list=box(line(note("Compared with main at #"+diff.main),apply))
   for(const p of diff.proposals) {
     const check=input("checkbox")
-    check.disabled=p.status!=="ready"
+    boxes.set(p.id,check)
     check.onchange=()=>{
       if(check.checked) selection.add(p.id)
       else selection.delete(p.id)
-      apply.disabled=selection.size===0
-      apply.textContent=selection.size?"Apply "+selection.size+" to main":"Apply to main"
+      updateChecks()
     }
     const heading=words(p.entry.call.action)+" #"+p.id+" · "+p.entry.call.channel
     list.append(el("section","panel pad stack",
       line(el("label","flex",check,heading),pill(words(p.status),p.reason?"warn":"good")),
+      p.prerequisites.length?note("Select first · "+p.prerequisites.map(id=>"#"+id).join(", ")):null,
+      p.needs.length?code("Needs · "+p.needs.join(", ")):null,
       p.reason?el("p","warn",p.reason):null,changes(p.entry,p.reason?p.current:null)))
   }
+  updateChecks()
   return list
 }
 function timeline() {

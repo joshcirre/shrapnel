@@ -1,0 +1,200 @@
+use super::*;
+
+pub(super) struct ContextTypes<'a> {
+    pub program: &'a Program,
+    pub contract: &'a Contract,
+    pub scope: Scope,
+}
+
+impl ContextTypes<'_> {
+    fn resolve(&self, key: &str) -> Result<Kind> {
+        if let Some(ty) = self.scope.get(key) {
+            return Ok(ty.clone());
+        }
+        let (parent, field) = key
+            .rsplit_once('.')
+            .with_context(|| format!("Unknown value {key}"))?;
+        if let Kind::Named(name) = self.resolve(parent)?
+            && let Definition::Struct(fields) = &self.program.types[&name]
+            && let Some((_, ty)) = fields.iter().find(|(k, _)| k == field)
+        {
+            return Ok(ty.clone());
+        }
+        bail!("Unknown value {key}")
+    }
+}
+
+impl Parser<'_> {
+    pub(super) fn dotted(&mut self) -> Result<String> {
+        let mut path = self.name()?;
+        while self.eat(".") {
+            path.push('.');
+            path.push_str(&self.name()?);
+        }
+        Ok(path)
+    }
+    pub(super) fn args(&mut self, cx: &ContextTypes, signature: &Fields) -> Result<Assignments> {
+        self.expect("(")?;
+        let mut args = vec![];
+        for (k, ty) in signature {
+            if !args.is_empty() {
+                self.expect(",")?;
+            }
+            args.push((k.clone(), self.expr(cx, ty)?));
+        }
+        self.expect(")")?;
+        Ok(args)
+    }
+    pub(super) fn expr(&mut self, cx: &ContextTypes, expected: &Kind) -> Result<Expr> {
+        let (v, kind) = self.infer(cx, 0)?;
+        ensure!(expected == &kind, "Expected {expected:?}, got {kind:?}");
+        Ok(v)
+    }
+    pub(super) fn infer(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
+        let (mut left, mut kind) = self.atom(cx)?;
+        loop {
+            let strength = match self.peek() {
+                "==" | "!=" => 1,
+                ">" | "<" => 2,
+                "+" | "-" => 3,
+                _ => break,
+            };
+            if strength < min {
+                break;
+            }
+            let op = self.take()?;
+            let (right, other) = self.infer(cx, strength + 1)?;
+            ensure!(kind == other, "Cannot combine {kind:?} and {other:?}");
+            if strength == 1 {
+                left = Expr::Compare(Box::new(left), op == "==", Box::new(right));
+            } else {
+                ensure!(
+                    kind == Kind::Int || (op == "+" && kind == Kind::Text),
+                    "Invalid {op} on {kind:?}"
+                );
+                left = Expr::Binary(Box::new(left), op, Box::new(right));
+            }
+            if strength < 3 {
+                kind = Kind::Bool;
+            }
+        }
+        Ok((left, kind))
+    }
+    fn atom(&mut self, cx: &ContextTypes) -> Result<(Expr, Kind)> {
+        if self.eat("(") {
+            let inner = self.infer(cx, 0)?;
+            self.expect(")")?;
+            return Ok(inner);
+        }
+        if self.eat("[") {
+            ensure!(
+                self.peek() != "]",
+                "Use a typed Vec input for an empty list"
+            );
+            let (head, ty) = self.infer(cx, 0)?;
+            let mut items = vec![head];
+            while self.eat(",") {
+                items.push(self.expr(cx, &ty)?);
+            }
+            self.expect("]")?;
+            return Ok((Expr::List(items), Kind::Vector(Box::new(ty))));
+        }
+        if self.peek().starts_with('"') {
+            let value: String = serde_json::from_str(&self.take()?)?;
+            let mut text = value.as_str();
+            let mut parts = vec![];
+            while let Some((prefix, tail)) = text.split_once('{') {
+                let (key, rest) = tail.split_once('}').context("Unclosed interpolation")?;
+                cx.resolve(key)?;
+                parts.push(Expr::Value(prefix.into()));
+                parts.push(Expr::Ref(key.into()));
+                text = rest;
+            }
+            parts.push(Expr::Value(text.into()));
+            return Ok((Expr::Template(parts), Kind::Text));
+        }
+        if matches!(self.peek(), "true" | "false") {
+            return Ok((Expr::Value((self.take()? == "true").into()), Kind::Bool));
+        }
+        if self
+            .peek()
+            .starts_with(|c: char| c.is_ascii_digit() || c == '-')
+        {
+            let sign = if self.eat("-") { -1 } else { 1 };
+            let n: Value = (sign * self.take()?.parse::<i64>()?).into();
+            ensure!(Kind::Int.accepts(cx.program, &n), "Integer out of range");
+            return Ok((Expr::Value(n), Kind::Int));
+        }
+        let key = self.dotted()?;
+        if key == "join" && self.eat("(") {
+            let items = self.expr(cx, &Kind::Vector(Box::new(Kind::Text)))?;
+            self.expect(",")?;
+            let sep = self.expr(cx, &Kind::Text)?;
+            self.expect(")")?;
+            return Ok((Expr::Join(Box::new(items), Box::new(sep)), Kind::Text));
+        }
+        if key == "len" && self.eat("(") {
+            let (list, ty) = self.infer(cx, 0)?;
+            ensure!(matches!(ty, Kind::Vector(_)), "len needs a Vec");
+            self.expect(")")?;
+            return Ok((Expr::Len(Box::new(list)), Kind::Int));
+        }
+        let p = cx.program;
+        for name in [self.qualify(&key), key.clone()] {
+            if self.peek() == "("
+                && let Some(f) = p.functions.get(&name)
+            {
+                for required in f.needs.difference(&cx.contract.needs) {
+                    ensure!(
+                        required
+                            .strip_suffix(".read")
+                            .is_some_and(|n| cx.contract.needs.contains(&format!("{n}.write"))),
+                        "Must declare {required} for {name}"
+                    );
+                }
+                ensure!(
+                    f.fails.is_subset(&cx.contract.fails),
+                    "Must declare failures {:?} for {name}",
+                    f.fails
+                );
+                let args = self.args(cx, &f.params)?;
+                return Ok((Expr::Invoke(name, args), f.output.clone()));
+            }
+            if self.peek() == "{"
+                && let Some(Definition::Struct(fields)) = p.types.get(&name)
+            {
+                self.expect("{")?;
+                let mut args = vec![];
+                while !self.eat("}") {
+                    let field = self.name()?;
+                    let (_, ty) = fields
+                        .iter()
+                        .find(|(k, _)| k == &field)
+                        .with_context(|| format!("Unknown {name} field {field}"))?;
+                    ensure!(
+                        !args.iter().any(|(k, _)| k == &field),
+                        "Duplicate field {field}"
+                    );
+                    self.expect(":")?;
+                    args.push((field, self.expr(cx, ty)?));
+                    if !self.eat(",") {
+                        self.expect("}")?;
+                        break;
+                    }
+                }
+                ensure!(args.len() == fields.len(), "Missing {name} fields");
+                return Ok((Expr::Record(args), Kind::Named(name)));
+            }
+        }
+        if let Some((name, variant)) = key.rsplit_once('.') {
+            for ty in [self.qualify(name), name.to_string()] {
+                if let Some(Definition::Enum(variants)) = p.types.get(&ty) {
+                    ensure!(variants.contains(variant), "Unknown {ty} variant {variant}");
+                    return Ok((Expr::Value(variant.into()), Kind::Named(ty)));
+                }
+            }
+        }
+        let ty = cx.resolve(&key)?;
+        Ok((Expr::Ref(key), ty))
+    }
+}

@@ -1,0 +1,24 @@
+// Imported into dispatch.shr as routing.
+enum Team { Payments, Identity, Platform }
+enum Error { MissingEvidence, Resolved, AlreadyAssigned }
+
+struct Recommendation {
+  team: Team
+  evidence: Vec<Text>
+}
+
+fn destination(team: Team) -> Text {
+  if team == Team.Identity { return "#identity" }
+  if team == Team.Payments { return "#payments" }
+  return "#platform"
+}
+
+fn message(title: Text, suggestion: Recommendation) -> Text
+  fails { Error } {
+  let facts = suggestion.evidence
+  if len(facts) == 0 { fail Error.MissingEvidence }
+  for fact in facts {
+    if fact == "" { fail Error.MissingEvidence }
+  }
+  return "{title} · " + join(facts, " · ")
+}

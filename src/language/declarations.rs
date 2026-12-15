@@ -1,0 +1,336 @@
+use super::*;
+
+impl Parser<'_> {
+    pub(super) fn qualify(&self, n: &str) -> String {
+        format!("{}{n}", self.module)
+    }
+
+    fn kind(&mut self, p: &Program) -> Result<Kind> {
+        let mut name = self.name()?;
+        match name.as_str() {
+            "Int" => Ok(Kind::Int),
+            "Bool" => Ok(Kind::Bool),
+            "Text" => Ok(Kind::Text),
+            "Vec" => {
+                self.expect("<")?;
+                let element = self.kind(p)?;
+                self.expect(">")?;
+                Ok(Kind::Vector(Box::new(element)))
+            }
+            _ => {
+                if self.eat(".") {
+                    name = format!("{name}.{}", self.name()?);
+                }
+                if p.types.contains_key(&self.qualify(&name)) {
+                    name = self.qualify(&name);
+                }
+                ensure!(p.types.contains_key(&name), "Unknown type {name}");
+                Ok(Kind::Named(name))
+            }
+        }
+    }
+
+    fn fields(&mut self, p: &Program, record: bool) -> Result<Fields> {
+        let (open, close) = if record { ("{", "}") } else { ("(", ")") };
+        self.expect(open)?;
+        let mut out = Fields::new();
+        while !self.eat(close) {
+            let name = self.name()?;
+            ensure!(
+                !out.iter().any(|(n, _)| n == &name),
+                "Duplicate field {name}"
+            );
+            self.expect(":")?;
+            out.push((name, self.kind(p)?));
+            if !self.eat(",") && !record && self.peek() != close {
+                bail!("Expected comma");
+            }
+        }
+        Ok(out)
+    }
+
+    fn capabilities(&mut self, p: &Program) -> Result<Names> {
+        let braces = self.eat("{");
+        let mut result = Names::new();
+        loop {
+            let root = self.name()?;
+            if self.eat(".") {
+                let member = self.name()?;
+                let name = format!("{root}.{member}");
+                ensure!(
+                    p.effects.contains_key(&name)
+                        || (p.tables.contains_key(&root)
+                            && matches!(member.as_str(), "read" | "write")),
+                    "Unknown capability {name}"
+                );
+                result.insert(name);
+            } else {
+                result.extend(
+                    p.layers
+                        .get(&root)
+                        .with_context(|| format!("Unknown layer {root}"))?
+                        .iter()
+                        .cloned(),
+                );
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        if braces {
+            self.expect("}")?;
+        }
+        Ok(result)
+    }
+
+    fn contract(&mut self, p: &Program) -> Result<Contract> {
+        let mut c = Contract::default();
+        if self.eat("needs") {
+            c.needs = self.capabilities(p)?;
+        }
+        if self.eat("fails") {
+            self.expect("{")?;
+            loop {
+                let Kind::Named(name) = self.kind(p)? else {
+                    bail!("Expected an error enum")
+                };
+                ensure!(
+                    matches!(p.types[&name], Definition::Enum(_)),
+                    "Expected an error enum"
+                );
+                c.fails.insert(name);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect("}")?;
+        }
+        Ok(c)
+    }
+
+    fn library_item(&mut self, p: &mut Program) -> Result<()> {
+        let keyword = self.take()?;
+        let base = self.name()?;
+        ensure!(
+            !matches!(
+                base.as_str(),
+                "Int" | "Text" | "Bool" | "Vec" | "len" | "join"
+            ),
+            "Reserved name {base}"
+        );
+        let name = self.qualify(&base);
+        ensure!(
+            !p.types.contains_key(&name) && !p.functions.contains_key(&name),
+            "Duplicate declaration {name}"
+        );
+        match keyword.as_str() {
+            "struct" => {
+                let fields = self.fields(p, true)?;
+                p.types.insert(name, Definition::Struct(fields));
+            }
+            "enum" => {
+                self.expect("{")?;
+                let variants = self.list(false)?;
+                self.expect("}")?;
+                p.types
+                    .insert(name, Definition::Enum(variants.into_iter().collect()));
+            }
+            "fn" => {
+                let params = self.fields(p, false)?;
+                self.expect("->")?;
+                let output = self.kind(p)?;
+                let mut c = self.contract(p)?;
+                c.returns = Some(output.clone());
+                let body = self
+                    .block(p, &c, params.iter().cloned().collect())
+                    .with_context(|| format!("In function {name}"))?;
+                ensure!(
+                    terminates(&body),
+                    "Function {name} must return on every path"
+                );
+                p.functions.insert(
+                    name,
+                    Function {
+                        params,
+                        output,
+                        needs: c.needs,
+                        fails: c.fails,
+                        body,
+                    },
+                );
+            }
+            _ => bail!("A module can contain structs, enums and functions"),
+        }
+        Ok(())
+    }
+
+    fn providers(&mut self, p: &mut Program) -> Result<()> {
+        self.expect("{")?;
+        loop {
+            let name = self.path()?;
+            let signature = p
+                .effects
+                .get(&name)
+                .with_context(|| format!("Unknown effect {name}"))?;
+            self.expect(":")?;
+            let mut handler = self.name()?;
+            if self.eat(".") {
+                handler = format!("{handler}.{}", self.name()?);
+            }
+            let returns = p.outputs.get(&name);
+            match handler.as_str() {
+                "disabled" => (),
+                "manual" => ensure!(returns.is_some(), "Manual provider needs a return value"),
+                "approval" => ensure!(returns == Some(&Kind::Bool), "Approval must return Bool"),
+                "preview" | "outbox" => {
+                    ensure!(returns.is_none(), "A write provider cannot return a value")
+                }
+                _ => {
+                    let f = p
+                        .functions
+                        .get(&handler)
+                        .with_context(|| format!("Unknown provider {handler}"))?;
+                    ensure!(
+                        f.params == *signature
+                            && returns == Some(&f.output)
+                            && f.needs.is_empty()
+                            && f.fails.is_empty(),
+                        "Provider {handler} must be pure and match {name}"
+                    );
+                }
+            }
+            ensure!(
+                p.providers.insert(name.clone(), handler).is_none(),
+                "Duplicate provider for {name}"
+            );
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect("}")
+    }
+
+    pub(super) fn program(&mut self) -> Result<Program> {
+        self.expect("workspace")?;
+        let mut p = Program {
+            workspace: self.name()?,
+            ..Default::default()
+        };
+        self.expect("{")?;
+        let mut modules = Names::new();
+        while !self.eat("}") {
+            match self.peek() {
+                "module" => {
+                    self.take()?;
+                    let n = self.name()?;
+                    ensure!(modules.insert(n.clone()), "Duplicate module {n}");
+                    self.module = format!("{n}.");
+                    self.expect("{")?;
+                    while !self.eat("}") {
+                        self.library_item(&mut p)?;
+                    }
+                    self.module.clear();
+                }
+                "struct" | "enum" | "fn" => self.library_item(&mut p)?,
+                "table" => {
+                    self.take()?;
+                    let n = self.name()?;
+                    let fields = self.fields(&p, true)?;
+                    ensure!(
+                        fields.contains(&("id".into(), Kind::Int)),
+                        "{n} requires id: Int"
+                    );
+                    ensure!(
+                        !p.effects.keys().any(|e| e.starts_with(&format!("{n}."))),
+                        "Effect namespace overlaps a table"
+                    );
+                    ensure!(
+                        p.tables.insert(n.clone(), fields).is_none(),
+                        "Duplicate table {n}"
+                    );
+                }
+                "effect" => {
+                    self.take()?;
+                    let n = self.path()?;
+                    ensure!(
+                        !p.tables.contains_key(n.split_once('.').unwrap().0),
+                        "Effect namespace overlaps a table"
+                    );
+                    let args = self.fields(&p, false)?;
+                    ensure!(
+                        p.effects.insert(n.clone(), args).is_none(),
+                        "Duplicate effect {n}"
+                    );
+                    if self.eat("->") {
+                        let output = self.kind(&p)?;
+                        p.outputs.insert(n, output);
+                    }
+                }
+                "layer" => {
+                    self.take()?;
+                    let n = self.name()?;
+                    self.expect("=")?;
+                    let members = self.capabilities(&p)?;
+                    ensure!(
+                        p.layers.insert(n.clone(), members).is_none(),
+                        "Duplicate layer {n}"
+                    );
+                }
+                "provide" => {
+                    self.take()?;
+                    self.providers(&mut p)?;
+                }
+                "expose" => {
+                    self.take()?;
+                    let channels = self.list(false)?;
+                    for c in &channels {
+                        ensure!(
+                            matches!(c.as_str(), "web" | "cli" | "agent"),
+                            "Unknown channel {c}"
+                        );
+                    }
+                    let workflow = self.eat("workflow");
+                    if !workflow {
+                        self.expect("action")?;
+                    }
+                    let name = self.name()?;
+                    let params = self.fields(&p, false)?;
+                    let mut c = self.contract(&p)?;
+                    c.workflow = workflow;
+                    let body = self
+                        .block(&p, &c, params.iter().cloned().collect())
+                        .with_context(|| format!("In action {name}"))?;
+                    ensure!(!body.is_empty(), "Empty action");
+                    let action = Action {
+                        channels: channels.into_iter().collect(),
+                        params,
+                        needs: c.needs,
+                        fails: c.fails,
+                        workflow,
+                        body,
+                    };
+                    ensure!(
+                        p.actions.insert(name.clone(), action).is_none(),
+                        "Duplicate action {name}"
+                    );
+                }
+                "view" => {
+                    self.take()?;
+                    ensure!(p.view.is_none(), "Only one view per workspace");
+                    p.view = Some(self.view(&p)?);
+                }
+                _ => bail!("Expected a workspace declaration"),
+            }
+        }
+        ensure!(self.peek() == "<end>", "Unexpected trailing input");
+        Ok(p)
+    }
+}
+
+fn terminates(body: &[Step]) -> bool {
+    body.iter().any(|step| match step {
+        Step::Return(_) | Step::Fail(_) => true,
+        Step::If(_, left, right) => terminates(left) && terminates(right),
+        _ => false,
+    })
+}

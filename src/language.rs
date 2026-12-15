@@ -1,32 +1,49 @@
+mod declarations;
+mod expressions;
+mod statements;
+
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Text,
     Int,
     Bool,
+    Named(String),
+    Vector(Box<Kind>),
 }
 
-impl Kind {
-    pub fn accepts(self, v: &Value) -> bool {
-        match self {
-            Self::Int => v
-                .as_i64()
-                .is_some_and(|i| i.unsigned_abs() <= 9_007_199_254_740_991),
-            Self::Text => v.is_string(),
-            Self::Bool => v.is_boolean(),
-        }
-    }
+#[derive(Debug, Serialize)]
+pub enum Definition {
+    Struct(Fields),
+    Enum(Names),
+}
+
+#[derive(Debug, Serialize)]
+pub struct Function {
+    pub params: Fields,
+    pub output: Kind,
+    pub needs: Names,
+    pub fails: Names,
+    pub body: Vec<Step>,
+}
+
+#[derive(Default)]
+struct Contract {
+    needs: Names,
+    fails: Names,
+    returns: Option<Kind>,
+    workflow: bool,
 }
 
 pub type Fields = Vec<(String, Kind)>;
 pub type Names = BTreeSet<String>;
 type Scope = BTreeMap<String, Kind>;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Program {
     #[serde(skip)]
     pub source: String,
@@ -35,6 +52,16 @@ pub struct Program {
     pub effects: BTreeMap<String, Fields>,
     pub actions: BTreeMap<String, Action>,
     pub view: Option<View>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub types: BTreeMap<String, Definition>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub functions: BTreeMap<String, Function>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, Kind>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub layers: BTreeMap<String, Names>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +79,10 @@ pub struct View {
 
 #[derive(Debug, Serialize)]
 pub struct Action {
+    #[serde(skip_serializing_if = "Names::is_empty")]
+    pub fails: Names,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workflow: bool,
     pub channels: Names,
     pub params: Fields,
     pub needs: Names,
@@ -60,6 +91,12 @@ pub struct Action {
 
 #[derive(Debug, Serialize)]
 pub enum Step {
+    Bind(String, Expr),
+    Fail(String),
+    If(Expr, Vec<Step>, Vec<Step>),
+    For(String, Expr, Vec<Step>),
+    Return(Expr),
+    Await(String, String, Assignments),
     Get(String, String, Expr),
     Require(Expr, Expr),
     Update(String, Expr, Assignments),
@@ -75,6 +112,12 @@ pub enum Expr {
     Ref(String),
     Template(Vec<Expr>),
     Compare(Box<Expr>, bool, Box<Expr>),
+    Binary(Box<Expr>, String, Box<Expr>),
+    Invoke(String, Assignments),
+    Record(Assignments),
+    List(Vec<Expr>),
+    Len(Box<Expr>),
+    Join(Box<Expr>, Box<Expr>),
 }
 
 fn ident(s: &str) -> bool {
@@ -86,6 +129,7 @@ fn ident(s: &str) -> bool {
 struct Parser<'a> {
     words: Vec<(usize, &'a str)>,
     pos: usize,
+    module: String,
 }
 
 pub fn compile(source: &str) -> Result<Program> {
@@ -110,7 +154,7 @@ pub fn compile(source: &str) -> Result<Program> {
                     })
                     .with_context(|| format!("Line {} · unterminated string", line + 1))?;
                 end.0 + 1
-            } else if rest.starts_with("==") || rest.starts_with("!=") {
+            } else if rest.starts_with("==") || rest.starts_with("!=") || rest.starts_with("->") {
                 2
             } else {
                 let n = rest
@@ -124,7 +168,11 @@ pub fn compile(source: &str) -> Result<Program> {
         }
     }
     words.push((source.lines().count().max(1), "<end>"));
-    let mut parser = Parser { words, pos: 0 };
+    let mut parser = Parser {
+        words,
+        pos: 0,
+        module: String::new(),
+    };
     let mut program = parser.program().with_context(|| {
         format!(
             "Line {} near `{}`",
@@ -176,109 +224,6 @@ impl Parser<'_> {
             }
         }
     }
-    fn fields(&mut self, table: bool) -> Result<Fields> {
-        let (open, close) = if table { ("{", "}") } else { ("(", ")") };
-        self.expect(open)?;
-        let mut out = Fields::new();
-        while !self.eat(close) {
-            let name = self.name()?;
-            ensure!(
-                !out.iter().any(|(n, _)| n == &name),
-                "Duplicate field {name}"
-            );
-            self.expect(":")?;
-            let ty = match self.peek() {
-                "Text" => Kind::Text,
-                "Int" => Kind::Int,
-                "Bool" => Kind::Bool,
-                _ => bail!("Expected Int, Text or Bool"),
-            };
-            self.take()?;
-            out.push((name, ty));
-            if !self.eat(",") && !table && self.peek() != close {
-                bail!("Expected comma")
-            }
-        }
-        Ok(out)
-    }
-    fn program(&mut self) -> Result<Program> {
-        self.expect("workspace")?;
-        let mut p = Program {
-            source: String::new(),
-            workspace: self.name()?,
-            tables: BTreeMap::new(),
-            effects: BTreeMap::new(),
-            actions: BTreeMap::new(),
-            view: None,
-        };
-        self.expect("{")?;
-        while self.eat("table") {
-            let n = self.name()?;
-            let fields = self.fields(true)?;
-            ensure!(
-                fields.contains(&("id".into(), Kind::Int)),
-                "{n} requires id: Int"
-            );
-            ensure!(
-                p.tables.insert(n.clone(), fields).is_none(),
-                "Duplicate table {n}"
-            );
-        }
-        ensure!(!p.tables.is_empty(), "Expected at least one table");
-        while self.eat("effect") {
-            let n = self.path()?;
-            ensure!(
-                !p.tables.contains_key(n.split_once('.').unwrap().0),
-                "Effect namespace overlaps a table"
-            );
-            ensure!(
-                p.effects.insert(n.clone(), self.fields(false)?).is_none(),
-                "Duplicate effect {n}"
-            );
-        }
-        while self.eat("expose") {
-            let channels = self.list(false)?;
-            for c in &channels {
-                ensure!(
-                    matches!(c.as_str(), "web" | "cli" | "agent"),
-                    "Unknown channel {c}"
-                );
-            }
-            self.expect("action")?;
-            let name = self.name()?;
-            let params = self.fields(false)?;
-            self.expect("needs")?;
-            let needs: Names = self.list(true)?.into_iter().collect();
-            for need in &needs {
-                let (table, access) = need.split_once('.').unwrap();
-                ensure!(
-                    p.effects.contains_key(need)
-                        || (p.tables.contains_key(table) && matches!(access, "read" | "write")),
-                    "Unknown capability {need}"
-                );
-            }
-            let body = self
-                .body(&p, &needs, &params)
-                .with_context(|| format!("In action {name}"))?;
-            let action = Action {
-                channels: channels.into_iter().collect(),
-                params,
-                needs,
-                body,
-            };
-            ensure!(
-                p.actions.insert(name.clone(), action).is_none(),
-                "Duplicate action {name}"
-            );
-        }
-        if self.eat("view") {
-            p.view = Some(self.view(&p)?);
-        }
-        self.expect("}")?;
-        ensure!(self.peek() == "<end>", "Unexpected trailing input");
-        Ok(p)
-    }
-
     fn view(&mut self, p: &Program) -> Result<View> {
         let name = self.name()?;
         self.expect("from")?;
@@ -358,165 +303,36 @@ impl Parser<'_> {
             actions,
         })
     }
+}
 
-    fn body(&mut self, p: &Program, needs: &Names, params: &Fields) -> Result<Vec<Step>> {
-        self.expect("{")?;
-        let mut scope: Scope = params.iter().cloned().collect();
-        let mut body = vec![];
-        while !self.eat("}") {
-            let step = if self.eat("let") {
-                let binding = self.name()?;
-                ensure!(
-                    !scope.contains_key(&binding) && !scope.contains_key(&format!("{binding}.id")),
-                    "Duplicate binding {binding}"
-                );
-                self.expect("=")?;
-                let table = self.name()?;
-                let fields = p
-                    .tables
-                    .get(&table)
-                    .with_context(|| format!("Unknown table {table}"))?;
-                ensure!(
-                    needs.contains(&format!("{table}.write"))
-                        || needs.contains(&format!("{table}.read")),
-                    "Must declare {table}.read or {table}.write"
-                );
-                self.expect(".")?;
-                self.expect("get")?;
-                self.expect("(")?;
-                let key = self.expr(&scope, Kind::Int)?;
-                self.expect(")")?;
-                scope.extend(fields.iter().map(|(n, t)| (format!("{binding}.{n}"), *t)));
-                Step::Get(binding, table, key)
-            } else if self.eat("require") {
-                let pred = self.expr(&scope, Kind::Bool)?;
-                self.expect("else")?;
-                Step::Require(pred, self.expr(&scope, Kind::Text)?)
-            } else if self.eat("emit") {
-                let name = self.path()?;
-                let signature = p
-                    .effects
-                    .get(&name)
-                    .with_context(|| format!("Unknown effect {name}"))?;
-                ensure!(needs.contains(&name), "Must declare {name}");
-                self.expect("(")?;
-                let mut args = vec![];
-                for (k, ty) in signature {
-                    if !args.is_empty() {
-                        self.expect(",")?;
-                    }
-                    args.push((k.clone(), self.expr(&scope, *ty)?));
-                }
-                self.expect(")")?;
-                Step::Emit(name, args)
-            } else {
-                let table = self.name()?;
-                let fields = p
-                    .tables
-                    .get(&table)
-                    .with_context(|| format!("Unknown statement or table {table}"))?;
-                ensure!(
-                    needs.contains(&format!("{table}.write")),
-                    "Must declare {table}.write"
-                );
-                self.expect(".")?;
-                let insert = self.eat("insert");
-                if !insert {
-                    self.expect("update")?;
-                }
-                self.expect("(")?;
-                let id = if insert {
-                    None
-                } else {
-                    let id = self.expr(&scope, Kind::Int)?;
-                    self.expect(",")?;
-                    Some(id)
-                };
-                let mut args = Assignments::new();
-                loop {
-                    let field = self.name()?;
-                    ensure!(insert || field != "id", "Row IDs cannot change");
-                    ensure!(
-                        !args.iter().any(|(k, _)| k == &field),
-                        "Duplicate field {field}"
-                    );
-                    let ty = fields
-                        .iter()
-                        .find(|(k, _)| k == &field)
-                        .with_context(|| format!("Unknown {table} field {field}"))?
-                        .1;
-                    self.expect(":")?;
-                    args.push((field, self.expr(&scope, ty)?));
-                    if !self.eat(",") {
-                        break;
-                    }
-                }
-                self.expect(")")?;
-                if let Some(id) = id {
-                    Step::Update(table, id, args)
-                } else {
-                    ensure!(
-                        args.len() == fields.len(),
-                        "Insert must set every {table} field"
-                    );
-                    Step::Insert(table, args)
-                }
-            };
-            body.push(step);
-        }
-        ensure!(!body.is_empty(), "Empty action");
-        Ok(body)
-    }
-
-    fn expr(&mut self, scope: &Scope, expected: Kind) -> Result<Expr> {
-        let (left, kind) = self.atom(scope)?;
-        if matches!(self.peek(), "==" | "!=") {
-            ensure!(expected == Kind::Bool, "Comparison returns Bool");
-            let equal = self.take()? == "==";
-            let (right, other) = self.atom(scope)?;
-            ensure!(kind == other, "Cannot compare {kind:?} and {other:?}");
-            Ok(Expr::Compare(Box::new(left), equal, Box::new(right)))
+// Imports are a build-time operation. Store the expanded program so replay never
+// reads modules from a different checkout or needs access to the filesystem.
+pub fn compile_file(path: &std::path::Path) -> Result<Program> {
+    let source = std::fs::read_to_string(path)?;
+    let dir = path
+        .parent()
+        .context("Missing program directory")?
+        .canonicalize()?;
+    let mut bundled = String::new();
+    for line in source.lines() {
+        let code = line.split("//").next().unwrap().trim();
+        if let Some(name) = code.strip_prefix("import ") {
+            let name = name.trim();
+            ensure!(ident(name), "Expected a sibling module name");
+            let file = dir
+                .join(format!("{name}.shr"))
+                .canonicalize()
+                .with_context(|| format!("Cannot load module {name}"))?;
+            ensure!(
+                file.parent() == Some(dir.as_path()),
+                "Module must live beside the app"
+            );
+            let text = std::fs::read_to_string(&file)?;
+            bundled.push_str(&format!("module {name} {{\n{text}\n}}\n"));
         } else {
-            ensure!(expected == kind, "Expected {expected:?}, got {kind:?}");
-            Ok(left)
+            bundled.push_str(line);
+            bundled.push('\n');
         }
     }
-
-    fn atom(&mut self, scope: &Scope) -> Result<(Expr, Kind)> {
-        if self.peek().starts_with('"') {
-            let value: String = serde_json::from_str(&self.take()?)?;
-            let mut text = value.as_str();
-            let mut parts = vec![];
-            while let Some((prefix, tail)) = text.split_once('{') {
-                let (key, rest) = tail.split_once('}').context("Unclosed interpolation")?;
-                ensure!(scope.contains_key(key), "Unknown value {key}");
-                parts.push(Expr::Value(prefix.into()));
-                parts.push(Expr::Ref(key.into()));
-                text = rest;
-            }
-            parts.push(Expr::Value(text.into()));
-            return Ok((Expr::Template(parts), Kind::Text));
-        }
-        if matches!(self.peek(), "true" | "false") {
-            return Ok((Expr::Value((self.take()? == "true").into()), Kind::Bool));
-        }
-        if self
-            .peek()
-            .starts_with(|c: char| c.is_ascii_digit() || c == '-')
-        {
-            let sign = if self.eat("-") { -1 } else { 1 };
-            let n: Value = (sign * self.take()?.parse::<i64>()?).into();
-            ensure!(Kind::Int.accepts(&n), "Integer out of range");
-            return Ok((Expr::Value(n), Kind::Int));
-        }
-        let mut name = self.name()?;
-        if self.eat(".") {
-            name.push('.');
-            name.push_str(&self.name()?);
-        }
-        let kind = *scope
-            .get(&name)
-            .with_context(|| format!("Unknown value {name}"))?;
-        Ok((Expr::Ref(name), kind))
-    }
+    compile(&bundled)
 }

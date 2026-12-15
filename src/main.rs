@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{Names, compile},
+    language::{Names, compile, compile_file},
     runtime::{Call, Row},
     store::Store,
 };
@@ -84,6 +84,40 @@ enum Command {
     },
     /// Rehearse each pending proposal against current main
     Diff { branch: String },
+    /// Explain the row dependencies and effects of a branch or selected proposals
+    Plan {
+        #[arg(default_value = "main")]
+        branch: String,
+        proposals: Vec<i64>,
+        /// Dry-run a CLI action against the branch. Stops at the first missing reply.
+        #[arg(long, conflicts_with = "proposals")]
+        action: Option<String>,
+        #[arg(long, requires = "action")]
+        args: Option<String>,
+    },
+    /// Explain a proposal, its prerequisites and any blockers
+    #[command(visible_alias = "explain")]
+    Why { id: i64 },
+    /// List workflow journals or inspect a single run
+    Runs { id: Option<i64> },
+    /// Answer one pending workflow step with a JSON value
+    Resume {
+        id: i64,
+        #[arg(long)]
+        step: usize,
+        reply: String,
+    },
+    /// Verify a run from its original checkpoint without publishing anything
+    Replay { id: i64 },
+    /// Fork a workflow from a prefix of its recorded answers
+    ForkRun {
+        id: i64,
+        name: String,
+        #[arg(long)]
+        after: Option<usize>,
+        #[arg(long)]
+        args: Option<String>,
+    },
     /// Apply the exact proposal IDs as one transaction
     Apply {
         branch: String,
@@ -107,13 +141,12 @@ fn run(cli: Cli) -> Result<Value> {
         !embedded || cli.db.is_none(),
         "A .sqlite workspace already contains its database. Omit --db."
     );
-    let source = if embedded {
-        Store::source(&cli.app)?
+    let p = if embedded {
+        compile(&Store::source(&cli.app)?)
     } else {
-        fs::read_to_string(&cli.app)
-            .with_context(|| format!("Cannot read {}", cli.app.display()))?
-    };
-    let p = compile(&source).with_context(|| cli.app.display().to_string())?;
+        compile_file(&cli.app)
+    }
+    .with_context(|| cli.app.display().to_string())?;
     let file = cli.app.with_extension("seed.json");
     let seed = if !embedded && file.try_exists()? {
         fs::read_to_string(&file)?
@@ -133,7 +166,9 @@ fn run(cli: Cli) -> Result<Value> {
     if matches!(cli.command, Command::Check) {
         return Ok(
             json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
-            "view":p.view,"grants":grants,"effects":p.effects}),
+            "view":p.view,"grants":grants,"effects":p.effects,"types":p.types,"functions":p.functions.keys().collect::<Vec<_>>(),
+            "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
+            "layers":p.layers,"providers":p.providers,"responses":p.outputs}),
         );
     }
     if matches!(cli.command, Command::Tools) {
@@ -167,6 +202,37 @@ fn run(cli: Cli) -> Result<Value> {
             branch,
             at,
         } => store.call(&branch, call_args("agent", action, args)?, at),
+        Command::Plan {
+            branch,
+            proposals,
+            action,
+            args,
+        } => match action {
+            Some(name) => store.plan_call(
+                &branch,
+                call_args("cli", name, args.unwrap_or_else(|| "{}".into()))?,
+            ),
+            None => store.plan_branch(&branch, &proposals),
+        },
+        Command::Why { id } => store.why(id),
+        Command::Runs { id } => store.runs(id),
+        Command::Resume { id, step, reply } => store.resume(
+            id,
+            step,
+            serde_json::from_str(&reply).context("Expected a JSON reply")?,
+        ),
+        Command::Replay { id } => store.replay_run(id),
+        Command::ForkRun {
+            id,
+            name,
+            after,
+            args,
+        } => store.fork_run(
+            id,
+            &name,
+            after,
+            args.as_deref().map(serde_json::from_str).transpose()?,
+        ),
         Command::Diff { branch } => store.diff(&branch),
         Command::Apply { branch, proposals } => store.apply(&branch, &proposals),
     }
@@ -179,7 +245,11 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{}", json!({"error":format!("{e:#}")}));
+            let mut error = json!({"error":format!("{e:#}")});
+            if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
+                error["failure"] = json!(code.0);
+            }
+            eprintln!("{error}");
             std::process::ExitCode::FAILURE
         }
     }

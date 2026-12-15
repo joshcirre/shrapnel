@@ -1,8 +1,11 @@
+mod plans;
+mod workflows;
 use crate::{
     language::{Names, Program},
     runtime::{Call, Entry, State},
 };
 use anyhow::{Context, Result, bail, ensure};
+use plans::review;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -100,41 +103,14 @@ fn replay(p: &Program, grants: &Names, live: &State, id: i64, proposal: &Entry) 
             )
         }
     }
-    let (next, attempt) = p.plan(live, id, proposal.call.clone(), grants)?;
+    let attempt = p.execute(live, id, proposal.call.clone(), grants, &proposal.answers)?;
+    ensure!(attempt.wait.is_none(), "Incomplete workflow");
+    let (next, attempt) = (attempt.state, attempt.entry);
     ensure!(
         &attempt == proposal,
         "Action changed. Review a new proposal."
     );
     Ok(next)
-}
-
-fn review(db: &Connection, p: &Program, grants: &Names, branch: &str) -> Result<Value> {
-    ensure!(branch != "main", "Review a fork, not main");
-    let (main, live) = head(db, "main", None)?;
-    let mut proposals = vec![];
-    for event in events(db, branch)? {
-        let Some(entry) = event.entry else { continue };
-        let applied = approved(db, event.id)?;
-        let mut reason = None;
-        let status = if applied.is_some() {
-            "applied"
-        } else if let Err(e) = replay(p, grants, &live, event.id, &entry) {
-            reason = Some(e.to_string());
-            "blocked"
-        } else {
-            "ready"
-        };
-        let current: Vec<_> = entry
-            .records
-            .iter()
-            .map(|o| live[&o.table].get(&o.id).map(|r| &r.fields))
-            .collect();
-        proposals.push(
-            json!({"id":event.id,"status":status,"reason":reason,"applied":applied,
-            "entry":entry,"current":current}),
-        );
-    }
-    Ok(json!({"branch":branch,"main":main,"proposals":proposals}))
 }
 
 impl Store {
@@ -156,7 +132,11 @@ impl Store {
                 parent INTEGER REFERENCES log(id), kind TEXT NOT NULL,
                 snapshot TEXT NOT NULL, entry TEXT, proposal INTEGER UNIQUE REFERENCES log(id)
             );
-            CREATE INDEX IF NOT EXISTS heads ON log(branch,id);")?;
+            CREATE INDEX IF NOT EXISTS heads ON log(branch,id);
+            CREATE TABLE IF NOT EXISTS runs(
+                id INTEGER PRIMARY KEY, branch TEXT NOT NULL, data TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS branch_runs ON runs(branch,id);")?;
         let compiled = serde_json::to_string(&(1, &program))?;
         if tx.execute(
             "INSERT OR IGNORE INTO app VALUES (1,?,?)",
@@ -184,23 +164,10 @@ impl Store {
     }
 
     pub fn fork(&mut self, name: &str, at: Option<i64>) -> Result<Value> {
-        ensure!(
-            name != "main"
-                && (1..=64).contains(&name.len())
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_/".contains(&b)),
-            "Use 1–64 letters, digits, hyphens, underscores or slashes for the fork name"
-        );
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM log WHERE branch=?)",
-            [name],
-            |r| r.get(0),
-        )?;
-        ensure!(!exists, "Branch already exists");
+        workflows::new_branch(&tx, name)?;
         let (base, state) = head(&tx, "main", at)?;
         let id = append(&tx, name, base, &state, None, None)?;
         tx.commit()?;
@@ -214,10 +181,12 @@ impl Store {
             base == at,
             "This view is out of date. Refresh before previewing."
         );
-        let (_, entry) = self
+        let preview = self
             .program
-            .plan(&state, next_id(&tx)?, call, &self.grants)?;
-        Ok(json!(entry))
+            .execute(&state, next_id(&tx)?, call, &self.grants, &[])?;
+        let mut result = json!(preview.entry);
+        result["wait"] = json!(preview.wait);
+        Ok(result)
     }
 
     pub fn call(&mut self, branch: &str, call: Call, expected: Option<i64>) -> Result<Value> {
@@ -237,6 +206,16 @@ impl Store {
             expected.is_none_or(|v| v == base),
             "This view is out of date. Refresh before saving."
         );
+        if self
+            .program
+            .actions
+            .get(&call.action)
+            .is_some_and(|a| a.workflow)
+        {
+            let result = workflows::start(&tx, &self.program, &self.grants, branch, base, call)?;
+            tx.commit()?;
+            return Ok(result);
+        }
         let version = next_id(&tx)?;
         let (state, entry) = self.program.plan(&state, version, call, &self.grants)?;
         let id = append(&tx, branch, base, &state, Some(&entry), None)?;
@@ -257,7 +236,9 @@ impl Store {
         let proposals = events(&tx, branch)?;
         let mut applied = vec![];
         // A batch is all or nothing. IDs select immutable proposals, never client-provided edits.
-        for &id in selected {
+        let mut ordered = selected.to_vec();
+        ordered.sort_unstable();
+        for id in ordered {
             let entry = proposals
                 .iter()
                 .find(|e| e.id == id)
@@ -267,6 +248,20 @@ impl Store {
                 approved(&tx, id)?.is_none(),
                 "Proposal #{id} already applied"
             );
+            for read in &entry.records {
+                if let Some(required) = read.version
+                    && proposals
+                        .iter()
+                        .any(|e| e.id == required && e.entry.is_some())
+                    && approved(&tx, required)?.is_none()
+                {
+                    bail!(
+                        "{} #{} changed in prerequisite #{required}. Select #{required} with #{id}.",
+                        read.table,
+                        read.id
+                    );
+                }
+            }
             live = replay(&self.program, &self.grants, &live, id, entry)?;
             parent = append(&tx, "main", parent, &live, Some(entry), Some(id))?;
             applied.push(json!({"proposal":id,"checkpoint":parent}));
@@ -310,7 +305,9 @@ impl Store {
             .collect();
         Ok(
             json!({"workspace":self.program.workspace,"branch":branch,"branches":branches,"checkpoint":id,
-            "state":state,"view":self.program.view,"actions":actions,"history":events(&tx,branch)?,"diff":diff}),
+            "state":state,"view":self.program.view,"actions":actions,"history":events(&tx,branch)?,"diff":diff,"runs":workflows::list(&tx,Some(branch))?,
+            "workflows":self.program.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
+            "inputs":self.program.actions.iter().filter(|(_,a)|a.channels.contains("web")).map(|(n,a)|(n,self.program.schema(&a.params))).collect::<BTreeMap<_,_>>()}),
         )
     }
 }

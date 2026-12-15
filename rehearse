@@ -1,0 +1,17 @@
+#!/bin/sh
+# Two candidate decisions from the same checkpoint. Neither is approved.
+set -eu
+cd "$(dirname "$0")"
+mkdir -p .shrapnel
+dir=$(mktemp -d .shrapnel/dispatch-XXXXXX)
+db="$dir/Dispatch.sqlite"
+./shr --app apps/dispatch.shr --db "$db" call route '{"id":42}' >/dev/null
+dispatch_demo() {
+  ./shr --app "$db" "$@" >/dev/null
+}
+dispatch_demo resume 1 --step 1 '{"team":"Identity","evidence":["The first timeout follows a token refresh"]}'
+dispatch_demo fork-run 1 payments --after 0
+dispatch_demo resume 2 --step 1 '{"team":"Payments","evidence":["Authorization retried three times","Token refresh finished in 8 ms"]}'
+echo "Saved two unapproved alternatives in $db"
+echo "Open Runs on main or payments. Approve the payments run, then review it against main."
+exec ./shr --app "$db" dev "$@"

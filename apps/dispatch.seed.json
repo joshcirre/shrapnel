@@ -1,0 +1,7 @@
+{
+  "issues": [
+    {"id": 42, "title": "Checkout times out after sign-in", "service": "checkout / authorize", "owner": "Unassigned", "open": true},
+    {"id": 43, "title": "Session expires while uploading a file", "service": "uploads / resume", "owner": "Unassigned", "open": true},
+    {"id": 44, "title": "Background jobs waiting for an available worker", "service": "scheduler / dispatch", "owner": "#platform", "open": false}
+  ]
+}

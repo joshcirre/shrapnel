@@ -1,0 +1,167 @@
+use super::{expressions::ContextTypes, *};
+
+impl Parser<'_> {
+    pub(super) fn block(&mut self, p: &Program, c: &Contract, scope: Scope) -> Result<Vec<Step>> {
+        self.expect("{")?;
+        let mut cx = ContextTypes {
+            program: p,
+            contract: c,
+            scope,
+        };
+        let mut body = vec![];
+        while !self.eat("}") {
+            let step = if self.eat("let") {
+                let binding = self.name()?;
+                ensure!(
+                    !cx.scope.contains_key(&binding)
+                        && !cx.scope.contains_key(&format!("{binding}.id")),
+                    "Duplicate binding {binding}"
+                );
+                self.expect("=")?;
+                if self.eat("await") {
+                    ensure!(c.workflow, "Only workflows can await");
+                    let effect = self.path()?;
+                    let output = p
+                        .outputs
+                        .get(&effect)
+                        .with_context(|| format!("Expected a reply from {effect}"))?;
+                    ensure!(c.needs.contains(&effect), "Must declare {effect}");
+                    let args = self.args(&cx, &p.effects[&effect])?;
+                    cx.scope.insert(binding.clone(), output.clone());
+                    Step::Await(binding, effect, args)
+                } else if let Some(fields) = p.tables.get(self.peek()) {
+                    let table = self.name()?;
+                    ensure!(
+                        c.needs.contains(&format!("{table}.write"))
+                            || c.needs.contains(&format!("{table}.read")),
+                        "Must declare {table}.read or {table}.write"
+                    );
+                    self.expect(".")?;
+                    self.expect("get")?;
+                    self.expect("(")?;
+                    let id = self.expr(&cx, &Kind::Int)?;
+                    self.expect(")")?;
+                    cx.scope.extend(
+                        fields
+                            .iter()
+                            .map(|(n, t)| (format!("{binding}.{n}"), t.clone())),
+                    );
+                    Step::Get(binding, table, id)
+                } else {
+                    let (expr, ty) = self.infer(&cx, 0)?;
+                    cx.scope.insert(binding.clone(), ty);
+                    Step::Bind(binding, expr)
+                }
+            } else if self.eat("if") {
+                let condition = self.expr(&cx, &Kind::Bool)?;
+                let yes = self.block(p, c, cx.scope.clone())?;
+                let no = if self.eat("else") {
+                    self.block(p, c, cx.scope.clone())?
+                } else {
+                    vec![]
+                };
+                Step::If(condition, yes, no)
+            } else if self.eat("for") {
+                let binding = self.name()?;
+                ensure!(
+                    !cx.scope.contains_key(&binding)
+                        && !cx.scope.contains_key(&format!("{binding}.id")),
+                    "Duplicate binding {binding}"
+                );
+                self.expect("in")?;
+                let (items, ty) = self.infer(&cx, 0)?;
+                let Kind::Vector(inner) = ty else {
+                    bail!("Expected a Vec for iteration")
+                };
+                let mut nested = cx.scope.clone();
+                nested.insert(binding.clone(), *inner);
+                Step::For(binding, items, self.block(p, c, nested)?)
+            } else if self.eat("return") {
+                let expected = c.returns.as_ref().context("Only functions can return")?;
+                Step::Return(self.expr(&cx, expected)?)
+            } else if self.eat("fail") {
+                let path = self.dotted()?;
+                let (root, variant) = path.rsplit_once('.').context("Expected Error.Variant")?;
+                let ty = if p.types.contains_key(&self.qualify(root)) {
+                    self.qualify(root)
+                } else {
+                    root.to_string()
+                };
+                ensure!(c.fails.contains(&ty), "Must declare fails {{ {ty} }}");
+                ensure!(
+                    matches!(&p.types[&ty],Definition::Enum(values) if values.contains(variant)),
+                    "Unknown error {path}"
+                );
+                Step::Fail(format!("{ty}.{variant}"))
+            } else if self.eat("require") {
+                let predicate = self.expr(&cx, &Kind::Bool)?;
+                self.expect("else")?;
+                Step::Require(predicate, self.expr(&cx, &Kind::Text)?)
+            } else if self.eat("emit") {
+                ensure!(c.returns.is_none(), "Functions cannot emit effects");
+                let name = self.path()?;
+                let signature = p
+                    .effects
+                    .get(&name)
+                    .with_context(|| format!("Unknown effect {name}"))?;
+                ensure!(!p.outputs.contains_key(&name), "Use await for {name}");
+                ensure!(c.needs.contains(&name), "Must declare {name}");
+                Step::Emit(name, self.args(&cx, signature)?)
+            } else {
+                ensure!(c.returns.is_none(), "Functions cannot write tables");
+                let table = self.name()?;
+                let fields = p
+                    .tables
+                    .get(&table)
+                    .with_context(|| format!("Unknown statement or table {table}"))?;
+                ensure!(
+                    c.needs.contains(&format!("{table}.write")),
+                    "Must declare {table}.write"
+                );
+                self.expect(".")?;
+                let insert = self.eat("insert");
+                if !insert {
+                    self.expect("update")?;
+                }
+                self.expect("(")?;
+                let id = if insert {
+                    None
+                } else {
+                    let key = self.expr(&cx, &Kind::Int)?;
+                    self.expect(",")?;
+                    Some(key)
+                };
+                let mut args = Assignments::new();
+                loop {
+                    let key = self.name()?;
+                    ensure!(insert || key != "id", "Row IDs cannot change");
+                    ensure!(
+                        !args.iter().any(|(k, _)| k == &key),
+                        "Duplicate field {key}"
+                    );
+                    let (_, ty) = fields
+                        .iter()
+                        .find(|(k, _)| k == &key)
+                        .with_context(|| format!("Unknown {table} field {key}"))?;
+                    self.expect(":")?;
+                    args.push((key, self.expr(&cx, ty)?));
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if let Some(id) = id {
+                    Step::Update(table, id, args)
+                } else {
+                    ensure!(
+                        fields.len() == args.len(),
+                        "Insert must set every {table} field"
+                    );
+                    Step::Insert(table, args)
+                }
+            };
+            body.push(step);
+        }
+        Ok(body)
+    }
+}

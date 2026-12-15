@@ -30,6 +30,19 @@ enum RequestBody {
         args: Row,
         at: i64,
     },
+    Resume {
+        id: i64,
+        step: usize,
+        reply: Value,
+    },
+    Replay {
+        id: i64,
+    },
+    Branch {
+        id: i64,
+        name: String,
+        after: usize,
+    },
     Apply {
         branch: String,
         proposals: Vec<i64>,
@@ -77,6 +90,9 @@ fn api(req: &mut Request, store: &mut Store) -> Result<Value> {
             },
             Some(at),
         ),
+        RequestBody::Resume { id, step, reply } => store.resume(id, step, reply),
+        RequestBody::Replay { id } => store.replay_run(id),
+        RequestBody::Branch { id, name, after } => store.fork_run(id, &name, Some(after), None),
         RequestBody::Apply { branch, proposals } => store.apply(&branch, &proposals),
     }
 }

@@ -1,0 +1,55 @@
+workspace Dispatch {
+  import routing
+
+  table issues {
+    id: Int
+    title: Text
+    service: Text
+    owner: Text
+    open: Bool
+  }
+
+  effect Triage.suggest(title: Text, service: Text) -> routing.Recommendation
+  effect Directory.channel(team: routing.Team) -> Text
+  effect Review.approve(channel: Text, body: Text) -> Bool
+  effect Chat.post(channel: Text, body: Text)
+
+  layer Dispatchers = { issues.write, Triage.suggest, Directory.channel, Review.approve, Chat.post }
+
+  provide {
+    Triage.suggest: manual,
+    Directory.channel: routing.destination,
+    Review.approve: approval,
+    Chat.post: preview
+  }
+
+  expose web, cli, agent
+  workflow route(id: Int) needs { Dispatchers } fails { routing.Error } {
+    let issue = issues.get(id)
+    if issue.open == false { fail routing.Error.Resolved }
+
+    let suggestion = await Triage.suggest(issue.title, issue.service)
+    let channel = await Directory.channel(suggestion.team)
+    if issue.owner == channel { fail routing.Error.AlreadyAssigned }
+    let body = routing.message(issue.title, suggestion)
+    let approved = await Review.approve(channel, body)
+
+    if approved {
+      issues.update(id, owner: channel)
+      emit Chat.post(channel, body)
+    }
+  }
+
+  expose web, cli
+  action resolve(id: Int) needs issues.write {
+    issues.update(id, open: false)
+  }
+
+  view Incidents from issues {
+    title title
+    subtitle service
+    show owner, open
+    actions route, resolve
+    flag open "Open" "Resolved"
+  }
+}
