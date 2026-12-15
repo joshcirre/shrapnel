@@ -1,5 +1,7 @@
 # One file, several hosts
 
+For the language homepage on Cloudflare Pages, use [the website build and direct upload instructions](../website/README.md). That build publishes only the explicitly selected public files.
+
 Fire Drill ships as [site/index.html](../site/index.html). Open it in a browser or serve the `site` directory. The same file carries Shrapnel source, imported components, synthetic seeds, checked example runs, the browser renderer and a WebAssembly build of the Rust interpreter. It makes no requests for application code, fonts or data.
 
 For durable multiplayer and human approval, see [Host a shared room](hosting.md). The instructions on this page cover the offline HTML build.

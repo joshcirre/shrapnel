@@ -39,6 +39,8 @@ pub enum Display {
     Audience(String, Vec<Step>),
     Group(String, Tone, Vec<Step>),
     Copy(String, Expr, Tone),
+    Link(Expr, String, Tone),
+    Image(String, Expr),
     Rule,
     Fact(Expr, Expr, Tone),
     Evidence(String, Expr),
@@ -204,7 +206,8 @@ impl Parser<'_> {
     pub(super) fn display(&mut self, cx: &ContextTypes) -> Result<Display> {
         let kind = self.dotted()?;
         Ok(match kind.as_str() {
-            "stack" | "row" | "grid" | "split" | "panel" | "notice" | "header" => {
+            "stack" | "row" | "grid" | "split" | "panel" | "notice" | "header" | "nav"
+            | "footer" => {
                 let tone = self.tone()?;
                 let body = self.block(cx.program, cx.contract, cx.scope.clone())?;
                 Display::Group(kind, tone, body)
@@ -222,6 +225,16 @@ impl Parser<'_> {
             }
             "title" | "heading" | "label" | "text" | "caption" | "badge" | "code" => {
                 Display::Copy(kind, self.expr(cx, &Kind::Text)?, self.tone()?)
+            }
+            "link" => {
+                let label = self.expr(cx, &Kind::Text)?;
+                self.expect("to")?;
+                Display::Link(label, self.site_path()?, self.tone()?)
+            }
+            "image" => {
+                let path = self.site_path()?;
+                self.expect("alt")?;
+                Display::Image(path, self.expr(cx, &Kind::Text)?)
             }
             "rule" => Display::Rule,
             "evidence" => {

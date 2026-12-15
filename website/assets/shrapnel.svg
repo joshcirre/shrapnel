@@ -1,0 +1,262 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 520">
+<defs>
+<g id="v0" stroke-width=".6" stroke-linejoin="round"><path fill="#ff9447" stroke="#ff9447" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff6317" stroke="#ff6317" d="M0 0-21-12v24L0 24Z"/><path fill="#cd380a" stroke="#cd380a" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+<g id="v1" stroke-width=".6" stroke-linejoin="round"><path fill="#ff9a52" stroke="#ff9a52" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff681c" stroke="#ff681c" d="M0 0-21-12v24L0 24Z"/><path fill="#d13c0c" stroke="#d13c0c" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+<g id="v2" stroke-width=".6" stroke-linejoin="round"><path fill="#ff9f57" stroke="#ff9f57" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff6b20" stroke="#ff6b20" d="M0 0-21-12v24L0 24Z"/><path fill="#da400f" stroke="#da400f" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+<g id="v3" stroke-width=".6" stroke-linejoin="round"><path fill="#ff9345" stroke="#ff9345" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff5c13" stroke="#ff5c13" d="M0 0-21-12v24L0 24Z"/><path fill="#c9370a" stroke="#c9370a" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+<g id="v4" stroke-width=".6" stroke-linejoin="round"><path fill="#ff8d40" stroke="#ff8d40" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff6419" stroke="#ff6419" d="M0 0-21-12v24L0 24Z"/><path fill="#d03909" stroke="#d03909" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+<g id="v5" stroke-width=".6" stroke-linejoin="round"><path fill="#ffa05b" stroke="#ffa05b" d="M0-24 21-12 0 0-21-12Z"/><path fill="#ff7027" stroke="#ff7027" d="M0 0-21-12v24L0 24Z"/><path fill="#da4010" stroke="#da4010" d="M0 0 21-12v24L0 24Z"/><path fill="none" stroke="#fff" stroke-opacity=".27" d="M-21-12 0 0l21-12M0 0v24"/></g>
+</defs>
+<use href="#v2" transform="translate(230 74)"/>
+<use href="#v5" transform="translate(62 362)"/>
+<use href="#v2" transform="translate(251 110)"/>
+<use href="#v3" transform="translate(272 146)"/>
+<use href="#v0" transform="translate(293 182)"/>
+<use href="#v0" transform="translate(335 254)"/>
+<use href="#v0" transform="translate(356 290)"/>
+<use href="#v3" transform="translate(398 362)"/>
+<use href="#v5" transform="translate(209 86)"/>
+<use href="#v4" transform="translate(62 338)"/>
+<use href="#v4" transform="translate(251 86) scale(0.72)"/>
+<use href="#v5" transform="translate(83 374)"/>
+<use href="#v5" transform="translate(293 158) scale(1.07)"/>
+<use href="#v3" transform="translate(314 194)"/>
+<use href="#v2" transform="translate(335 230)"/>
+<use href="#v0" transform="translate(356 266) scale(1.01)"/>
+<use href="#v0" transform="translate(377 302)"/>
+<use href="#v0" transform="translate(398 338)"/>
+<use href="#v0" transform="translate(377 374)"/>
+<use href="#v3" transform="translate(188 98)"/>
+<use href="#v2" transform="translate(62 314)"/>
+<use href="#v5" transform="translate(230 98)"/>
+<use href="#v3" transform="translate(83 350)"/>
+<use href="#v0" transform="translate(272 98)"/>
+<use href="#v5" transform="translate(104 386)"/>
+<use href="#v2" transform="translate(293 134)"/>
+<use href="#v4" transform="translate(329 157) scale(0.74)"/>
+<use href="#v5" transform="translate(293 206)"/>
+<use href="#v0" transform="translate(314 242)"/>
+<use href="#v3" transform="translate(356 242)"/>
+<use href="#v3" transform="translate(397 270) scale(0.94)"/>
+<use href="#v5" transform="translate(410 307) scale(0.89)"/>
+<use href="#v1" transform="translate(377 350)"/>
+<use href="#v2" transform="translate(356 386)"/>
+<use href="#v1" transform="translate(167 110)"/>
+<use href="#v5" transform="translate(62 290)"/>
+<use href="#v1" transform="translate(209 110)"/>
+<use href="#v3" transform="translate(83 326)"/>
+<use href="#v1" transform="translate(251 110)"/>
+<use href="#v5" transform="translate(104 362)"/>
+<use href="#v5" transform="translate(125 398)"/>
+<use href="#v5" transform="translate(314 218) scale(0.82)"/>
+<use href="#v2" transform="translate(377 178) scale(0.77)"/>
+<use href="#v4" transform="translate(335 254)"/>
+<use href="#v2" transform="translate(377 254)"/>
+<use href="#v5" transform="translate(356 290)"/>
+<use href="#v1" transform="translate(431 268) scale(0.69)"/>
+<use href="#v0" transform="translate(377 326)"/>
+<use href="#v5" transform="translate(356 362)"/>
+<use href="#v2" transform="translate(335 398)"/>
+<use href="#v5" transform="translate(146 122)"/>
+<use href="#v1" transform="translate(62 266)"/>
+<use href="#v2" transform="translate(188 122)"/>
+<use href="#v4" transform="translate(83 302)"/>
+<use href="#v3" transform="translate(230 122)"/>
+<use href="#v0" transform="translate(104 338)"/>
+<use href="#v2" transform="translate(272 122)"/>
+<use href="#v4" transform="translate(125 374)"/>
+<use href="#v2" transform="translate(398 79) scale(0.58)"/>
+<use href="#v0" transform="translate(293 158)"/>
+<use href="#v5" transform="translate(146 410)"/>
+<use href="#v4" transform="translate(377 112) scale(0.64)"/>
+<use href="#v2" transform="translate(314 194)"/>
+<use href="#v1" transform="translate(357 223) scale(0.59)"/>
+<use href="#v4" transform="translate(462 237) scale(0.68)"/>
+<use href="#v2" transform="translate(398 283) scale(0.91)"/>
+<use href="#v4" transform="translate(356 338)"/>
+<use href="#v1" transform="translate(335 374)"/>
+<use href="#v5" transform="translate(314 410)"/>
+<use href="#v0" transform="translate(125 134)"/>
+<use href="#v4" transform="translate(62 242)"/>
+<use href="#v5" transform="translate(167 134)"/>
+<use href="#v1" transform="translate(83 278)"/>
+<use href="#v4" transform="translate(209 134)"/>
+<use href="#v2" transform="translate(104 314)"/>
+<use href="#v0" transform="translate(251 134)"/>
+<use href="#v4" transform="translate(125 350)"/>
+<use href="#v2" transform="translate(293 134)"/>
+<use href="#v2" transform="translate(272 170)"/>
+<use href="#v0" transform="translate(146 386)"/>
+<use href="#v2" transform="translate(350 126) scale(0.71)"/>
+<use href="#v4" transform="translate(167 422)"/>
+<use href="#v0" transform="translate(413 110) scale(0.58)"/>
+<use href="#v2" transform="translate(335 206)"/>
+<use href="#v4" transform="translate(314 242)"/>
+<use href="#v3" transform="translate(483 143) scale(0.42)"/>
+<use href="#v5" transform="translate(405 212) scale(0.65)"/>
+<use href="#v4" transform="translate(335 278)"/>
+<use href="#v5" transform="translate(478 215) scale(0.46)"/>
+<use href="#v4" transform="translate(377 278)"/>
+<use href="#v1" transform="translate(356 314)"/>
+<use href="#v3" transform="translate(335 350)"/>
+<use href="#v4" transform="translate(314 386)"/>
+<use href="#v2" transform="translate(293 422)"/>
+<use href="#v4" transform="translate(104 146)"/>
+<use href="#v2" transform="translate(62 218)"/>
+<use href="#v0" transform="translate(146 146)"/>
+<use href="#v4" transform="translate(83 254)"/>
+<use href="#v0" transform="translate(188 146)"/>
+<use href="#v3" transform="translate(104 290)"/>
+<use href="#v0" transform="translate(230 146)"/>
+<use href="#v3" transform="translate(125 326)"/>
+<use href="#v0" transform="translate(293 142) scale(0.91)"/>
+<use href="#v0" transform="translate(146 362)"/>
+<use href="#v0" transform="translate(293 182)"/>
+<use href="#v5" transform="translate(167 398)"/>
+<use href="#v2" transform="translate(314 218)"/>
+<use href="#v5" transform="translate(188 434)"/>
+<use href="#v4" transform="translate(400 168) scale(0.71)"/>
+<use href="#v3" transform="translate(467 127) scale(0.43)"/>
+<use href="#v2" transform="translate(377 279) scale(0.77)"/>
+<use href="#v5" transform="translate(335 326)"/>
+<use href="#v4" transform="translate(314 362)"/>
+<use href="#v2" transform="translate(293 398)"/>
+<use href="#v3" transform="translate(272 434)"/>
+<use href="#v3" transform="translate(83 158)"/>
+<use href="#v3" transform="translate(62 194)"/>
+<use href="#v5" transform="translate(125 158)"/>
+<use href="#v3" transform="translate(83 230)"/>
+<use href="#v1" transform="translate(167 158)"/>
+<use href="#v0" transform="translate(104 266)"/>
+<use href="#v5" transform="translate(209 158)"/>
+<use href="#v4" transform="translate(125 302)"/>
+<use href="#v0" transform="translate(251 158)"/>
+<use href="#v2" transform="translate(146 338)"/>
+<use href="#v4" transform="translate(293 158)"/>
+<use href="#v3" transform="translate(167 374)"/>
+<use href="#v1" transform="translate(375 90) scale(0.41)"/>
+<use href="#v0" transform="translate(362 164) scale(0.54)"/>
+<use href="#v3" transform="translate(188 410)"/>
+<use href="#v3" transform="translate(374 174) scale(0.71)"/>
+<use href="#v2" transform="translate(209 446)"/>
+<use href="#v1" transform="translate(551 155) scale(0.18)"/>
+<use href="#v2" transform="translate(390 224) scale(0.82)"/>
+<use href="#v5" transform="translate(335 302)"/>
+<use href="#v2" transform="translate(314 338)"/>
+<use href="#v0" transform="translate(293 374)"/>
+<use href="#v2" transform="translate(272 410)"/>
+<use href="#v5" transform="translate(251 446)"/>
+<use href="#v4" transform="translate(62 170)"/>
+<use href="#v1" transform="translate(104 170)"/>
+<use href="#v3" transform="translate(83 206)"/>
+<use href="#v2" transform="translate(146 170)"/>
+<use href="#v1" transform="translate(104 242)"/>
+<use href="#v4" transform="translate(188 170)"/>
+<use href="#v1" transform="translate(125 278)"/>
+<use href="#v2" transform="translate(230 170)"/>
+<use href="#v5" transform="translate(146 314)"/>
+<use href="#v5" transform="translate(272 170)"/>
+<use href="#v0" transform="translate(167 350)"/>
+<use href="#v4" transform="translate(293 206)"/>
+<use href="#v0" transform="translate(188 386)"/>
+<use href="#v4" transform="translate(429 112) scale(0.35)"/>
+<use href="#v3" transform="translate(314 242)"/>
+<use href="#v3" transform="translate(209 422)"/>
+<use href="#v1" transform="translate(466 160) scale(0.40)"/>
+<use href="#v4" transform="translate(405 182) scale(0.63)"/>
+<use href="#v5" transform="translate(335 278)"/>
+<use href="#v5" transform="translate(314 314)"/>
+<use href="#v2" transform="translate(293 350)"/>
+<use href="#v1" transform="translate(272 386)"/>
+<use href="#v2" transform="translate(251 422)"/>
+<use href="#v0" transform="translate(230 458)"/>
+<use href="#v0" transform="translate(83 182)"/>
+<use href="#v4" transform="translate(125 182)"/>
+<use href="#v0" transform="translate(104 218)"/>
+<use href="#v0" transform="translate(167 182)"/>
+<use href="#v2" transform="translate(125 254)"/>
+<use href="#v3" transform="translate(209 182)"/>
+<use href="#v2" transform="translate(146 290)"/>
+<use href="#v5" transform="translate(251 182)"/>
+<use href="#v3" transform="translate(167 326)"/>
+<use href="#v1" transform="translate(323 167) scale(0.71)"/>
+<use href="#v1" transform="translate(272 218)"/>
+<use href="#v4" transform="translate(188 362)"/>
+<use href="#v1" transform="translate(336 183) scale(0.76)"/>
+<use href="#v0" transform="translate(293 254)"/>
+<use href="#v5" transform="translate(209 398)"/>
+<use href="#v3" transform="translate(492 43) scale(0.33)"/>
+<use href="#v3" transform="translate(468 131) scale(0.33)"/>
+<use href="#v4" transform="translate(365 230) scale(0.72)"/>
+<use href="#v3" transform="translate(314 290)"/>
+<use href="#v0" transform="translate(293 326)"/>
+<use href="#v5" transform="translate(272 362)"/>
+<use href="#v2" transform="translate(251 398)"/>
+<use href="#v2" transform="translate(230 434)"/>
+<use href="#v3" transform="translate(104 194)"/>
+<use href="#v1" transform="translate(146 194)"/>
+<use href="#v5" transform="translate(125 230)"/>
+<use href="#v3" transform="translate(188 194)"/>
+<use href="#v0" transform="translate(146 266)"/>
+<use href="#v2" transform="translate(230 194)"/>
+<use href="#v0" transform="translate(167 302)"/>
+<use href="#v2" transform="translate(251 230)"/>
+<use href="#v3" transform="translate(188 338)"/>
+<use href="#v2" transform="translate(346 172) scale(0.49)"/>
+<use href="#v5" transform="translate(313 215) scale(0.57)"/>
+<use href="#v0" transform="translate(272 266)"/>
+<use href="#v0" transform="translate(209 374)"/>
+<use href="#v0" transform="translate(456 39) scale(0.26)"/>
+<use href="#v2" transform="translate(419 210) scale(0.65)"/>
+<use href="#v2" transform="translate(314 266)"/>
+<use href="#v4" transform="translate(293 302)"/>
+<use href="#v1" transform="translate(272 338)"/>
+<use href="#v2" transform="translate(251 374)"/>
+<use href="#v1" transform="translate(230 410)"/>
+<use href="#v1" transform="translate(125 206)"/>
+<use href="#v0" transform="translate(167 206)"/>
+<use href="#v5" transform="translate(146 242)"/>
+<use href="#v1" transform="translate(209 206)"/>
+<use href="#v4" transform="translate(167 278)"/>
+<use href="#v0" transform="translate(251 206)"/>
+<use href="#v0" transform="translate(188 314)"/>
+<use href="#v4" transform="translate(352 163) scale(0.66)"/>
+<use href="#v4" transform="translate(209 350)"/>
+<use href="#v5" transform="translate(373 161) scale(0.65)"/>
+<use href="#v3" transform="translate(329 213) scale(0.64)"/>
+<use href="#v1" transform="translate(293 278) scale(0.75)"/>
+<use href="#v1" transform="translate(272 314)"/>
+<use href="#v3" transform="translate(251 350)"/>
+<use href="#v1" transform="translate(230 386)"/>
+<use href="#v3" transform="translate(146 218)"/>
+<use href="#v1" transform="translate(188 218)"/>
+<use href="#v3" transform="translate(167 254)"/>
+<use href="#v4" transform="translate(230 218)"/>
+<use href="#v1" transform="translate(188 290)"/>
+<use href="#v0" transform="translate(272 218)"/>
+<use href="#v0" transform="translate(209 326)"/>
+<use href="#v5" transform="translate(355 193) scale(0.49)"/>
+<use href="#v0" transform="translate(293 254)"/>
+<use href="#v4" transform="translate(272 290)"/>
+<use href="#v2" transform="translate(251 326)"/>
+<use href="#v3" transform="translate(230 362)"/>
+<use href="#v1" transform="translate(167 230)"/>
+<use href="#v0" transform="translate(209 230)"/>
+<use href="#v1" transform="translate(188 266)"/>
+<use href="#v3" transform="translate(251 230)"/>
+<use href="#v5" transform="translate(209 302)"/>
+<use href="#v4" transform="translate(315 221) scale(0.54)"/>
+<use href="#v2" transform="translate(272 266)"/>
+<use href="#v4" transform="translate(251 302)"/>
+<use href="#v4" transform="translate(230 338)"/>
+<use href="#v3" transform="translate(188 242)"/>
+<use href="#v3" transform="translate(230 242)"/>
+<use href="#v0" transform="translate(209 278)"/>
+<use href="#v5" transform="translate(298 229) scale(0.76)"/>
+<use href="#v1" transform="translate(251 278)"/>
+<use href="#v4" transform="translate(230 314)"/>
+<use href="#v2" transform="translate(209 254)"/>
+<use href="#v1" transform="translate(251 254)"/>
+<use href="#v0" transform="translate(230 290)"/>
+<use href="#v2" transform="translate(230 266)"/>
+</svg>

@@ -13,6 +13,27 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Site references are literals. A row, form or query cannot supply a URL.
+pub fn site_path(path: &str) -> Result<String> {
+    ensure!(
+        path.starts_with('/')
+            && !path.starts_with("//")
+            && path
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
+            && !path.split('/').any(|part| matches!(part, "." | "..")),
+        "Use a root-relative site path such as /example/ or /assets/brand.svg"
+    );
+    Ok(path.to_owned())
+}
+
+impl Parser<'_> {
+    fn site_path(&mut self) -> Result<String> {
+        let path: String = serde_json::from_str(self.take()?).context("Use a quoted site path")?;
+        site_path(&path)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Text,

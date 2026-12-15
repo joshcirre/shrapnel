@@ -1,0 +1,223 @@
+//! Compile a small, finite web screen to public HTML. Only the rendered
+//! web projection is published. Actions execute locally at build time.
+use anyhow::{Context, Result, bail, ensure};
+use clap::Args;
+use serde_json::{Value, json};
+use shrapnel::{
+    language::{compile_file, read_seed, site_path},
+    play::{Frame, Request},
+    room::App,
+};
+use std::{fmt::Write, fs, path::PathBuf};
+
+#[derive(Args)]
+pub struct Options {
+    /// Public HTML file to generate or replace
+    #[arg(long, default_value = "target/page/index.html")]
+    out: PathBuf,
+    /// Site-relative path of an additional stylesheet, e.g. /assets/site.css
+    #[arg(long, value_parser = site_path)]
+    stylesheet: Option<String>,
+    /// Site-relative path of a favicon
+    #[arg(long, value_parser = site_path)]
+    icon: Option<String>,
+    /// Page summary for search engines
+    #[arg(long)]
+    description: Option<String>,
+}
+
+const MAX_PAGES: usize = 64;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+
+// The root is last. A targeted branch hides it, including on browsers that
+// lack :has(). Back/forward, bookmarks and keyboard activation work natively.
+const BASE: &str = r#"body{font:1rem/1.5 system-ui;max-width:70rem;margin:auto;padding:1.5rem}img{max-width:100%}pre{overflow:auto}.row,.nav,.footer{display:flex;gap:1rem;flex-wrap:wrap}.button,.rewind{display:inline-block;margin:1em 1em 1em 0}.button span{display:block}.metric,.fact{display:flex;gap:.6em}.checkpoint{display:none}.checkpoint:target,.checkpoint:last-of-type{display:block}.checkpoint:target~.checkpoint:last-of-type{display:none}"#;
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn render(out: &mut String, nodes: &[Value], frame: &Frame, first_child: usize) -> Result<()> {
+    for node in nodes {
+        let kind = node["kind"].as_str().context("Missing screen element")?;
+        let tone = node["tone"].as_str().unwrap_or("normal");
+        let text = escape(node["text"].as_str().unwrap_or_default());
+        let class = format!(r#"class="{kind}" data-tone="{tone}""#);
+        match kind {
+            "nav" | "header" | "footer" | "row" | "grid" | "stack" | "split" | "panel"
+            | "notice" => {
+                let tag = match kind {
+                    "nav" | "header" | "footer" => kind,
+                    _ => "div",
+                };
+                write!(out, "<{tag} {class}>")?;
+                render(
+                    out,
+                    node["children"].as_array().context("Missing children")?,
+                    frame,
+                    first_child,
+                )?;
+                write!(out, "</{tag}>")?;
+            }
+            "title" | "heading" | "label" | "badge" | "text" | "caption" => {
+                let tag = match kind {
+                    "title" => "h1",
+                    "heading" => "h2",
+                    "label" | "badge" => "span",
+                    _ => "p",
+                };
+                write!(out, "<{tag} {class}>{text}</{tag}>")?;
+            }
+            "code" => write!(out, "<pre {class}><code>{text}</code></pre>")?,
+            "rule" => out.push_str("<hr>"),
+            "image" | "link" => {
+                let image = kind == "image";
+                let path = site_path(
+                    node[if image { "src" } else { "href" }]
+                        .as_str()
+                        .context("Missing site path")?,
+                )?;
+                if image {
+                    write!(out, r#"<img {class} src="{path}" alt="{text}">"#)?;
+                } else {
+                    write!(out, r#"<a {class} href="{path}">{text}</a>"#)?;
+                }
+            }
+            "fact" | "metric" => {
+                let value = match &node["value"] {
+                    Value::String(s) => escape(s),
+                    Value::Number(n) => n.to_string(),
+                    _ => bail!("Missing {kind} value"),
+                };
+                write!(
+                    out,
+                    "<div {class}><span>{text}</span><strong>{value}</strong></div>"
+                )?;
+            }
+            "button" => {
+                let i = node["index"].as_u64().context("Missing button index")? as usize;
+                let choice = frame.projection.choices.get(i).context("Missing choice")?;
+                write!(
+                    out,
+                    r##"<a class="button" href="#step-{}"><strong>{}</strong>"##,
+                    first_child + i,
+                    escape(&choice.label)
+                )?;
+                if let Some(detail) = &choice.detail {
+                    write!(out, "<span>{}</span>", escape(detail))?;
+                }
+                out.push_str("</a>");
+            }
+            _ => bail!("Static pages do not support {kind}. Use pack for the full player."),
+        }
+        ensure!(
+            out.len() <= MAX_BYTES,
+            "Page exceeds 4 MiB. Use pack instead."
+        );
+    }
+    Ok(())
+}
+
+pub fn build(path: PathBuf, options: Options) -> Result<Value> {
+    ensure!(
+        path.extension().is_some_and(|e| e == "shr"),
+        "Build a page from a .shr file"
+    );
+    ensure!(
+        options.out.extension().is_some_and(|e| e == "html"),
+        "Write pages to an .html file"
+    );
+    let program = compile_file(&path)?;
+    let state = program.seed(&read_seed(&path)?)?;
+    let grants = program.grants();
+    let app = App::new(program, state, grants)?;
+    app.scenarios()?;
+    let player = app.into_player()?;
+    let tests = player.examples()?.len();
+    let mut html = String::from(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+    );
+    if let Some(summary) = options.description {
+        write!(
+            html,
+            r#"<meta name="description" content="{}">"#,
+            escape(&summary)
+        )?;
+    }
+    write!(html, "<style>{BASE}</style>")?;
+    if let Some(path) = options.stylesheet {
+        write!(html, r#"<link rel="stylesheet" href="{path}">"#)?;
+    }
+    if let Some(path) = options.icon {
+        write!(html, r#"<link rel="icon" href="{path}">"#)?;
+    }
+    let mut paths = vec![(Vec::new(), None)];
+    let mut pages = Vec::new();
+    let mut bytes = html.len();
+    while pages.len() < paths.len() {
+        let step = pages.len();
+        let (picks, parent) = paths[step].clone();
+        let frame = player
+            .play(
+                Request {
+                    picks: picks.clone(),
+                    ..Default::default()
+                },
+                "web",
+            )
+            .with_context(|| format!("Building web choices {picks:?}"))?;
+        if step == 0 {
+            write!(
+                html,
+                "<title>{}</title></head>\n<body data-workspace=\"{}\">\n",
+                escape(&frame.title),
+                escape(&frame.run.workspace)
+            )?;
+        }
+        let first_child = paths.len();
+        let count = frame.projection.choices.len();
+        ensure!(
+            first_child + count <= MAX_PAGES,
+            "A static page can have at most {MAX_PAGES} checkpoints. Use pack for open-ended screens."
+        );
+        let mut section = format!(r#"<main class="checkpoint" id="step-{step}" tabindex="-1">"#);
+        render(
+            &mut section,
+            &frame.projection.elements,
+            &frame,
+            first_child,
+        )?;
+        if let Some(parent) = parent {
+            write!(
+                section,
+                r##"<a class="rewind" href="#step-{parent}">Rewind one step</a>"##
+            )?;
+        }
+        section.push_str("</main>\n");
+        bytes += section.len();
+        ensure!(bytes <= MAX_BYTES, "Page exceeds 4 MiB. Use pack instead.");
+        pages.push(section);
+        for pick in 1..=count {
+            let mut next = picks.clone();
+            next.push(pick);
+            paths.push((next, Some(step)));
+        }
+    }
+    for section in pages.iter().rev() {
+        html.push_str(section);
+    }
+    html.push_str("</body></html>\n");
+    ensure!(
+        html.len() <= MAX_BYTES,
+        "Page exceeds 4 MiB. Use pack instead."
+    );
+    if let Some(dir) = options.out.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(&options.out, &html)?;
+    Ok(json!({"file":options.out,"bytes":html.len(),"checkpoints":pages.len(),"examples":tests}))
+}

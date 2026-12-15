@@ -1,0 +1,165 @@
+use std::{fs, process::Command};
+use tempfile::TempDir;
+
+fn build(dir: &TempDir, program: &str, args: &[&str]) -> std::process::Output {
+    fs::write(dir.path().join("app.shr"), program).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_shrapnel"))
+        .current_dir(dir.path())
+        .args(["--app", "app.shr", "page", "--out", "public/index.html"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn pages_export_only_the_web_projection_with_escaped_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"workspace Hello {
+      table notes { id: Int, subject: Text, secret: Text }
+      screen "A <demo> & preview" needs notes.read {
+        let note = notes.get(1)
+        nav { link note.subject to "/" }
+        title note.subject
+        image "/assets/icon.svg" alt note.subject
+        audience agent { text note.secret }
+        footer { caption "Goodbye" }
+      }
+    }"#;
+    fs::write(
+        dir.path().join("app.seed.json"),
+        r#"{"notes":[{"id":1,"subject":"\"><script> ' & ","secret":"private sentinel"}]}"#,
+    )
+    .unwrap();
+    let output = build(
+        &dir,
+        program,
+        &[
+            "--stylesheet",
+            "/style.css",
+            "--icon",
+            "/favicon.svg",
+            "--description",
+            "\"<intro>",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(dir.path().join("public/index.html")).unwrap();
+    for marker in [
+        "<title>A &lt;demo&gt; &amp; preview</title>",
+        "content=\"&quot;&lt;intro&gt;\"",
+        "href=\"/style.css\"",
+        "href=\"/favicon.svg\"",
+        "alt=\"&quot;&gt;&lt;script&gt; &#39; &amp; \"",
+        "<nav",
+        "<footer",
+    ] {
+        assert!(html.contains(marker), "{marker}");
+    }
+    for marker in [
+        "<script",
+        "private sentinel",
+        "notes.read",
+        "workspace Hello",
+        "secret",
+    ] {
+        assert!(!html.contains(marker), "{marker}");
+    }
+}
+
+#[test]
+fn a_finite_tree_keeps_parent_links_and_checks_the_declared_outcomes() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"workspace Tree {
+      table state { id: Int, n: Int }
+      expose web
+      action add(by: Int) needs state.write {
+        let row = state.get(1)
+        state.update(1, n: row.n + by)
+      }
+      screen "Choices" needs state.read {
+        let row = state.get(1)
+        metric "Total" row.n
+        if row.n < 2 {
+          row {
+            button "One" detail "1 & done" -> add(1)
+            button "Two" -> add(2)
+          }
+        }
+      }
+      example "Count" { add(1) add(2) expect "Total" == 3 }
+    }"#;
+    fs::write(
+        dir.path().join("app.seed.json"),
+        r#"{"state":[{"id":1,"n":0}]}"#,
+    )
+    .unwrap();
+    let result = build(&dir, program, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["examples"], 1);
+    assert_eq!(report["checkpoints"], 5);
+    let html = fs::read_to_string(dir.path().join("public/index.html")).unwrap();
+    assert!(html.contains("1 &amp; done"));
+    assert!(html.contains("<strong>3</strong>"));
+    assert_eq!(html.matches("class=\"rewind\" href=\"#step-1\"").count(), 2);
+    assert_eq!(html.matches("class=\"rewind\" href=\"#step-0\"").count(), 2);
+    assert!(html.rfind("id=\"step-0\"").unwrap() > html.rfind("id=\"step-4\"").unwrap());
+    let broken = build(&dir, &program.replace("== 3", "== 9"), &[]);
+    assert!(!broken.status.success());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("public/index.html")).unwrap(),
+        html
+    );
+}
+
+#[test]
+fn invalid_paths_forms_and_unbounded_trees_do_not_produce_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = r#"workspace Demo { screen "Demo" { link "Go" to "/safe" } }"#;
+    for path in [
+        "https://example.com",
+        "//host",
+        "/../secret",
+        "/%2e",
+        "/a/./b",
+        "/x#y",
+        "javascript:run",
+        "data:foo",
+        "/\"bad",
+    ] {
+        assert!(
+            !build(&dir, &app.replace("/safe", path), &[])
+                .status
+                .success(),
+            "{path}"
+        );
+        assert!(
+            !build(&dir, app, &["--icon", path]).status.success(),
+            "{path}"
+        );
+    }
+    for (body, expected) in [
+        (
+            "form \"Enter\" -> choose { field n \"Number\" }",
+            "do not support form",
+        ),
+        ("button \"Repeat\" -> choose(1)", "at most 64 checkpoints"),
+    ] {
+        let program = format!(
+            "workspace Loop {{ expose web action choose(n: Int) {{ require n > 0 else \"positive\" }} screen \"Demo\" {{ {body} }} }}"
+        );
+        let output = build(&dir, &program, &[]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{error}");
+    }
+    assert!(!dir.path().join("public/index.html").exists());
+}

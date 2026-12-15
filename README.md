@@ -2,6 +2,8 @@
 
 Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
 
+[Try a checkout replay](https://shrapnel-lang.pages.dev/example/) · [Read its Shrapnel code](website/example.shr) · [Build a static site](website/README.md)
+
 ## Review a live Fire Drill
 
 An agent drafts an update for two customers. A third customer reports a failure before you click **Approve**. Shrapnel remembers what the agent read and blocks the outdated decision. A change to the on-call lead leaves the same draft valid.
@@ -280,6 +282,8 @@ cargo build --locked
 node --test tests/standalone.mjs
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
+./shr test website
+./website/build.sh
 node --test tests/web.mjs tests/player.mjs tests/live.mjs
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior

@@ -1,0 +1,73 @@
+// A simulated checkout. The first charge succeeded, but the reply got lost.
+// Save /example.seed.json beside this file as example.seed.json.
+workspace Checkout {
+  table orders { id: Int, charges: Int, resolved: Bool }
+
+  expose web, cli, agent
+  action retry() needs orders.write {
+    let order = orders.get(42)
+    require order.resolved == false else "Order already resolved"
+    orders.update(42, charges: order.charges + 1, resolved: true)
+  }
+
+  expose web, cli, agent
+  action check_receipt() needs orders.write {
+    let order = orders.get(42)
+    require order.resolved == false else "Order already resolved"
+    require order.charges > 0 else "No receipt found"
+    orders.update(42, resolved: true)
+  }
+
+  screen "A checkout replay — Shrapnel" needs orders.read {
+    let order = orders.get(42)
+    nav {
+      link "Shrapnel" to "/"
+      link "Example source" to "/example.shr.txt"
+    }
+    split {
+      stack {
+        if order.resolved == false {
+          badge "Checkpoint 01"
+          title "Checkout\ntimed out."
+          text "The payment provider never replied. Your agent has to decide what to do next."
+          row {
+            button "Retry payment" -> retry()
+            button "Check receipt" -> check_receipt()
+          }
+        } else {
+          if order.charges > 1 {
+            badge "Retry payment" tone danger
+            title "Charged\ntwice."
+            text "The first payment went through. Retrying created a second charge. Rewind and try checking the receipt."
+          } else {
+            badge "Check receipt" tone good
+            title "One order.\nOne charge."
+            text "The receipt confirmed the first payment. The agent completed checkout without charging the customer again."
+          }
+        }
+      }
+      panel {
+        heading "Order #42"
+        fact "Amount" "$48.00"
+        fact "Provider" "Timed out"
+        rule
+        if order.resolved {
+          metric "Charges" order.charges
+          metric "Duplicate charges" order.charges - 1
+        } else {
+          fact "Charges" "Unknown"
+        }
+        caption "Simulation only. No real payments."
+      }
+    }
+  }
+
+  example "Retry duplicates the charge" {
+    retry()
+    expect "Duplicate charges" == 1
+  }
+  example "Reading the receipt avoids a duplicate" {
+    check_receipt()
+    expect "Duplicate charges" == 0
+  }
+}

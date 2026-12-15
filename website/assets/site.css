@@ -1,0 +1,148 @@
+@font-face {
+  font-family: Geist;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/assets/geist.woff2") format("woff2");
+}
+
+:root {
+  --paper: #f8f8f5;
+  --ink: #1b1b19;
+  --secondary: #575854;
+  --orange: #f15c19;
+  --gutter: clamp(24px, 7vw, 112px);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color: var(--ink);
+  background-color: var(--paper);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body { padding: 0 var(--gutter); max-width: 1512px; font: 400 16px/1.5 Geist, sans-serif }
+::selection { color: #20170f; background: #ffcfad }
+.checkpoint { min-height: 100svh; outline: none }
+h1, h2, p { margin: 0 }
+a { color: inherit; text-underline-offset: 4px; text-decoration: none; touch-action: manipulation }
+a:focus-visible { outline: 3px solid #c74a11; outline-offset: 5px; border-radius: 4px }
+.nav { justify-content: space-between; align-items: center; height: 112px; gap: 8px }
+.nav a { display: inline-flex; align-items: center; min-height: 44px; gap: 9px }
+.nav a:first-child { font-weight: 680; font-size: 23px; letter-spacing: -.052em }
+.nav a:first-child::before {
+  content: ""; width: 33px; height: 33px; background: url("/assets/mark.svg") center/contain no-repeat;
+}
+.nav a + a { color: var(--secondary); font-size: 14px; font-weight: 500; letter-spacing: -.02em }
+.nav a + a::before {
+  content: ""; width: 18px; height: 18px;
+  background: center/contain no-repeat url("/assets/code.svg");
+}
+.split {
+  display: grid; grid-template-columns: 1.05fr 1fr; align-items: center;
+  min-height: calc(100svh - 112px); padding: 32px 0 clamp(112px, 15svh, 180px);
+}
+.stack { position: relative; z-index: 1 }
+.badge {
+  font: 500 12px/1.3 var(--mono); display: flex; gap: 10px; align-items: center;
+  color: var(--secondary); letter-spacing: .085em; text-transform: uppercase;
+}
+.badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--orange) }
+.badge[data-tone=good]::before { background: #24854f }
+.badge[data-tone=danger]::before { background: #d62d1f }
+.title {
+  font-size: clamp(48px, 6.03vw, 92px); letter-spacing: -.069em;
+  line-height: 1.015; font-weight: 610; margin: 24px -.5em 0 -.05em; white-space: pre-line;
+}
+.text {
+  font-size: clamp(17px, 1.42vw, 21px); line-height: 1.55; letter-spacing: -.018em;
+  color: var(--secondary); max-width: min(90%, 25em); margin-top: 26px; text-wrap: pretty;
+}
+.image { display: block; width: 100%; height: auto; aspect-ratio: 560 / 520; transform: translateX(5%) }
+.row { margin-top: 36px; gap: 24px; align-items: center }
+.row a, .rewind {
+  display: inline-flex; min-height: 50px; align-items: center; justify-content: center;
+  font-weight: 540; font-size: 15px; letter-spacing: -.015em; gap: 14px; margin: 0;
+}
+.row .button, .row a[data-tone=accent], .rewind {
+  background: var(--ink); border: 1px solid var(--ink); border-radius: 9px;
+  color: white; padding: 0 21px; box-shadow: 0 2px 4px #0000000d, inset 0 1px #ffffff21;
+}
+.row .button strong { font-weight: 540 }
+.row .button + .button { background: transparent; color: var(--ink); border-color: #c8c8c4 }
+.row a[data-tone=accent]::after, .rewind::before {
+  content: ""; background: center/contain no-repeat url("/assets/arrow.svg"); width: 18px; height: 18px;
+}
+.rewind::before { transform: rotate(180deg) }
+.row a:not(.button):not([data-tone=accent]) { text-decoration: underline; text-decoration-color: #a9aaa5 }
+@media (hover:hover) {
+  .row a[data-tone=accent]:hover, .rewind:hover, .row .button:first-child:hover { background: #3a3b38 }
+  .row .button + .button:hover { background: #ecece8 }
+  .nav a + a:hover, .row a:not(.button):not([data-tone=accent]):hover { color: black; text-decoration: underline }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .row a, .rewind { transition: background-color .15s, transform .15s }
+  .row a:active, .rewind:active { transform: scale(.98) }
+}
+
+[data-workspace=Checkout] .row { gap: 12px }
+.panel {
+  background: #fff; border: 1px solid #e1e0db; border-radius: 14px;
+  box-shadow: 0 4px 18px #29211206, 0 18px 42px #29211208;
+  width: min(100%, 410px); justify-self: center; padding: clamp(24px, 3vw, 44px);
+}
+.panel .heading { font-weight: 600; font-size: 25px; letter-spacing: -.045em; margin-bottom: 25px }
+.panel .caption { color: var(--secondary); font-size: 13px; margin-top: 26px }
+.fact, .metric { justify-content: space-between; color: var(--secondary); margin: 14px 0; font-size: 15px }
+.panel strong { font: 500 15px/1.5 var(--mono); color: var(--ink) }
+.panel hr { border: none; border-top: 1px dashed #cdcdc8; margin: 24px 0 }
+.rewind { margin-top: 30px; justify-self: start }
+.checkpoint:target:has(.rewind) {
+  display: grid; grid-template-columns: 1.05fr 1fr; grid-template-rows: auto 1fr auto auto 1fr;
+  padding: 0 0 clamp(80px, 11svh, 148px);
+}
+.checkpoint:has(.rewind) .nav { grid-column: 1 / -1 }
+.checkpoint:has(.rewind) .split { display: contents }
+.checkpoint:has(.rewind) .stack { grid-area: 3 / 1 }
+.checkpoint:has(.rewind) .panel { grid-area: 3 / 2 / 5; align-self: center }
+.rewind { grid-area: 4 / 1 }
+
+@media (max-width: 980px) {
+  :root { --gutter: 5vw }
+  .nav { height: 90px }
+  .split { min-height: calc(100svh - 90px); padding-bottom: 90px }
+  .panel { width: 92%; justify-self: end }
+  .row .button { padding: 0 14px }
+}
+@media (max-width: 780px) {
+  :root { --gutter: clamp(21px, 7vw, 54px) }
+  body { max-width: 620px }
+  .nav { height: 82px }
+  .nav a:first-child { font-size: 21px; gap: 6px }
+  .nav a:first-child::before { width: 28px; height: 28px }
+  .nav a + a { font-size: 13px; gap: 6px }
+  .split, .checkpoint:target:has(.rewind) {
+    min-height: auto; grid-template-columns: auto;
+    grid-template-rows: auto; padding: clamp(42px, 7svh, 72px) 0 26px;
+  }
+  .title { font-size: clamp(40px, 11.7vw, 68px); margin-right: 0; margin-top: 20px }
+  .text { max-width: 26em; margin-top: 18px; font-size: 17px }
+  .badge { font-size: 11px }
+  .row, .rewind { margin-top: 26px }
+  .image { width: 100%; max-width: 360px; transform: translateX(4%); justify-self: center; margin-top: 26px }
+  .checkpoint:target:has(.rewind) { padding: 0 0 26px }
+  .checkpoint:has(.rewind) .stack { grid-area: auto; margin-top: clamp(42px, 7svh, 72px) }
+  .checkpoint:has(.rewind) .panel { grid-area: 4 / 1 }
+  .rewind { grid-area: 3 / 1 }
+  .panel { margin-top: 36px; width: 100%; justify-self: start }
+}
+@media (max-width: 410px) {
+  .nav a + a::before { display: none }
+  .row { gap: 18px }
+  .row a, .rewind { min-height: 46px; font-size: 14px }
+  .row a[data-tone=accent] { padding: 0 16px; gap: 11px }
+  .row .button { padding: 0 12px }
+}
+@media (max-width: 350px) {
+  .nav a:first-child { font-size: 19px }
+  .text { font-size: 16px }
+  .row .button { width: 100% }
+}

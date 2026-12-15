@@ -1,0 +1,21 @@
+workspace Shrapnel {
+  screen "Shrapnel — Build agents you can rewind" {
+    nav {
+      link "Shrapnel" to "/"
+      link "Page source" to "/home.shr.txt"
+    }
+
+    split {
+      stack {
+        badge "Developer preview"
+        title "Build agents\nyou can rewind."
+        text "Shrapnel is a programming language for agents and apps. Replay a run, branch from a checkpoint, and see what changes."
+        row {
+          link "Try a replay" to "/example/" tone accent
+          link "See the code" to "/example.shr.txt"
+        }
+      }
+      image "/assets/shrapnel.svg" alt ""
+    }
+  }
+}

@@ -178,6 +178,21 @@ impl Machine<'_> {
                 }
                 json!({"kind":kind, "tone":tone, "text":text})
             }
+            Display::Link(label, path, tone) => {
+                let text = self.text(label, vars)?;
+                ensure!(!text.trim().is_empty(), "Include a link label.");
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":"link", "tone":tone, "text":text, "href":path})
+            }
+            Display::Image(path, alt) => {
+                let text = self.text(alt, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":"image", "text":text, "src":path})
+            }
             Display::Rule if !self.paint => return Ok(()),
             Display::Rule => json!({"kind":"rule"}),
             Display::Evidence(name, expr) => {

@@ -1,6 +1,7 @@
 mod assets;
 mod live;
 mod pack;
+mod page;
 mod project;
 mod tester;
 mod trial;
@@ -54,6 +55,8 @@ enum Command {
     Serve(live::Options),
     /// Build a Cloudflare Worker and a SQLite-backed Durable Object
     Worker(worker::Options),
+    /// Publish a small screen and its finite button paths as static HTML
+    Page(page::Options),
     /// Generate independent reviewer, agent and observer credentials locally
     Keys {
         #[arg(long, default_value = ".shrapnel/members.json")]
@@ -310,6 +313,13 @@ fn run(cli: Cli) -> Result<Value> {
         let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
         return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
     }
+    if let Command::Page(options) = cli.command {
+        ensure!(
+            cli.db.is_none() && cli.allow.is_none(),
+            "Pages use a source program and seed. Omit --db and --allow."
+        );
+        return page::build(app_path, options);
+    }
     if let Command::Pack(options) = cli.command {
         ensure!(
             cli.allow.is_none() && cli.db.is_none(),
@@ -439,6 +449,7 @@ fn run(cli: Cli) -> Result<Value> {
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
+        | Command::Page(_)
         | Command::Keys { .. }
         | Command::Worker(_)
         | Command::VerifySession

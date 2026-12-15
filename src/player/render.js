@@ -159,6 +159,9 @@ function render(part, frame, onPick, onTrace, previous) {
     return section;
   }
   if (Object.hasOwn(tags, kind)) return el(tags[kind], css, text);
+  // Portable players have no site asset directory. Preserve readable
+  // text without requesting URLs from a local or authenticated host.
+  if (kind === 'image' || kind === 'link') return el('span','caption',text);
   if (kind === 'rule') return el('hr', css);
   if (kind === 'fact' || kind === 'metric') {
     const name = el('span', 'name', text);

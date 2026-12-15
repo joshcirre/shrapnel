@@ -99,6 +99,7 @@ main { padding-block: 42px 24px }
 .rewind button { color: inherit; margin-left: auto }
 
 /* Shrapnel layout and typography elements */
+#screen .nav, #screen .footer { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between }
 #screen, .stack, .panel, .notice { display: flex; flex-direction: column; min-width: 0; gap: 18px }
 #screen > *, .stack > *, .split > *, .grid > *, .panel > *, .row > * { min-width: 0; overflow-wrap: anywhere }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
