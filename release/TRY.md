@@ -1,41 +1,55 @@
-# Recover Junior
+# Try Shrapnel in five minutes
 
-This experimental build includes a recording of a local model fixing a
-JavaScript alert. Junior had proposed a patch when the demo simulates losing
-the machine. The example drops one block from the saved run and scrambles
-the others. Use an empty directory. Start by inspecting the saved review.
+Junior investigated a real failing GitHub check. The machine that ran Junior is gone. You have the saved evidence. Can you try a different diagnosis without fetching the logs or paying for another model call?
+
+Use the commands below after installation. If you unpacked the archive directly, use its full path to `shrapnel` instead. Work in an empty directory. The first three exercises require no account, model, network or language toolchain.
+
+## 1. Try two plans using the same evidence
 
 ~~~sh
-./shrapnel recover --demo
-./shrapnel recover --demo --through 1
-./shrapnel recover --demo --out junior.sqlite
-./shrapnel --app junior.sqlite runs 1
+shrapnel doctor
+shrapnel demo --save compare.shrun
+shrapnel demo --try isolate --save isolate.shrun
 ~~~
 
-Step 1 holds the diagnosis. Step 2 holds the proposed edit. Restoring the
-second answer leaves the decision with you. The model stays offline.
+Junior wanted to measure the timing of a flaky test. Your first alternative compares the commit with its parent. Your second runs the test in isolation. Each command reuses two recorded GitHub observations and substitutes a choice at the model step. Both stop for review. Neither runs a test against GitHub.
 
-Inspect the original files with your editor. The agent wants to replace
-the strict comparison with one that also includes the fifth error.
+## 2. Reopen the decision
+
+Copy `compare.shrun` to another machine running this alpha, or keep working here.
 
 ~~~sh
-./shrapnel --app junior.sqlite export-files --out before
-./shrapnel --app junior.sqlite resume 1 --step 3 true
-./shrapnel --app junior.sqlite export-files --out after
+shrapnel recover compare.shrun --through 2
+shrapnel recover compare.shrun --expect-digest bbf2b5f77d9a4915866bc594aaa4e9764ca884093116d666265833c42420b1be
+~~~
+
+At step two the next request is `Model.plan`. The full recording includes your choice and stops at approval. The original investigation is unchanged.
+
+## 3. Change the agent
+
+~~~sh
+shrapnel new my-agent --template agent
+cd my-agent
+shrapnel test
+shrapnel playback app.test.json --through 2 --answer '{"experiment":"Isolate"}'
+~~~
+
+Change the text returned for `TraceTiming` in `app.shr`. Run `shrapnel test` again. The test catches a changed review even if the code still type-checks. Restore the text to get a passing test.
+
+## 4. See a patch fix a failing check
+
+In a fresh directory, reopen a separate JavaScript repair with a deliberately missing block. Inspect the proposed edit before approving it on the disposable copy.
+
+~~~sh
+shrapnel recover --demo --out junior.sqlite
+shrapnel --app junior.sqlite export-files --out before
+shrapnel --app junior.sqlite resume 1 --step 3 true
+shrapnel --app junior.sqlite export-files --out after
 diff -u before/alerts.mjs after/alerts.mjs
 ~~~
 
-To decline instead, supply false at step 3. No other directory changes.
-You can also check the two reviewed exports if you have Node installed.
-The first fails at five errors. The second exits successfully.
+The alert now fires at five errors. With Node installed, run `node before/check.mjs` to see the failure and `node after/check.mjs` to see all three checks pass.
 
-~~~sh
-node before/check.mjs
-node after/check.mjs
-~~~
+## Keep your recordings private
 
-Only use trusted checkpoints. They contain source code, table data, model
-inputs and answers in clear text. Keep a copy away from the agent machine.
-The checksum checks integrity. It cannot identify the author.
-
-[Source and limitations](https://github.com/joshcirre/shrapnel/blob/main/docs/recovery.md)
+A recording may contain source, table data, prompts and replies in clear text. Only open recordings from a source you trust. A digest checks the payload against a known value. It cannot establish authorship. Keep a separate backup and a copy of the CLI that wrote the recording.

@@ -1,4 +1,5 @@
 /target
+/release/__pycache__/
 /.shrapnel
 *.sqlite*
 *.shrun

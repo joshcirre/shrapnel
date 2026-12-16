@@ -1,52 +1,39 @@
 #!/bin/sh
-# Stage an unsigned preview locally. No registry, hosting or release API.
+# With --build, stage exactly HEAD. Never include untracked files or local Cargo overrides.
 set -eu
 cd "$(dirname "$0")/.."
-umask 077
-bin=${SHRAPNEL_DIST_BIN:-target/dist/shrapnel}
-if [ ! -x "$bin" ]; then
-  echo 'Build ./shr dist before packaging.' >&2
-  exit 1
+if [ "${1-}" != --build ]; then
+    exec python3 -B release/kit.py package "$@"
 fi
-case $(uname -s) in
-  Darwin) os=macos ;;
-  Linux) os=linux ;;
-  *) echo 'Package this preview on macOS or Linux.' >&2; exit 1 ;;
+case "${2-}" in
+    macos-arm64) [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || { echo 'Use an Apple Silicon Mac.' >&2; exit 1; } ;;
+    linux-arm64) platform=linux/arm64 ;;
+    linux-x86_64) platform=linux/amd64 ;;
+    *) echo 'Usage: release/package.sh --build macos-arm64|linux-arm64|linux-x86_64' >&2; exit 2 ;;
 esac
-case $(uname -m) in
-  arm64|aarch64) arch=arm64 ;;
-  x86_64) arch=x86_64 ;;
-  *) echo 'Unrecognized architecture.' >&2; exit 1 ;;
-esac
-version=$("$bin" --version | awk '$1=="shrapnel"{print $2}')
-test -n "$version"
-name="shrapnel-$version-preview-$os-$arch"
-mkdir -p target/release-preview
-stage=$(mktemp -d target/release-preview/build.XXXXXXXX)
+[ "$#" -eq 2 ] || { echo 'Pass exactly one build target.' >&2; exit 2; }
+commit=$(git rev-parse --verify HEAD)
+[ "${SHRAPNEL_REVISION:-$commit}" = "$commit" ] || { echo 'HEAD does not match SHRAPNEL_REVISION.' >&2; exit 1; }
+export SHRAPNEL_REVISION="$commit"
+out="$PWD/target/packages"
+mkdir -p "$out"
+stage=$(mktemp -d "$PWD/target/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-mkdir "$stage/$name"
-cp "$bin" "$stage/$name/shrapnel"
-chmod 755 "$stage/$name/shrapnel"
-cp release/TRY.md "$stage/$name/"
-(
-  cd "$stage/$name"
-  PATH="" ./shrapnel recover --demo --out offline.sqlite >recovery.json
-  grep -q '"reused": 2' recovery.json
-  grep -q '"effect": "Review.approve"' recovery.json
-  PATH="" ./shrapnel --app offline.sqlite replay 1 >replay.json
-  grep -q '"verified": true' replay.json
-  rm offline.sqlite recovery.json replay.json
-)
-(
-  cd "$stage"
-  COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name/shrapnel" "$name/TRY.md"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-    sha256sum -c "$name.tar.gz.sha256"
-  else
-    shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
-    shasum -a 256 -c "$name.tar.gz.sha256"
-  fi
-  mv "$name.tar.gz" "$name.tar.gz.sha256" ..
-)
-printf '%s\n' "Staged target/release-preview/$name.tar.gz"
+git archive --format=tar --output="$stage/source.tar" "$commit"
+printf 'Building %s from %s (committed files only)\n' "$2" "$commit"
+if [ "$2" = macos-arm64 ]; then
+    mkdir "$stage/src"
+    tar -xf "$stage/source.tar" -C "$stage/src"
+    (
+        cd "$stage/src"
+        unset SHRAPNEL_EMBED SHRAPNEL_DIST_BIN RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR
+        cargo test --locked
+        ./shr dist
+        ./release/package.sh --out "$out"
+    )
+else
+    # The Bookworm toolchain sets a consistent glibc baseline across hosted runners.
+    docker run --rm -i --platform "$platform" -e SHRAPNEL_REVISION -v "$out:/out" -w /src \
+        rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 \
+        sh -ec 'tar -xf -; cargo test --locked; ./shr dist; ./release/package.sh --out /out' < "$stage/source.tar"
+fi

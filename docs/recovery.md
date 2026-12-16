@@ -125,6 +125,14 @@ These are three small examples. Model versions can disagree. A different proposa
 * The current `capture` limit is 1–256 relative text files, 1 MiB combined. Hidden paths, symlinks and ambiguous names are refused. The full payload is limited to 2 MiB, including repeated arguments and replies. The outer input is capped at 4 MiB. The loaded model has its own context limit. Start with a small failing example.
 * This is an experimental format. Keep the CLI version that wrote a recording and a separate backup. Reopening a saved workflow runs its recorded source. Applying a newly edited workflow to arbitrary history or reversing a deployment is outside this example.
 
+## Recording compatibility
+
+Run `shrapnel version --json` to see the formats, interpreter ABI and features your binary supports. The [first alpha](alpha.md) reads `shrapnel.checkpoint/1` and `shrapnel.checkpoint/2`. It writes format 2. Keep the original if you need to reopen a recording in an older CLI.
+
+Format 2 records the writer version, interpreter ABI, required workflow features and read binding names. The runtime checks the header before creating a database. It derives the expected requirements again from the verified program. Unsupported features or inconsistent requirements stop recovery, even when opening only the first step. A version hint in a file never triggers a download.
+
+The checkpoint digest identifies the saved investigation. The header is outside that digest. Re-exporting a legacy recording can change the file's byte checksum while preserving its investigation digest. The writer field is a hint supplied by the file. Verify its origin separately. A listed binding describes a provider contract and grants no access to an external service.
+
 ## Measurements
 
 See the [recorded results](../bench/recovery.json) and [benchmark](../bench/recovery.mjs). The two ways of reaching review start with different information. Recovery already has the answers. A fresh run must produce them.

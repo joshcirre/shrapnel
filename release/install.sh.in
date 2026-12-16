@@ -1,0 +1,194 @@
+#!/bin/sh
+# Generated for one immutable release. Trust this script before running it.
+# The hashes below are part of the installer, never fetched from a mirror.
+set -eu
+
+fail_install() { printf 'shrapnel: %s\n' "$*" >&2; exit 1; }
+installer_help() {
+    cat <<'HELP'
+Install Shrapnel @version@ (@revision@)
+  sh install.sh [--from DIRECTORY | --download] [--prefix ABSOLUTE_PATH] [--version @version@]
+  sh install.sh --use VERSION | --rollback | --uninstall [--prefix ABSOLUTE_PATH]
+
+Defaults to the archives beside this installer and $HOME/.local.
+Only --download contacts GitHub. Uninstall removes managed versions, never projects.
+HELP
+}
+
+# Never accept paths from a version file or symlink.
+valid_version() {
+    case "$1" in ''|.*|*[!0-9A-Za-z.+-]*) return 1 ;; esac
+    case "$1" in [0-9]*) return 0 ;; *) return 1 ;; esac
+}
+
+file_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum=$(sha256sum < "$1") || return 1
+    else
+        sum=$(shasum -a 256 < "$1") || return 1
+    fi
+    printf '%s\n' "${sum%% *}"
+}
+
+check_version() {
+    valid_version "$1" || fail_install "Invalid installed version."
+    slot="$store/v$1"
+    [ -d "$slot" ] && [ ! -L "$slot" ] && [ -f "$slot/.files" ] && [ ! -L "$slot/.files" ] ||
+        fail_install "No managed installation of $1 in $prefix."
+    # Compare this exact list. Never interpret file names from a mutable checksum file.
+    : > "$tmp/actual"
+    for entry in $contents; do
+        [ -f "$slot/$entry" ] && [ ! -L "$slot/$entry" ] || fail_install "Unexpected file in $slot."
+        file_hash "$slot/$entry" >> "$tmp/actual" || fail_install "Cannot hash $entry."
+    done
+    cmp -s "$slot/.files" "$tmp/actual" || fail_install "Files in $slot changed. Leaving them in place."
+}
+
+install_shrapnel() {
+    umask 077
+    version='@version@'
+    prefix=${HOME:?Set HOME}/.local
+    source_dir=
+    action=install
+    requested=
+    use=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --help|-h) installer_help; return ;;
+            --prefix|--from|--version|--use)
+                [ -n "${2-}" ] || fail_install "$1 needs a value."
+                case "$1" in
+                    --prefix) prefix=$2 ;;
+                    --from) source_dir=$2 ;;
+                    --version) requested=$2 ;;
+                    --use) [ "$action" = install ] || fail_install "Choose a single action."; action=use; use=$2 ;;
+                esac
+                shift ;;
+            --download|--rollback|--uninstall)
+                [ "$action" = install ] || fail_install "Choose a single action."
+                action=${1#--} ;;
+            *) fail_install "Unknown option $1. Try --help." ;;
+        esac
+        shift
+    done
+    [ -z "$requested" ] || [ "$requested" = "$version" ] || fail_install "This installer is pinned to $version."
+    [ -z "$source_dir" ] || [ "$action" = install ] || fail_install "--from is only for local installation."
+    case "$prefix" in /?*) ;; *) fail_install "Use an absolute, private installation prefix." ;; esac
+    command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+        fail_install "Install sha256sum or shasum first."
+
+    if [ "$action" = install ] || [ "$action" = download ]; then
+        case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64) platform=macos-arm64; expected='@macos-arm64@' ;;
+            Linux-aarch64|Linux-arm64) platform=linux-arm64; expected='@linux-arm64@' ;;
+            Linux-x86_64) platform=linux-x86_64; expected='@linux-x86_64@' ;;
+            *) fail_install "Supported systems are macOS Apple Silicon and 64-bit Linux (arm64 or x86-64)." ;;
+        esac
+        case "$platform" in linux-*)
+            libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || :)
+            case "$libc" in "glibc "*) ;; *) fail_install "Linux requires glibc 2.34 or newer." ;; esac
+            libc=${libc#glibc }
+            major=${libc%%.*}; minor=${libc#*.}
+            [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "${minor%%.*}" -ge 34 ]; } ||
+                fail_install "Linux requires glibc 2.34 or newer." ;;
+        esac
+        name="shrapnel-v$version-$platform"
+        if [ "$action" = install ]; then
+            [ -n "$source_dir" ] || source_dir=$(dirname "$0")
+            [ -f "$source_dir/$name.tar.gz" ] || fail_install "Missing $name.tar.gz. Use --from DIRECTORY."
+        fi
+    fi
+
+    store=$prefix/lib/shrapnel
+    link=$prefix/bin/shrapnel
+    contents="shrapnel LICENSE TRY.md build.json THIRD-PARTY.txt RUST-LICENSES.html .archive"
+    if [ -e "$store" ] || [ -L "$store" ]; then
+        [ ! -L "$store" ] && [ -d "$store" ] && [ -f "$store/.installer-v1" ] &&
+            [ ! -L "$store/.installer-v1" ] || fail_install "Unmanaged directory $store. Choose a different --prefix."
+    else
+        case "$action" in install|download) ;; *) fail_install "No installation in $prefix." ;; esac
+        [ ! -e "$link" ] && [ ! -L "$link" ] || fail_install "Won't replace $link."
+        mkdir -p "$prefix/bin" "$prefix/lib"
+        mkdir "$store"
+        : > "$store/.installer-v1"
+    fi
+    mkdir "$store/.lock" 2>/dev/null || fail_install "Installation locked. Check $store/.lock."
+    tmp="$store/.lock"
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    current=
+    if [ -L "$link" ]; then
+        target=$(readlink "$link")
+        current=${target#../lib/shrapnel/v}
+        current=${current%/shrapnel}
+        [ "$target" = "../lib/shrapnel/v$current/shrapnel" ] || fail_install "Won't replace $link."
+        check_version "$current"
+    elif [ -e "$link" ]; then
+        fail_install "Won't replace $link."
+    fi
+    case "$action" in
+        uninstall)
+            for dir in "$store"/v*; do
+                [ -e "$dir" ] || continue
+                check_version "${dir##*/v}"
+            done
+            if [ -n "$current" ]; then rm "$link"; fi
+            for dir in "$store"/v*; do
+                [ -e "$dir" ] || continue
+                for entry in $contents .files; do rm "$dir/$entry"; done
+                rmdir "$dir" 2>/dev/null || printf 'Kept extra files in %s\n' "$dir"
+            done
+            rm -f "$store/.previous"
+            rm -f "$tmp/actual"
+            rmdir "$tmp"
+            trap - EXIT
+            # Preserve the ownership marker when the directory contains unrelated files.
+            if [ "$(ls -A "$store")" = .installer-v1 ]; then
+                rm "$store/.installer-v1"
+                rmdir "$store"
+            fi
+            printf 'Removed Shrapnel from %s\n' "$prefix"
+            return ;;
+        rollback)
+            [ -f "$store/.previous" ] && [ ! -L "$store/.previous" ] || fail_install "No earlier version installed."
+            use=$(cat "$store/.previous")
+            check_version "$use" ;;
+        use) check_version "$use" ;;
+        install|download)
+            use=$version
+            archive="$tmp/package.tar.gz"
+            if [ "$action" = download ]; then
+                curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 -o "$archive" \
+                    "https://github.com/joshcirre/shrapnel/releases/download/v$version/$name.tar.gz"
+            else
+                cat < "$source_dir/$name.tar.gz" > "$archive"
+            fi
+            [ "$(file_hash "$archive")" = "$expected" ] || fail_install "SHA-256 mismatch for $name. Nothing activated."
+            if [ -e "$store/v$version" ] || [ -L "$store/v$version" ]; then
+                check_version "$version"
+                [ "$(cat "$slot/.archive")" = "$expected" ] || fail_install "This version has different contents."
+            else
+                tar -xzf "$archive" -C "$tmp"
+                slot="$tmp/$name"
+                printf '%s\n' "$expected" > "$slot/.archive"
+                for entry in $contents; do file_hash "$slot/$entry" >> "$slot/.files"; done
+            fi ;;
+    esac
+    # Ignore a project pin in the invocation directory. Verify before switching the active link.
+    (cd "$tmp" && "$slot/shrapnel" doctor --json >/dev/null) || fail_install "Offline self-test failed."
+    case "$("$slot/shrapnel" --version)" in "shrapnel $use ("*) ;; *) fail_install "Unexpected executable version." ;; esac
+    if [ "$slot" != "$store/v$use" ]; then mv "$slot" "$store/v$use"; fi
+    if [ "$current" != "$use" ]; then
+        if [ -n "$current" ]; then
+            [ ! -d "$store/.previous" ] || fail_install "Unexpected directory at $store/.previous."
+            printf '%s\n' "$current" > "$tmp/previous"
+            mv -f "$tmp/previous" "$store/.previous"
+        fi
+        ln -s "../lib/shrapnel/v$use/shrapnel" "$tmp/shrapnel"
+        mv -f "$tmp/shrapnel" "$link"
+    fi
+    printf 'Shrapnel %s is ready at %s\nTry "%s" demo\n' "$use" "$link" "$link"
+    case ":$PATH:" in *":$prefix/bin:"*) ;; *) printf 'Add %s to PATH to use shrapnel by name.\n' "$prefix/bin" ;; esac
+}
+
+install_shrapnel "$@"

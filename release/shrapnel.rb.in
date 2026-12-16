@@ -1,0 +1,37 @@
+# Generated for @revision@. Stage only. URLs become usable after a public release.
+class Shrapnel < Formula
+  desc "Build, replay and branch agent workflows offline"
+  homepage "https://github.com/joshcirre/shrapnel"
+  version "@version@"
+  license "MIT"
+
+  base = "https://github.com/joshcirre/shrapnel/releases/download/v@version@/shrapnel-v@version@"
+
+  on_macos do
+    depends_on arch: :arm64
+    url "#{base}-macos-arm64.tar.gz"
+    sha256 "@macos-arm64@"
+  end
+
+  on_linux do
+    on_arm do
+      url "#{base}-linux-arm64.tar.gz"
+      sha256 "@linux-arm64@"
+    end
+    on_intel do
+      url "#{base}-linux-x86_64.tar.gz"
+      sha256 "@linux-x86_64@"
+    end
+  end
+
+  def install
+    bin.install "shrapnel"
+    doc.install "TRY.md", "LICENSE", "THIRD-PARTY.txt", "RUST-LICENSES.html", "build.json"
+  end
+
+  test do
+    assert_match "shrapnel #{version}", shell_output("#{bin}/shrapnel --version")
+    assert_match "awaiting_review", shell_output("#{bin}/shrapnel demo --json --save plan.shrun")
+    assert_match '"verified": true', shell_output("#{bin}/shrapnel recover plan.shrun")
+  end
+end

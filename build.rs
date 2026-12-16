@@ -70,6 +70,12 @@ fn embed() -> anyhow::Result<()> {
     let file = PathBuf::from(
         env::var_os("SHRAPNEL_EMBED").unwrap_or_else(|| "apps/fire-drill/live.shr".into()),
     );
+    let kind = if file == std::path::Path::new("apps/fire-drill/live.shr") {
+        "fire-drill"
+    } else {
+        "custom"
+    };
+    println!("cargo:rustc-env=SHRAPNEL_EMBEDDED_PROJECT={kind}");
     anyhow::ensure!(
         file.extension().is_some_and(|ext| ext == "shr"),
         "SHRAPNEL_EMBED must point at a trusted .shr file"

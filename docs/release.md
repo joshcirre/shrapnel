@@ -1,42 +1,93 @@
-# Shrapnel developer preview
+# Stage a Shrapnel alpha
 
-The first release should let someone prove one thing. An agent started a repair on one machine. You can finish reviewing exactly that repair on another machine, without running the model again.
+[Install the private alpha](alpha.md) or [recover Junior in a browser](https://shrapnel-lang.pages.dev/). This page describes the maintainer workflow. The scripts build from a Git commit. Staging never tags a commit, publishes a release or pushes an image.
 
-## Try the source preview now
+## Release inputs
 
-[Recover Junior in a browser](https://shrapnel-lang.pages.dev/), then repeat it in a local checkout. With Rustup and a C toolchain, these commands build the CLI, inspect the included checkpoint and create a new SQLite workspace.
+1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile and user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
+2. Run the [repository checks](../README.md#verify). Keep the two original format 1 recordings as compatibility fixtures. A release must reopen both and write format 2 with the same payload digest.
+3. Commit the source. The native build helper exports exactly `HEAD` into a temporary directory. It ignores uncommitted edits. The build embeds the full Git revision, platform and interpreter contract. Confirm them with `shrapnel version --json`.
+
+Use Git, Python 3.9+, Rustup, a C toolchain and the pinned Rust version. Linux builders use Docker and Debian 12 to keep the glibc baseline consistent. The CLI distribution embeds the standard Fire Drill workspace, SQLite and the three browser runtimes. Model weights, live credentials, private projects, the website and its fonts stay outside the package.
+
+## Build the three archives
+
+Run the matching command at the repository root on each target. Prefer native runners. Cross-platform Docker on Apple Silicon requires an x86-64 emulator for the Intel build.
 
 ~~~sh
-./shr recover --demo
-./shr recover --demo --out review.sqlite
-./shr --app review.sqlite replay 1
+export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
+./release/package.sh --build macos-arm64
+./release/package.sh --build linux-arm64
+./release/package.sh --build linux-x86_64
 ~~~
 
-With Node 22.14 or later, run `node examples/recover.mjs` to reproduce the failing and passing checks. A new model or Docker installation is unnecessary. For a fresh local repair, see [Run Junior on your own files](recovery.md#run-junior-on-your-own-files).
+Each command runs the Rust tests, builds the distribution, exercises the CLI in a fresh directory with an empty PATH, and writes one archive to `target/packages/`. Copy the three files into one directory at the same commit. A package can also be made from an existing trusted binary using `./release/package.sh --binary PATH --out DIRECTORY` with the matching revision exported. Use the [signing instructions](#optional-signing-for-a-future-distribution) before assembling a signed kit.
 
-## Stage an unsigned archive
+The archives have stable file ordering, modes, timestamps and gzip metadata. They contain the executable, build data, walkthrough, MIT license, locked third-party notices and Rust library notices. Repackaging identical inputs should produce identical bytes. Toolchain, SDK and signing differences can change the binary.
 
-Run from the repository root on the target system. The [script](../release/package.sh) tests the staged executable with an empty PATH and produces an archive and a SHA-256 sidecar under `target/release-preview/`. The archive includes the CLI and a [short walkthrough](../release/TRY.md). It contains no user checkpoint, model weights, tokens or project checkout. The built-in public example travels inside the CLI.
+## Assemble and check
+
+Use a fresh directory for every attempt. The assembler rejects missing platforms, mixed commits or compatibility contracts, unintended files and modified executables. It reads archives in memory without running their contents.
 
 ~~~sh
+export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
+kit=target/alpha/v0.1.0-alpha.1
+python3 -B release/test_kit.py
+python3 -B release/kit.py assemble target/packages --out "$kit"
+python3 -B release/kit.py verify "$kit"
+./tests/install.sh "$kit"
+~~~
+
+The installer test runs in a temporary home. Repeat it on each OS and CPU. It covers installation into a path with spaces, a wrong version, tampered input, a conflicting binary, a failed upgrade, version switching, rollback and uninstall. The upgrade fixtures simulate older and broken versions. The current release archive is real.
+
+- `manifest.json` records the revision, recording formats, features, exact binary and archive SHA-256 values.
+- `install.sh` pins all three archive hashes. The default source is the local kit. Only explicit `--download` requests a GitHub asset. It will need a reachable public release.
+- `Formula/shrapnel.rb` is ready for review in a future [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap). Its URLs are dormant until publication.
+- `SHA256SUMS` covers the archives, installer, manifest, license, walkthrough and formula. Trust the installer or verify a signature from a separate source before use.
+
+The [manual Actions workflow](../.github/workflows/alpha.yml) builds on three native runners, combines their artifacts and rehearses installation on each. It has read-only repository permissions. A manual dispatch stores unsigned artifacts in GitHub Actions for three days. Skip dispatch for local-only staging.
+
+## Run without a checkout
+
+Build local images from verified kit contents with Docker Buildx. No registry push occurs. The pinned Debian runtime includes only the CLI package and its notices. The unprivileged default command runs the demo. For a live application with examples use the [source Dockerfile](../Dockerfile) instead.
+
+~~~sh
+python3 -B release/kit.py image "$kit" --platform linux-arm64
+python3 -B release/kit.py image "$kit" --platform linux-x86_64
+export SHRAPNEL_IMAGE=shrapnel:0.1.0-alpha.1-linux-arm64
+docker run --rm --read-only --network none "$SHRAPNEL_IMAGE" demo --json
+./tests/portable.sh
+./integrations/junior/verify-portable.sh
+~~~
+
+Select the native image for the host. The last two tests use Node and a local Rust toolchain. The Junior test also needs `workerd` on PATH or `WORKERD_BIN`. They verify native-to-Linux handoff, pending approval, a portable site and the same saved decision inside a local Worker. They do not deploy a service.
+
+## Optional signing for a future distribution
+
+Leave this section out of unsigned builds. Keep keys and profiles outside the project. The [macOS helper](../release/sign-macos.sh) operates on a new copy. Code signing requests a secure timestamp from Apple. The separate notarization step uploads a ZIP to Apple. Run these steps only for an authorized release with a Developer ID Application identity and a configured [notarytool profile](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+
+~~~sh
+export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
 ./shr dist
-node --test tests/standalone.mjs
-./release/package.sh
-(cd target/release-preview && shasum -a 256 -c *.sha256)
+./release/sign-macos.sh sign target/dist/shrapnel target/signed "$DEVELOPER_ID"
+./release/sign-macos.sh verify target/signed/shrapnel
+./release/sign-macos.sh submit-to-apple target/signed/shrapnel "$NOTARY_PROFILE"
+./release/package.sh --binary target/signed/shrapnel --developer-id --out target/signed-packages
 ~~~
 
-On Linux, use `sha256sum -c *.sha256` where `shasum` is unavailable. This is local staging. The script never creates tags, uploads packages or changes a registry. Paths and commands inside the walkthrough use `./shrapnel` in place of the source wrapper `./shr`.
+Use a clean checkout for the direct build. Retain the accepted Apple submission ID. A verified Developer ID signature alone does not establish notarization. Combine this archive with the two same-revision Linux archives and rerun assembly in a fresh directory. Test the resulting download under Gatekeeper on a clean Mac. Distribute the desktop experiment separately only after its own review and signing.
 
-## Before publishing binaries
+For the final kit, use OpenSSH with a release key and a separate trusted `allowed_signers` file. Use a fixture key to test the process on disposable data. Never bundle private keys or accept a new trusted identity from the archive itself.
 
-1. Pick a release commit and a license for redistribution. Check the notices for the dependencies and fonts. Keep the model install separate and opt-in.
-2. Run [the repository checks](../README.md#verify) from a clean checkout. Verify the published example, with the digest recorded in [the guide](recovery.md#reopen-the-public-example), in a clean directory on each target. Include the [network-disabled Linux test](../tests/portable.sh).
-3. Stage native builds for each tested target. Start with Apple Silicon and Linux arm64. Add Linux x86-64 after testing the same recovery on an x86-64 runner. Document the supported OS versions and the runtime dependencies for the actual binaries.
-4. Sign the artifacts and checksum list, notarize the macOS distribution and check the downloaded archives on clean machines. Publish a GitHub **prerelease** with the exact commit, platform list, checksum instructions, format version and limitations. Keep `publish = false` until a library API is intentional.
-5. The CLI comes first. Keep the [Junior plugin](../integrations/junior/README.md) and [MCP server](../integrations/mcp/README.md) as opt-in source integrations until their input and output contracts stabilize.
+~~~sh
+./release/checksums.sh sign "$kit" "$RELEASE_KEY"
+./release/checksums.sh verify "$kit" "$ALLOWED_SIGNERS" "$RELEASE_IDENTITY"
+~~~
 
-## What to show
+The detached signature covers `SHA256SUMS` under the `shrapnel-release` namespace. Any change to an archive or the installer requires a new kit and signature. Verification checks the signer first and then all listed files.
 
-Record one take. Run the failing test. Ask Junior for a patch. Stop the agent before approval. Remove its disposable workspace. Hand only the saved file to an offline second machine, restore the review, inspect the original diagnosis and approve on the copy. Show the same test passing. Keep the original checkout open beside it.
+## Public release gate
 
-Measure whether people can do this with their own files. A useful first trial is five engineers outside the project, each with a small failing test. Ask them to restore a review on another machine and report how long it took, whether the proposal matched and whether they needed help. Count a repeated completed model request, a carried approval or a changed original checkout as a failure. Use their findings to choose the next runtime work.
+Before announcing a release, confirm repository access, independently verify the artifacts on clean native hosts and review dependency notices. Publish a GitHub prerelease only after explicit approval. Include the commit, support matrix, known limits, archive hashes, signature and verification instructions. Check [release integrity](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity), then retest the exact downloads and the tap before sharing install commands. Never ask testers to bypass Gatekeeper.
+
+For the first private trial, give five engineers the [walkthrough](../release/TRY.md). See whether four can recover the investigation and save a different plan within five minutes without assistance. Requiring a credential, repeating a recorded model call or silently carrying an approval counts as a failure.

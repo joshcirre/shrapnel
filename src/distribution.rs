@@ -14,6 +14,8 @@ fn info() -> Value {
         "revision": option_env!("SHRAPNEL_REVISION"),
         "target": TARGET,
         "embedded_web": crate::assets::bundled(),
+        "embedded_project": option_env!("SHRAPNEL_EMBEDDED_PROJECT"),
+        "cloud": cfg!(feature = "cloud"),
         "interpreter_abi": recovery::ABI,
         "features": recovery::FEATURES,
         "reads": [recovery::LEGACY, recovery::FORMAT],

@@ -1,0 +1,96 @@
+name: Stage alpha (manual, unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SHRAPNEL_REVISION: ${{ github.sha }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - target: macos-arm64
+            runner: macos-15
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Rust and the desktop example
+        if: runner.os == 'macOS'
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo build --locked
+          ./shr dist
+          ./examples/desktop/build.sh
+      - run: ./release/package.sh --build ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: target/packages/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: target/packages
+      - run: |
+          python3 -B release/test_kit.py
+          python3 -B release/kit.py assemble target/packages --out target/kit
+          python3 -B release/kit.py verify target/kit
+          ruby -c target/kit/Formula/shrapnel.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-kit
+          path: target/kit/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  install:
+    name: Rehearse ${{ matrix.target }}
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-kit
+          path: target/kit
+      - run: |
+          python3 -B release/kit.py verify target/kit
+          ./tests/install.sh target/kit
+      - name: Test the container without network access
+        if: runner.os == 'Linux'
+        run: python3 -B release/kit.py image target/kit --platform ${{ matrix.target }}

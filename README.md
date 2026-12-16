@@ -4,6 +4,12 @@
 
 Shrapnel is a programming language for agents that can resume from a saved step. You write the agent in Shrapnel. The code it fixes can stay in its original language.
 
+**Private alpha · 0.1.0-alpha.1** · [Install the local kit](docs/alpha.md) · [Five-minute walkthrough](release/TRY.md) · [Mac window experiment](examples/desktop/README.md) · [MIT license](LICENSE)
+
+Once installed, run `shrapnel demo --save compare.shrun`. Junior had a plan for a failing GitHub check. Try a different plan with the same evidence, then use `shrapnel recover compare.shrun` to open it on another machine. Both plans wait for your review.
+
+## Try the repair from source
+
 Junior found a bug in a JavaScript app. An alert should fire on the fifth error, but it waits for the sixth. Junior proposed a fix. Imagine losing the machine before you open the review.
 
 Try this from the repository root with Rustup and a C toolchain. After the first build, the example works offline.
@@ -33,7 +39,7 @@ The [same agent](examples/repair-check.mjs) has also repaired a Python function 
 
 **Developer preview.** Keep a trusted copy of the checkpoint on another machine. It contains the agent program, its starting tables and its recorded requests and answers in plain text. It can only recover data you saved.
 
-[Recovery walkthrough and measurements](docs/recovery.md) · [Preview packages](docs/release.md) · [Junior plugin](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+[Recovery walkthrough and measurements](docs/recovery.md) · [Stage the alpha](docs/release.md) · [Junior plugin](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
 ## Other experiments
 

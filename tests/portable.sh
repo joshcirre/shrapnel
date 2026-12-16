@@ -80,7 +80,7 @@ set -- --project /demos/box-office/=apps/box-office.shr \
 cp target/wasm32-unknown-unknown/web/shrapnel.wasm "$work/player.wasm"
 cp target/room-runtime/wasm32-unknown-unknown/web/shrapnel.wasm "$work/session.wasm"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  -v "$PWD/website:/source:ro" -v "$PWD/examples/on-call:/fixture:ro" -v "$work:/work" "$image" \
+  -v "$PWD/website:/source:ro" -v "$PWD/apps:/desk/apps:ro" -v "$PWD/examples/on-call:/fixture:ro" -v "$work:/work" "$image" \
   --app /source/home.shr site --out /work/container-site \
   --checkpoint /fixture/review.shrun --checks /fixture --lab /source/lab.shr \
   --practice /compare/try/=/source/shipping.shr --session-wasm /work/session.wasm \
@@ -135,7 +135,7 @@ checkout=apps/fire-drill/checkout.shr
 ./shr --app "$checkout" play 2 --save "$work/turn.json" >/dev/null
 docker_player() {
   docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-    -v "$work:/work" "$image" --app "$checkout" "$@"
+    -v "$PWD/apps:/desk/apps:ro" -v "$work:/work" "$image" --app "$checkout" "$@"
 }
 docker_player play --agent --from /work/turn.json 2 2 --save /work/agent.json >/dev/null
 ./shr --app "$checkout" play --from "$work/agent.json" | grep '"Payment requests": 1'

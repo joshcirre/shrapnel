@@ -1,0 +1,121 @@
+#!/bin/sh
+# Run against a complete local kit on each native target. Uses no credentials or network.
+set -eu
+kit=$(cd "${1:?Pass the staged kit directory}" && pwd)
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/shrapnel-install.XXXXXXXX")
+trap 'rm -rf "$sandbox"' EXIT
+export HOME="$sandbox/home"
+mkdir -p "$HOME"
+cd "$sandbox"
+prefix="$HOME/with spaces"
+bin="$prefix/bin/shrapnel"
+install_cli() { sh "$kit/install.sh" --prefix "$prefix" "$@" > output; }
+reject_install() {
+    if "$@" > output 2>error; then echo "Unexpected success: $*" >&2; exit 1; fi
+    test -s error
+}
+digest_file() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi
+}
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) platform=macos-arm64 ;;
+    Linux-aarch64|Linux-arm64) platform=linux-arm64 ;;
+    Linux-x86_64) platform=linux-x86_64 ;;
+    *) exit 2 ;;
+esac
+set -- "$kit"/shrapnel-v*-"$platform".tar.gz
+test "$#" -eq 1 && test -f "$1"
+archive=$1
+name=${archive##*/}
+version=${name#shrapnel-v}
+version=${version%-"$platform".tar.gz}
+sh -n "$kit/install.sh"
+reject_install install_cli --version 0.0.0-alpha.0
+reject_install install_cli --prefix relative
+reject_install install_cli --use ../../something
+reject_install install_cli --from "$kit" --download
+test ! -e "$prefix"
+
+# Preserve an existing executable and a dangling symlink.
+mkdir -p "$prefix/bin"
+printf 'keep me\n' > "$bin"
+reject_install install_cli
+test "$(cat "$bin")" = "keep me"
+rm "$bin"
+ln -s ../missing "$bin"
+reject_install install_cli
+test "$(readlink "$bin")" = ../missing
+rm "$bin"
+mkdir damaged
+printf 'invalid gzip' > "damaged/$name"
+reject_install install_cli --from damaged
+grep -q 'SHA-256 mismatch' error
+test ! -e "$bin" && test ! -L "$bin"
+
+# Simulate the previous release and a broken successor. Only these fixtures are fake.
+fixture() {
+    v=$1
+    folder="shrapnel-v$v-$platform"
+    mkdir -p "$v/$folder"
+    # $1 is evaluated by the fixture when the installer invokes it.
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\ncase "$1" in --version) echo "shrapnel %s (fixture)" ;; doctor) exit %s ;; *) exit 1 ;; esac\n' \
+        "$v" "$2" > "$v/$folder/shrapnel"
+    chmod +x "$v/$folder/shrapnel"
+    for file in LICENSE TRY.md build.json THIRD-PARTY.txt RUST-LICENSES.html; do
+        printf 'fixture\n' > "$v/$folder/$file"
+    done
+    (cd "$v" && COPYFILE_DISABLE=1 tar -czf "$folder.tar.gz" "$folder")
+    original=$(digest_file "$archive")
+    changed=$(digest_file "$v/$folder.tar.gz")
+    sed -e "s/$version/$v/g" -e "s/${original%% *}/${changed%% *}/g" "$kit/install.sh" > "$v/install.sh"
+    sh "$v/install.sh" --prefix "$prefix" > output
+}
+fixture 0.0.0-alpha.0 0
+reject_install install_cli --rollback
+# Installation ignores unrelated pins in the caller's directory.
+printf '99.9.9\n' > .shrapnel-version
+install_cli --from "$kit" --version "$version"
+if "$bin" doctor --json > pin.json; then echo "Accepted mismatched pin" >&2; exit 1; fi
+grep -q '"ok":false' pin.json
+rm .shrapnel-version
+install_cli
+"$bin" --version | grep -F "shrapnel $version ("
+"$bin" doctor --json | grep -q '"ok":true'
+"$bin" demo --json --save example.shrun | grep -q '"status":"awaiting_review"'
+"$bin" recover example.shrun | grep -q '"verified": true'
+"$bin" new investigation --template agent >/dev/null
+(cd investigation && "$bin" test && "$bin" doctor >/dev/null)
+reject_install install_cli --from damaged
+reject_install fixture 0.0.0-alpha.2 1
+grep -q "Offline self-test failed" error
+"$bin" --version | grep -F "shrapnel $version ("
+install_cli --rollback
+"$bin" --version | grep -F '0.0.0-alpha.0 (fixture)'
+install_cli --rollback
+"$bin" --version | grep -F "shrapnel $version ("
+install_cli --use 0.0.0-alpha.0
+install_cli --use "$version"
+reject_install install_cli --use 9.9.9
+store="$prefix/lib/shrapnel"
+mkdir "$store/.lock"
+reject_install install_cli
+rmdir "$store/.lock"
+cp "$store/v$version/TRY.md" original
+printf 'changed\n' >> "$store/v$version/TRY.md"
+reject_install install_cli --uninstall
+test -x "$bin"
+cp original "$store/v$version/TRY.md"
+touch "$store/keep" "$prefix/bin/other"
+install_cli --uninstall
+test ! -e "$bin" && test ! -L "$bin"
+test ! -d "$store/v$version" && test ! -d "$store/v0.0.0-alpha.0"
+test -e "$store/keep" && test -e "$prefix/bin/other"
+test -f example.shrun && test -f investigation/app.shr
+test ! -e "$HOME/.profile"
+# Also cover a fresh default prefix, including complete cleanup.
+sh "$kit/install.sh" >/dev/null
+test -x "$HOME/.local/bin/shrapnel"
+sh "$kit/install.sh" --uninstall >/dev/null
+test ! -e "$HOME/.local/lib/shrapnel"
+echo "Verified $platform installation, replay, failed upgrades, rollback and uninstall"

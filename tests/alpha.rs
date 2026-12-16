@@ -193,6 +193,14 @@ fn project_pins_and_private_recordings_are_visible_to_the_toolchain() {
     let dir = tmp.path();
     let info = json_ok(dir, &["version", "--json"]);
     assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(info["revision"], json!(option_env!("SHRAPNEL_REVISION")));
+    assert_eq!(info["target"], env!("SHRAPNEL_TARGET"));
+    assert_eq!(info["cloud"], cfg!(feature = "cloud"));
+    assert_eq!(
+        info["embedded_project"].is_string(),
+        cfg!(feature = "embed")
+    );
+    assert_eq!(json_ok(dir, &["doctor", "--json"])["build"], info);
     assert_eq!(info["writes"], "shrapnel.checkpoint/2");
     assert_eq!(info["reads"].as_array().unwrap().len(), 2);
     for template in ["agent", "inbox"] {

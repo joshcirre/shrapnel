@@ -3,6 +3,10 @@ apps/repair.shr text eol=lf
 apps/junior-check.shr text eol=lf
 apps/junior-turn.shr text eol=lf
 release/*.sh text eol=lf
+release/*.in text eol=lf
+release/*.py text eol=lf
+examples/desktop/*.sh text eol=lf
+tests/install.sh text eol=lf
 src/templates/* text eol=lf
 examples/junior-check/review.shrun -text -diff
 examples/on-call/**/*.mjs text eol=lf
