@@ -56,14 +56,24 @@ function makeFlights(stack,canvas,slots,requestDraw) {
     }
   }
   function hold(cell,dx,dy) {
-    const {x,y,size,yaw,pitch}=point(cell);
+    const previous=moving.get(cell.id);
+    const origin=previous?.origin??point(cell);
+    const {x,y,size,yaw,pitch}=origin;
     const last={x:x+dx,y:y+dy,size:size*1.08,yaw,pitch};
-    moving.set(cell.id,{last,shade:cell.shade});
-    flags();queue();
+    moving.set(cell.id,{origin,last,shade:cell.shade});
+    // Only the first lift changes which blocks the static cube contains.
+    if(!previous)flags();
+    queue();
   }
-  function fly(cell,oldIndex,newIndex,velocity={x:0,y:0}) {
+  // Read the old slot while it still contains a visible miniature. An empty
+  // slot hides its canvas and would report a rectangle at the page origin.
+  function departure(cell,index) {
+    if(!cell)return;
+    return moving.get(cell.id)?.last??(index<0?point(cell):target(index));
+  }
+  function fly(cell,from,newIndex,velocity={x:0,y:0}) {
     if(!cell || !ctx || motion.matches) return;
-    const from=moving.get(cell.id)?.last??(oldIndex<0?point(cell):target(oldIndex));
+    from??=departure(cell,-1);
     const to=newIndex<0?point(cell):target(newIndex);
     moving.set(cell.id,{from,to,last:from,velocity,start:performance.now(),shade:cell.shade});
     flags();queue();
@@ -88,5 +98,5 @@ function makeFlights(stack,canvas,slots,requestDraw) {
   motion.addEventListener('change',finish);
   document.addEventListener('visibilitychange',finish);
   resize();
-  return {fly,hold,finish,get ids(){return moving.keys()}};
+  return {fly,hold,departure,finish,get ids(){return moving.keys()}};
 }

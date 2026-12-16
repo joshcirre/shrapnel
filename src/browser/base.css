@@ -75,7 +75,7 @@ main>.tools:first-child{float:right;margin-top:0}
 .history-row{margin-block:.4rem}
 dt{font-weight:650}
 dd{margin-bottom:.8rem}
-.sculpture{display:block;position:relative;touch-action:pan-y;max-width:32rem}
+.sculpture{display:block;position:relative;touch-action:pan-y;width:100%;max-width:32rem}
 .sculpture.has-frame img{display:none}
 .sculpture canvas{width:100%;aspect-ratio:600/488}
 .readout{margin-inline:.5rem}
@@ -105,6 +105,9 @@ dd{margin-bottom:.8rem}
 .music-mode-on .sculpture:active{cursor:grabbing}
 .flight-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .instrument{margin-top:.65rem}
+.cube-stage:not(.music-mode-on) .music-share{display:none}
+.music-guide{color:#565853;font-size:.875rem;margin-top:.6rem}
+.music-slot.selected-key{outline:2px solid currentColor}
 .score{display:grid;grid-template-columns:repeat(var(--beats),minmax(0,1fr));gap:.25rem}
 .music-slot{display:grid;place-items:center;font-size:.8rem;min-width:0;padding:.2rem}
 .music-slot.sounding{background:#ffe9d9}

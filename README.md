@@ -2,7 +2,9 @@
 
 Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
 
-[Replay an agent in your browser](https://shrapnel-lang.pages.dev/#replay) · [Open the Checkout fork](https://shrapnel-lang.pages.dev/#replay/checkout/3) · [See the source](website/incident.shr) · [Build the site](website/README.md)
+[Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
+
+In the checkout example, a payment succeeds but its reply gets lost. Retrying charges the fictional customer twice. Rewind to the timeout, check for a receipt and compare both outcomes. Then [change the retry rule](website/fixed.shr) and run the original decisions against it. A person using the screen and an agent using the CLI must both get $48. Rewinding a simulation never reverses a real payment.
 
 ## Rewind a recording without a model
 
@@ -13,11 +15,11 @@ Qwen read a simulated trace, matched the slowest operation to a release, and cho
 ./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
-The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/) runs the same Rust interpreter as WebAssembly. Click the counter below the headline to get the exact command for the selected checkpoint, or [take the whole example offline](https://shrapnel-lang.pages.dev/portable/).
+The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/#replay) runs the same Rust interpreter as WebAssembly. Open the checkpoint in the agent section to get the matching command, or [take the lab offline](https://shrapnel-lang.pages.dev/portable/).
 
 ## Build an interactive site in Shrapnel
 
-The [homepage](website/home.shr) declares its own replay, fork, code editor, benchmark, history, and animated timeline. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
+The [homepage](website/home.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a benchmark. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
 
 ```sh
 ./shr --app examples/browser/editor.shr site --out target/editor

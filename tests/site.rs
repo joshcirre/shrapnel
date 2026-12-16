@@ -315,3 +315,171 @@ fn replay_paths_drop_only_the_final_source_extension() {
     let err = check(&root, "palette.shr", &missing).unwrap_err();
     assert!(err.contains("List picker.shr.run.json"), "{err}");
 }
+
+#[test]
+fn comparisons_reapply_both_paths_to_the_same_order_before_publication() {
+    const APP: &str = r#"workspace Orders {
+        table orders { id: Int, cents: Int }
+        expose web, agent
+        action pay(n: Int) needs orders.write {
+            orders.update(1, cents: n)
+        }
+        screen "Pay" needs orders.read {
+            let order = orders.get(1)
+            metric "Cost" order.cents
+            if order.cents == 0 {
+                button "Start" -> pay(1)
+                button "Start elsewhere" -> pay(2)
+            } else if order.cents <= 2 {
+                button "Retry" -> pay(96)
+                button "Check" -> pay(48)
+            }
+        }
+        example "Retry" { pay(1) pay(96) expect "Cost" == 96 }
+        example "Check" { pay(1) pay(48) expect "Cost" == 48 }
+    }"#;
+    const SITE: &str = r#"workspace Receipt {
+        screen "Compare" {
+            section "order" { panel { heading "Order" label "Timeout" } }
+            section "project" { panel { code raw "Fix the retry." } }
+        }
+        browser {
+            sources "order.shr", "order.seed.json", "new.shr", "new.seed.json"
+            compare "order" from "order.shr" {
+                original "Retry" alternative "Check" metric "Cost"
+                action "Check the receipt" explain "Retry charged twice."
+                retest "new.shr" expect 48 action "Try the fix" explain "The retry checks first."
+            }
+            prompt "project" {
+                task "Fix it" from panel include "order.shr"
+                task "Inspect it" text "Read this sample." include "order.seed.json"
+            }
+        }
+    }"#;
+    let root = tempdir().unwrap();
+    let put = |name: &str, source: &str| fs::write(root.path().join(name), source).unwrap();
+    let seed = r#"{"orders":[{"id":1,"cents":0}]}"#;
+    put("order.shr", APP);
+    put("order.seed.json", seed);
+    put("new.seed.json", seed);
+    let fixed = APP
+        .replace(
+            "orders.update(1, cents: n)",
+            "if n == 96 { orders.update(1, cents: 48) } else { orders.update(1, cents: n) }",
+        )
+        .replace("== 96 }", "== 48 }");
+    put("new.shr", &fixed);
+    let check_site = |s: &str| check(&root, "site.shr", s);
+    check_site(SITE).unwrap();
+    for (old, new, message) in [
+        ("expect 48", "expect 49", "Retest expected Cost == 49"),
+        ("metric \"Cost\"", "metric \"Missing\"", "Missing Missing"),
+        ("code raw", "text", "Add a code block"),
+        (
+            "include \"order.shr\"",
+            "include \"private.shr\"",
+            "List private.shr",
+        ),
+        (
+            "task \"Inspect it\"",
+            "task \"Fix it\"",
+            "Duplicate prompt label",
+        ),
+    ] {
+        let error = check_site(&SITE.replace(old, new)).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    put("new.shr", APP);
+    let error = check_site(SITE).unwrap_err();
+    assert!(
+        error.contains("Retest expected Cost == 48, got 96"),
+        "{error}"
+    );
+    put("new.shr", &fixed);
+    put("new.seed.json", r#"{"orders":[{"id":1,"cents":2}]}"#);
+    let error = check_site(SITE).unwrap_err();
+    assert!(error.contains("same seed"), "{error}");
+    put("new.seed.json", seed);
+    put(
+        "order.shr",
+        &APP.replace("pay(1) pay(48)", "pay(2) pay(48)"),
+    );
+    let error = check_site(SITE).unwrap_err();
+    assert!(
+        error.contains("differ only in their final choice"),
+        "{error}"
+    );
+}
+
+#[test]
+fn instruments_check_each_demo_beat_and_require_agent_evidence() {
+    const APP: &str = r#"workspace Notes {
+        table notes { id: Int, block: Int }
+        struct Note { block: Int, pitch: Int }
+        expose web, agent
+        action add(block: Int) needs notes.write {
+            notes.insert(id: notes.count() + 1, block: block)
+        }
+        screen "Music" needs notes.read {
+            metric "Notes" notes.count()
+            for note in notes {
+                if note.block == 111 {
+                    evidence Note { block: note.block, pitch: 50 }
+                } else {
+                    evidence Note { block: note.block, pitch: 48 }
+                }
+            }
+            if notes.count() < 2 {
+                form "Play" -> add { field block "Block" }
+            }
+        }
+        example "Song" { add(111) add(123) expect "Notes" == 2 }
+    }"#;
+    const SITE: &str = r#"workspace Keys {
+        screen "Play" {
+            section "intro" { image "/assets/poster.svg" alt "Keys" }
+        }
+        browser {
+            assets "assets/poster.svg"
+            sources "tune.shr"
+            timeline "intro" voxels instrument "tune.shr" beats 2 demo "Song"
+            sound
+        }
+    }"#;
+    let root = tempdir().unwrap();
+    fs::create_dir(root.path().join("assets")).unwrap();
+    fs::write(
+        root.path().join("assets/poster.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>"#,
+    )
+    .unwrap();
+    let put = |source: &str| fs::write(root.path().join("tune.shr"), source).unwrap();
+    let check_site = |s: &str| check(&root, "site.shr", s);
+    put(APP);
+    check_site(SITE).unwrap();
+    for (old, new, message) in [
+        ("beats 2", "beats 1", "2 to 16 beats"),
+        ("beats 2", "beats 17", "2 to 16 beats"),
+        ("beats 2", "beats 3", "one form"),
+        ("demo \"Song\"", "demo \"Lost\"", "Unknown example Lost"),
+        ("sound", "", "Enable sound"),
+    ] {
+        let error = check_site(&SITE.replace(old, new)).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    for (old, new, message) in [
+        ("pitch: 50", "pitch: 150", "MIDI pitch"),
+        (
+            "block: note.block, pitch: 50",
+            "block: 1, pitch: 50",
+            "chosen block",
+        ),
+        ("add(123)", "add(111)", "distinct blocks"),
+        ("add(123)", "add(730)", "distinct blocks"),
+        ("block", "input", "Int field named block"),
+    ] {
+        put(&APP.replace(old, new));
+        let error = check_site(SITE).unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}

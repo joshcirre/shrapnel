@@ -64,5 +64,5 @@ function mountPrompt({section,tasks}) {
   }
   panel.append(filesLabel,el('div','prompt-actions',send,see,status));
   choose(0);
-  return {choose};
+  return {restore:()=>choose(0)};
 }

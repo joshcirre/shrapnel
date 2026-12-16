@@ -51,9 +51,17 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
   details.setAttribute('aria-haspopup','dialog');
   for(const b of [rewind,clear,details])b.title=b.getAttribute('aria-label');
   const actions=el('div','music-controls',listen,rewind,swap,clear,details);
-  const tray=el('div','instrument',row,actions,live);
+  const guide=el('div','music-guide');
+  const share=button('','music-share',inspect,icon(LAB.wasm?'down':'share'),LAB.wasm?'Save tune':'Share tune');
+  share.setAttribute('aria-haspopup','dialog');
+  sculpture.parentElement.append(share);
+  const tray=el('div','instrument',row,actions,guide,live);
   stack.append(tray);
   const flights=makeFlights(stack,canvas,slots,requestDraw);
+  function highlightKey(index=-1) {
+    for(const [i,slot] of slots.entries())slot.classList.toggle('selected-key',i===index);
+  }
+  sculpture.addEventListener('blur',()=>highlightKey());
 
   function controls() {
     const n=notes(take.frame).length;
@@ -62,13 +70,22 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
     const tip=sequence?'Stop playback':n?'Play your melody':'Play tune';
     describe(listen,tip);
     listen.replaceChildren(icon(sequence?'stop':'play'),name);
+    if(!n && (document.activeElement===rewind || document.activeElement===clear)) {
+      sculpture.focus({preventScroll:true});
+    }
     clear.disabled=rewind.disabled=!n;
+    share.hidden=!n;
     swap.hidden=!take.other;
     const other=take.side==='A'?'B':'A';
     describe(swap,'Switch to take '+other);
     swap.replaceChildren(icon('switch'),'Take '+other);
     tray.dataset.take=take.side;
     tray.dataset.length=n;
+    guide.textContent=take.rewinding?'Take '+other+' is saved. Pick a new note.':
+      take.other?'Take '+take.side+' · Switch to take '+other+' to compare.':
+      n===0?'The cube runs on Shrapnel. Try a note.':
+      n===1?'Tap the note to put its block back.':
+      'Rewind a note and try a different ending.';
   }
   function render(frame) {
     const chosen=notes(frame);
@@ -96,14 +113,20 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
     requestDraw();
   }
   function change(next,animate=true,velocity) {
-    const old=notes(take.frame).map(n=>n.block),fresh=notes(next.frame).map(n=>n.block);
+    const moves=[];
+    if(animate && !motion.matches) {
+      const old=notes(take.frame).map(n=>n.block),fresh=notes(next.frame).map(n=>n.block);
+      for(const id of new Set([...old,...fresh])) {
+        const was=old.indexOf(id),now=fresh.indexOf(id);
+        if(was===now)continue;
+        const cell=positions.get(id);
+        moves.push({cell,from:flights.departure(cell,was),now});
+      }
+    }
     take=next;
     render(take.frame);
     if(!animate || motion.matches) return flights.finish();
-    for(const id of new Set([...old,...fresh])) {
-      const was=old.indexOf(id),now=fresh.indexOf(id);
-      if(was!==now) flights.fly(positions.get(id),was,now,velocity);
-    }
+    for(const {cell,from,now} of moves)flights.fly(cell,from,now,velocity);
   }
   function restore(saved=empty) {
     stop(false);
@@ -127,6 +150,9 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
   function pluck(cell,animate=true,velocity) {
     if(!cell) return;
     stop();
+    // The demo or keyboard can move a block between press and release.
+    if(notes(take.frame).some(note=>note.block===cell.id))return flights.finish();
+    highlightKey();
     const length=notes(take.frame).length;
     const at=Math.min(length,beats-1);
     const frame=run({run:take.frame.run,at,picks:[1],fields:{block:cell.id}});
@@ -261,6 +287,7 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
     } else if(e.key==='ArrowLeft' || e.key==='ArrowRight') {
       e.preventDefault();
       selected=(selected+(e.key==='ArrowLeft'?-1:1)+beats)%beats;
+      highlightKey(selected);
       live.textContent='Key '+(selected+1)+'. Press Enter to play.';
     }
   }
@@ -275,8 +302,9 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
     },
     pick(point,slop){return pickVoxel(sceneFrame,point,hidden(),slop)},
     hold(cell,dx,dy){if(!motion.matches)flights.hold(cell,dx,dy)},
-    cancel(cell){flights.fly(cell,-1,-1)},
+    cancel(cell){flights.fly(cell,null,-1)},
     pluck,enter(){press(selected)},
+    begin(){stop();highlightKey()},
     pause(){stop();flights.finish()}
   };
 }

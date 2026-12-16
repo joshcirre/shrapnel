@@ -3,7 +3,7 @@
 import {before, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -461,9 +461,11 @@ async function checkoutLab({open,requests,tmp}) {
   await page.locator('.history').click();
   await page.locator('.history-row').filter({hasText:'Tested fixed.shr'}).click();
   assert.deepEqual(await totals(),['$96','$48']);
+  await click(page,'Build an agent');
   await click(page,'Test a safer retry');
   await page.getByRole('dialog').getByRole('link',{name:'Build with AI'}).click();
   await page.waitForURL('**/#build');
+  assert.match(await text(page,'.prompt-panel code'),/Reproduce the \$96/);
   for(const [task,match,paths] of [
     ['Fix checkout',/Reproduce the \$96/,['example.shr','example.seed.json']],
     ['Build an app',/seat picker/,['example.shr','example.seed.json']],
@@ -513,9 +515,15 @@ async function playMusic({open,requests,tmp}) {
   await page.locator('.sculpture.has-frame').waitFor();
   const initial=await cube.locator('canvas').evaluate(c=>c.toDataURL());
   const press=key=>cube.press(key);
+  assert.match(await text(page,'.music-guide'),/runs on Shrapnel/);
+  assert.equal(await page.locator('.music-share').isVisible(),false);
   await page.mouse.click(...await cubePoint(page,252,244));
   const first=await score(page);
   assert.deepEqual(first,[{block:369,pitch:67}]);
+  assert.match(await text(page,'.music-guide'),/put its block back/);
+  await click(page,'Share tune');
+  assert.equal(await page.getByLabel('melody link',{exact:true}).inputValue(),origin+'/#music/369');
+  await dismiss(page);
   await page.waitForFunction(before=>document.querySelector('.sculpture canvas').toDataURL()!==before,initial);
   await page.locator('.music-slot').first().click();
   assert.deepEqual(await score(page),[]);
@@ -528,7 +536,9 @@ async function playMusic({open,requests,tmp}) {
   const original=await score(page);
   assert.deepEqual(original.map(n=>n.pitch),[67,60,64]);
   await click(page,'Rewind one note');
+  assert.match(await text(page,'.music-guide'),/is saved/);
   await press('5');
+  assert.match(await text(page,'.music-guide'),/to compare/);
   const changed=await score(page);
   assert.deepEqual(changed.map(n=>n.pitch),[67,60,72]);
   await click(page,'Switch to take A');
@@ -553,7 +563,9 @@ async function playMusic({open,requests,tmp}) {
   await press('Backspace');
   assert.deepEqual(await score(page),first);
   await press('ArrowRight');
+  assert.equal(await page.locator('.selected-key').count(),1);
   await press('Enter');
+  assert.equal(await page.locator('.selected-key').count(),0);
   assert.equal((await score(page)).length,2);
   await page.locator('.title button').click();
   assert.deepEqual(await score(page),[]);
@@ -650,6 +662,25 @@ async function synthAndDrag({open}) {
   await page.mouse.move(x,15,{steps:5});
   await page.mouse.up();
   assert.deepEqual(await score(page),[],'Dropping outside cancels the lift');
+  // Inspect the first return frame of a *settled* note. Hiding its mini
+  // canvas before measuring it would start the flight at the page origin.
+  await page.locator('.sculpture').press('1');
+  const atSlot=await page.locator('.music-slot').first().evaluate(slot=>{
+    const layer=document.querySelector('.flight-layer');
+    const rect=layer.getBoundingClientRect(),note=slot.querySelector('canvas').getBoundingClientRect();
+    const x=Math.round((note.x+note.width/2-rect.x)*layer.width/rect.width);
+    const y=Math.round((note.y+note.height/2-rect.y)*layer.height/rect.height);
+    const frames=[],raf=window.requestAnimationFrame;
+    const t=performance.now();
+    try {
+      window.requestAnimationFrame=cb=>frames.push(cb);
+      slot.dispatchEvent(new MouseEvent('click',{detail:1,bubbles:true}));
+    } finally {window.requestAnimationFrame=raf}
+    for(const frame of frames)frame(t);
+    return layer.getContext('2d').getImageData(x,y,1,1).data[3]>0;
+  });
+  assert.ok(atSlot,'A settled note returns from its own slot');
+  assert.deepEqual(await score(page),[]);
   await click(page,'Mute sound effects');
   await page.waitForFunction(()=>window.signals[0]?.device.state==='closed');
   await page.locator('.sculpture').press('1');
@@ -693,7 +724,7 @@ async function portable({open,requests,tmp}) {
   await offline.locator('.sculpture').press('1');
   await offline.locator('.sculpture').press('3');
   assert.deepEqual((await score(offline)).map(n=>n.pitch),[60,67]);
-  await click(offline,'How the cube works');
+  await click(offline,'Save tune');
   assert.equal(await offline.getByLabel('melody link',{exact:true}).count(),0);
   const melody=await save(offline,offline.getByRole('button',{name:'Save melody'}),tmp);
   assert.deepEqual(agent('melody','--from',melody).facts.Note,await score(offline));
@@ -841,6 +872,59 @@ test('changing Shrapnel inputs alters data, never browser code',t=>{
   assert.ok(!readdirSync(join(root,'website'),{recursive:true}).some(path=>/\.[cm]?js$/.test(path)));
 });
 
+async function independentWidgets({open,tmp,requests}) {
+  // Compile the published snippets themselves to exercise optional features
+  // without the landing page's recording, editor, styles or navigation.
+  const docs=readFileSync(join(root,'docs/browser.md'),'utf8');
+  const snippets=docs.split('```text\n').slice(1).map(chunk=>chunk.split('```')[0]);
+  const snippet=prefix=>{
+    const code=snippets.find(s=>s.startsWith(prefix));
+    assert.ok(code,'Missing example '+prefix);
+    return code;
+  };
+  mkdirSync(join(tmp,'assets'));
+  for(const file of ['assets/shrapnel.svg','melody.shr','example.shr','example.seed.json','fixed.shr','fixed.seed.json','agent.txt']) {
+    writeFileSync(join(tmp,file),readFileSync(join(root,'website',file)));
+  }
+  const build=async(name,source)=>{
+    writeFileSync(join(tmp,name+'.shr'),source);
+    const out=join(tmp,name);
+    const {module}=compileExample(tmp,name,out);
+    assert.doesNotMatch(module,/function mountReplay|function mountCompiler|function mountBenchmark/);
+    const page=await open(320,{reducedMotion:'reduce'});
+    await page.context().setOffline(true);
+    await page.goto(pathToFileURL(join(out,'portable','index.html')).href);
+    await ready(page);
+    await layout(page);
+    return page;
+  };
+  const box=await build('keys',snippet('workspace MusicBox'));
+  assert.equal(await box.locator('.music-mode').count(),0);
+  await box.locator('.sculpture.has-frame').press('2');
+  assert.equal((await score(box)).length,1);
+  await click(box,'Rewind one note');
+  await click(box,'Switch to take A');
+  assert.equal((await score(box)).length,1);
+  await layout(box);
+  await accessibility(box);
+  const order=await build('proof',[
+    'workspace Proof { screen "Order" { title "Sample order"',
+    'section "order" { panel { heading "Order" label "Timeout" caption "Simulation" } }',
+    'section "project" { panel { code raw "Fix this sample." } }',
+    '} browser {',snippet('sources "example.shr"'),'} }'
+  ].join('\n'));
+  await click(order,'Check the receipt');
+  assert.deepEqual(await order.locator('.comparison-total').allTextContents(),['$96','$48']);
+  await click(order,'Test the fix');
+  assert.equal(await order.locator('.patch-results tbody tr').count(),2);
+  await dismiss(order);
+  await click(order,'Review');
+  assert.match(await text(order,'.prompt-panel code'),/Explain why/);
+  await layout(order);
+  await accessibility(order);
+  assert.deepEqual(requests,[]);
+}
+
 async function otherSites({open,tmp,requests}) {
   const dir=join(root,'examples','browser');
   async function build(app) {
@@ -905,6 +989,7 @@ async function otherSites({open,tmp,requests}) {
 
 
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
+  launch(engine,'the documented instrument and checkout work as independent sites',independentWidgets);
   launch(engine,'independent editor and palette sites work without a network',otherSites);
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);
   launch(engine,'keyboard, Wasm replay, fork, compiler, measurements, history and small screens',interactions);

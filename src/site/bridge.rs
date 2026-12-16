@@ -67,7 +67,7 @@ const LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.t
         js.push_str("const transport=makeTransport(sound,LAB.replay ? LAB.replay.steps.length-1 : LAB.timeline.instrument.beats);\n");
     }
     if spec.prompt.is_some() {
-        js.push_str("mountPrompt(LAB.prompt);\n");
+        js.push_str("workbench.prompt=mountPrompt(LAB.prompt);\n");
     }
     js.push_str("navigation();\nconst html=document.documentElement;\nhtml.dataset.lab='loading';\ntry {\n  runtime=await loadInterpreter();\n");
     js.push_str(if spec.history {

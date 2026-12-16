@@ -670,13 +670,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .music-mode-on .fig-label {color:#50524c}
 .cube-stage .sculpture::after,.music-mode-on .readout {display:none}
 .cube-stage .readout {left:2%;right:auto}
-.music-mode {
+.music-mode,.music-share {
   display:flex;gap:6px;align-items:center;font:11px/1.35 var(--mono);color:var(--muted);
   position:absolute;bottom:calc(6% - 16px);right:2%;min-height:44px;letter-spacing:-.02em
 }
-.music-mode .icon {width:14px;height:14px}
-.cube-stage .transport {height:108px;margin-block:0}
-.instrument {width:min(82%,446px);height:108px;padding-top:10px;margin:auto;user-select:none}
+.music-mode .icon,.music-share .icon {width:14px;height:14px}
+.music-share {left:2%;right:auto}
+.cube-stage:not(.music-mode-on) .music-share {display:none}
+.cube-stage .transport {height:132px;margin-block:0}
+.instrument {width:min(82%,446px);height:132px;padding-top:10px;margin:auto;user-select:none}
+.music-guide {font-size:13px;line-height:20px;text-align:center;color:var(--muted);letter-spacing:-.01em}
 .flight-layer {position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
 .score {display:grid;grid-template-columns:repeat(var(--beats),minmax(0,1fr));gap:5px}
 .music-slot {
@@ -690,6 +693,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .music-slot.flying canvas {visibility:hidden}
 .music-slot:not([data-block]) canvas {display:none}
 .music-slot.sounding {background:#ffe2c0;border-color:#e66529;box-shadow:0 2px 0 #ed8955,0 0 0 3px #f8651210}
+.music-slot.selected-key {outline:2px solid var(--strong-orange);outline-offset:1px}
 .music-controls {height:50px;display:flex;gap:5px;align-items:center;margin-inline:-8px}
 .music-controls button {
   min-height:44px;min-width:44px;border-radius:6px;color:#54564e;display:inline-flex;
@@ -706,7 +710,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .music-sheet .action {margin-top:0}
 @media (hover:hover) and (pointer:fine) {
   .music-slot:hover {background:#fff;border-color:#ed864c;color:var(--strong-orange)}
-  .music-controls button:hover:not(:disabled),.music-mode:hover {color:var(--strong-orange)}
+  .music-controls button:hover:not(:disabled),.music-mode:hover,.music-share:hover {color:var(--strong-orange)}
 }
 @media(prefers-reduced-motion:no-preference) {
   .music-slot {transition:transform .14s var(--ease),background .14s,border-color .14s}
@@ -721,6 +725,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 @media(max-width:780px) {
   .instrument {width:min(100%,414px)}
   .music-mode {right:0}
+  .music-share {left:0;font-size:10px}
   .music-controls {margin-inline:-5px}
   .music-mode {font-size:10px}
 }
@@ -730,7 +735,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .music-controls .music-play {min-width:70px}
   .music-slot canvas {width:20px;height:20px}
   .score {gap:3px}
-  .music-mode {font-size:9px}
+  .music-mode,.music-share {font-size:9px}
+  .music-guide {font-size:12px}
 }
 /* The two branches share one starting point. */
 .section>.stack>.text+.text {margin-top:0}

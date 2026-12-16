@@ -81,6 +81,62 @@ Omit the `step` lines for default views of the pending requests. For custom view
 
 The native compiler evaluates the views for the declared outcomes. It checks each field and type against the recorded workflow, tries the fork, checks the approval boundary and rejects an invalid recording. In the browser the Rust interpreter replays the actual requests, verifies each reused reply, and decides whether to accept an approval. The bridge displays the corresponding view. A shared link carries a branch name and step number. The recipient repeats the run locally and starts without approval.
 
+## Compare decisions and test a fix
+
+The [checkout](../website/example.shr) and its [revision](../website/fixed.shr) each have matching seed files with the same [starting order](../website/example.seed.json). Put these files and [agent.txt](../website/agent.txt) next to your page. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
+
+```text
+sources "example.shr", "example.seed.json", "fixed.shr", "fixed.seed.json", "agent.txt"
+
+compare "order" from "example.shr" {
+  original "Retry duplicates the charge"
+  alternative "Reading the receipt avoids a duplicate"
+  metric "Total charged" prefix "$"
+  action "Check the receipt"
+  explain "Checking the receipt avoided a second charge."
+  retest "fixed.shr" expect 48
+    action "Test the fix"
+    explain "The retry now checks for an existing payment."
+}
+
+prompt "project" {
+  task "Fix checkout" from panel include "example.shr", "example.seed.json", "agent.txt"
+  task "Review" text "Explain why this retry is safe for the sample order."
+    include "fixed.shr", "fixed.seed.json"
+}
+```
+
+`compare` requires two complete examples that differ only in their last decision. The compiler runs them on both the web and agent channels, and checks the named integer metric. The optional `retest` checks that both programs start with equal data. It submits the same typed decisions to the new program and verifies both totals. Each saved run remains pinned to its own source and seed.
+
+`prompt` packages a task and the selected public source files for copying or download. It never includes an editor draft or contacts a model. Put the task for the comparison first. A visitor following the link from the retest returns to that task.
+
+## Build a playable cube without a recording
+
+Save this page as `keys.shr` beside [melody.shr](../website/melody.shr) and [assets/shrapnel.svg](../website/assets/shrapnel.svg). Run `./shr --app keys.shr site --out target/keys`. This example uses the default styles.
+
+```text
+workspace MusicBox {
+  screen "Play the cube" {
+    section "keys" {
+      title "Play a tune"
+      stack { image "/assets/shrapnel.svg" alt "Orange cube" }
+    }
+  }
+  browser {
+    sources "melody.shr"
+    assets "assets/shrapnel.svg"
+    timeline "keys" voxels
+      instrument "melody.shr" beats 8 demo "Eight notes make a phrase"
+    sound
+    history
+  }
+}
+```
+
+An instrument is a Shrapnel app. Its agent screen offers one form with an `Int` field called `block` until the score is full. For each chosen block it returns `Note` evidence with the block ID (1–729) and a MIDI pitch (21–108). Set `beats` from 2 to 16. The optional `demo` names a complete example of distinct blocks. The compiler tests the form, the ends of the grid and every beat of that example before building the page.
+
+The browser maps pointer or keyboard input to blocks, draws the cube and plays the pitches. Removing a note replays the later choices on a shorter run. Rewind retains the previous take for comparison. A share link contains only the ordered block IDs, so a recipient starts silently. The downloaded run includes its fingerprint and can be replayed using `shrapnel --app melody.shr play --agent --brief --from melody.json`.
+
 ## Add only the controls you need
 
 The [homepage source](../website/home.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
@@ -88,8 +144,8 @@ The [homepage source](../website/home.shr) combines these features. Each control
 - `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
 - Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.
 - `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](../website/method.txt).
-- `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. Both a timeline and a benchmark require a replay.
-- `sound` adds opt-in audio. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
+- `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. A timeline needs either a replay or an instrument. If you declare both, visitors can switch modes. A benchmark always needs a replay.
+- `sound` adds a mute control. An instrument starts with sound enabled, other pages start muted. Audio waits for a user gesture. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
 - `audience online { ... }` shows content on the hosted web screen and `audience offline { ... }` selects the self-contained download. `audience web` appears in both. Use `grouped(4810)` to display `4,810`.
 - `styles "assets/theme.css"` replaces the default control stylesheet. Declare images and fonts with `assets "assets/mark.svg", "assets/text.woff2"`. Use root-relative asset paths in the screen and in CSS such as `url("/assets/text.woff2")`. Use `icon "assets/icon.svg"` for a favicon.
 - `page "/example/" from "example.shr" description "Try the example."` adds a separate static HTML page. Put its link inside `audience online`, then use a local source link for the download. A `description` and `preview "https://example.org/card.png" alt "..."` set homepage metadata.

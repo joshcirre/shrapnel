@@ -9,7 +9,7 @@ use shrapnel::{
         browser::{Comparison, Instrument},
         compile,
     },
-    play::{Player, Request},
+    play::{Frame, Player, Request},
     runtime::{Decision, Row},
 };
 
@@ -106,10 +106,34 @@ pub(super) fn comparison(spec: &Comparison, files: &Files) -> Result<Value> {
     Ok(config)
 }
 
+// Every partial score is playable. Check the whole sequence, since an app
+// could accidentally remove, reorder or rewrite earlier Note evidence.
+fn check_notes(frame: &Frame) -> Result<()> {
+    let notes = frame
+        .projection
+        .facts
+        .get("Note")
+        .map_or(&[][..], Vec::as_slice);
+    ensure!(
+        notes.len() == frame.run.steps.len()
+            && notes.iter().zip(&frame.run.steps).all(|(note, step)| {
+                step.args
+                    .get("block")
+                    .is_some_and(|block| note["block"] == *block)
+                    && note["pitch"]
+                        .as_u64()
+                        .is_some_and(|v| (21..=108).contains(&v))
+            }),
+        "Return the chosen block and a MIDI pitch from 21 to 108 for each Note"
+    );
+    Ok(())
+}
+
 pub(super) fn instrument(spec: &Instrument, files: &Files) -> Result<Value> {
     let player = load(&spec.file, files)?;
-    player.examples()?;
+    let examples = player.examples()?;
     let mut current = player.play(Request::default(), "agent")?;
+    check_notes(&current)?;
     for step in 1..=spec.beats {
         let forms = &current.projection.choices;
         ensure!(
@@ -130,19 +154,7 @@ pub(super) fn instrument(spec: &Instrument, files: &Files) -> Result<Value> {
             },
             "agent",
         )?;
-        let notes = current
-            .projection
-            .facts
-            .get("Note")
-            .context("Provide Note evidence with block and pitch")?;
-        ensure!(
-            notes.len() == step
-                && notes[step - 1]["block"] == block
-                && notes[step - 1]["pitch"]
-                    .as_u64()
-                    .is_some_and(|v| (21..=108).contains(&v)),
-            "Return the chosen block and a MIDI pitch from 21 to 108 for each Note"
-        );
+        check_notes(&current)?;
     }
     ensure!(
         current.projection.choices.is_empty(),
@@ -152,13 +164,15 @@ pub(super) fn instrument(spec: &Instrument, files: &Files) -> Result<Value> {
     let Some(name) = &spec.demo else {
         return Ok(Value::Null);
     };
-    let demo = player.example(name)?;
+    let demo = examples
+        .get(name)
+        .with_context(|| format!("Unknown example {name}"))?;
     ensure!(
         demo.steps.len() == spec.beats,
         "The demo must fill the score"
     );
     let mut blocks = std::collections::BTreeSet::new();
-    for step in &demo.steps {
+    for (index, step) in demo.steps.iter().enumerate() {
         ensure!(
             step.args
                 .get("block")
@@ -166,6 +180,17 @@ pub(super) fn instrument(spec: &Instrument, files: &Files) -> Result<Value> {
                 .is_some_and(|block| (1..=729).contains(&block) && blocks.insert(block)),
             "Play distinct blocks from 1 through 729 in the demo"
         );
+        // Examples test the web view. The instrument consumes the agent
+        // projection at every beat, including intermediate demo frames.
+        let part = player.play(
+            Request {
+                run: Some(demo.clone()),
+                at: Some(index + 1),
+                ..Default::default()
+            },
+            "agent",
+        )?;
+        check_notes(&part)?;
     }
     Ok(json!(demo.steps))
 }

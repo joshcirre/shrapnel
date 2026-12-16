@@ -51,13 +51,13 @@ https://github.com/joshcirre/shrapnel/blob/main/docs/interpreter.md
 
 Portable replay
 
-The download contains this same interpreter, program, recording, comparison
-and benchmark in one HTML file. Your browser decompresses the interpreter
-before compilation. It works without a server, credentials or a model.
-A shared link encodes a public checkpoint and destination. Downloads
-of a fork restore that same checkpoint. Approvals, timings, source edits and
-visit history stay out of both. The checkout example is a separate, finite
-Shrapnel page.
+The download contains the interpreter, the order and its revision, the
+instrument, the recorded investigation and the benchmark in one HTML file.
+Your browser decompresses the interpreter before compilation. It works
+without a server, credentials or a model. Agent links and downloaded forks
+restore a public checkpoint and destination. A melody link carries just the
+ordered block IDs. Approvals, timings, source edits and visit history stay
+out of these files and links.
 
 The source panel can check a single Shrapnel file in an isolated compiler
 instance. It never executes or publishes your edits. Save your own file to
@@ -65,11 +65,12 @@ keep them. The replay always runs the original published example.
 
 How this page is built
 
-Open home.shr and look for the browser block. It connects each checkpoint
-to a Shrapnel component. It also declares the fork, editor presets, timing
-options and draggable timeline. The site compiler generates a JavaScript
-bridge for these controls. It handles the browser events, canvas, clock
-and downloads. The Rust interpreter checks the workflow and approvals.
+Open home.shr and look for the browser block. It declares the order
+comparison, agent tasks, checkpoint components, editor, timing options
+and musical timeline. The site compiler generates a JavaScript bridge for
+events, canvas, audio, timing and downloads. Shrapnel programs supply the
+prices, actions, permissions and pitches. The Rust interpreter runs those
+programs and checks the workflow and approvals.
 
 Build the page from the Shrapnel repository with this command.
 

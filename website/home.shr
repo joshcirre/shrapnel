@@ -122,7 +122,7 @@ workspace Shrapnel {
       stack {
         label "04 / Build with AI"
         heading "Build it once for people and AI."
-        text "Write one action in Shrapnel. You get a button. Your agent gets a command it can run directly. Change a rule and it applies to both."
+        text "Connect an action to a button. Your agent can run the same action by name. Change a rule in one place and it applies to both."
         text "Pick a project and copy the prompt into your coding agent. Working Shrapnel examples come with it."
         link "See the code behind the cube" to "/melody.shr.txt"
       }

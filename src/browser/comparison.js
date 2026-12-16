@@ -44,7 +44,10 @@ function mountComparison(engine,sound,history) {
     if(LAB.prompt) {
       const link=el('a','action primary','Build with AI',icon('arrow'));
       link.href='#'+LAB.prompt.section;
-      link.addEventListener('click',()=>sheet.close('navigate'));
+      link.addEventListener('click',()=>{
+        workbench.prompt.restore();
+        sheet.close('navigate');
+      });
       bar.prepend(link);
     }
     const content=el('div','patch-body',el('p','sheet-description',retest.explanation),

@@ -137,6 +137,7 @@ function mountFigure(transport,sound,section,spec,engine,history) {
     const bounds=sculpture.getBoundingClientRect();
     const slop=(e.pointerType==='touch'?11:3)*frameSize[0]/bounds.width;
     tapped=music && !secret && !reverse?instrument.pick(point(e),slop):null;
+    if(tapped)instrument.begin();
     gesture={id:e.pointerId,x:e.clientX,y:e.clientY,value:position,bounds,cell:tapped,
       lastX:e.clientX,lastY:e.clientY,lastTime:e.timeStamp};
     sculpture.setPointerCapture(e.pointerId);
