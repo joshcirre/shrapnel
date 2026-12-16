@@ -1,0 +1,14 @@
+// Run ./shr --app examples/browser/editor.shr site to edit this file locally.
+workspace Playground {
+  screen "Try Shrapnel" {
+    title "Try Shrapnel"
+    section "code" {
+      panel { link "Read the source" to "/editor.shr.txt" }
+    }
+  }
+
+  browser {
+    sources "editor.shr"
+    editor "code" from "editor.shr" {}
+  }
+}

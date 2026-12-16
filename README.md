@@ -15,6 +15,19 @@ Qwen read a simulated trace, matched the slowest operation to a release, and cho
 
 The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/) runs the same Rust interpreter as WebAssembly. Click the counter below the headline to get the exact command for the selected checkpoint, or [take the whole example offline](https://shrapnel-lang.pages.dev/portable/).
 
+## Build an interactive site in Shrapnel
+
+The [homepage](website/home.shr) declares its own replay, fork, code editor, benchmark, history, and animated timeline. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
+
+```sh
+./shr --app examples/browser/editor.shr site --out target/editor
+./shr --app examples/browser/palette.shr site --out target/palette
+```
+
+Open `target/editor/portable/index.html` to edit the [page's own source](examples/browser/editor.shr) offline. Or open `target/palette/portable/index.html`, approve the mint swatch and switch to cobalt. The [workflow](examples/browser/picker.shr) asks for fresh approval after the fork.
+
+See [browser controls](docs/browser.md) to write a site, [the publishing guide](website/README.md) to deploy it, or [the checkout example](website/example.shr) for a decision tree that runs with scripts disabled.
+
 ## Ask Junior to investigate
 
 With Rust, Node, curl and `llama-server` installed, run the following commands. The first downloads and verifies a 2.5 GB local model.

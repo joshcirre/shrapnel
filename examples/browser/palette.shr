@@ -1,0 +1,51 @@
+// A one-reply workflow with its own labels, review fields and benchmark.
+workspace Palette {
+  component Brief() {
+    heading "Choose a color"
+    text "A designer has submitted a new brief."
+  }
+
+  component Swatch(subject: Text, color: Text, approved: Bool, stale: Bool) {
+    heading "{color} palette"
+    text subject
+    if stale {
+      caption "The color changed. Review the new swatch." tone warning
+    } else if approved {
+      caption "Preview saved."
+    } else {
+      caption "Waiting for the designer."
+    }
+  }
+
+  screen "A color in context" {
+    nav {
+      link "Palette" to "/"
+      link "Source" to "/palette.shr.txt"
+      audience online { link "Download" to "/portable/" }
+    }
+    title "A color in context"
+    text "Compare two choices for the same brief. This run uses a scripted reply."
+    section "palette" {
+      panel {
+        heading "Mint palette"
+        text "A garden in June"
+      }
+    }
+    section "speed" {
+      heading "Time the replay"
+      panel { text "A single saved reply per run." }
+    }
+  }
+
+  browser {
+    sources "palette.shr", "picker.shr", "picker.run.json", "picker.seed.json"
+    replay "palette" from "picker.shr" {
+      original "mint" history "Restored Mint"
+      fork "cobalt" answer { color: "Cobalt" } label "Try Cobalt" history "Picked Cobalt"
+      step "Brief" icon file show Brief()
+      step "Swatch" icon check show Swatch(request.subject, review.color, approved, stale)
+    }
+    benchmark "speed" runs 20, 50
+    history
+  }
+}

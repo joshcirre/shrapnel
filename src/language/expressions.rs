@@ -260,6 +260,11 @@ impl Parser<'_> {
             );
             return Ok((Expr::Ref(version), Kind::Revision));
         }
+        if key == "grouped" && !cx.program.functions.contains_key(&key) && self.eat("(") {
+            let n = self.expr(cx, &Kind::Int)?;
+            self.expect(")")?;
+            return Ok((Expr::Grouped(Box::new(n)), Kind::Text));
+        }
         if key == "join" && self.eat("(") {
             let items = self.expr(cx, &Kind::Vector(Box::new(Kind::Text)))?;
             self.expect(",")?;

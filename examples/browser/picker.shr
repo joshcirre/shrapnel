@@ -1,0 +1,24 @@
+// picker.run.json contains a scripted reply for a fictional design brief.
+workspace Picker {
+  table briefs { id: Int, subject: Text }
+  enum Color { Mint, Cobalt }
+  struct Swatch { color: Color }
+
+  effect Model.pick(subject: Text) -> Swatch
+  effect Review.swatch(color: Color) -> Bool
+  effect Palette.save(color: Color)
+
+  provide {
+    Model.pick: model "Pick a color for the brief.",
+    Review.swatch: approval,
+    Palette.save: preview
+  }
+
+  expose cli
+  workflow design(id: Int) needs { briefs.read, Model.pick, Review.swatch, Palette.save } {
+    let brief = briefs.get(id)
+    let choice = await Model.pick(brief.subject)
+    let approved = await Review.swatch(choice.color)
+    if approved { emit Palette.save(choice.color) }
+  }
+}

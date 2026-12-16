@@ -1,0 +1,52 @@
+{
+  "call": {
+    "action": "design",
+    "args": {
+      "id": 1
+    },
+    "channel": "cli"
+  },
+  "answers": [
+    {
+      "request": {
+        "args": {
+          "subject": "A garden in June"
+        },
+        "effect": "Model.pick",
+        "instruction": "Pick a color for the brief.",
+        "provider": "model",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "enum": [
+                "Cobalt",
+                "Mint"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "color"
+          ],
+          "type": "object"
+        },
+        "step": 1
+      },
+      "value": {
+        "color": "Mint"
+      }
+    }
+  ],
+  "wait": {
+    "args": {
+      "color": "Mint"
+    },
+    "effect": "Review.swatch",
+    "provider": "approval",
+    "schema": {
+      "type": "boolean"
+    },
+    "step": 2
+  }
+}

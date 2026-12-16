@@ -15,18 +15,23 @@ Press **?** for controls and a few surprises. Try the logo, the word *rewind*, o
 
 ## Build
 
-From the repository root with Rustup, a C toolchain and Node installed, run the following commands.
+From the repository root with Rustup and a C toolchain, run the following commands.
 
 ```sh
 ./shr test website
+./shr --app website/home.shr check
 ./website/build.sh
 ```
 
-The script builds a dedicated, import-free `wasm32-unknown-unknown` interpreter, verifies the published recording and stages an explicit list of files under `target/landing/`. A failed compilation leaves the last successful build in place. Set `SHR_BIN` and `SHR_PLAYBACK_WASM` to use existing binaries. Open `target/landing/portable/index.html` to try it locally without a server.
+Open `target/landing/portable/index.html` to try the full site without a server. The build script calls `./shr --app website/home.shr site` in a fresh directory and replaces `target/landing/` only after compilation succeeds. Set `SHR_BIN` and `SHR_PLAYBACK_WASM` to use existing binaries. The [standalone CLI](../docs/hosting.md) carries its own Wasm runtime.
 
-The [home screen](home.shr) owns the copy and layout. The [incident workflow](incident.shr) owns the model requests, routing, review gate and draft. The [browser host](lab/main.mjs) adds controls, drawing and timing. [Assembly](assemble.mjs) embeds the same interpreter and public examples in the offline copy. The [checkout screen](example.shr) and [fictional order](example.seed.json) define the separate decision tree.
+### What lives in Shrapnel
 
-All four source files, including [notify.shr](notify.shr), and the matching fixtures are intentionally public. Never include real transactions, tokens or private inputs. To refresh the checked-in poster and link preview, run `node website/art.mjs` then `node website/card.mjs` with the browser test dependencies installed.
+The [home screen](home.shr) defines the layout, checkpoint components, fork, editor presets, benchmark sizes, timeline and public files. The [incident workflow](incident.shr) owns the model requests, routing, review gate and draft. [notify.shr](notify.shr) is the editable example. The [checkout screen](example.shr) and [fictional order](example.seed.json) define the separate decision tree.
+
+The application has no handwritten JavaScript. Shrapnel's [site compiler](../src/site/mod.rs) chooses [shared browser controls](../src/browser) and emits a JavaScript module. The module handles events, drawing, measurements, downloads and communication with the Rust interpreter in WebAssembly. The same module runs in the hosted and offline builds. See [browser controls](../docs/browser.md) for a small example and the current limits.
+
+The files listed under `sources` are public. Never include real transactions, tokens or private inputs. Node is used for tests and optional development tools. To verify the checked-in poster and [social card](preview.shr), install the browser test dependencies and run `node tests/browser/artwork.mjs`. Use `--write` to regenerate both.
 
 ## Verify the recording
 
@@ -37,7 +42,9 @@ The [saved answers](incident.run.json) come from Qwen3 4B Instruct 2507 Q4_K_M r
 ./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
-Optionally, with `llama-server` installed, run `./junior fetch-model` once to download the model and `node website/record.mjs` to capture another run. The script writes `target/incident.run.json`, verifies it and compares it to the checked-in file. It never replaces public data. Inference can vary across versions and devices.
+For a command copied from the browser's checkpoint inspector, save the workflow, seed and recording in one folder and run it there with `shrapnel` on your PATH.
+
+To record fresh replies, install `llama-server` and run `./junior fetch-model` once. Then run `node examples/record-workflow.mjs website/incident.shr investigate '{"id":42}'`. It verifies `target/incident.run.json` and compares it to the checked-in file. Public data stays untouched. Inference can vary across versions and devices.
 
 ## Compile your own page
 

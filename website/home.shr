@@ -1,6 +1,44 @@
-// The complete page works as a static screen. The browser module adds the
-// scrubber, a local WebAssembly interpreter and the offline download.
+// Build this site with ./shr --app website/home.shr site
+// The browser block at the end generates the interactive controls.
+// Each component below receives typed values from the recording.
 workspace Shrapnel {
+  component Start() {
+    heading "Checkout timed out"
+    text "A customer reached checkout at 14:06 UTC. The agent is about to inspect the trace."
+    caption "No replies used yet. This is the starting state."
+    label "Start"
+  }
+
+  component Trace(name: Text, ms: Int, input: Text) {
+    let time = grouped(ms)
+    heading "{name} took {time} ms"
+    text input
+    caption "The interpreter matched the first request and reused its answer."
+    label "Trace · {time} ms"
+  }
+
+  component Release(version: Text, releases: Text) {
+    heading "Identity {version} shipped four minutes earlier"
+    text releases
+    caption "Two replies are saved. The next decision is who should see the draft."
+    label "Release · {version}"
+  }
+
+  component Draft(channel: Text, body: Text, first: Text, forked: Bool, approved: Bool, stale: Bool) {
+    if forked { heading "Fork · {channel}" } else { heading "Draft for {channel}" }
+    text body
+    if approved {
+      caption "Approved in this preview. No message was sent."
+    } else if stale {
+      caption "The old approval was rejected. This destination needs a fresh review." tone warning
+    } else if forked {
+      caption "You replaced reply 3. The original draft for {first} is unchanged."
+    } else {
+      caption "A person must approve this draft. This demo cannot send messages."
+    }
+    label channel
+  }
+
   screen "Shrapnel — Build agents you can rewind" {
     nav {
       link "Shrapnel" to "/"
@@ -40,7 +78,8 @@ workspace Shrapnel {
         fact "Related release" "v91"
         fact "Draft for" "#identity"
         caption "This is a real recording of a fictional incident. The draft waits for a person to approve it."
-        link "Try a replay" to "/example/"
+        audience online { link "Try a replay" to "/example/" }
+        audience offline { link "Read the checkout example" to "/example.shr.txt" }
       }
     }
 
@@ -49,7 +88,7 @@ workspace Shrapnel {
         label "02 / Language"
         heading "Take away a permission."
         text "An action declares the services it needs. Remove permission to post a message and the compiler tells you exactly where the code breaks."
-        link "Open the full workflow" to "/incident.shr.txt"
+        link "Edit the example" to "/notify.shr.txt"
       }
       panel {
         label "notify.shr"
@@ -75,17 +114,72 @@ workspace Shrapnel {
     }
 
     section "portable" {
-      stack {
-        heading "Take the run offline."
-        text "One HTML file holds the interpreter, the code, and the recording. Open it on another machine with the network off."
+      audience online {
+        stack {
+          heading "Take the run offline."
+          text "One HTML file holds the interpreter, the code, and the recording. Open it on another machine with the network off."
+        }
+        link "Download the lab" to "/portable/" tone accent
       }
-      link "Download the lab" to "/portable/" tone accent
+      audience offline {
+        stack {
+          heading "This run is offline."
+          text "The interpreter, code and recording are in this file. You can replay it without a network connection."
+        }
+        link "Back to the replay" to "#replay" tone accent
+      }
     }
 
     footer {
       link "Shrapnel" to "/"
-      link "Checkout demo" to "/example/"
+      audience online { link "Checkout demo" to "/example/" }
+      audience offline { link "Checkout source" to "/example.shr.txt" }
       link "Page source" to "/home.shr.txt"
     }
+  }
+
+  browser {
+    description "A programming language for AI agents. Rewind an incident, fork a saved answer and time a hundred replays on your device."
+    icon "assets/mark.svg"
+    preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Build agents you can rewind. Three replies reused, zero new model calls."
+    styles "assets/site.css", "assets/lab.css"
+    assets "assets/shrapnel.svg", "assets/arrow.svg", "assets/code.svg",
+           "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png"
+    page "/example/" from "example.shr" description "Try two decisions at the same checkout checkpoint and compare the results."
+    page "/404.html" from "missing.shr" description "Page not found."
+
+    // Only explicitly public files appear in the reader and offline copy.
+    sources "home.shr", "incident.shr", "notify.shr", "incident.seed.json",
+            "incident.run.json", "method.txt", "example.shr", "example.seed.json"
+
+    replay "replay" from "incident.shr" {
+      model "Qwen3 4B"
+      original "identity" history "Restored #identity"
+      fork "checkout" answer { team: "Checkout" } label "Fork to #checkout" history "Forked to #checkout"
+
+      step "Incident" icon clock show Start()
+      step "Trace" icon trace show Trace(reply.name, reply.ms, request.trace)
+      step "Release" icon release show Release(reply.version, request.releases)
+      step "Draft" icon route show Draft(review.channel, review.body, original.channel, forked, approved, stale)
+
+      change "Change a timing by 1 ms" replace "4810 ms" with "4811 ms"
+        explain "The saved answer no longer matches the trace."
+    }
+
+    editor "language" from "notify.shr" {
+      success "Chat.post can run in preview."
+      change "Remove permission" replace " needs Chat.post" with ""
+        history "Removed Chat.post permission"
+      change "Change type" replace "notify(body: Text)" with "notify(body: Int)"
+        history "Changed the argument type"
+    }
+
+    benchmark "benchmark" runs 100, 1000
+    timeline "intro" voxels rewind "rewind."
+    sound
+    history
+    shortcut "Logo" "Find the rewind symbol inside the cube"
+    shortcut "Rewind" "Click the word in the headline to rewind"
+    shortcut "+1 ms" "Open the recording and change one timing"
   }
 }

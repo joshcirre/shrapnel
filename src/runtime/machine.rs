@@ -73,6 +73,7 @@ struct Machine<'a> {
     channel: &'a str,
     projection: Projection,
     paint: bool,
+    offline: bool,
 }
 
 enum Flow {
@@ -104,6 +105,7 @@ impl<'a> Machine<'a> {
             budget: 100_000,
             projection: Projection::default(),
             paint: true,
+            offline: false,
         }
     }
     fn tick(&mut self) -> Result<()> {
@@ -246,6 +248,24 @@ impl<'a> Machine<'a> {
                     .map(|i| self.eval(i, vars))
                     .collect::<Result<_>>()?,
             ),
+            Expr::Grouped(value) => {
+                let number = self
+                    .eval(value, vars)?
+                    .as_i64()
+                    .context("Expected an integer")?;
+                let digits = number.unsigned_abs().to_string();
+                let mut result = String::new();
+                if number < 0 {
+                    result.push('-');
+                }
+                for (i, digit) in digits.char_indices() {
+                    if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                        result.push(',');
+                    }
+                    result.push(digit);
+                }
+                result.into()
+            }
             Expr::Join(list, separator) => {
                 let items = self.eval(list, vars)?;
                 let separator = self.eval(separator, vars)?;

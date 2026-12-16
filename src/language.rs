@@ -1,3 +1,4 @@
+pub mod browser;
 mod bundle;
 use bundle::ident;
 mod declarations;
@@ -118,6 +119,9 @@ pub struct Program {
     pub components: BTreeMap<String, Component>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,
+    // Packaging hints never grant access to files or affect durable decisions.
+    #[serde(skip)]
+    pub browser: Option<browser::Browser>,
     // Teaching examples do not alter a decision's executable identity.
     #[serde(skip)]
     pub examples: BTreeMap<String, Example>,
@@ -193,6 +197,7 @@ pub enum Expr {
     Record(Assignments),
     List(Vec<Expr>),
     Len(Box<Expr>),
+    Grouped(Box<Expr>),
     Join(Box<Expr>, Box<Expr>),
     Count(String, Option<(String, Box<Expr>)>),
     Sum(String, String),

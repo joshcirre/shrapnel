@@ -155,7 +155,11 @@ impl Machine<'_> {
         // needs a JSON tree for the renderer.
         let node = match display {
             Display::Audience(channel, body) => {
-                if self.channel == channel {
+                if self.channel == channel
+                    || self.channel == "web"
+                        && (channel == "offline" && self.offline
+                            || channel == "online" && !self.offline)
+                {
                     self.nested(body, vars)?;
                 }
                 return Ok(());
@@ -333,6 +337,35 @@ impl Machine<'_> {
 }
 
 impl Program {
+    /// Typed, pure components for a public recording. No table access or
+    /// action invocation is granted to presentation code by the site builder.
+    #[cfg(feature = "native")]
+    pub fn present(&self, name: &str, mut args: Row) -> Result<Projection> {
+        let component = self
+            .components
+            .get(name)
+            .with_context(|| format!("Unknown component {name}"))?;
+        ensure!(
+            component.needs.is_empty(),
+            "Presentation component {name} must be pure"
+        );
+        self.validate(&component.params, &args)?;
+        let state = State::new();
+        let grants = Names::new();
+        let mut m = Machine::new(self, &state, 0, &[], &grants, "web");
+        m.block(&component.body, &mut args)?;
+        ensure!(
+            m.projection.choices.is_empty(),
+            "Presentation component {name} cannot contain actions"
+        );
+        Ok(m.projection)
+    }
+
+    /// The downloadable site is a web projection with offline copy and links.
+    #[cfg(feature = "native")]
+    pub fn offline_screen(&self, state: &State, grants: &Names) -> Result<Projection> {
+        self.project_target(state, grants, "web", true, true)
+    }
     #[cfg(feature = "sessions")]
     pub(crate) fn scenario_values(
         &self,
@@ -388,6 +421,17 @@ impl Program {
         channel: &str,
         paint: bool,
     ) -> Result<Projection> {
+        self.project_target(state, grants, channel, paint, false)
+    }
+
+    fn project_target(
+        &self,
+        state: &State,
+        grants: &Names,
+        channel: &str,
+        paint: bool,
+        offline: bool,
+    ) -> Result<Projection> {
         let screen = self
             .screen
             .as_ref()
@@ -397,6 +441,7 @@ impl Program {
         }
         let mut m = Machine::new(self, state, 0, &[], grants, channel);
         m.paint = paint;
+        m.offline = offline;
         m.block(&screen.body, &mut Row::new())
             .with_context(|| format!("Rendering {}", screen.title))?;
         m.projection.validate_choices()?;

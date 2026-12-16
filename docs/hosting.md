@@ -85,15 +85,16 @@ The Worker test starts from a pending native draft, adds evidence, exercises dup
 
 ## A single executable for local use and packaging
 
-Use `./shr dist` for the CLI that can create a project, run it, test it and generate both web targets after you copy it off the build machine. This command installs the Rust Wasm target if necessary and uses the pinned Rust toolchain. The output is `target/dist/shrapnel`. Use `./shr dist --cloud` to include Postgres and TLS as well, at `target/cloud/dist/shrapnel`.
+Use `./shr dist` for a CLI that can create projects, run tests, and generate [interactive sites](browser.md), standalone players and shared rooms. The command installs the Rust Wasm target if necessary and uses the pinned Rust toolchain. The output is `target/dist/shrapnel`. Use `./shr dist --cloud` to include Postgres and TLS as well, at `target/cloud/dist/shrapnel`.
 
 ```sh
 ./shr dist
 node --test tests/standalone.mjs
+target/dist/shrapnel --app examples/browser/editor.shr site --out target/editor
 target/dist/shrapnel --app @embedded serve --demo
 ```
 
-For a different bundled app, run `SHRAPNEL_EMBED=apps/triage.shr ./shr dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `shrapnel new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
+For a different bundled app, run `SHRAPNEL_EMBED=apps/triage.shr ./shr dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `shrapnel new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `site`, `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
 
 The [container](../Dockerfile) includes the same self-contained executable for Linux. To select another trusted app under `apps/`, pass `--build-arg SHRAPNEL_EMBED=apps/triage.shr` to `docker build`. The default container command opens the Desk development host. Use `--app @embedded serve --container` with credentials to start the embedded shared app.
 

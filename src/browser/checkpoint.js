@@ -1,22 +1,54 @@
 // A shared run describes one of the public checkpoints, never a saved
 // approval or arbitrary code. The recipient executes it again on their device.
 function checkpointId() {
-  return workbench.run.fork && transport.step===3 ? 'checkout/3' : 'identity/'+transport.step;
+  const {original,fork}=LAB.replay;
+  const name=workbench.run.fork && transport.step===transport.total ? fork.id : original;
+  return name+'/'+transport.step;
 }
 
 function restoreCheckpoint(id,history) {
-  if(!/^(?:identity\/[0-3]|checkout\/3)$/.test(id)) return;
-  const [team,step]=id.split('/');
-  const restore=()=>workbench.run.restore(team==='checkout',Number(step));
+  const {original,fork,section}=LAB.replay;
+  const [name,raw]=id.split('/');
+  const index=Number(raw);
+  if(!Number.isInteger(index)||index<0||index>transport.total||id!==name+'/'+index)return;
+  const branch=name===fork?.id;
+  if(branch?index!==transport.total:name!==original) return;
+  const restore=()=>workbench.run.restore(branch,index);
   restore();
-  history.add('Opened '+(team==='checkout'?'the Checkout fork':'checkpoint '+pad(step)),'replay',restore);
-  currentSection('replay').scrollIntoView({block:'start'});
+  history.add('Opened '+(branch?name+' fork':'checkpoint '+pad(index)),section,restore);
+  currentSection(section).scrollIntoView({block:'start'});
+}
+
+function bindCheckpoints(visit) {
+  for(const take of $$('a[href="/portable/"]')) {
+    take.addEventListener('click',event=>{
+      if(event.altKey || event.metaKey || event.shiftKey || event.ctrlKey) return;
+      event.preventDefault();
+      const id=checkpointId();
+      saveCheckpoint(id===LAB.replay.original+'/'+transport.total?null:id,take);
+    });
+  }
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='`' || $('dialog[open]') || event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing)return;
+    event.preventDefault();
+    openCheckpoint();
+  });
+  const prefix='#'+LAB.replay.section+'/';
+  function fromHash() {
+    if(location.hash.startsWith(prefix))restoreCheckpoint(location.hash.slice(prefix.length),visit);
+  }
+  window.addEventListener('hashchange',fromHash);
+  if(LAB.wasm && html.dataset.checkpoint && !location.hash) restoreCheckpoint(html.dataset.checkpoint,visit);
+  else fromHash();
 }
 
 function command(id) {
-  const base='./shr --app website/incident.shr playback website/incident.run.json';
-  if(id==='checkout/3') return base+` --through 2 --answer '{"team":"Checkout"}'`;
-  return base+' --through '+id.at(-1);
+  const {file,recording,fork}=LAB.replay;
+  const [name,step]=id.split('/');
+  const base='shrapnel --app '+file+' playback '+recording;
+  if(name!==fork?.id)return base+' --through '+step;
+  const answer=JSON.stringify(fork.answer).replaceAll("'", "'\\''");
+  return base+' --through '+(transport.total-1)+" --answer '"+answer+"'";
 }
 
 let offlineTemplate=null;
@@ -29,12 +61,12 @@ async function saveCheckpoint(id,control) {
       if(!response.ok) throw new Error('Couldn’t load the offline file.');
       offlineTemplate=await response.text();
     }
-    // Only this fixed-format identifier changes. The CSP hashes still
-    // cover the entire script, stylesheet, interpreter and recording.
+    // Only this fixed-format identifier changes. The script and stylesheet
+    // keep their CSP hashes, and the embedded data stays untouched.
     const html=id ? offlineTemplate.replace('<html lang="en">','<html lang="en" data-checkpoint="'+id+'">') : offlineTemplate;
     if((id && html===offlineTemplate) || !html.includes('Content-Security-Policy'))
       throw new Error('The offline file is out of date. Reload the page and try again.');
-    saveFile(id?'shrapnel-'+id.replace('/','-')+'.html':'shrapnel.html',html,'text/html');
+    saveFile(LAB.filename+(id?'-'+id.replace('/','-'):'')+'.html',html,'text/html');
   } catch(error) {
     const status=el('p','download-error',error.message);
     status.setAttribute('role','alert');
@@ -70,20 +102,21 @@ function copyField(label,value,multiline=false) {
 }
 
 function openCheckpoint() {
-  if(!workbench || $('dialog[open]')) return;
+  if(!workbench.run || $('dialog[open]')) return;
   transport.move(transport.step);
   const id=checkpointId();
-  const fork=id==='checkout/3';
+  const fork=id.split('/')[0]===LAB.replay.fork?.id;
   const result=runtime.run(transport.step,fork);
-  const target=transport.step===3 ? 'Draft for '+result.wait.args.channel : result.wait.effect+' pending';
+  const frame=fork?LAB.replay.fork.frame:LAB.replay.steps[transport.step];
+  const target=frame.view.heading;
   const heading='Checkpoint '+pad(transport.step)+' · '+target;
   const note=el('p','sheet-description',LAB.wasm?
-    'This copy runs offline. Reproduce the same step in a Shrapnel checkout with the command below.':
+    'This copy runs offline. Save the program, seed and recording together to reproduce this step.':
     'Anyone with the link can replay this example on their device. It contains only the public sample and your choice. Approval always resets.');
   const body=el('div','checkpoint-body',note);
   if(!LAB.wasm) {
     const address=new URL('/',location.origin);
-    address.hash='replay/'+id;
+    address.hash=LAB.replay.section+'/'+id;
     const download=button('Download this checkpoint','action',()=>saveCheckpoint(id,download),icon('down'),'Download this checkpoint');
     body.append(copyField('checkpoint link',address.href),download);
   }
@@ -93,6 +126,6 @@ function openCheckpoint() {
   data.setAttribute('aria-label','Interpreter result');
   const detail=el('details','checkpoint-details',
     el('summary','','Interpreter result · JSON'),data);
-  body.append(el('h3','',LAB.wasm?'Native command':'From a Shrapnel checkout'),copyField('command',command(id),true),detail);
+  body.append(el('h3','','Run beside the saved files'),copyField('command',command(id),true),detail);
   showSheet('machine',heading,body);
 }

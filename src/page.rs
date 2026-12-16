@@ -5,10 +5,16 @@ use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
     language::{compile_file, read_seed, section_id, site_link, site_path},
-    play::{Frame, Request},
+    play::Request,
     room::App,
+    runtime::Projection,
 };
-use std::{collections::BTreeSet, fmt::Write, fs, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Args)]
 pub struct Options {
@@ -34,9 +40,9 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 // The root is last. A targeted branch hides it, including on browsers that
 // lack :has(). Back/forward, bookmarks and keyboard activation work natively.
-const BASE: &str = r#"body{font:1rem/1.5 system-ui;max-width:70rem;margin:auto;padding:1.5rem}img{max-width:100%}pre{overflow:auto}.row,.nav,.footer{display:flex;gap:1rem;flex-wrap:wrap}.button,.rewind{display:inline-block;margin:1em 1em 1em 0}.button span{display:block}.metric,.fact{display:flex;gap:.6em}.checkpoint{display:none}.checkpoint:target,.checkpoint:last-of-type{display:block}.checkpoint:target~.checkpoint:last-of-type{display:none}.checkpoint:has(.section:target){display:block}.checkpoint:has(.section:target)~.checkpoint:last-of-type{display:none}"#;
+pub(crate) const BASE: &str = r#"body{font:1rem/1.5 system-ui;max-width:70rem;margin:auto;padding:1.5rem}img{max-width:100%}pre{overflow:auto}.row,.nav,.footer{display:flex;gap:1rem;flex-wrap:wrap}.button,.rewind{display:inline-block;margin:1em 1em 1em 0}.button span{display:block}.metric,.fact{display:flex;gap:.6em}.checkpoint{display:none}.checkpoint:target,.checkpoint:last-of-type{display:block}.checkpoint:target~.checkpoint:last-of-type{display:none}.checkpoint:has(.section:target){display:block}.checkpoint:has(.section:target)~.checkpoint:last-of-type{display:none}"#;
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -64,7 +70,7 @@ impl Sections {
 fn render(
     out: &mut String,
     nodes: &[Value],
-    frame: &Frame,
+    projection: &Projection,
     first_child: usize,
     sections: &mut Sections,
 ) -> Result<()> {
@@ -97,7 +103,7 @@ fn render(
                 render(
                     out,
                     node["children"].as_array().context("Missing children")?,
-                    frame,
+                    projection,
                     first_child,
                     sections,
                 )?;
@@ -142,7 +148,7 @@ fn render(
             }
             "button" => {
                 let i = node["index"].as_u64().context("Missing button index")? as usize;
-                let choice = frame.projection.choices.get(i).context("Missing choice")?;
+                let choice = projection.choices.get(i).context("Missing choice")?;
                 write!(
                     out,
                     r##"<a class="button" href="#step-{}"><strong>{}</strong>"##,
@@ -164,7 +170,37 @@ fn render(
     Ok(())
 }
 
-pub fn build(path: PathBuf, options: Options) -> Result<Value> {
+pub(crate) fn body(projection: &Projection, step: usize, first_child: usize) -> Result<String> {
+    let mut section = format!(r#"<main class="checkpoint" id="step-{step}" tabindex="-1">"#);
+    let mut sections = Sections {
+        step,
+        ..Default::default()
+    };
+    render(
+        &mut section,
+        &projection.elements,
+        projection,
+        first_child,
+        &mut sections,
+    )?;
+    if let Some(name) = sections.links.difference(&sections.names).next() {
+        bail!("No section named {name} at checkpoint {step}");
+    }
+    Ok(section)
+}
+
+pub(crate) fn sibling(path: &Path, icon: Option<String>, description: &str) -> Result<String> {
+    let options = Options {
+        out: PathBuf::from("index.html"),
+        module: None,
+        icon,
+        stylesheet: Some("/assets/site.css".into()),
+        description: Some(description.into()),
+    };
+    Ok(document(path, &options)?.0)
+}
+
+fn document(path: &Path, options: &Options) -> Result<(String, usize, usize)> {
     ensure!(
         path.extension().is_some_and(|e| e == "shr"),
         "Build a page from a .shr file"
@@ -173,8 +209,8 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         options.out.extension().is_some_and(|e| e == "html"),
         "Write pages to an .html file"
     );
-    let program = compile_file(&path)?;
-    let state = program.seed(&read_seed(&path)?)?;
+    let program = compile_file(path)?;
+    let state = program.seed(&read_seed(path)?)?;
     let grants = program.grants();
     let app = App::new(program, state, grants)?;
     app.scenarios()?;
@@ -183,21 +219,21 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
     );
-    if let Some(summary) = options.description {
+    if let Some(summary) = &options.description {
         write!(
             html,
             r#"<meta name="description" content="{}">"#,
-            escape(&summary)
+            escape(summary)
         )?;
     }
     write!(html, "<style>{BASE}</style>")?;
-    if let Some(path) = options.stylesheet {
+    if let Some(path) = &options.stylesheet {
         write!(html, r#"<link rel="stylesheet" href="{path}">"#)?;
     }
-    if let Some(path) = options.icon {
+    if let Some(path) = &options.icon {
         write!(html, r#"<link rel="icon" href="{path}">"#)?;
     }
-    if let Some(path) = options.module {
+    if let Some(path) = &options.module {
         write!(html, r#"<script type="module" src="{path}"></script>"#)?;
     }
     let mut paths = vec![(Vec::new(), None)];
@@ -229,21 +265,7 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
             first_child + count <= MAX_PAGES,
             "A static page can have at most {MAX_PAGES} checkpoints. Use pack for open-ended screens."
         );
-        let mut section = format!(r#"<main class="checkpoint" id="step-{step}" tabindex="-1">"#);
-        let mut sections = Sections {
-            step,
-            ..Default::default()
-        };
-        render(
-            &mut section,
-            &frame.projection.elements,
-            &frame,
-            first_child,
-            &mut sections,
-        )?;
-        if let Some(name) = sections.links.difference(&sections.names).next() {
-            bail!("No section named {name} at checkpoint {step}");
-        }
+        let mut section = body(&frame.projection, step, first_child)?;
         if let Some(parent) = parent {
             write!(
                 section,
@@ -268,9 +290,14 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         html.len() <= MAX_BYTES,
         "Page exceeds 4 MiB. Use pack instead."
     );
+    Ok((html, pages.len(), tests))
+}
+
+pub fn build(path: PathBuf, options: Options) -> Result<Value> {
+    let (html, checkpoints, tests) = document(&path, &options)?;
     if let Some(dir) = options.out.parent() {
         fs::create_dir_all(dir)?;
     }
     fs::write(&options.out, &html)?;
-    Ok(json!({"file":options.out,"bytes":html.len(),"checkpoints":pages.len(),"examples":tests}))
+    Ok(json!({"file":options.out,"bytes":html.len(),"checkpoints":checkpoints,"examples":tests}))
 }

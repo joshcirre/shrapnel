@@ -1,0 +1,107 @@
+# Write an interactive site in Shrapnel
+
+A `screen` describes what a visitor can read as soon as the HTML arrives. A `browser` declaration chooses which sections become interactive. Shrapnel checks the public files and generates a site for a static host plus a single HTML file you can open offline.
+
+## An editor that edits itself
+
+Save this as `editor.shr`. It is the complete application.
+
+```text
+workspace Playground {
+  screen "Try Shrapnel" {
+    title "Try Shrapnel"
+    section "code" {
+      panel { link "Read the source" to "/editor.shr.txt" }
+    }
+  }
+
+  browser {
+    sources "editor.shr"
+    editor "code" from "editor.shr" {}
+  }
+}
+```
+
+With the [standalone compiler](hosting.md#a-single-executable-for-local-use-and-packaging) on your PATH, run these commands next to the file.
+
+```sh
+shrapnel --app editor.shr check
+shrapnel --app editor.shr site --out public
+```
+
+Or try the [included example](../examples/browser/editor.shr) from a checkout with Rustup and a C toolchain.
+
+```sh
+./shr --app examples/browser/editor.shr site --out target/editor
+```
+
+Open `portable/index.html` inside the output directory. Click **Edit the example**, change `title "Try Shrapnel"` to `title missing` and press **Check code**. The compiler points to the unknown value. **Reset** restores the source. The editor checks one file in a fresh WebAssembly instance. It never executes edits or replaces the live site. Save your file and build again to publish a change.
+
+The section name links the editor to its fallback `panel`. With scripts disabled, visitors can still read the source. With the bridge running, they can edit and check it locally. The `sources` line makes a file public, adds it to the source viewer, and embeds it in the offline copy. A `.shr` file is served with an additional `.txt` suffix.
+
+## A replay with a different ending
+
+[Palette](../examples/browser/palette.shr) uses one saved answer and a second possible color. Its [workflow](../examples/browser/picker.shr) waits for a review before saving a swatch in preview. The example uses a scripted answer so that anyone can reproduce it.
+
+```sh
+./shr --app examples/browser/palette.shr check
+./shr --app examples/browser/palette.shr site --out target/palette
+```
+
+Open `target/palette/portable/index.html`. Approve Mint, then try Cobalt. The interpreter rejects the old approval because the swatch has changed. The original run is still there. The confirmation happens in preview and makes no external write.
+
+Here is how Palette connects the workflow to its two sections.
+
+```text
+browser {
+  sources "palette.shr", "picker.shr", "picker.run.json", "picker.seed.json"
+  replay "palette" from "picker.shr" {
+    original "mint" history "Restored Mint"
+    fork "cobalt" answer { color: "Cobalt" } label "Try Cobalt" history "Picked Cobalt"
+    step "Brief" icon file show Brief()
+    step "Swatch" icon check show Swatch(request.subject, review.color, approved, stale)
+  }
+  benchmark "speed" runs 20, 50
+  history
+}
+```
+
+The three workflow files share a stem. The [seed](../examples/browser/picker.seed.json) is the starting state. The [recording](../examples/browser/picker.run.json) contains the call, saved requests with replies, and pending review. Use a single-file workflow with 1–63 saved model replies followed by one review. The workflow must reach review without writes and finish in preview when approved. The optional `fork` replaces just the last reply with a record of literal values and must change the review.
+
+Omit the `step` lines for default views of the pending requests. For custom views, give the starting state and every saved reply one `step` each. Define components above `browser`. A checkpoint component is pure and returns one `heading` and at most one each of `text`, `caption` and `label`. A label supplies a short readout for the timeline. A warning caption can use `tone warning`.
+
+| Input | When available | Meaning |
+| --- | --- | --- |
+| `request.field` | After a reply | A model request argument |
+| `reply.field` | After a reply | The original or replacement answer |
+| `review.field` | Final step | An argument awaiting review on this branch |
+| `original.field` | Final step | An argument from the recorded review |
+| `reused` | Every step | Count of reused replies as `Int` |
+| `approved`, `forked`, `stale` | Every step | Boolean flags for the view. A stale approval belongs to the other branch. |
+
+The native compiler evaluates the views for the declared outcomes. It checks each field and type against the recorded workflow, tries the fork, checks the approval boundary and rejects an invalid recording. In the browser the Rust interpreter replays the actual requests, verifies each reused reply, and decides whether to accept an approval. The bridge displays the corresponding view. A shared link carries a branch name and step number. The recipient repeats the run locally and starts without approval.
+
+## Add only the controls you need
+
+The [homepage source](../website/home.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
+
+- `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
+- Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.
+- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](../website/method.txt).
+- `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. Both a timeline and a benchmark require a replay.
+- `sound` adds opt-in audio. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
+- `audience online { ... }` shows content on the hosted web screen and `audience offline { ... }` selects the self-contained download. `audience web` appears in both. Use `grouped(4810)` to display `4,810`.
+- `styles "assets/theme.css"` replaces the default control stylesheet. Declare images and fonts with `assets "assets/mark.svg", "assets/text.woff2"`. Use root-relative asset paths in the screen and in CSS such as `url("/assets/text.woff2")`. Use `icon "assets/icon.svg"` for a favicon.
+- `page "/example/" from "example.shr" description "Try the example."` adds a separate static HTML page. Put its link inside `audience online`, then use a local source link for the download. A `description` and `preview "https://example.org/card.png" alt "..."` set homepage metadata.
+
+## Build and distribute
+
+Use a fresh output directory or one produced by the same site. A build refuses unrelated or stale files. The JSON report lists source names and byte counts for the HTML, module, runtime and portable file.
+
+**Everything you publish is public.** Only list files you intend to share. The compiler reads literal paths relative to the application, rejects symlinks in the public file list and limits listed source text to less than 2 MiB combined. The screen can also reveal values from its seed. Use trusted programs, assets and synthetic fixtures. Never put secrets, private prompts or real customer data into a site.
+
+- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](../website/README.md#check-and-publish).
+- **Offline** — share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
+- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](../website/README.md#compile-your-own-page) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
+
+The [generator](../src/site/bridge.rs) selects [shared JavaScript controls](../src/browser) for browser events, the DOM, canvas, audio, timing, clipboard and file downloads. Application data travels in a separate inert HTML template. A new kind of browser control requires a framework implementation. The declaration has no way to inject arbitrary scripts. A standalone `shrapnel` binary carries the generator, controls and interpreter. You need neither Node nor a package manager to build a site.

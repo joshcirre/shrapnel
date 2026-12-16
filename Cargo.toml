@@ -13,7 +13,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom"]
+native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide"]
 sessions = ["dep:subtle"]
 playback = []
 embed = ["native"]
@@ -37,6 +37,8 @@ subtle = { version = "2.6", optional = true }
 rpds = { version = "1.2.1", features = ["serde"] }
 # Account for already-queued connections when dispatching a keep-alive burst.
 tiny_http_dh = { version = "=0.12.4", optional = true }
+miniz_oxide = { version = "0.8.9", optional = true }
+wasmparser = { version = "0.245.1", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,6 +1,7 @@
 *
 !src/
 !apps/
+!examples/browser/
 !tests/
 !Cargo.toml
 !Cargo.lock

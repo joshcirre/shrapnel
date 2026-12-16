@@ -3,9 +3,9 @@
 import {before, test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync, readdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
@@ -457,7 +457,110 @@ async function touch({open}) {
   assert.equal(await page.locator('.bars').isVisible(),false);
 }
 
+
+// The public site is only one consumer. Build from unrelated .shr files in
+// a separate directory with no Node, shell or package manager on the PATH.
+function compileExample(dir, app, out) {
+  const binary=resolve(root,process.env.SHR_BIN || 'target/debug/shrapnel');
+  const result=JSON.parse(execFileSync(binary,['--app',join(dir,app+'.shr'),'site',
+    '--out',out,'--wasm',files.get('/assets/playback.wasm')],{cwd:dir,env:{PATH:'',HOME:dir}}));
+  const module=readFileSync(join(out,'assets/lab.js'),'utf8');
+  const html=readFileSync(join(out,'index.html'),'utf8');
+  assert.equal(result.bridge_bytes,Buffer.byteLength(module));
+  assert.doesNotMatch(module,/incident\.shr|notify\.shr|#identity|#checkout|Chat\.post|Qwen3|4810 ms|4811 ms/);
+  return {module,html,result};
+}
+
+test('changing Shrapnel inputs alters data, never browser code',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'shrapnel site '));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const app=join(dir,'editor.shr');
+  const source=readFileSync(join(root,'examples/browser/editor.shr'),'utf8');
+  const output=join(dir,'public');
+  writeFileSync(app,source);
+  const first=compileExample(dir,'editor',output);
+  const sample='</template><script>throw 42</script>&';
+  writeFileSync(app,source.replace('Try Shrapnel','Other demo')+'\n// '+sample+'\n');
+  const next=compileExample(dir,'editor',output);
+  assert.equal(next.module,first.module);
+  assert.notEqual(next.html,first.html);
+  assert.doesNotMatch(next.html,/<script>throw 42/);
+  assert.equal((next.html.match(/<script\b/g)||[]).length,1);
+  assert.match(next.html,/Other demo/);
+  assert.doesNotMatch(next.module,/mountReplay|mountBenchmark|makeVoxels|createAudio|createVisit|mountTimeline|saveCheckpoint|openCheckpoint/);
+  assert.deepEqual(readdirSync(join(output,'assets')).sort(),['lab.js','playback.wasm','site.css']);
+  assert.ok(next.module.length<read('/assets/lab.js').length/2);
+  const lab=read('/assets/lab.js');
+  assert.doesNotMatch(lab,/incident\.shr|notify\.shr|#identity|#checkout|Chat\.post|Qwen3|4810 ms|4811 ms/);
+  assert.ok(read('/portable/').includes('<script type="module">'+lab+'</script>'));
+  assert.ok(!readdirSync(join(root,'website'),{recursive:true}).some(path=>/\.[cm]?js$/.test(path)));
+});
+
+async function otherSites({open,tmp,requests}) {
+  const dir=join(root,'examples','browser');
+  async function build(app) {
+    const out=join(tmp,app);
+    const {module}=compileExample(dir,app,out);
+    assert.doesNotMatch(module,/Mint|Cobalt|swatch|makeVoxels|createAudio/);
+    const page=await open(390,{reducedMotion:'reduce'});
+    await page.context().setOffline(true);
+    const url=pathToFileURL(join(out,'portable','index.html')).href;
+    await page.goto(url);
+    await ready(page);
+    for(const width of [320,390]) {
+      await page.setViewportSize({width,height:850});
+      await layout(page);
+      const small=await page.locator('button:visible, .nav a:visible').evaluateAll(nodes=>nodes.filter(node=>{
+        const rect=node.getBoundingClientRect();
+        return rect.width<44 || rect.height<44;
+      }).map(node=>node.outerHTML.slice(0,140)));
+      assert.deepEqual(small,[],app+' has small touch targets at '+width+'px');
+    }
+    await accessibility(page);
+    return {page,module,url};
+  }
+  const {page:edit}=await build('editor');
+  const editButton=edit.getByRole('button',{name:'Edit the example'});
+  await editButton.focus();
+  await editButton.press('Enter');
+  const input=edit.getByLabel('Shrapnel source',{exact:true});
+  assert.match(await input.inputValue(),/workspace Playground/);
+  await input.fill('workspace Local { screen "Hello" { title "One" } }');
+  await click(edit,'Check code');
+  assert.match(await text(edit,'.check-status'),/Local compiled/);
+  await input.fill('workspace Missing { screen "Oops" { title missing } }');
+  await input.press('Control+Enter');
+  assert.match(await text(edit,'.check-status'),/Unknown value missing/);
+  await dismiss(edit);
+  assert.equal(await edit.locator('.edit-example').evaluate(node=>node===document.activeElement),true);
+
+  const {page,module,url}=await build('palette');
+  assert.doesNotMatch(module,/mountCompiler/);
+  assert.equal(await page.locator('.checkpoint-button').count(),2);
+  assert.equal(await text(page,'.stage-heading'),'Mint palette');
+  await click(page,'Approve preview');
+  assert.equal(await text(page,'.stage-note'),'Preview saved.');
+  await click(page,'Try Cobalt');
+  assert.match(await text(page,'.stage-note'),/color changed/);
+  assert.equal(await text(page,'.stage-heading'),'Cobalt palette');
+  assert.match(await text(page,'.audit'),/^0 answers reused/);
+  await click(page,'50 runs');
+  await click(page,'Run benchmark');
+  await page.locator('.results strong').waitFor();
+  assert.match(await text(page,'.results'),/50 verified · 50 replies reused/);
+  await page.goto(url+'#palette/cobalt/1');
+  await page.locator('.run-panel[data-approved=false]').waitFor();
+  await click(page,'Inspect this checkpoint');
+  assert.match(await page.getByLabel('command',{exact:true}).inputValue(),/picker\.shr playback picker\.run\.json --through 0 --answer '\{"color":"Cobalt"\}'/);
+  await dismiss(page);
+  await page.goto(url+'#palette/mint/0');
+  await page.getByRole('heading',{name:'Choose a color'}).waitFor();
+  assert.deepEqual(requests,[]);
+}
+
+
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
+  launch(engine,'independent editor and palette sites work without a network',otherSites);
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);
   launch(engine,'keyboard, Wasm replay, fork, compiler, measurements, history and small screens',interactions);
   launch(engine,'the downloaded file preserves the branch, resets approval and works offline',portable);

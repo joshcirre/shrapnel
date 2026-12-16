@@ -45,11 +45,11 @@ export function makeVoxels() {
   return cells;
 }
 
-// t travels from the untouched seed to the third recorded answer.
+// t runs from zero at the seed to one at the last checkpoint.
 // Coordinates depend only on the playhead. Rewinding retraces every path.
 export function scene(cells,t,reverse=0,pointer=null) {
   const visible = [];
-  const amount = bounded(t/3);
+  const amount = bounded(t);
   for (const c of cells) {
     if (!c.edge && c.cut>9) continue;
     const split = amount === 0 ? 0 :

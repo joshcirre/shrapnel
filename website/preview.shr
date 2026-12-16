@@ -1,0 +1,13 @@
+// Used only to render the link preview, outside the website build.
+workspace ShrapnelPreview {
+  screen "Shrapnel" {
+    header {
+      image "/assets/mark.svg" alt ""
+      label "Shrapnel"
+    }
+    title "Build agents\nyou can rewind."
+    text "A programming language for AI agents."
+    footer { label "3 replies reused · 0 new model calls" }
+    image "/assets/shrapnel.svg" alt "Orange blocks forming a cube"
+  }
+}

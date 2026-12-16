@@ -4,6 +4,7 @@ mod live;
 mod pack;
 mod page;
 mod project;
+mod site;
 mod tester;
 mod trial;
 mod web;
@@ -58,6 +59,8 @@ enum Command {
     Worker(worker::Options),
     /// Publish a small screen and its finite button paths as static HTML
     Page(page::Options),
+    /// Compile a browser declaration into a static site and a single offline file
+    Site(site::Options),
     /// Inspect a recorded workflow from its seed, without opening a database
     Playback {
         recording: PathBuf,
@@ -333,6 +336,13 @@ fn run(cli: Cli) -> Result<Value> {
         let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
         return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
     }
+    if let Command::Site(options) = cli.command {
+        ensure!(
+            cli.db.is_none() && cli.allow.is_none(),
+            "Sites use public sources. Omit --db and --allow."
+        );
+        return site::build(app_path, options);
+    }
     if let Command::Page(options) = cli.command {
         ensure!(
             cli.db.is_none() && cli.allow.is_none(),
@@ -404,6 +414,11 @@ fn run(cli: Cli) -> Result<Value> {
             "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
             "layers":p.layers,"providers":p.providers,"responses":p.outputs,
             "screen":p.screen.as_ref().map(|s|&s.title),"components":p.components.keys().collect::<Vec<_>>()});
+        if let Some(spec) = &p.browser
+            && !embedded
+        {
+            summary["browser"] = site::check(&app_path, &p, spec)?;
+        }
         if p.screen.is_some() && !embedded {
             let shared = p.actions.values().any(|a| a.proposal);
             let app = shrapnel::room::App::new(p, seed, grants)?;
@@ -494,6 +509,7 @@ fn run(cli: Cli) -> Result<Value> {
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
         | Command::Page(_)
+        | Command::Site(_)
         | Command::Playback { .. }
         | Command::Keys { .. }
         | Command::Worker(_)

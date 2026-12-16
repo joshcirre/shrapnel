@@ -4,6 +4,7 @@ RUN rustup target add wasm32-unknown-unknown
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY tests tests
+COPY examples/browser examples/browser
 COPY apps apps
 RUN cargo test --locked
 RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \
@@ -11,6 +12,9 @@ RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build
 RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \
     cargo build --locked --profile web --lib --no-default-features --features sessions \
       --target wasm32-unknown-unknown --target-dir target/room-runtime
+RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \
+    cargo build --locked --profile web --lib --no-default-features --features playback \
+      --target wasm32-unknown-unknown --target-dir target/site-runtime
 ARG SHRAPNEL_EMBED=apps/fire-drill/live.shr
 RUN SHRAPNEL_WEB_TARGET=/build/target SHRAPNEL_EMBED="$SHRAPNEL_EMBED" \
     cargo build --locked --profile dist --features embed && \
@@ -20,7 +24,8 @@ FROM debian:bookworm-slim
 WORKDIR /desk
 COPY --from=build /build/target/dist/shrapnel /usr/local/bin/shrapnel
 COPY apps apps
-RUN mkdir -p .shrapnel target/site && chown 10001:10001 .shrapnel target/site
+RUN mkdir -p .shrapnel target/site target/browser-site && \
+    chown 10001:10001 .shrapnel target/site target/browser-site
 USER 10001:10001
 EXPOSE 7310 7316
 ENTRYPOINT ["shrapnel"]

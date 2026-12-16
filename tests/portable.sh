@@ -65,7 +65,21 @@ for team in Identity Checkout; do
 done
 echo "Both draft destinations replayed identically in network-disabled Linux."
 
-# The distribution also carries an app and both runtimes. No checkout,
+# The same website source builds with the standalone site compiler in Linux.
+# Give both hosts the same Wasm bytes to isolate packaging from compiler flags.
+./shr --app website/home.shr site --out "$work/host-site" >/dev/null
+docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
+  -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
+  --app /source/home.shr site --out /work/container-site \
+  --wasm /work/host-site/assets/playback.wasm >/dev/null
+diff -qr "$work/host-site" "$work/container-site"
+echo "Linux and the native CLI emitted identical sites from the same inputs."
+
+# A plain container also builds from its embedded Wasm as the default unprivileged user.
+docker run --rm --network=none -v "$PWD/examples/browser:/source:ro" "$image" \
+  --app /source/editor.shr site | grep '"workspace": "Playground"'
+
+# The distribution also carries an app and all three runtimes. No checkout,
 # target tree, writable filesystem or network is needed for a language test.
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
   "$image" --app @embedded test | grep '5 passed, 0 failed'

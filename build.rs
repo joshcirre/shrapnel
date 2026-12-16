@@ -14,14 +14,18 @@ fn main() -> anyhow::Result<()> {
 }
 
 // Development builds load assets from disk. The distribution build carries
-// both modules, so copying a single executable preserves pack and worker.
+// all three modules, so a copied executable can build every web target.
 #[cfg(feature = "native")]
 fn runtimes() -> anyhow::Result<()> {
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=SHRAPNEL_WEB_TARGET");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let target = env::var_os("SHRAPNEL_WEB_TARGET").map(PathBuf::from);
-    for (name, folder) in [("player.wasm", ""), ("sessions.wasm", "room-runtime")] {
+    for (name, folder) in [
+        ("player.wasm", ""),
+        ("sessions.wasm", "room-runtime"),
+        ("playback.wasm", "site-runtime"),
+    ] {
         let bytes = if let Some(target) = &target {
             let file = target
                 .join(folder)

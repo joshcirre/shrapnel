@@ -6,7 +6,7 @@ if [ "${1-}" = dist ]; then
   case "$#:${2-}" in
     1:) native_features=embed; native_target=target ;;
     2:--cloud) native_features=cloud; native_target=target/cloud ;;
-    2:--help|2:-h) echo 'Usage: ./shr dist [--cloud]   Build the portable CLI with both web runtimes.'; exit 0 ;;
+    2:--help|2:-h) echo 'Usage: ./shr dist [--cloud]   Build the portable CLI with all three web runtimes.'; exit 0 ;;
     *) echo 'Usage: ./shr dist [--cloud]' >&2; exit 2 ;;
   esac
 fi
@@ -27,7 +27,7 @@ for argument in "$@"; do
     *) if [ -z "$subcommand" ]; then subcommand=$argument; fi ;;
   esac
 done
-if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "${1-}" = dist ]; then
+if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = site ] || [ "${1-}" = dist ]; then
   if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
     rustup target add wasm32-unknown-unknown
   fi
@@ -44,6 +44,7 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "${1-}" = dist ];
   if [ "${1-}" = dist ]; then
     build_shrapnel_web '' target
     build_shrapnel_web sessions target/room-runtime
+    build_shrapnel_web playback target/site-runtime
     SHRAPNEL_WEB_TARGET="$PWD/target" CARGO_ENCODED_RUSTFLAGS="$flags" \
       cargo build --locked --profile dist --target-dir "$native_target" --features "$native_features"
     "$native_target/dist/shrapnel" --app @embedded test
@@ -51,6 +52,8 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "${1-}" = dist ];
     exit 0
   elif [ "$subcommand" = worker ]; then
     build_shrapnel_web sessions target/room-runtime
+  elif [ "$subcommand" = site ]; then
+    build_shrapnel_web playback target/site-runtime
   else
     build_shrapnel_web '' target
   fi

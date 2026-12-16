@@ -224,8 +224,11 @@ impl Parser<'_> {
             "audience" => {
                 let channel = self.name()?;
                 ensure!(
-                    matches!(channel.as_str(), "web" | "agent" | "cli"),
-                    "Expected audience web, agent or cli"
+                    matches!(
+                        channel.as_str(),
+                        "web" | "agent" | "cli" | "online" | "offline"
+                    ),
+                    "Expected audience web, agent, cli, online or offline"
                 );
                 Display::Audience(
                     channel,

@@ -1,0 +1,262 @@
+//! Compile a public, progressively enhanced screen. Only the explicit browser
+//! declaration can publish source, a recorded run or an asset.
+mod bindings;
+mod bridge;
+mod document;
+mod files;
+
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use files::{Output, Root};
+use serde_json::{Value, json};
+use shrapnel::{
+    language::{Program, browser::Browser, compile_file, read_seed},
+    runtime::Projection,
+};
+use std::path::{Path, PathBuf};
+
+#[derive(Args)]
+pub struct Options {
+    /// Public static output directory. Keep private files out of this directory.
+    #[arg(long, default_value = "target/browser-site")]
+    out: PathBuf,
+    /// Override the built-in WebAssembly compiler and playback runtime
+    #[arg(long)]
+    wasm: Option<PathBuf>,
+}
+
+fn source_path(name: &str) -> String {
+    if name.ends_with(".shr") {
+        format!("{name}.txt")
+    } else {
+        name.into()
+    }
+}
+
+fn find<'a>(items: &'a [Value], key: &str, value: &str) -> Option<&'a Value> {
+    for node in items {
+        if node[key] == value {
+            return Some(node);
+        }
+        if let Some(children) = node["children"].as_array()
+            && let Some(found) = find(children, key, value)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
+    let section = |id: &str| {
+        find(&projection.elements, "id", id)
+            .and_then(|node| node["children"].as_array())
+            .with_context(|| format!("Missing browser section {id}"))
+    };
+    for id in [
+        spec.editor.as_ref().map(|x| &x.section),
+        spec.replay.as_ref().map(|x| &x.section),
+        spec.benchmark.as_ref().map(|x| &x.section),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let panel = find(section(id)?, "kind", "panel")
+            .with_context(|| format!("Add a fallback panel to section {id}"))?;
+        if let Some(children) = panel["children"].as_array() {
+            ensure!(
+                find(children, "kind", "section").is_none(),
+                "Place sections outside the fallback panel in {id}. A control replaces that panel"
+            );
+        }
+    }
+    if let Some(timeline) = &spec.timeline {
+        let nodes = section(&timeline.section)?;
+        ensure!(
+            find(nodes, "kind", "image").is_some(),
+            "A voxel timeline needs a poster image"
+        );
+        if let Some(word) = &timeline.rewind {
+            ensure!(
+                find(nodes, "kind", "title")
+                    .and_then(|node| node["text"].as_str())
+                    .is_some_and(|t| t.ends_with(word)),
+                "The rewind word must end the title"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn manifest(program: &Program, spec: &Browser, files: &bindings::Files) -> Result<Value> {
+    let replay = spec
+        .replay
+        .as_ref()
+        .map(|r| bindings::replay(program, r, files))
+        .transpose()?;
+    let editor = spec
+        .editor
+        .as_ref()
+        .map(|e| bindings::editor(e, files))
+        .transpose()?;
+    Ok(json!({
+        "name":program.workspace, "filename":program.workspace.to_ascii_lowercase(),
+        "files":files, "sources":spec.sources, "editor":editor, "replay":replay,
+        "benchmark":spec.benchmark, "timeline":spec.timeline, "history":spec.history,
+        "shortcuts":spec.shortcuts
+    }))
+}
+
+fn sources(root: &Root, spec: &Browser) -> Result<bindings::Files> {
+    let mut files = bindings::Files::new();
+    let mut size = 0;
+    for name in &spec.sources {
+        let text = root.text(name)?;
+        size += text.len();
+        ensure!(
+            size < 2 * 1024 * 1024,
+            "Public sources must be under 2 MiB combined"
+        );
+        files.insert(name.clone(), text);
+    }
+    Ok(files)
+}
+
+struct Site {
+    output: Output,
+    data: Value,
+    online: String,
+    offline: String,
+    portable_css: String,
+}
+
+fn check_seed(source: &Path) -> Result<()> {
+    let seed = source.with_extension("seed.json");
+    ensure!(!seed.is_symlink(), "Use a regular page seed");
+    Ok(())
+}
+
+// Both commands resolve exactly the same public inputs, projections, and
+// checkpoint views. Only site needs a Wasm runtime or writes any output.
+fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
+    let root = Root::new(path)?;
+    check_seed(path)?;
+    let state = program.seed(&read_seed(path)?)?;
+    let grants = program.grants();
+    let online = program.project(&state, &grants, "web")?;
+    let offline = program.offline_screen(&state, &grants)?;
+    let files = sources(&root, spec)?;
+    let data = manifest(program, spec, &files)?;
+    let mut output = Output::default();
+    for (file, text) in files {
+        output.add(&source_path(&file), text)?;
+    }
+    for file in spec.assets.iter().chain(&spec.icon) {
+        output.add(file, std::fs::read(root.path(file)?)?)?;
+    }
+    let mut css = String::new();
+    if spec.styles.is_empty() {
+        css.push_str(include_str!("../browser/base.css"));
+    }
+    for file in &spec.styles {
+        if !css.is_empty() {
+            css.push('\n');
+        }
+        css.push_str(&root.text(file)?);
+    }
+    output.add("assets/site.css", css.as_bytes())?;
+    for sibling in &spec.pages {
+        let mut route = sibling.route[1..].to_string();
+        if route.ends_with('/') {
+            route.push_str("index.html");
+        }
+        let source = root.path(&sibling.file)?;
+        check_seed(&source)?;
+        let html = crate::page::sibling(
+            &source,
+            spec.icon.as_ref().map(|i| format!("/{i}")),
+            &sibling.description,
+        )?;
+        output.add(&route, html)?;
+    }
+
+    let render = |projection: &Projection| -> Result<String> {
+        targets(spec, projection)?;
+        ensure!(
+            projection.choices.is_empty(),
+            "Use page for button paths and the browser declaration for interactive controls"
+        );
+        crate::page::body(projection, 0, 1)
+    };
+    let online = render(&online)?;
+    let offline = document::offline_body(render(&offline)?, spec, &output)?;
+    let portable_css = document::offline_style(&css, spec, &output)?;
+    Ok(Site {
+        output,
+        data,
+        online,
+        offline,
+        portable_css,
+    })
+}
+
+pub fn check(path: &Path, program: &Program, spec: &Browser) -> Result<Value> {
+    let data = prepare(path, program, spec)?.data;
+    Ok(json!({
+        "sources":spec.sources, "checkpoints":data["replay"]["steps"].as_array().map_or(0,Vec::len),
+        "editor_choices":data["editor"]["choices"].as_array().map_or(0,Vec::len),
+        "benchmark":spec.benchmark, "timeline":spec.timeline
+    }))
+}
+
+pub fn build(path: PathBuf, options: Options) -> Result<Value> {
+    ensure!(
+        path.extension().is_some_and(|ext| ext == "shr"),
+        "Use the path to a .shr site"
+    );
+    let program = compile_file(&path)?;
+    let spec = program
+        .browser
+        .as_ref()
+        .context("Add a browser declaration or use page for static HTML")?;
+    let screen = program.screen.as_ref().context("Expected a screen")?;
+    let Site {
+        mut output,
+        data,
+        online,
+        offline,
+        portable_css,
+    } = prepare(&path, &program, spec)?;
+    let wasm = crate::assets::playback(options.wasm.as_deref())?;
+    ensure!(
+        ![b"/Users/".as_slice(), b"/home/"]
+            .iter()
+            .any(|dir| wasm.windows(dir.len()).any(|window| window == *dir)),
+        "Remap build paths before publishing the Wasm runtime"
+    );
+    let module = bridge::emit(spec)?;
+    let page = document::Page {
+        workspace: &program.workspace,
+        title: &screen.title,
+        spec,
+        assets: &output,
+        bindings: &data,
+    };
+    let html = page.html(&online, None)?;
+    let portable = page.html(&offline, Some((&module, &wasm, &portable_css)))?;
+    let report = json!({
+        "directory":options.out, "workspace":program.workspace,
+        "html_bytes":html.len(), "bridge_bytes":module.len(), "runtime_bytes":wasm.len(),
+        "portable_bytes":portable.len(), "sources":spec.sources
+    });
+    output.add("assets/lab.js", module)?;
+    output.add("assets/playback.wasm", wasm.as_ref())?;
+    output.add("index.html", html)?;
+    output.add("portable/index.html", portable)?;
+    output.add(
+        "_headers",
+        document::headers(&program.workspace.to_ascii_lowercase()),
+    )?;
+    output.publish(&options.out)?;
+    Ok(report)
+}

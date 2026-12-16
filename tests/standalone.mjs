@@ -55,14 +55,38 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     const shared = await WebAssembly.compile(runtime);
     assert.ok(WebAssembly.Module.exports(shared).some(e=>e.name==='shrapnel_room_v1'));
     assert.equal(JSON.parse(await readFile(join(dir,'program.json'),'utf8')).image.source,app.source);
-    for (const wasm of [offline,runtime]) {
+    const editor=join(cwd,'editor.shr');
+    await copyFile(join(root,'examples/browser/editor.shr'),editor);
+    const site=run(['--app','editor.shr','site','--out','public']);
+    assert.deepEqual(site.sources,['editor.shr']);
+    const index=join(cwd,'public','index.html');
+    const before=await readFile(index,'utf8');
+    assert.equal(run(['--app','editor.shr','site','--out','public']).html_bytes,site.html_bytes);
+    const unrelated=join(cwd,'public','personal.txt');
+    await writeFile(unrelated,'Not part of this site.');
+    const unsafe=spawnSync(binary,['--app','editor.shr','site','--out','public'],{cwd,env,encoding:'utf8'});
+    assert.ok(unsafe.status>0);
+    assert.match(unsafe.stderr,/Unrelated file/);
+    assert.equal(await readFile(unrelated,'utf8'),'Not part of this site.');
+    assert.equal(await readFile(index,'utf8'),before);
+    const compiler=await readFile(join(cwd,'public','assets','playback.wasm'));
+    const siteModule=await WebAssembly.compile(compiler);
+    assert.deepEqual(WebAssembly.Module.imports(siteModule),[]);
+    assert.ok(WebAssembly.Module.exports(siteModule).some(e=>e.name==='shrapnel_playback_v1'));
+    assert.match(await readFile(join(cwd,'public','portable','index.html'),'utf8'),/template data-shrapnel/);
+    for (const wasm of [offline,runtime,compiler]) {
       assert.ok(!wasm.includes(root));
       assert.ok(!wasm.includes('/Users/'));
       assert.ok(!wasm.includes('/home/'));
     }
-    // A user-supplied runtime has priority. Swapping the two targets must fail.
+    // Supplying the wrong web target must never substitute a different ABI.
     await writeFile(join(cwd,'offline.wasm'),offline);
-    for(const args of [['pack','--wasm','worker/shrapnel.wasm'],['worker','--wasm','offline.wasm']]) {
+    for(const args of [
+      ['pack','--wasm','worker/shrapnel.wasm'],['worker','--wasm','offline.wasm'],
+      ['pack','--wasm','public/assets/playback.wasm'],['worker','--wasm','public/assets/playback.wasm'],
+      ['--app','editor.shr','site','--wasm','offline.wasm'],
+      ['--app','editor.shr','site','--wasm','worker/shrapnel.wasm']
+    ]) {
       const result = spawnSync(binary,args,{cwd,env,encoding:'utf8'});
       assert.ok(result.status>0);
       assert.match(result.stderr,/Expected the .* WebAssembly runtime/);

@@ -1,7 +1,7 @@
 // All source and responses are rendered as text nodes. Nothing in a
 // recording is interpreted as markup or executed as a script.
 function highlight(text,badLine=null) {
-  const keywords=new Set('action workspace screen section view provide needs effect emit expose let workflow fn if enum struct table await return model true false preview approval cli web'.split(' '));
+  const keywords=new Set('action workspace screen section view provide needs effect emit expose let workflow fn if else enum struct table await return model true false preview approval cli web component title label caption text heading image badge panel stack code button link nav split footer row from show browser replay editor timeline benchmark history sources styles assets icon step change fork answer replace with shortcut audience offline online'.split(' '));
   return text.replace(/\n$/,'').split('\n').map((line,i)=>{
     const item=el('span',badLine===i+1?'line invalid':'line');
     item.dataset.line=i+1;
@@ -47,7 +47,7 @@ function openSource(initial,startEditing=null) {
   if(startEditing!==null)drafts.set(initial,startEditing);
   const selector=el('select','file-select');
   selector.setAttribute('aria-label','Source file');
-  for(const key of Object.keys(LAB.files)) selector.add(new Option(key==='method'?'method.txt':key,key));
+  for(const key of LAB.sources) selector.add(new Option(key,key));
   const code=el('code');
   const paper=el('pre','editor inspector',code);
   paper.tabIndex=0;
@@ -73,12 +73,12 @@ function openSource(initial,startEditing=null) {
     }
     setTimeout(()=>copy.replaceChildren(icon('copy'),'Copy'),1500);
   },icon('copy'),'Copy');
-  const download=button('Save file','icon-button',()=>saveFile(file==='method'?'method.txt':file,content),icon('down'));
+  const download=button('Save file','icon-button',()=>saveFile(file,content),icon('down'));
   describe(download,'Save file');
   const edit=button('', 'action',()=>mode(editor.hidden),'Edit');
   tab.append(edit,copy,download);
   const editor=el('textarea','edit-source');
-  editor.maxLength=16384;
+  editor.maxLength=Math.max(16384,...LAB.sources.map(name=>LAB.files[name].length));
   editor.setAttribute('aria-label','Shrapnel source');
   editor.setAttribute('autocorrect','off');
   editor.setAttribute('autocapitalize','off');
@@ -146,25 +146,24 @@ function openSource(initial,startEditing=null) {
       check(true);
     }
   });
-  const mutate=button('Change a timing by 1 ms','text-button',()=>{
-    if(!runtime) return;
-    if(altered) return select('incident.seed.json');
-    select('incident.seed.json');
-    const seed=JSON.parse(content);
-    const original=seed.incidents[0].trace;
-    seed.incidents[0].trace=original.replace('4810 ms','4811 ms');
-    content=JSON.stringify(seed,null,2)+'\n';
+  const spec=LAB.replay;
+  const change=spec?.change;
+  const mutate=button(change?.label,'text-button',()=>{
+    if(!runtime || !change) return;
+    if(altered) return select(spec.seed);
+    select(spec.seed);
+    content=change.seed;
     altered=true;
-    code.replaceChildren(...highlight(content,content.split('\n').findIndex(s=>s.includes('4811 ms'))+1));
+    code.replaceChildren(...highlight(content,change.line));
     let outcome='The altered request was unexpectedly accepted.';
     try {runtime.checkSeed(content)}
-    catch(e) { outcome=e.message+' · The saved answer no longer matches the trace.' }
+    catch(e) { outcome=e.message+' · '+change.note }
     error.textContent=outcome;
     error.hidden=false;
     mutate.replaceChildren(icon('reset'),'Restore input');
     mutate.setAttribute('aria-label','Restore input');
     sound.tick(-4);
-  },'Change a timing by 1 ms',icon('arrow'));
+  },change?.label,icon('arrow'));
   const note=el('div','tamper',el('span','','Would the recording still match?'),mutate);
   function select(key) {
     file=key;
@@ -174,9 +173,9 @@ function openSource(initial,startEditing=null) {
     mode(false);
     paper.setAttribute('aria-label',file+' source');
     paper.scrollTop=paper.scrollLeft=0;
-    note.hidden=!runtime || !['incident.run.json','incident.seed.json'].includes(file);
-    mutate.replaceChildren('Change a timing by 1 ms',icon('arrow'));
-    mutate.setAttribute('aria-label','Change a timing by 1 ms');
+    note.hidden=!runtime || !change || ![spec.recording,spec.seed].includes(file);
+    mutate.replaceChildren(change?.label,icon('arrow'));
+    if(change)mutate.setAttribute('aria-label',change.label);
     error.hidden=true;
   }
   selector.addEventListener('change',()=>select(selector.value));
@@ -187,68 +186,13 @@ function openSource(initial,startEditing=null) {
 
 function openHelp() {
   const keys=el('dl','shortcuts');
-  for(const [binding,detail] of [
-    ['←  →','Move one step with the cube or timeline in focus'],
-    ['Space','Play or pause a focused transport button'],
-    ['⌘ / Ctrl ↵','Check edited Shrapnel code in the source panel'],
-    ['`','See the native command and the interpreter’s reply'],
-    ['Escape','Close the open panel'],
-    ['?','Show this guide'],
-    ['Logo','Find the rewind symbol inside the cube'],
-    ['Rewind','Click the word in the headline to rewind'],
-    ['+1 ms','Open the recording and change one timing'],
-    ['History','Revisit a fork, code change or measurement from the footer']
-  ]) keys.append(el('dt','',binding),el('dd','',detail));
+  const rows=[];
+  if(LAB.replay) rows.push(['←  →','Move one step on the timeline']);
+  if(LAB.timeline) rows.push(['Space','Play or pause a focused transport button']);
+  rows.push(['⌘ / Ctrl ↵','Check edited Shrapnel code in the source panel']);
+  if(LAB.replay)rows.push(['`','See the native command and the interpreter’s reply']);
+  rows.push(['Escape','Close the open panel'],['?','Show this guide'],...LAB.shortcuts);
+  if(LAB.history) rows.push(['History','Revisit a previous step from the footer']);
+  for(const [binding,detail] of rows) keys.append(el('dt','',binding),el('dd','',detail));
   showSheet('help','Things to try',keys);
-}
-
-function createVisit() {
-  // This short, in-memory UI history is local to this tab. Older branches
-  // stay reachable when a different interaction follows a restored step.
-  const entries=[{name:'Original page',section:'intro',parent:null}];
-  let current=0;
-  const counter=el('span','visit-count','0');
-  const history=button('','text-button history',show,icon('clock'),'History',counter);
-  history.setAttribute('aria-haspopup','dialog');
-  history.title='Visit history';
-  $('.footer').append(history);
-  function update() {counter.textContent=String(entries.length-1)}
-  function visit(index) {
-    if (workbench.bench.busy) return;
-    current=index;
-    const chain=[];
-    for(let i=index;i>0;i=entries[i].parent) chain.push(entries[i]);
-    workbench.run.restore();workbench.code.restore();workbench.bench.restore();
-    // The latest setting for each independent example completely describes its state.
-    const seen=new Set();
-    for(const event of chain) if(!seen.has(event.section)) {
-      seen.add(event.section);
-      event.restore();
-    }
-    const section=currentSection(entries[index].section);
-    section.focus({preventScroll:true});
-    section.scrollIntoView({block:'start'});
-  }
-  function show() {
-    const explanation=el('p','sheet-description',
-      'This tab keeps forks, compiler checks and benchmarks in memory. Revisit a step to try another path. Approvals reset.');
-    const log=el('ol','history-log');
-    const dialog=showSheet('visit','Visit history',explanation,log);
-    entries.forEach((entry,i)=>{
-      const fork=entry.parent!=null && entry.parent!==i-1;
-      const b=button('', 'history-row',()=>{
-        if(workbench.bench.busy)return;
-        dialog.close('restore');
-        visit(i);
-      },el('span','index',pad(i)),el('span','',entry.name,fork?el('small','','From step '+pad(entry.parent)):null),
-      i===current?el('span','current','Current'):icon('arrow'));
-      log.append(el('li','',b));
-    });
-    log.lastElementChild?.scrollIntoView({block:'nearest'});
-  }
-  return {add(name,section,restore){
-    entries.push({name,section,restore,parent:current});
-    current=entries.length-1;
-    update();
-  }};
 }
