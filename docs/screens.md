@@ -2,7 +2,9 @@
 
 A screen is a function of workspace state. It reads rows and describes what a person can see or do. Actions perform the changes. The same interpreter evaluates the screen for a browser and a text agent.
 
-For a small public site, the [static page compiler](../website/README.md) renders `nav`, `footer`, `link`, `image`, text, facts and a finite tree of button outcomes as HTML. See the [landing page](../website/home.shr) and the [checkout example](../website/example.shr). The rest of this guide covers the interactive player.
+For a small public site, the [static page compiler](../website/README.md) renders `nav`, `section`, `footer`, `link`, `image`, text, facts and a finite tree of button outcomes as HTML. See the [landing page](../website/home.shr) and the [checkout example](../website/example.shr). The rest of this guide covers the interactive player.
+
+In a page, `link "Replay" to "#replay"` targets `section "replay" { ... }` in the same checkpoint. Each name starts with an ASCII letter and may also contain digits, underscores or hyphens. The compiler reserves the `step-` prefix for navigation between checkpoints. Page export checks every reachable branch for missing targets and duplicate names. Use `code raw "fn example() { ... }"` to show literal braces. The renderer escapes that text as usual.
 
 Open [the rollout planner](../apps/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
 

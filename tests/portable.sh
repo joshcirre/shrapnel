@@ -52,6 +52,19 @@ docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
 cmp "$work/native.html" "$work/linux.html"
 echo "Native and Linux checkout pages are byte-identical."
 
+# A checkpoint shared by the site has the same interpretation away from
+# the browser. The Linux process gets the public files and no writable disk.
+for team in Identity Checkout; do
+  answer=$(printf '{"team":"%s"}' "$team")
+  ./shr --app website/incident.shr playback website/incident.run.json \
+    --through 2 --answer "$answer" > "$work/native.json"
+  docker run --rm --network=none --read-only -v "$PWD/website:/source:ro" "$image" \
+    --app /source/incident.shr playback /source/incident.run.json \
+    --through 2 --answer "$answer" > "$work/linux.json"
+  cmp "$work/native.json" "$work/linux.json"
+done
+echo "Both draft destinations replayed identically in network-disabled Linux."
+
 # The distribution also carries an app and both runtimes. No checkout,
 # target tree, writable filesystem or network is needed for a language test.
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \

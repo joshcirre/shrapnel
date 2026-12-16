@@ -1,0 +1,49 @@
+Shrapnel / Measuring a replay
+
+The sample is an on-call agent investigating a fictional checkout timeout.
+Three structured replies were recorded using Qwen3 4B Instruct 2507 Q4_K_M
+in llama.cpp with temperature 0 and seed 42. The model chose token refresh
+(4,810 ms), v91, and Identity. To make another recording in a checkout,
+run node website/record.mjs with the local model installed.
+The fourth step requires a human review. No live message is sent.
+
+What runs here
+
+A zero-import WebAssembly build of Shrapnel's Rust interpreter compiles
+incident.shr and loads its fictional seed and recording. Each replay starts
+from that seed. Before it reuses a reply, the interpreter checks the step,
+effect, provider, prompt, arguments, schema and response type. The resulting
+review must match the saved destination and body. A replacement team uses
+the same interpreter with two answers from the recording and one supplied
+by the visitor. Each new branch stops for another review.
+
+What the timer measures
+
+The benchmark always uses the original three replies. It warms up with ten
+untimed replays. It times batches of ten in this browser, including the
+JavaScript / Wasm boundary, JSON encoding and decoding, the interpreter,
+and checking the result. It excludes downloads, compilation, time between
+batches, rendering, disk I/O and model inference. The per-run figure is
+total measured time divided by completed runs. The bars show cumulative
+elapsed time every ten runs. Scrub across them or focus the chart and press
+the arrow keys. The JSON download includes each batch mean. Timers can be
+rounded for privacy, which may give neighboring bars equal heights. The result is
+specific to this browser, machine, workload and system load.
+
+The reuse count measures access to recorded answers. It cannot tell you
+how much money or time another agent would have spent on live inference.
+Verification checks consistency with the supplied recording. It doesn't
+authenticate who created it or establish that a model answer was correct.
+
+Portable replay
+
+The download contains this same interpreter, program, recording, comparison
+and benchmark in one HTML file. It works without a server, credentials or a
+model. A shared link encodes a public checkpoint and destination. Downloads
+of a fork restore that same checkpoint. Approvals, timings, source edits and
+visit history stay out of both. The checkout example is a separate, finite
+Shrapnel page.
+
+The source panel can check a single Shrapnel file in an isolated compiler
+instance. It never executes or publishes your edits. Save your own file to
+keep them. The replay always runs the original published example.

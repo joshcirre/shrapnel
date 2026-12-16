@@ -41,6 +41,19 @@ Run IDs and checkpoint IDs are separate. Here the fork creates checkpoint 2. Fin
 - `replay ID` starts from the original checkpoint using the stored program. It compares each request, including arguments, effect, schema, handler and step, before consuming the saved value. It checks the resulting entry and next wait or typed failure. It never publishes a result or calls a remote service.
 - `fork-run ID NAME` creates an isolated branch and a new run. It can reuse the manual answer prefix up to the first approval. Every approval is requested again. Use `--after 0` for fresh answers or `--after N` to keep N answers. Supplying new `--args` starts at zero unless you explicitly keep a matching prefix. A divergent request rejects the fork atomically.
 
+### Play a public sample from its seed
+
+For a workflow that begins at its public seed, `playback` accepts a JSON recording with the original `call`, the `answers` array and the pending `wait` for human review. The [sample](../website/incident.run.json) contains three model requests, each paired with its typed response. The command checks the complete recording against the supplied Shrapnel program and seed before it returns a checkpoint.
+
+```sh
+./shr --app website/incident.shr playback website/incident.run.json --through 1
+./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+```
+
+`--through N` reuses the first N model responses and stops at the next request. Without the flag it reuses all of them. `--answer` supplies a single replacement JSON value for the next model request. A mismatch in the prompt, arguments, provider, schema or step stops playback. The result shows the number reused, whether a reply was replaced, pending work and preview effects. The CLI cannot approve or deliver anything. It leaves both the source files and any durable runs untouched.
+
+Use trusted programs and recordings. Matching verifies consistency, and says nothing about the origin or accuracy of the recorded answers. Omit private data from public samples, including effect arguments. Use `replay ID` and `fork-run` for an existing SQLite workspace with historical state.
+
 ### What survives a crash
 
 The machine evaluates against the original checkpoint and stops at an unanswered request. One SQLite transaction records each accepted reply together with the next wait or terminal outcome. A workflow can stage edits and effects before a wait. They are visible in the journal, and become part of the branch history only on successful completion. On restart the pinned program reconstructs local variables and loop position from the journal. There is no suspended process or open transaction between requests.

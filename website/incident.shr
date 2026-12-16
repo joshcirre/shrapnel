@@ -1,0 +1,42 @@
+// An on-call agent drafts a message. All data in this example is fictional.
+workspace Dispatch {
+  table incidents { id: Int, trace: Text, releases: Text }
+
+  struct Span { name: Text, ms: Int }
+  struct Change { version: Text }
+  enum Team { Identity, Checkout }
+  struct Route { team: Team }
+
+  effect Model.locate(trace: Text) -> Span
+  effect Model.match(span: Text, releases: Text) -> Change
+  effect Model.route(span: Text, version: Text) -> Route
+  effect Review.approve(channel: Text, body: Text) -> Bool
+  effect Chat.post(channel: Text, body: Text)
+
+  provide {
+    Model.locate: model "Return the slowest operation's name and its duration in milliseconds.",
+    Model.match: model "Which release changed this operation? Return its service and version only.",
+    Model.route: model "Choose the team responsible for that release. Identity owns logins and tokens. Checkout owns payments.",
+    Review.approve: approval,
+    Chat.post: preview
+  }
+
+  fn channel(team: Team) -> Text {
+    if team == Team.Identity { return "#identity" }
+    return "#checkout"
+  }
+
+  expose web, cli
+  workflow investigate(id: Int)
+    needs { incidents.read, Model.locate, Model.match, Model.route, Review.approve, Chat.post } {
+    let issue = incidents.get(id)
+    let slow = await Model.locate(issue.trace)
+    let change = await Model.match(slow.name, issue.releases)
+    let owner = await Model.route(slow.name, change.version)
+
+    let to = channel(owner.team)
+    let body = "Checkout timed out. {slow.name} took {slow.ms} ms. Compare latency before and after {change.version}."
+    let approved = await Review.approve(to, body)
+    if approved { emit Chat.post(to, body) }
+  }
+}

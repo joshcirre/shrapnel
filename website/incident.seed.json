@@ -1,0 +1,9 @@
+{
+  "incidents": [
+    {
+      "id": 42,
+      "trace": "Checkout timed out at 14:06 UTC. Token refresh: 4810 ms. Card authorization: 82 ms.",
+      "releases": "13:34 UTC: Checkout v18 changed card logging. 14:02 UTC: Identity v91 enabled eager token refresh."
+    }
+  ]
+}

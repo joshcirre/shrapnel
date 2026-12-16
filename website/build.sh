@@ -1,39 +1,54 @@
 #!/bin/sh
-# Stage only the public screens and the explicit asset list. This directory
-# is separate from the Fire Drill player and its Workers configuration.
+# Stage the published screens in isolation from the Fire Drill Worker.
 set -eu
 cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
 mkdir -p target
 stage=$(mktemp -d target/landing.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/example" "$stage/assets"
+mkdir -p "$stage/example" "$stage/assets" "$stage/portable"
+
+if [ -z "${SHR_BIN:-}" ]; then
+  cargo build --locked --quiet
+  SHR_BIN="$PWD/target/debug/shrapnel"
+fi
+if [ -z "${SHR_PLAYBACK_WASM:-}" ]; then
+  if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+    rustup target add wasm32-unknown-unknown
+  fi
+  # Avoid local path names in the public Wasm, even under directories with spaces.
+  sep=$(printf '\037')
+  flags=${CARGO_ENCODED_RUSTFLAGS:-$(printf '%s' "${RUSTFLAGS:-}" | tr ' ' '\037')}
+  flags="${flags:+$flags$sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo${sep}--remap-path-prefix=$PWD=/shrapnel"
+  CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --quiet --locked --profile web --lib \
+    --no-default-features --features playback --target wasm32-unknown-unknown --target-dir target/site-runtime
+  SHR_PLAYBACK_WASM=target/site-runtime/wasm32-unknown-unknown/web/shrapnel.wasm
+fi
+cp "$SHR_PLAYBACK_WASM" "$stage/assets/playback.wasm"
+
 page() {
-  "${SHR_BIN:-./shr}" --app "website/$1.shr" page --out "$stage/$2" \
-    --icon /assets/mark.svg --stylesheet /assets/site.css --description "$3"
+  screen="$1"
+  out="$2"
+  summary="$3"
+  shift 3
+  "$SHR_BIN" --app "website/$screen.shr" page --out "$stage/$out" \
+    --icon /assets/mark.svg --stylesheet /assets/site.css --description "$summary" "$@"
 }
-page home index.html 'Shrapnel is a programming language for agents and apps. Replay a run, branch from a checkpoint, and see what changes.'
+page home index.html 'A programming language for AI agents. Rewind an incident, fork a saved answer and time a hundred replays on your device.' --module /assets/lab.js
 page example example/index.html 'Try two decisions at the same checkout checkpoint and compare the results.'
 page missing 404.html 'Page not found.'
-cp website/home.shr "$stage/home.shr.txt"
-cp website/example.shr "$stage/example.shr.txt"
-cp website/example.seed.json "$stage/example.seed.json"
-for asset in site.css mark.svg arrow.svg code.svg shrapnel.svg geist.woff2 geist-license.txt; do
+"$SHR_BIN" --app website/incident.shr playback website/incident.run.json > /dev/null
+"$SHR_BIN" --app website/notify.shr check > /dev/null
+for app in home example incident notify; do
+  cp "website/$app.shr" "$stage/$app.shr.txt"
+done
+for fixture in example.seed.json incident.seed.json incident.run.json method.txt; do
+  cp "website/$fixture" "$stage/$fixture"
+done
+for asset in mark.svg arrow.svg code.svg shrapnel.svg preview.png geist.woff2 geist-license.txt; do
   cp "website/assets/$asset" "$stage/assets/$asset"
 done
-
-# Only the compiler's shared, constant base styles may be inline.
-base=$(sed -n 's/.*<style>\(.*\)<\/style>.*/\1/p' "$stage/index.html")
-test -n "$base"
-digest=$(printf '%s' "$base" | openssl dgst -sha256 -binary | openssl base64 -A)
-cat > "$stage/_headers" <<HEADERS
-/*
-  Content-Security-Policy: default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self' 'sha256-$digest'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
-  X-Frame-Options: DENY
-  Cache-Control: public, max-age=0, must-revalidate
-HEADERS
+node website/assemble.mjs "$stage"
 rm -rf target/landing
 mv "$stage" target/landing
 printf '%s\n' 'Built target/landing/'

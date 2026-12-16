@@ -1,19 +1,43 @@
 # The Shrapnel site
 
-[Home](https://shrapnel-lang.pages.dev/) and [the checkout example](https://shrapnel-lang.pages.dev/example/) are Shrapnel screens. The public site contains static HTML, examples, a stylesheet, Geist and SVGs. Visiting it requires no JavaScript, cookies, inference or access to this repository.
+[Home](https://shrapnel-lang.pages.dev/) and [the checkout example](https://shrapnel-lang.pages.dev/example/) are Shrapnel screens. The home screen progressively adds a local replay of a fictional incident, a compiler and a benchmark. The checkout decision tree works even with scripts off. Cloudflare Pages serves static files. No account, inference service, browser storage or API key is needed.
+
+## Try the experiment
+
+1. [Start with the recorded draft](https://shrapnel-lang.pages.dev/#replay). Approve the preview, then fork to `#checkout`. Shrapnel reuses two answers and rejects the previous approval. No message leaves the browser.
+2. Open the recording and change one timing by 1 ms. The request for the first answer no longer matches. Restore it to see the original input.
+3. [Remove a permission](https://shrapnel-lang.pages.dev/#language), then edit the example. Restore `needs Chat.post` yourself. **Check code** invokes the Rust compiler in a separate Wasm instance. You can also edit any of the other single-file Shrapnel examples, including the page. Edits are kept in the open panel and can be downloaded. The compiler never runs user edits.
+4. [Time the replay](https://shrapnel-lang.pages.dev/#benchmark) and save the JSON measurements. The [method](method.txt) describes the warmup, batching, verification and timer limitations. The numbers measure local replay, including serialization and verification. They exclude inference and initial compilation.
+5. Click the counter below the headline or press the backtick key. The panel gives you the native command for that checkpoint, the interpreter result and a link. [This fork](https://shrapnel-lang.pages.dev/#replay/checkout/3) selects the public draft for Checkout. The fragment never carries an approval or custom code.
+6. Download the current checkpoint and open the HTML file on a disconnected machine. Its script, interpreter, sources, recording, styles and fonts are all inline. The [direct download](https://shrapnel-lang.pages.dev/portable/) opens at the original draft.
+
+Press **?** for controls and a few surprises. Try the logo, the word *rewind*, or **History** in the footer. History keeps forks, sample checks and timings in the current tab. Revisiting a step clears approvals.
 
 ## Build
 
-From the repository root with Rust and OpenSSL installed, run the following commands.
+From the repository root with Rustup, a C toolchain and Node installed, run the following commands.
 
 ```sh
 ./shr test website
 ./website/build.sh
 ```
 
-The script stages an explicit list of files under `target/landing/`. A failed compilation leaves the last successful build in place. Supply `SHR_BIN` to use a built executable. To redraw the illustration after changing the geometry, run `node website/art.mjs`. The SVG is checked in, so normal builds do not require Node.
+The script builds a dedicated, import-free `wasm32-unknown-unknown` interpreter, verifies the published recording and stages an explicit list of files under `target/landing/`. A failed compilation leaves the last successful build in place. Set `SHR_BIN` and `SHR_PLAYBACK_WASM` to use existing binaries. Open `target/landing/portable/index.html` to try it locally without a server.
 
-The [home screen](home.shr) contains the copy and layout. The [example](example.shr) and [fictional order](example.seed.json) define the two outcomes. The source links intentionally publish these two tiny programs as text. Never put real transactions, tokens or private inputs in this directory.
+The [home screen](home.shr) owns the copy and layout. The [incident workflow](incident.shr) owns the model requests, routing, review gate and draft. The [browser host](lab/main.mjs) adds controls, drawing and timing. [Assembly](assemble.mjs) embeds the same interpreter and public examples in the offline copy. The [checkout screen](example.shr) and [fictional order](example.seed.json) define the separate decision tree.
+
+All four source files, including [notify.shr](notify.shr), and the matching fixtures are intentionally public. Never include real transactions, tokens or private inputs. To refresh the checked-in poster and link preview, run `node website/art.mjs` then `node website/card.mjs` with the browser test dependencies installed.
+
+## Verify the recording
+
+The [saved answers](incident.run.json) come from Qwen3 4B Instruct 2507 Q4_K_M running locally through llama.cpp. The prompt, response schema, arguments, step and typed value for each request are in the recording. The [seed](incident.seed.json) is fictional. Check it or try a different destination with no running model.
+
+```sh
+./shr --app website/incident.shr playback website/incident.run.json
+./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+```
+
+Optionally, with `llama-server` installed, run `./junior fetch-model` once to download the model and `node website/record.mjs` to capture another run. The script writes `target/incident.run.json`, verifies it and compares it to the checked-in file. It never replaces public data. Inference can vary across versions and devices.
 
 ## Compile your own page
 
@@ -29,18 +53,21 @@ Every branch is public, even when hidden by CSS. The compiler outputs the web pr
 screen "About" {
   nav { link "Home" to "/" }
   title "A decision you can revisit"
+  link "Source" to "#code"
   image "/assets/diagram.svg" alt "Two paths from one checkpoint"
+  section "code" { code raw "workspace Demo { }" }
   footer { link "Example" to "/example/" tone accent }
 }
 ```
 
-- The optional `--stylesheet` and `--icon` flags take root-relative paths. `--description` sets the HTML summary. Copy linked assets to the corresponding public paths yourself.
+- The optional `--stylesheet` and `--icon` flags take root-relative paths. `--description` sets the HTML summary. Pages omit scripts by default. Use `--module /assets/site.js` to load one trusted ES module you supply. Copy linked assets to the corresponding public paths yourself.
+- A fragment such as `#code` targets a named `section` in the same checkpoint. Each branch gets independent IDs. Missing and duplicate targets fail the page build. A `raw` text literal leaves braces intact while still escaping HTML.
 - Use a quoted site path for `link` and `image`. Only ASCII letters, digits, dots, underscores, slashes and hyphens are accepted. External origins, dot segments and computed paths are rejected. Use `alt ""` for a purely decorative image. The offline player shows labels without fetching assets.
 - The compiler limits each page to 64 checkpoints and 4 MiB of HTML. Forms, bars and open-ended play need [the portable player](../docs/screens.md). The static renderer never opens a workflow journal or executes a remote operation.
 
 ## Check and publish
 
-Install the dependencies in `tests/browser` as described in the [verification guide](../README.md#verify). The tests check the upload list, keyboard navigation, history, deep links, mobile layout, and accessibility in Chromium, Firefox and WebKit.
+Install the dependencies in `tests/browser` as described in the [verification guide](../README.md#verify). The tests compare native and Wasm results, check the upload list and exercise keyboard navigation, history, sharing, mobile layout, local editing and accessible dialogs. Chromium, Firefox and WebKit each open a downloaded fork with networking disabled.
 
 ```sh
 npm run test:page --prefix tests/browser

@@ -2,7 +2,18 @@
 
 Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
 
-[Try a checkout replay](https://shrapnel-lang.pages.dev/example/) · [Read its Shrapnel code](website/example.shr) · [Build a static site](website/README.md)
+[Replay an agent in your browser](https://shrapnel-lang.pages.dev/#replay) · [Open the Checkout fork](https://shrapnel-lang.pages.dev/#replay/checkout/3) · [See the source](website/incident.shr) · [Build the site](website/README.md)
+
+## Rewind a recording without a model
+
+Qwen read a simulated trace, matched the slowest operation to a release, and chose Identity. Try replacing only that last answer. Both commands work from the repository root without an API key, a running model or a database.
+
+```sh
+./shr --app website/incident.shr playback website/incident.run.json
+./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+```
+
+The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/) runs the same Rust interpreter as WebAssembly. Click the counter below the headline to get the exact command for the selected checkpoint, or [take the whole example offline](https://shrapnel-lang.pages.dev/portable/).
 
 ## Ask Junior to investigate
 
@@ -297,6 +308,7 @@ cargo build --locked
 node --test tests/standalone.mjs
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
+cargo clippy --locked --no-default-features --features playback --lib --target wasm32-unknown-unknown -- -D warnings
 ./shr test website
 ./website/build.sh
 node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs

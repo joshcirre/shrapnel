@@ -1,21 +1,91 @@
+// The complete page works as a static screen. The browser module adds the
+// scrubber, a local WebAssembly interpreter and the offline download.
 workspace Shrapnel {
   screen "Shrapnel — Build agents you can rewind" {
     nav {
       link "Shrapnel" to "/"
-      link "Page source" to "/home.shr.txt"
+      link "Replay" to "#replay"
+      link "Language" to "#language"
+      link "Benchmark" to "#benchmark"
+      link "Source" to "/home.shr.txt"
     }
 
-    split {
-      stack {
-        badge "Developer preview"
-        title "Build agents\nyou can rewind."
-        text "Shrapnel is a programming language for agents and apps. Replay a run, branch from a checkpoint, and see what changes."
-        row {
-          link "Try a replay" to "/example/" tone accent
-          link "See the code" to "/example.shr.txt"
+    section "intro" {
+      split {
+        stack {
+          badge "Developer preview"
+          title "Build agents\nyou can rewind."
+          text "Shrapnel is a programming language for AI agents. Save every model reply, fork a run, and try another outcome without repeating a single model call."
+          row {
+            link "Try the replay" to "#replay" tone accent
+            link "Read the code" to "/incident.shr.txt"
+          }
+        }
+        stack {
+          image "/assets/shrapnel.svg" alt "A cube of orange blocks coming apart at one corner"
         }
       }
-      image "/assets/shrapnel.svg" alt ""
+    }
+
+    section "replay" {
+      stack {
+        label "01 / Replay"
+        heading "Change the ending."
+        text "Qwen traced a simulated checkout delay to token refresh and drafted a note to Identity. Fork the run and route the draft to Checkout."
+        link "Read the recording" to "/incident.run.json"
+      }
+      panel {
+        label "Recorded with Qwen3 4B"
+        fact "Slowest operation" "Token refresh · 4,810 ms"
+        fact "Related release" "v91"
+        fact "Draft for" "#identity"
+        caption "This is a real recording of a fictional incident. The draft waits for a person to approve it."
+        link "Try a replay" to "/example/"
+      }
+    }
+
+    section "language" {
+      stack {
+        label "02 / Language"
+        heading "Take away a permission."
+        text "An action declares the services it needs. Remove permission to post a message and the compiler tells you exactly where the code breaks."
+        link "Open the full workflow" to "/incident.shr.txt"
+      }
+      panel {
+        label "notify.shr"
+        code raw "action notify(body: Text) needs Chat.post {\n  emit Chat.post(body)\n}"
+        caption "Without needs Chat.post, the compiler rejects the call on the next line."
+        link "Read notify.shr" to "/notify.shr.txt"
+      }
+    }
+
+    section "benchmark" {
+      stack {
+        label "03 / Benchmark"
+        heading "Run it a hundred times."
+        text "Each replay checks three saved replies against the requests that produced them. Time the interpreter in your browser, with the model offline."
+        link "How it works" to "/method.txt"
+      }
+      panel {
+        label "100 replays"
+        fact "Recorded replies used" "300"
+        fact "New model calls" "0"
+        caption "The interpreter stops at the same review request each time."
+      }
+    }
+
+    section "portable" {
+      stack {
+        heading "Take the run offline."
+        text "One HTML file holds the interpreter, the code, and the recording. Open it on another machine with the network off."
+      }
+      link "Download the lab" to "/portable/" tone accent
+    }
+
+    footer {
+      link "Shrapnel" to "/"
+      link "Checkout demo" to "/example/"
+      link "Page source" to "/home.shr.txt"
     }
   }
 }
