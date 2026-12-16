@@ -1,6 +1,6 @@
 {
   "baseline": "43006006ed3042935c184eb717ec7a8c3bb0d47f",
-  "revision": "8329a0f1eb8f0cdaed8d3366bb9797619a91f567",
+  "revision": "3763b450f23d92ba345a1cbb6b9a42418d10e8b0",
   "cpu": "Apple M5 Max",
   "arch": "arm64",
   "os": "darwin",
@@ -8,6 +8,8 @@
   "browser": "webkit",
   "version": "27.2",
   "profile_override": null,
+  "min_batch_ms": 24,
+  "only": null,
   "modules": {
     "before": {
       "bytes": 664280,
@@ -15,9 +17,9 @@
       "sha256": "50b32ce9be0d8019a696e7da5b2147035e52684b9efa4b861503ac5f890ede90"
     },
     "after": {
-      "bytes": 761494,
-      "deflate_bytes": 262853,
-      "sha256": "7af4b97308118211de31767fc73fd658ad64109bee1d954eecfb047537bb4391"
+      "bytes": 761785,
+      "deflate_bytes": 263038,
+      "sha256": "9a858765909b63b00f21ebd94d8e4fe67fd9dd7c1de1576e13252238690452b1"
     }
   },
   "rounds": 5,
@@ -25,97 +27,97 @@
   "results": [
     {
       "case": "replay",
-      "before_ns": 9766,
-      "after_ns": 4395,
+      "before_ns": 10254,
+      "after_ns": 4517,
       "before_runs_ns": [
-        9766,
-        9766,
-        9766,
-        9766,
-        9766
+        11230,
+        10742,
+        10254,
+        10010,
+        10010
       ],
       "after_runs_ns": [
+        4883,
+        5005,
         4395,
-        4395,
-        4395,
-        4395,
-        4395
+        4272,
+        4517
       ]
     },
     {
       "case": "fork",
-      "before_ns": 17578,
-      "after_ns": 7813,
+      "before_ns": 17090,
+      "after_ns": 8301,
       "before_runs_ns": [
-        17578,
-        17578,
-        17578,
-        17578,
-        17578
+        18555,
+        17090,
+        17090,
+        17090,
+        17090
       ],
       "after_runs_ns": [
+        8789,
+        9033,
         7813,
         7813,
-        7813,
-        7813,
-        7813
+        8301
       ]
     },
     {
       "case": "checkout",
       "before_ns": 12695,
-      "after_ns": 6836,
+      "after_ns": 7568,
       "before_runs_ns": [
-        12695,
-        11719,
-        12695,
         13672,
-        11719
+        12695,
+        12695,
+        12695,
+        12695
       ],
       "after_runs_ns": [
-        6836,
-        6836,
-        6836,
-        6836,
-        6836
+        8057,
+        8057,
+        7080,
+        7080,
+        7568
       ]
     },
     {
       "case": "melody",
-      "before_ns": 78125,
-      "after_ns": 42969,
+      "before_ns": 80078,
+      "after_ns": 45898,
       "before_runs_ns": [
-        78125,
-        78125,
-        78125,
-        78125,
-        78125
+        89844,
+        80078,
+        80078,
+        80078,
+        80078
       ],
       "after_runs_ns": [
-        42969,
-        42969,
-        42969,
-        42969,
-        42969
+        50781,
+        48828,
+        44922,
+        43945,
+        45898
       ]
     },
     {
       "case": "check",
-      "before_ns": 500000,
-      "after_ns": 500000,
+      "before_ns": 484375,
+      "after_ns": 531250,
       "before_runs_ns": [
-        500000,
-        500000,
-        500000,
-        500000,
-        500000
+        546875,
+        484375,
+        484375,
+        484375,
+        515625
       ],
       "after_runs_ns": [
+        578125,
+        531250,
         500000,
         500000,
-        500000,
-        500000,
-        500000
+        562500
       ]
     }
   ]

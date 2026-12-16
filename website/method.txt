@@ -41,9 +41,9 @@ authenticate who created it or establish that a model answer was correct.
 How much faster is this interpreter?
 
 In a separate test on an Apple M5 Max, replaying the same investigation in
-Chromium took 5.2 microseconds, down from 11.6. The new build also takes
-about 56 KB more space compressed. Results vary by task. In a longer WebKit
-test, checking an edit in a fresh instance took 0.48 ms, up from 0.44 ms.
+Chromium took 5.4 microseconds, down from 11.8. The new build also takes
+about 56 KB more space compressed. Results vary by task. In the same test
+on WebKit, a fresh editor check took 0.53 ms, up from 0.48 ms.
 
 The page times the version you have open. To see both versions, sample
 data, matched compiler settings and how to reproduce the measurements, see

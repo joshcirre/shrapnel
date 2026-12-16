@@ -1,6 +1,6 @@
 {
   "baseline": "43006006ed3042935c184eb717ec7a8c3bb0d47f",
-  "revision": "c0c9a40c1c8931129add457421092cd3dac8349d",
+  "revision": "3763b450f23d92ba345a1cbb6b9a42418d10e8b0",
   "cpu": "Apple M5 Max",
   "arch": "arm64",
   "os": "darwin",
@@ -17,9 +17,9 @@
       "sha256": "50b32ce9be0d8019a696e7da5b2147035e52684b9efa4b861503ac5f890ede90"
     },
     "after": {
-      "bytes": 761494,
-      "deflate_bytes": 262853,
-      "sha256": "7af4b97308118211de31767fc73fd658ad64109bee1d954eecfb047537bb4391"
+      "bytes": 761785,
+      "deflate_bytes": 263038,
+      "sha256": "9a858765909b63b00f21ebd94d8e4fe67fd9dd7c1de1576e13252238690452b1"
     }
   },
   "rounds": 5,
@@ -27,21 +27,21 @@
   "results": [
     {
       "case": "check",
-      "before_ns": 441406,
-      "after_ns": 480469,
+      "before_ns": 601563,
+      "after_ns": 617188,
       "before_runs_ns": [
-        433594,
-        503906,
-        503906,
-        441406,
-        437500
+        480469,
+        527344,
+        601563,
+        683594,
+        691406
       ],
       "after_runs_ns": [
-        476563,
-        503906,
-        484375,
-        480469,
-        472656
+        464844,
+        457031,
+        617188,
+        648438,
+        707031
       ]
     }
   ]
