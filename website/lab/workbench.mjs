@@ -241,7 +241,14 @@ function mountBenchmark(engine,sound,history) {
     const bounds=columns.getBoundingClientRect();
     point(Math.floor((e.clientX-bounds.left)/bounds.width*last.batches.length));
   });
-  batch.addEventListener('pointerleave',()=>{if(document.activeElement!==batch)summary()});
+  // On touch screens a finger leaving the glass ends a selection. Only
+  // restore the default legend when a hovering mouse actually moves away.
+  batch.addEventListener('pointerup',e=>{
+    if(e.pointerType!=='mouse')point(Number(batch.value));
+  });
+  batch.addEventListener('pointerleave',e=>{
+    if(e.pointerType==='mouse' && document.activeElement!==batch)summary();
+  });
   batch.addEventListener('blur',summary);
   const metric=el('strong');
   const caption=el('span','', 'per replay');

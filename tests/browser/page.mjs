@@ -435,6 +435,28 @@ async function unavailable({open}) {
   await check(page,'Checkout timed out.');
 }
 
+async function touch({open}) {
+  const page=await open(390,{hasTouch:true,isMobile:true,deviceScaleFactor:2});
+  await page.goto(origin+'/');
+  await ready(page);
+  await page.locator('.mobile-menu').tap();
+  await page.getByRole('dialog').getByRole('link',{name:'Benchmark'}).tap();
+  await page.getByRole('button',{name:'1,000 runs'}).tap();
+  await page.getByRole('button',{name:'Run benchmark'}).tap();
+  await page.locator('.results strong').waitFor();
+  const batch=page.getByRole('slider',{name:'Inspect benchmark batches'});
+  if(await batch.isVisible()) {
+    await batch.tap();
+    assert.match(await text(page,'.batch-caption'),/^\d+ replays .* total/);
+  }
+  // Some browsers expose coarse clocks. A measurement of zero must not
+  // appear as an implausibly fast score or a made-up graph.
+  await page.evaluate(()=>Object.defineProperty(performance,'now',{value:()=>0}));
+  await page.getByRole('button',{name:'Run again'}).tap();
+  await page.getByText('below timer resolution').waitFor();
+  assert.equal(await page.locator('.bars').isVisible(),false);
+}
+
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);
   launch(engine,'keyboard, Wasm replay, fork, compiler, measurements, history and small screens',interactions);
@@ -443,4 +465,5 @@ for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')
     launch(engine,'drag, pause and rewind the illustrated timeline',drag);
     launch(engine,'static answers and source stay available if the interpreter fails to load',unavailable);
   }
+  if(engine!=='firefox')launch(engine,'touch timing inspection and a rounded browser clock',touch);
 }
