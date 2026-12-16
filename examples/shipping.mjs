@@ -1,7 +1,7 @@
 // Run every case on the actual session API and a small Node/SQLite program.
 // All addresses are fixtures. A label is a local preview, never an external job.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -145,9 +145,45 @@ async function shrapnel(db,edits,delivery) {
   }
 }
 
+// This separate order came from the offline browser app. It is held out of
+// the eight approval tests and reused as input when checking a new release.
+function replayOrder(tmp,receipt) {
+  const file=join(tmp,'receipt.sqlite');
+  const source=read('shipping.shr');
+  const call='emit Courier.book(id, quote.dollars)';
+  const capped='if quote.dollars > 29 {\n  emit Courier.book(id, 29)\n} else {\n  '+call+'\n}';
+  assert.equal(source.split(call).length,2);
+  const candidate=join(tmp,'capped.shr');
+  writeFileSync(candidate,source.replace(call,capped.replaceAll('\n','\n      ')));
+  writeFileSync(join(tmp,'capped.seed.json'),read('shipping.seed.json'));
+  const passed=execFileSync(binary,['test',candidate],{encoding:'utf8'});
+  const tests=passed.match(/pass\s+scenario\s/g)?.length;
+  assert.equal(tests,8);
+  const restore=JSON.parse(execFileSync(binary,['--app',app,'restore',
+    '--from',join(root,'examples','shipping-order.json'),'--out',file]));
+  assert.equal(restore.journal.digest,receipt.digest);
+  const compare=(path,code)=>{
+    const result=spawnSync(binary,['--app',path,'compare','--from',file,'--values'],{encoding:'utf8'});
+    assert.equal(result.status,code,result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const changed=compare(candidate,1);
+  assert.equal(changed.matches,false);
+  assert.equal(changed.recording.digest,receipt.digest);
+  assert.equal(changed.matched_events,4);
+  assert.deepEqual(changed.first_difference,{seq:5,room:'main',at:4,action:'prepare',
+    kind:'effect',effect:'Courier.book',path:[1,'args','dollars'],recorded:31,candidate:29});
+  const restored=compare(app,0);
+  assert.equal(restored.matches,true);
+  assert.equal(restored.matched_events,receipt.events);
+  assert.equal(restored.matched_events,6);
+  return {tests,call,capped,changed,restored};
+}
+
 const tmp=mkdtempSync(join(tmpdir(),'shipping-check-'));
 const results=[];
 const recordings={};
+let release;
 try {
   for (const [i,[key,name,edits,expected,changedRow]] of cases.entries()) {
     const delivery=Object.hasOwn(expected,'dollars');
@@ -171,6 +207,10 @@ try {
     if(!delivery)assert.deepEqual(outputs.text.final,correct);
     results.push({name,delivery,edits,initial,correct,outputs});
   }
+  const receipt=JSON.parse(readFileSync(join(root,'examples','shipping-order.json'),'utf8'));
+  assert.deepEqual(receipt.steps.slice(0,recordings.courier.events),recordings.courier.steps);
+  release=replayOrder(tmp,receipt);
+  recordings.receipt=receipt;
 }finally{rmSync(tmp,{recursive:true,force:true})}
 
 function outcome({first},initial,correct) {
@@ -193,10 +233,14 @@ console.table(rows.map(({title,order,text,request,versions,shrapnel})=>({title,o
 console.table(counts);
 const inputs=Object.fromEntries(['shipping.shr','shipping.ts','shipping.seed.json'].map(name=>
   [name,createHash('sha256').update(read(name)).digest('hex')]));
+const diff=release.changed.first_difference;
+const releases=[{id:1,tests:release.tests,steps:release.restored.matched_events,
+  matched:release.changed.matched_events,step:diff.seq,was:diff.recorded,now:diff.candidate,
+  capped:release.capped,original:release.call}];
 const artifacts={
-  'compare.seed.json':{cases:rows,counts,session:[{id:1,selected:1,stage:0}]},
+  'compare.seed.json':{cases:rows,counts,releases,session:[{id:1,selected:1,stage:0}]},
   'shipping.recordings.json':recordings,
-  'shipping.run.json':{format:'shipping-comparison/1',inputs,original,results,counts}
+  'shipping.run.json':{format:'shipping-comparison/1',inputs,original,results,counts,release}
 };
 for (const [file,body] of Object.entries(artifacts)) {
   const json=JSON.stringify(body,null,2)+'\n';
@@ -204,3 +248,4 @@ for (const [file,body] of Object.entries(artifacts)) {
   else assert.ok(json===read(file),file+' differs. Inspect the change before running node examples/shipping.mjs --write.');
 }
 console.log('Verified six label cases and two quote cases with five checks, review and replay.');
+console.log('All eight scenarios passed with the deliberate price cap. Replay caught $31 changing to $29 at step 5. Removing the cap matched all six steps.');

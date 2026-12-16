@@ -8,6 +8,8 @@ We ran the same order through four TypeScript checks and a Shrapnel proposal. Co
 
 [Take over the order](https://shrapnel-lang.pages.dev/compare/try/#run-address) just before approval. The browser picks up where the SQLite test left off. Change the address again or request a fresh draft. [See the code and all eight cases](docs/shipping.md).
 
+[Would you ship the update?](https://shrapnel-lang.pages.dev/compare/#replay) We put a bug in a copy of the app. All eight tests passed. Replaying a saved $31 order showed the new version would ask the courier for $29. Run `node examples/shipping.mjs` to reproduce the comparison.
+
 [Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
 
 In the checkout example, a payment succeeds but its reply gets lost. Retrying charges the fictional customer twice. Rewind to the timeout, check for a receipt and compare both outcomes. Then [change the retry rule](website/fixed.shr) and run the original decisions against it. A person using the screen and an agent using the CLI must both get $48. Rewinding a simulation never reverses a real payment.

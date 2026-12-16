@@ -12,8 +12,8 @@ body[data-workspace=LabelCheck] {
 
   & .nav { height: clamp(78px, 6.7vw, 100px) }
   & .nav a:first-child { margin-right: auto }
-  & .nav a:nth-child(2) { margin-right: 14px }
-  & .nav a:nth-child(2)::before { display: none }
+  & .nav a:not(:first-child,:last-child) { margin-right: 14px }
+  & .nav a + a:not(:last-child)::before { display: none }
   & .checkpoint:target:has(.rewind) { display: block; padding: 0 }
   & .checkpoint .stack { margin: 0; grid-area: auto; min-width: 0 }
   & .section { padding: clamp(54px, 5.4vw, 84px) 0; border-top: 1px solid var(--line) }
@@ -162,7 +162,7 @@ body[data-workspace=LabelCheck] {
   & #cases .grid:last-of-type { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 46px }
   & .grid .heading, & .notice .heading { font-size: clamp(21px, 1.75vw, 26px); letter-spacing: -.035em; margin: 0; line-height: 1.2 }
   & .grid .text, & .notice .text { font-size: 16px; margin-top: 11px }
-  & #code .grid { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  & .section > .grid:has(.code) { grid-template-columns: repeat(2, minmax(0,1fr)) }
   & #code .grid .stack { display: flex; align-items: start; flex-direction: column }
   & #code .badge { margin-bottom: 16px }
   & #code .grid .text { margin-bottom: 18px }
@@ -236,7 +236,7 @@ body[data-workspace=LabelCheck] {
     & .panel .caption { margin: 0 }
     & .section { padding: 42px 0 }
     & .section > .heading { font-size: clamp(29px, 7.4vw, 39px); margin-top: 12px }
-    & #cases .grid, & #code .grid, & #cases .grid:last-of-type { grid-template-columns: minmax(0,1fr); gap: 27px }
+    & #cases .grid, & .section > .grid:has(.code), & #cases .grid:last-of-type { grid-template-columns: minmax(0,1fr); gap: 27px }
     & #cases .grid:first-of-type { margin-top: 20px }
     & #cases .row { grid-template-columns: minmax(0,1fr); gap: 0; padding: 7px 0 14px }
     & #cases .row:first-child { display: none }
@@ -260,9 +260,12 @@ body[data-workspace=LabelCheck] {
     & .checkpoint:has(.rewind) .footer { padding-bottom: 105px }
     & .checkpoint > .rewind { left: 0; right: auto; bottom: 0 }
   }
+  @media (max-width: 670px) {
+    & .nav a[href="#replay"] { display: none }
+  }
   @media (max-width: 510px) {
     & .nav a:last-child { display: none }
-    & .nav a:nth-child(2) { margin-right: 0 }
+    & .nav a:not(:first-child,:last-child) { margin-right: 0 }
   }
 }
 @keyframes impression {

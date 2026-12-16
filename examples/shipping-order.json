@@ -1,0 +1,116 @@
+{
+  "format": "shrapnel.recording/1",
+  "fingerprint": "d15a80c4daee4d380668d9d4101a0593a96200c3f057b2fc3f938cdf0c981e42",
+  "events": 6,
+  "digest": "6284d43c4ca3710e0f14b713c542b7b0d6dbd18c290c80a3b02bd06d41f18a87",
+  "steps": [
+    {
+      "actor": {
+        "id": "Maya",
+        "role": "reviewer"
+      },
+      "digest": "ebde27bcf480b86927b725e75624588b91852d2e08e110e2b96058ebd3fe7936",
+      "request": {
+        "action": {
+          "choice": 2,
+          "kind": "choose"
+        },
+        "at": 0,
+        "id": "include",
+        "room": "main"
+      },
+      "seq": 1
+    },
+    {
+      "actor": {
+        "id": "Demo-agent",
+        "role": "agent"
+      },
+      "digest": "387709aac74d1ef0c77eca6344841d97879d2e7ab29b992f4fb8c988d15903a7",
+      "request": {
+        "action": {
+          "choice": "prepare",
+          "kind": "choose"
+        },
+        "at": 1,
+        "id": "agent-dc206dd3f6fbe0e9393fda6f383175e20ca0e813",
+        "room": "main"
+      },
+      "seq": 2
+    },
+    {
+      "actor": {
+        "id": "Maya",
+        "role": "reviewer"
+      },
+      "digest": "ed6d4d58c67782522e6203e2c40276bb8465dfbfd094a4c4f54ce22c4e8ca45d",
+      "request": {
+        "action": {
+          "choice": 2,
+          "fields": {
+            "dollars": 29
+          },
+          "kind": "choose"
+        },
+        "at": 2,
+        "id": "edit-2",
+        "room": "main"
+      },
+      "seq": 3
+    },
+    {
+      "actor": {
+        "id": "Lead",
+        "role": "reviewer"
+      },
+      "digest": "663d170791a33c4799c8d9b6c8697f5a9bd82ee65edbb14d3caa7f8908f89320",
+      "request": {
+        "action": {
+          "choice": 2,
+          "fields": {
+            "dollars": 31
+          },
+          "kind": "choose"
+        },
+        "at": 3,
+        "id": "b95dca16-7aa5-4c42-850e-62c16c8fada1",
+        "room": "main"
+      },
+      "seq": 4
+    },
+    {
+      "actor": {
+        "id": "Demo-agent",
+        "role": "agent"
+      },
+      "digest": "30e9aa7ddb00612bb48a76c5a1194246f6f2e8db1d2948571759c4b4fb724760",
+      "request": {
+        "action": {
+          "choice": 1,
+          "kind": "choose"
+        },
+        "at": 4,
+        "id": "717e4fab-4f1d-47e0-9af7-f990f9e8f417",
+        "room": "main"
+      },
+      "seq": 5
+    },
+    {
+      "actor": {
+        "id": "Lead",
+        "role": "reviewer"
+      },
+      "digest": "6284d43c4ca3710e0f14b713c542b7b0d6dbd18c290c80a3b02bd06d41f18a87",
+      "request": {
+        "action": {
+          "kind": "approve",
+          "proposal": 5
+        },
+        "at": 5,
+        "id": "7cbb6934-1660-4f72-904d-367d0f2014e3",
+        "room": "main"
+      },
+      "seq": 6
+    }
+  ]
+}

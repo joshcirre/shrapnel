@@ -171,6 +171,19 @@
       "approved": 3
     }
   ],
+  "releases": [
+    {
+      "id": 1,
+      "tests": 8,
+      "steps": 6,
+      "matched": 4,
+      "step": 5,
+      "was": 31,
+      "now": 29,
+      "capped": "if quote.dollars > 29 {\n  emit Courier.book(id, 29)\n} else {\n  emit Courier.book(id, quote.dollars)\n}",
+      "original": "emit Courier.book(id, quote.dollars)"
+    }
+  ],
   "session": [
     {
       "id": 1,

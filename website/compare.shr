@@ -8,6 +8,10 @@ workspace LabelCheck {
     reason: Text, events: Int
   }
   table counts { id: Int, policy: Text, wrong: Int, held: Int, extra: Int, approved: Int }
+  table releases {
+    id: Int, tests: Int, steps: Int, matched: Int, step: Int
+    was: Int, now: Int, capped: Text, original: Text
+  }
   table session { id: Int, selected: Int, stage: Int }
 
   expose web, cli, agent
@@ -46,6 +50,20 @@ workspace LabelCheck {
     require view.stage == 0 or view.stage == 4 else "Start a new comparison."
     if view.stage == 0 { session.update(1, stage: 4, selected: run.id) }
     else { session.update(1, stage: 5, selected: run.id) }
+  }
+
+  expose web, cli, agent
+  action replay_order() needs session.write {
+    let view = session.get(1)
+    require view.stage == 0 else "Start with the saved order."
+    session.update(1, stage: 6)
+  }
+
+  expose web, cli, agent
+  action remove_cap() needs session.write {
+    let view = session.get(1)
+    require view.stage == 6 else "Compare the changed program first."
+    session.update(1, stage: 7)
   }
 
   component Parcel(name: Text, street: Text, status: Text, checked: Bool, held: Bool) {
@@ -273,9 +291,84 @@ workspace LabelCheck {
     }
   }
 
+  component Replay() needs releases.read {
+    let test = releases.get(1)
+    section "replay" {
+      label "03 / The next release"
+      heading "All eight tests passed. Would you ship the update?"
+      text "We saved a ${test.was} order in the browser. Then we put a bug in a copy of the app. The tests missed it. What happens if we run that order through the new code?"
+      row {
+        button "Replay the saved order" -> replay_order()
+        link "Open the original order" to "/compare/try/#run-receipt"
+      }
+      caption "Recorded results from the Shrapnel command line. This order is separate from the eight tests above."
+    }
+  }
+
+  component Release(fixed: Bool) needs releases.read {
+    let test = releases.get(1)
+    split {
+      stack {
+        if fixed {
+          badge "Cap removed" tone good
+          title "All six steps\nmatch again."
+          text "We removed the price cap and replayed the same order. The booking request now matches the ${test.was} the reviewer approved."
+        } else {
+          badge "Step {test.step} of {test.steps}"
+          title "The screen says ${test.was}.\nThe booking says ${test.now}."
+          text "The first {test.matched} steps matched. Then the new code capped the price it sent to the courier. Shrapnel caught the difference before approval."
+        }
+        stack {
+          fact "Tests passed" "{test.tests} of {test.tests}" tone good
+          if fixed { fact "Replay matched" "{test.steps} of {test.steps} steps" tone good }
+          else { fact "Replay stopped" "Step {test.step} · Courier.book" tone danger }
+        }
+        row {
+          if fixed { link "Open the original order" to "/compare/try/#run-receipt" tone accent }
+          else { button "Remove the cap and replay" -> remove_cap() }
+          link "Back to the tests" to "/compare/#cases"
+        }
+      }
+      stack tone accent {
+        if fixed { Parcel("Ada Lee", "14 Maple St", "Matched", true, false) }
+        else { Parcel("Ada Lee", "14 Maple St", "Price mismatch", false, true) }
+        notice {
+          label "Courier request"
+          fact "Original" "${test.was}"
+          if fixed { fact "Fixed" "${test.was}" }
+          else { fact "Update" "${test.now}" }
+        }
+      }
+    }
+  }
+
+  component Difference() needs releases.read {
+    let test = releases.get(1)
+    section "difference" {
+      heading "Why the tests missed it"
+      text "None of the eight tests tried a booking above ${test.now}. We added a ${test.now} limit to the amount sent to the courier. Only the saved ${test.was} order crossed it."
+      grid {
+        stack {
+          heading "With the bug"
+          code test.capped
+        }
+        stack {
+          heading "Without the cap"
+          code test.original
+        }
+      }
+      text "Shrapnel saved the steps behind this order. It replayed them and compared what each version would send. In TypeScript you can build the same check by saving the inputs and the calls you expect."
+      caption "A match tells you this order behaved the same. Other orders may still uncover a bug."
+      row {
+        link "Run it locally" to "/compare/#repeat" tone accent
+        link "Read the result" to "/shipping.run.json"
+      }
+    }
+  }
+
   component Code() {
     section "code" {
-      label "03 / The code"
+      label "04 / The code"
       heading "Who keeps track of what the agent used?"
       text "Both apps can stop an outdated approval. Here’s what changes when the agent can book delivery, too."
       grid {
@@ -303,7 +396,7 @@ workspace LabelCheck {
     }
 
     section "method" {
-      label "04 / Try your own edit"
+      label "05 / Try your own edit"
       heading "Try a different address on a copy."
       text "Open the draft from the address test. You’re now the reviewer. Ask for a fresh draft or choose an earlier step in the history and select “Fork here” to try another address. The original stays intact."
       row {
@@ -313,12 +406,12 @@ workspace LabelCheck {
       caption "Choose “Verify replay” and download the recording. In a fresh tab, choose “Open recording” to get both paths back. Use made-up details since the file includes what you type."
     }
     section "repeat" {
-      label "05 / Reproduce it"
+      label "06 / Reproduce it"
       heading "Run both apps with SQLite."
       text "Start with the same data. Save a draft to SQLite, reopen it, apply the edit and try the old approval. If the app stops it, make a fresh draft and approve that. Check the name, street and price against the expected result."
       text "The runner tries four TypeScript checks and Shrapnel in eight chosen cases. A script plays the agent. Each app handles one change at a time. Printing and booking are previews."
       code raw "git clone https://github.com/joshcirre/shrapnel\ncd shrapnel\nnode examples/shipping.mjs"
-      caption "Use Node 26 and Rust with Cargo. The runner checks the saved results and reports any difference."
+      caption "Use Node 26 and Rust with Cargo. The runner also tests the price cap in a temporary copy and replays the saved order."
       row {
         link "Starting data" to "/shipping.seed.json"
         link "Full results" to "/shipping.run.json"
@@ -327,22 +420,28 @@ workspace LabelCheck {
     }
   }
 
-  screen "Would you ship this? · Shrapnel" needs session.read, cases.read, counts.read {
+  screen "Would you ship this? · Shrapnel" needs session.read, cases.read, counts.read, releases.read {
     let view = session.get(1)
     nav {
       link "Shrapnel" to "/"
-      if view.stage == 0 { link "Run the app" to "/compare/try/" }
+      if view.stage >= 6 { link "Saved order" to "/compare/try/#run-receipt" }
+      else if view.stage == 0 { link "Run the app" to "/compare/try/" }
       else { Resume(view.selected, "Edit a copy") }
+      if view.stage == 0 { link "Replay an order" to "#replay" }
       link "Compare the code" to "/compare/#code"
     }
     section "parcel" {
-      if view.stage >= 4 { Booking(view.stage, view.selected) }
+      if view.stage >= 6 { Release(view.stage == 7) }
+      else if view.stage >= 4 { Booking(view.stage, view.selected) }
       else { TryIt(view.stage, view.selected) }
     }
     if view.stage == 0 {
       Delivery()
       Tests()
+      Replay()
       Code()
+    } else if view.stage >= 6 {
+      Difference()
     } else {
       section "why" {
         heading "Take over this order."
@@ -354,6 +453,7 @@ workspace LabelCheck {
         text "Open a copy of the test just before the first approval. You can change the details and decide what happens next."
         row {
           Resume(view.selected, "Open this draft")
+          link "Test the next release" to "/compare/#replay"
           if view.stage < 4 { link "Try a price change" to "/compare/#delivery" }
           link "Compare the code" to "/compare/#code"
           link "All eight tests" to "/compare/#cases"

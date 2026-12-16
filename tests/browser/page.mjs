@@ -288,7 +288,7 @@ async function shipping({open,engine}) {
   await check(page,'Would you ship this?');
   assert.deepEqual(await label(),['Ada Lee','14 Maple St']);
   await accessibility(page);
-  for(const width of [320,360,390,425,642,780,781,854,995,1024,1280]) {
+  for(const width of [320,360,390,425,511,642,670,671,780,781,854,995,1024,1280]) {
     await page.setViewportSize({width,height:850});
     await layout(page);
     const clipped=await main.locator('.grid, .row, .code, .fact, .button').evaluateAll(items=>
@@ -369,6 +369,32 @@ async function shipping({open,engine}) {
   await small.getByRole('link',{name:'All eight tests'}).click();
   await small.waitForURL(cases);
   await check(small,'Would you ship this?');
+  // Follow the separate, held-out order even when scripts are disabled.
+  await small.goto(origin+'/compare/#replay');
+  await small.getByRole('link',{name:'Replay the saved order'}).click();
+  await check(small,'The screen says $31. The booking says $29.');
+  const current=small.getByRole('main');
+  assert.deepEqual(await current.locator('.notice .fact strong').allTextContents(),['$31','$29']);
+  assert.ok((await current.innerText()).includes('Step 5 · Courier.book'));
+  const {release}=JSON.parse(read('/shipping.run.json'));
+  assert.deepEqual(await current.locator('.code').allTextContents(),[release.capped,release.call]);
+  await small.getByRole('link',{name:'Remove the cap and replay'}).click();
+  await check(small,'All six steps match again.');
+  assert.deepEqual(await current.locator('.notice .fact strong').allTextContents(),['$31','$31']);
+  await small.getByRole('link',{name:'Rewind one step'}).click();
+  await check(small,'The screen says $31. The booking says $29.');
+  await page.setViewportSize({width:1120,height:850});
+  await page.getByRole('link',{name:'Replay an order',exact:true}).click();
+  await page.waitForURL('**/compare/#replay');
+  await link('Replay the saved order').click();
+  await check(page,'The screen says $31. The booking says $29.');
+  await accessibility(page);
+  await link('Remove the cap and replay').click();
+  await link('Open the original order').click();
+  await page.getByRole('heading',{name:'Label approved',exact:true}).waitFor();
+  assert.equal(await page.locator('#rail .step').innerText(),'Step 06');
+  assert.equal(await page.locator('#screen .metric').filter({hasText:'Delivery approved ($)'}).locator('.value').textContent(),'31');
+  await layout(page);
 }
 
 async function resume({open,tmp,engine}) {
@@ -430,7 +456,8 @@ async function resume({open,tmp,engine}) {
       assert.equal(await price.locator('.value').textContent(),String(row.cost));
     }
   }
-  assert.deepEqual([...seen].sort(),Object.keys(recordings).sort());
+  assert.deepEqual([...seen,'receipt'].sort(),Object.keys(recordings).sort());
+  assert.deepEqual(recordings.receipt,JSON.parse(readFileSync(join(root,'examples','shipping-order.json'),'utf8')));
   // A new fragment must not replace an active room or load arbitrary input.
   await page.evaluate(()=>{location.hash='run-nickname'});
   await page.getByText(/Your work is still here/).waitFor();

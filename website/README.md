@@ -14,6 +14,8 @@ node examples/shipping.mjs
 
 That command runs the [TypeScript app](shipping.ts) and the Shrapnel session API on SQLite from the repo root. The [method and results](../docs/shipping.md) explain why a full request check can save a review and when to track the records themselves.
 
+It also checks [a separate $31 order](../examples/shipping-order.json) against a deliberately changed version of the app. [Replay the order](https://shrapnel-lang.pages.dev/compare/#replay) to see the first disagreement and what happens when the change is removed.
+
 ## Try the demo projects
 
 The [gallery](https://shrapnel-lang.pages.dev/demos/) is a [Shrapnel screen](demos.shr) that works with scripts off. Each player runs its Shrapnel program locally in WebAssembly. **Share run** saves a playable HTML file, a checkpoint link or the decisions as JSON. **View Shrapnel** shows the choices an agent sees and downloads the program and sample data. Keep the two files together.

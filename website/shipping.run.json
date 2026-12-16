@@ -717,5 +717,52 @@
       "extra": 2,
       "approved": 3
     }
-  ]
+  ],
+  "release": {
+    "tests": 8,
+    "call": "emit Courier.book(id, quote.dollars)",
+    "capped": "if quote.dollars > 29 {\n  emit Courier.book(id, 29)\n} else {\n  emit Courier.book(id, quote.dollars)\n}",
+    "changed": {
+      "candidate_fingerprint": "9df7b22016f16f43cf0770a1b8f616d8df77f6d749d2f9ec08d67a931c99ccc1",
+      "first_difference": {
+        "action": "prepare",
+        "at": 4,
+        "candidate": 29,
+        "effect": "Courier.book",
+        "kind": "effect",
+        "path": [
+          1,
+          "args",
+          "dollars"
+        ],
+        "recorded": 31,
+        "room": "main",
+        "seq": 5
+      },
+      "matched_events": 4,
+      "matches": false,
+      "recording": {
+        "bytes": 1719,
+        "digest": "6284d43c4ca3710e0f14b713c542b7b0d6dbd18c290c80a3b02bd06d41f18a87",
+        "events": 6,
+        "fingerprint": "d15a80c4daee4d380668d9d4101a0593a96200c3f057b2fc3f938cdf0c981e42",
+        "rooms": 1,
+        "verified": true
+      }
+    },
+    "restored": {
+      "candidate_fingerprint": "d15a80c4daee4d380668d9d4101a0593a96200c3f057b2fc3f938cdf0c981e42",
+      "first_difference": null,
+      "matched_events": 6,
+      "matches": true,
+      "recording": {
+        "bytes": 1719,
+        "digest": "6284d43c4ca3710e0f14b713c542b7b0d6dbd18c290c80a3b02bd06d41f18a87",
+        "events": 6,
+        "fingerprint": "d15a80c4daee4d380668d9d4101a0593a96200c3f057b2fc3f938cdf0c981e42",
+        "rooms": 1,
+        "verified": true
+      }
+    }
+  }
 }
