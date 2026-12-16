@@ -18,7 +18,7 @@ workspace Shrapnel {
   }
 
   component Release(version: Text, releases: Text) {
-    heading "Identity {version} shipped four minutes earlier"
+    heading "Identity {version} · 4 min earlier"
     text releases
     caption "Two replies are saved. The next decision is who should see the draft."
     label "Release · {version}"

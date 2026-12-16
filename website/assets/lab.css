@@ -544,6 +544,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .stage-outcome {min-height:105px}
 }
 @media (max-width:365px) {
+  .stage-heading {font-size:19px}
   .timing .detail {flex-basis:100%}
   [data-workspace=Shrapnel] .nav {gap:9px}
   [data-workspace=Shrapnel] .nav a:first-child {font-size:19px}

@@ -276,6 +276,11 @@ async function slowInterpreter({open,requests}) {
     const inspect=await offset('.agent-data');
     await click(page,'Rewind and check the receipt');
     assert.deepEqual(await offset('.agent-data'),inspect);
+    const review=await offset('.run-shell .stage-actions');
+    for(const step of await page.locator('.checkpoint-button').all()) {
+      await step.click();
+      assert.deepEqual(await offset('.run-shell .stage-actions'),review);
+    }
     const run=await offset('.bench-body .action');
     // A 125 µs clock tick over ten replays should display 12.5 µs each.
     // The other tests use the browser clock and verify the exported numbers.
