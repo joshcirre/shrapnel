@@ -25,7 +25,7 @@ pub struct Recover {
     /// Independently supplied SHA-256 of the saved run
     #[arg(long)]
     expect_digest: Option<String>,
-    /// Keep this many model replies. Zero returns to the first request.
+    /// Keep this many model replies and bound reads. Zero returns to the first request.
     #[arg(long)]
     through: Option<usize>,
     /// Include the recorded inputs and a dry run of the pending approval

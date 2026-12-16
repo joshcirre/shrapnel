@@ -93,6 +93,17 @@ See [browser controls](docs/browser.md) to write a site, [the publishing guide](
 
 ## Ask Junior to investigate
 
+Reopen a [real failed GitHub check](docs/checks.md) from Junior's test suite. The first command shows what the local model suggested. The second tries a different test against the same saved evidence. Both stop for review without contacting GitHub or a model.
+
+~~~sh
+./junior check --demo
+./junior check --demo --try CompareParent
+~~~
+
+See [the program](apps/junior-check.shr) and [how it runs inside Junior](integrations/junior/checks.md).
+
+### Ask about a local incident
+
 With Rust, Node, curl and `llama-server` installed, run the following commands. The first downloads and verifies a 2.5 GB local model.
 
 ```sh

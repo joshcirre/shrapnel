@@ -2,7 +2,7 @@
 
 Start with [Dispatch](../apps/dispatch.shr). Every CLI command in this walkthrough runs in a fresh process. The SQLite file retains the program, branches, checkpoints, pending questions and answers.
 
-To move only a suspended workflow to a new host, see [Recover Junior](recovery.md). `save-run` records the program, the run's original table snapshot and the model answers before review. `recover` verifies the recording and can create a new workspace with one waiting run. Use `drive 1 --checkpoints DIR` to save each wait in a new private directory. Keep these unencrypted files separate from public artifacts.
+To move only a suspended workflow to a new host, see [Recover Junior](recovery.md). `save-run` records the program, the run's original table snapshot and the initial model answers and bound reads before review. `recover` verifies the recording and can create a new workspace with one waiting run. Use `drive 1 --checkpoints DIR` to save each wait in a new private directory. Keep these unencrypted files separate from public artifacts.
 
 ## A workflow you can interrupt
 
@@ -52,7 +52,7 @@ For a workflow that begins at its public seed, `playback` accepts a JSON recordi
 ./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
-`--through N` reuses the first N model responses and stops at the next request. Without the flag it reuses all of them. `--answer` supplies a single replacement JSON value for the next model request. A mismatch in the prompt, arguments, provider, schema or step stops playback. The result shows the number reused, whether a reply was replaced, pending work and preview effects. The CLI cannot approve or deliver anything. It leaves both the source files and any durable runs untouched.
+`--through N` reuses the first N model responses and bound reads in order and stops at the next request. Without the flag it reuses all of them. `--answer` supplies a single replacement JSON value for the next model request. A mismatch in the prompt, arguments, provider, read binding, schema or step stops playback. The result shows the number reused, whether a reply was replaced, pending work and preview effects. The CLI cannot approve or deliver anything. It leaves both the source files and any durable runs untouched.
 
 Use trusted programs and recordings. Matching verifies consistency, and says nothing about the origin or accuracy of the recorded answers. Omit private data from public samples, including effect arguments. Use `replay ID` and `fork-run` for an existing SQLite workspace with historical state.
 
@@ -116,6 +116,7 @@ A layer names a set of capabilities. The compiler expands it, verifies transitiv
 | Provider | Behavior |
 | --- | --- |
 | `manual` | Stores a typed wait. Default for a returning effect. |
+| `read "github.check/v1"` | Requests a typed observation from a named host reader. A recorded result can travel with a workflow. |
 | `model "instruction"` | Stores a typed wait with a program-owned instruction and a strict result schema. Only these waits go to `drive`. |
 | `approval` | Stores a Boolean decision. A negative answer ends the run with `Approval.Denied`. |
 | Pure function | Resolves locally. Named parameters and return type must match exactly. No capabilities or explicit failures are allowed. |
@@ -124,6 +125,27 @@ A layer names a set of capabilities. The compiler expands it, verifies transitiv
 | `disabled` | Rejects use at runtime. |
 
 Use `let answer = await Service.method(...)` for returning effects and `emit Service.write(...)` for outbound intents. Preview and outbox entries stay local. Anyone with unrestricted CLI access can choose grants and respond to pending requests. Integrating an agent requires a trusted adapter for caller identity, review authority and remote delivery.
+
+### Bound reads
+
+A program can request one kind of data by declaring a versioned reader. For a complete program, see [JuniorCheck](../apps/junior-check.shr).
+
+~~~text
+struct Target { repository: Text, revision: Text, run: Int }
+struct Outcome { name: Text, conclusion: Text }
+effect CI.result(target: Target) -> Outcome
+provide { CI.result: read "ci.result/v1" }
+~~~
+
+A read must return a struct. The quoted name identifies a handler in the host's registry. It does not grant access or select a URL. `check` lists the bindings. The host verifies the caller and the requested arguments, fetches only the permitted data and answers the exact pending step. The CLI can read a JSON response from standard input with `-`.
+
+~~~sh
+./shr --app investigation.sqlite resume 1 --step 1 --read ci.result/v1 - < check.json
+~~~
+
+A missing or incorrect binding, a stale step or a value outside the declared schema leaves the request pending. `drive` stops at reads. `playback --answer` only replaces a model reply. A checkpoint verifies each recorded request against the embedded code and reuses its result without invoking the reader. `--through` counts both reads and model replies. Manual replies and approvals cannot cross this boundary.
+
+A trusted host can run the same calls from WebAssembly using `./shr host-runtime`. The [host adapter](../integrations/junior/host.mjs) starts an action or workflow, inspects a digest-pinned recording and resumes a matching read or model request. Each response returns a new checkpoint or preview effects. The runtime has no network, clock or storage imports. The [Junior example](../integrations/junior/checks.md) keeps authorization, cancellation and durable writes in the host.
 
 ### A model host
 
@@ -139,7 +161,7 @@ Use `./shr --app saved.sqlite drive 1` to connect a process to model waits in an
 
 The adapter owns the IDs. It wraps only the model's JSON result as `value`. Stale replies, extra fields and invalid enum members leave the current wait pending. Loading a new adapter process resumes at the first unanswered request. A host can send `{"error":"Provider unavailable"}` to interrupt the batch. The CLI exits nonzero on transport or validation errors.
 
-The final stdout line on success is a `stop` event with the run ID, status and reason. Reasons include `manual`, `approval`, `terminal` and `limit`. A terminal run may have failed with a typed application error. Inspect `runs ID` for the full result. The default limit is eight model requests per invocation. `--limit` accepts 1 through 32. No model response can answer a pending human approval through this protocol. `resume` is still available to a trusted operator.
+The final stdout line on success is a `stop` event with the run ID, status and reason. Reasons include `read`, `manual`, `approval`, `terminal` and `limit`. A terminal run may have failed with a typed application error. Inspect `runs ID` for the full result. The default limit is eight model requests per invocation. `--limit` accepts 1 through 32. No model response can answer a pending human approval through this protocol. `resume` is still available to a trusted operator.
 
 The optional `dev --model-stdio` switch makes the loopback desk use the same request and response lines. It emits a stop marker after each batch, including interrupted ones, so the adapter can release the model. Without this switch, `dev` retains manual review and typed testing. See the [local adapter and recovery walkthrough](junior.md).
 

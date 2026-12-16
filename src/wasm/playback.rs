@@ -43,6 +43,12 @@ pub extern "C" fn shrapnel_playback_v1() -> u32 {
     1
 }
 
+#[cfg(feature = "host")]
+#[unsafe(no_mangle)]
+pub extern "C" fn shrapnel_host_v1() -> u32 {
+    1
+}
+
 pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
     PLAYBACK.with_borrow_mut(|slot| match op {
         0 => {
@@ -99,6 +105,8 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
                 .recover(Some(&restore.digest), restore.through)?
                 .preview()
         }
+        #[cfg(feature = "host")]
+        8 => serde_json::from_slice::<crate::recovery::host::Request>(bytes)?.execute(),
         _ => bail!("Unknown playback operation"),
     })
 }

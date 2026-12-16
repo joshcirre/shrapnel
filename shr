@@ -46,7 +46,7 @@ if [ "$custom_wasm" = yes ]; then
     subcommand=skip
   fi
 fi
-if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = site ] || [ "${1-}" = dist ]; then
+if [ "${1-}" = host-runtime ] || [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = site ] || [ "${1-}" = dist ]; then
   if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
     rustup target add wasm32-unknown-unknown
   fi
@@ -60,7 +60,12 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = s
     CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --quiet --locked --profile web --lib \
       --no-default-features --features "$1" --target wasm32-unknown-unknown --target-dir "$2"
   }
-  if [ "${1-}" = dist ]; then
+  if [ "${1-}" = host-runtime ]; then
+    test "$#" = 1 || { echo 'Usage: ./shr host-runtime' >&2; exit 2; }
+    build_shrapnel_web host target/junior-host
+    echo "$PWD/target/junior-host/wasm32-unknown-unknown/web/shrapnel.wasm"
+    exit 0
+  elif [ "${1-}" = dist ]; then
     build_shrapnel_web '' target
     build_shrapnel_web sessions target/room-runtime
     build_shrapnel_web playback target/site-runtime

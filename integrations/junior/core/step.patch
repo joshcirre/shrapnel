@@ -1,0 +1,74 @@
+--- a/packages/junior/src/core/turn/step.ts
++++ b/packages/junior/src/core/turn/step.ts
+@@ -1,3 +1,4 @@
++import { afterModel, pendingFromHistory } from "./turn-policy";
+ import {
+   toToolDeclaration,
+   validateToolArguments,
+@@ -98,7 +99,7 @@
+   facts: StepFact[];
+   dropped: AssistantMessage[];
+ }> {
+-  const pending = collectPendingToolCalls(input.history);
++  const pending = pendingFromHistory(input.history);
+   if (pending.calls.length > 0) {
+     const { result, facts } = await continueSilentBatch(
+       await runToolCalls(pending, input),
+@@ -299,11 +300,16 @@
+   if (failure) {
+     return settled({ outcome: "failed", reply, failure });
+   }
+-  if (hasToolCall(reply)) {
++  const route = afterModel(
++    hasToolCall(reply),
++    reply.stopReason,
++    Boolean(assistantVisibleText(reply)),
++  );
++  if (route === "Tools") {
+     return settled({ outcome: "continue", messages: [reply] });
+   }
+-  if (reply.stopReason === "stop") {
+-    if (assistantVisibleText(reply)) {
++  if (route === "Text" || route === "Empty") {
++    if (route === "Text") {
+       const next = input.onTextStop
+         ? await input.onTextStop(reply, signal)
+         : "complete";
+@@ -328,7 +334,7 @@
+         }
+       : settled({ outcome: "failed", reply, failure });
+   }
+-  if (reply.stopReason === "length") {
++  if (route === "CutOff") {
+     return settled({
+       outcome: "failed",
+       reply,
+@@ -358,28 +364,6 @@
+   calls: ToolCall[];
+   truncated: boolean;
+ };
+-
+-function collectPendingToolCalls(messages: Message[]): PendingToolCalls {
+-  const answered = new Set<string>();
+-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+-    const message = messages[index];
+-    if (message?.role === "toolResult") {
+-      answered.add(message.toolCallId);
+-      continue;
+-    }
+-    if (message?.role !== "assistant") {
+-      return { calls: [], truncated: false };
+-    }
+-    return {
+-      calls: message.content.filter(
+-        (block): block is ToolCall =>
+-          block.type === "toolCall" && !answered.has(block.id),
+-      ),
+-      truncated: message.stopReason === "length",
+-    };
+-  }
+-  return { calls: [], truncated: false };
+-}
+
+ async function runToolCalls(
+   pending: PendingToolCalls,

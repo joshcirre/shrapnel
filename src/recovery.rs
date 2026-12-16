@@ -1,6 +1,8 @@
 //! A portable checkpoint of one suspended workflow, including its original
 //! tables. No file I/O, SQLite, inference or remote tools in the verifier.
 mod blocks;
+#[cfg(any(feature = "native", feature = "host"))]
+pub mod host;
 pub use blocks::{Checkpoint, MAX_INPUT};
 
 use crate::{
@@ -31,7 +33,7 @@ pub struct Recovered {
 }
 
 impl Image {
-    #[cfg(feature = "native")]
+    #[cfg(any(feature = "native", feature = "host"))]
     pub(crate) fn seal(&self) -> Result<Checkpoint> {
         let checkpoint = Checkpoint::encode(&serde_json::to_vec(self)?)?;
         // Refuse to hand out a checkpoint a fresh host cannot verify.
@@ -70,11 +72,8 @@ impl Image {
             "An agent proposal must stay on a fork"
         );
         ensure!(
-            self.entry
-                .answers
-                .iter()
-                .all(|a| a.request.provider == "model"),
-            "Only model replies can travel. Review decisions stay on the original machine."
+            self.entry.answers.iter().all(|a| a.request.portable()),
+            "Only model replies and bound reads can travel. Review decisions stay on the original machine."
         );
         Ok(())
     }
@@ -98,7 +97,7 @@ impl Checkpoint {
         image.validate(&program)?;
         let answers = &image.entry.answers;
         let keep = through.unwrap_or(answers.len());
-        let prefix = answers.get(..keep).context("Unknown model checkpoint")?;
+        let prefix = answers.get(..keep).context("Unknown workflow checkpoint")?;
         // Verify the entire recording even when reopening an earlier step.
         let mut execution = image.execute(&program, answers)?;
         ensure!(
@@ -115,6 +114,7 @@ impl Checkpoint {
         let report = json!({
             "verified":true, "digest":self.digest, "blocks":self.count(), "repaired_block":repaired,
             "workspace":program.workspace, "action":image.entry.call.action,
+            "source_digest":crate::sha256(image.source.as_bytes()),
             "origin":{"run":image.run,"branch":image.branch,"checkpoint":image.base},
             "available":answers.len(), "reused":keep, "wait":next, "committed":false
         });

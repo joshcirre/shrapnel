@@ -273,7 +273,7 @@ fn through_rewinds_only_replies_and_a_denial_never_writes_the_patch() {
             "--out",
             "never.sqlite",
         ],
-        "Unknown model checkpoint",
+        "Unknown workflow checkpoint",
     );
     fail(
         dir,

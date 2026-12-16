@@ -164,10 +164,10 @@ impl Store {
                 .entry
                 .answers
                 .get(..keep)
-                .context("Unknown model checkpoint")?;
+                .context("Unknown workflow checkpoint")?;
             ensure!(
-                replies.iter().all(|a| a.request.provider == "model"),
-                "Only initial model replies can travel. Approvals require a fresh decision."
+                replies.iter().all(|a| a.request.portable()),
+                "Only initial model replies and bound reads can travel. Approvals require a fresh decision."
             );
             // Recompute every field at the requested step. Truncating just
             // the answers could leak an approved edit or later observations.
@@ -242,6 +242,18 @@ impl Store {
     }
 
     pub fn resume(&mut self, id: i64, step: usize, value: Value) -> Result<Value> {
+        self.resume_bound(id, step, None, value)
+    }
+
+    /// The adapter must authorize the request separately. A binding prevents
+    /// accidental cross-wiring, it does not authenticate the caller.
+    pub fn resume_bound(
+        &mut self,
+        id: i64,
+        step: usize,
+        binding: Option<&str>,
+        value: Value,
+    ) -> Result<Value> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -252,6 +264,18 @@ impl Store {
             "Stale reply. Expected step {}",
             request.step
         );
+        if let Some(expected) = &request.binding {
+            ensure!(
+                request.provider == "read" && binding == Some(expected.as_str()),
+                "Answer {} with --read {expected}",
+                request.effect
+            );
+        } else {
+            ensure!(
+                request.provider != "read" && binding.is_none(),
+                "Use --read only for a pending host read"
+            );
+        }
         ensure!(
             self.program.outputs[&request.effect].accepts(&self.program, &value),
             "Invalid reply to {}. Expected {}",

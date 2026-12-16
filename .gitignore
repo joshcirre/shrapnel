@@ -3,6 +3,7 @@
 *.sqlite*
 *.shrun
 !examples/on-call/review.shrun
+!examples/junior-check/review.shrun
 /.wrangler/
 /tests/browser/node_modules/
 /integrations/junior/node_modules/

@@ -208,6 +208,27 @@ impl Parser<'_> {
                     );
                     p.model_prompts.insert(name.clone(), instruction);
                 }
+                "read" if self.peek().starts_with('"') || !p.functions.contains_key("read") => {
+                    ensure!(
+                        matches!(returns, Some(Kind::Named(ty)) if matches!(p.types.get(ty), Some(Definition::Struct(_)))),
+                        "Read provider {name} must return a struct"
+                    );
+                    // This is a host registry key, never a URL or a credential.
+                    let binding: String = serde_json::from_str(self.take()?)
+                        .context("Give the read a quoted host binding")?;
+                    ensure!(
+                        (1..=96).contains(&binding.len())
+                            && binding.split('/').all(|segment| segment
+                                .as_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_alphanumeric)
+                                && segment
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))),
+                        "Invalid read binding for {name}"
+                    );
+                    p.read_bindings.insert(name.clone(), binding);
+                }
                 "approval" => ensure!(returns == Some(&Kind::Bool), "Approval must return Bool"),
                 "preview" | "outbox" => {
                     ensure!(returns.is_none(), "A write provider cannot return a value")

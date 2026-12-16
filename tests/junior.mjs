@@ -8,7 +8,7 @@ import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
 import {once} from 'node:events';
 import {mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {projectTrace} from '../examples/junior-trace.mjs';
 
@@ -79,7 +79,7 @@ async function fixture(t) {
     return JSON.parse(result.stdout);
   };
   const shr = async (...args) => JSON.parse((await exec(bin,['--app',db,...args])).stdout);
-  return {ask,shr,replies,requests,db,dir};
+  return {ask,shr,replies,requests,db,dir,port:String(server.address().port)};
 }
 
 test('Junior proposes a repair to another project and keeps the originals untouched',async t=>{
@@ -218,4 +218,89 @@ test('real CLI import is isolated, refuses replacement and stops when release hi
   assert.match(draft.wait.args.body,/HTTP \(span 2\) was slower \(50000 µs\)/);
   assert.doesNotMatch(JSON.stringify(requests),/private|01234567|1727920000|#checkout/);
   assert.equal((await shr('replay','2')).verified,true);
+});
+
+test('a failed GitHub investigation can lose its worker and resume from two reads alone',
+  {timeout:30000},async t=>{
+  const {dir,db,requests,replies,port}=await fixture(t);
+  const gh=join(dir,'gh'), log=join(dir,'requests'), saves=join(dir,'stages');
+  const env={PATH:dir+':'+dirname(process.execPath)+':/bin:/usr/bin',HOME:dir,TMPDIR:dir,
+    GH_REQUESTS:log,SHRAPNEL_BIN:bin};
+  const run=async(...args)=>JSON.parse((await exec('./junior',['check',...args,'--json'],{env,timeout:10000})).stdout);
+  const revision='b'.repeat(40);
+  await writeFile(gh,`#!/usr/bin/env node
+const {appendFileSync} = require('node:fs');
+const [, , ...args] = process.argv;
+if (args.slice(0,5).join(' ') !== 'api --hostname github.com --method GET') process.exit(1);
+const path=args.at(-1);
+appendFileSync(process.env.GH_REQUESTS, path+'\\n');
+const check={id:7,head_sha:'${revision}',name:'test timer',app:{id:2},check_suite:{id:3},
+  status:'completed',conclusion:'timed_out',output:{annotations_count:1,summary:'secret text'}};
+if (path.endsWith('/check-runs/7')) console.log(JSON.stringify(check));
+else if (path.startsWith('/repos/team/project/commits/${revision}/check-runs?')) {
+  console.log(JSON.stringify({total_count:2,check_runs:[check,{...check,id:6}]}));
+} else if (path.endsWith('/check-runs/7/annotations?per_page=100')) {
+  console.log(JSON.stringify([{path:'spec/timer.ts',start_line:47,annotation_level:'failure',message:'secret message'}]));
+} else process.exit(2);
+`,{mode:0o700});
+  const live=['--github','team/project','--run','7','--sha',revision,'--db',db];
+  let pin;
+  await assert.rejects(run(...live,'--checkpoints',saves,'--port',port),error=>{
+    pin=error.stderr.match(/Step 3 SHA-256 ([0-9a-f]{64})/)?.[1];
+    return Boolean(pin) && error.stderr.includes('Both reads are saved');
+  });
+  const logs=await readFile(log,'utf8');
+  assert.equal(logs.trim().split('\n').length,3);
+  assert.equal(requests.length,1);
+  assert.doesNotMatch(JSON.stringify(requests), /secret|team\/project|bbbbbbbb/);
+  assert.deepEqual(JSON.parse(requests[0].body.messages[1].content),{
+    comparison:'Check #6 also failed on this commit. Verify whether it failed in the same place.',
+    location:'spec/timer.ts:47',name:'test timer',outcome:'timed_out'
+  });
+  assert.equal((await stat(db)).mode & 0o077,0);
+  assert.equal((await stat(saves)).mode & 0o077,0);
+  await assert.rejects(run(...live,'--try','Isolate'),/EEXIST/);
+  await rm(db);
+  const file=join(saves,'step-003.shrun');
+  const original=await readFile(file,'utf8');
+  const open=['--open',file,'--expect-digest',pin];
+  const saved=join(dir,'fresh review.shrun');
+  replies.push({experiment:'TraceTiming'});
+  const report=await run(...open,'--port',port,'--save',saved);
+  assert.equal(report.review.experiment,'TraceTiming');
+  assert.deepEqual(report.reused,{reads:2,plans:0});
+  assert.deepEqual(report.calls,{github:0,model:1});
+  assert.equal((await stat(saved)).mode & 0o077,0);
+  assert.deepEqual(requests[0].body,requests[1].body);
+  assert.equal(await readFile(file,'utf8'),original);
+  const copy=['--open',saved,'--expect-digest',report.saved.digest];
+  const replay=await run(...copy);
+  assert.deepEqual(replay.calls,{github:0,model:0});
+  assert.deepEqual(replay.reused,{reads:2,plans:1});
+  assert.deepEqual(replay.review,report.review);
+  const fork=await run(...copy,'--try','CompareParent');
+  assert.deepEqual(fork.previous,report.review);
+  assert.equal(fork.review.experiment,'CompareParent');
+  assert.equal(fork.choice,'supplied');
+  assert.equal(fork.committed,false);
+  assert.deepEqual((await run(...copy)).review,report.review);
+  await assert.rejects(run('--open',saved,'--expect-digest','0'.repeat(64)),/Unexpected checkpoint/);
+  await assert.rejects(run(...copy,'--try','Isolate','--save',saved),/Use a new file/);
+  assert.equal(await readFile(log,'utf8'),logs);
+  assert.equal(requests.length,2);
+});
+
+test('the public Junior check replays and branches with no model or GitHub setup',async()=>{
+  const run=async(...args)=>JSON.parse((await exec('./junior',['check','--demo','--json',...args],{
+    env:{PATH:dirname(process.execPath)+':/bin:/usr/bin',SHRAPNEL_BIN:bin}
+  })).stdout);
+  const original=await run(), alternate=await run('--try','Isolate');
+  assert.equal(original.review.experiment,'TraceTiming');
+  assert.deepEqual(original.locations.map(point=>point.line),[108,78]);
+  assert.deepEqual(alternate.previous,original.review);
+  assert.equal(alternate.review.experiment,'Isolate');
+  assert.deepEqual(alternate.calls,{github:0,model:0});
+  assert.deepEqual(original.calls,alternate.calls);
+  await assert.rejects(run('--try','Deploy'));
+  await assert.rejects(run('--sha','main'));
 });

@@ -2,6 +2,10 @@
 
 This directory installs a Shrapnel tool into an existing Junior host. To run the other direction, with Shrapnel controlling the workflow and a local model choosing evidence, see [Junior in Shrapnel](../../docs/junior.md).
 
+## Investigate a failed check
+
+Run `./junior check --demo --try CompareParent` from the repository root. The [check plugin](checks.md) runs the same Shrapnel workflow inside Junior, using its GitHub credentials, structured model and plugin state. It can also replay a saved review with no GitHub or model request.
+
 ## Inspect a saved repair
 
 Run `./website/build.sh` and `npm ci --prefix integrations/junior`. The site build supplies the same public, damaged checkpoint and Wasm interpreter as [the browser example](https://shrapnel-lang.pages.dev/). From the repository root, run this code in a Node ES module.

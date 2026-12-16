@@ -75,7 +75,7 @@ enum Command {
     /// Export a suspended run or an earlier point before approval
     SaveRun {
         id: i64,
-        /// Stop after these initial model replies, even for a finished run
+        /// Stop after these initial model replies and reads, even for a finished run
         #[arg(long)]
         through: Option<usize>,
         #[arg(long)]
@@ -243,10 +243,10 @@ enum Command {
     Why { id: i64 },
     /// List workflow journals or inspect a single run
     Runs { id: Option<i64> },
-    /// Send only model waits to a JSON-lines host. Stop at approval, manual input or the turn limit.
+    /// Send only model waits to a JSON-lines host. Stop at reads, approval, manual input or the turn limit.
     Drive {
         id: i64,
-        /// Save a portable copy at each model request and the next review
+        /// Save each model request and the next pending step
         #[arg(long)]
         checkpoints: Option<PathBuf>,
         #[arg(long, default_value_t=8, value_parser=clap::value_parser!(u8).range(1..=32))]
@@ -257,6 +257,10 @@ enum Command {
         id: i64,
         #[arg(long)]
         step: usize,
+        /// Host binding required for a read, e.g. github.check/v1
+        #[arg(long)]
+        read: Option<String>,
+        /// JSON value, or - to read JSON from standard input
         reply: String,
     },
     /// Verify a run from its original checkpoint without publishing anything
@@ -470,6 +474,9 @@ fn run(cli: Cli) -> Result<Value> {
             "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
             "layers":p.layers,"providers":p.providers,"responses":p.outputs,
             "screen":p.screen.as_ref().map(|s|&s.title),"components":p.components.keys().collect::<Vec<_>>()});
+        if !p.read_bindings.is_empty() {
+            summary["read_bindings"] = json!(p.read_bindings);
+        }
         if let Some(spec) = &p.browser
             && !embedded
         {
@@ -621,11 +628,27 @@ fn run(cli: Cli) -> Result<Value> {
             limit,
             checkpoints,
         } => drive::run(&mut store, id, limit, None, checkpoints.as_deref()),
-        Command::Resume { id, step, reply } => store.resume(
+        Command::Resume {
             id,
             step,
-            serde_json::from_str(&reply).context("Expected a JSON reply")?,
-        ),
+            read,
+            reply,
+        } => {
+            let value = if reply == "-" {
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                let limit = shrapnel::recovery::MAX_INPUT;
+                std::io::stdin()
+                    .take(limit as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                ensure!(bytes.len() <= limit, "Reply exceeds 4 MiB");
+                serde_json::from_slice(&bytes)
+            } else {
+                serde_json::from_str(&reply)
+            }
+            .context("Expected a JSON reply")?;
+            store.resume_bound(id, step, read.as_deref(), value)
+        }
         Command::Replay { id } => store.replay_run(id),
         Command::ForkRun {
             id,

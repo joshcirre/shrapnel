@@ -6,6 +6,7 @@ import {parseArgs} from 'node:util';
 import {binary, defaultModel, desk, drive, root} from './local-model.mjs';
 
 const help = `Usage:
+  ./junior check --demo [--try CompareParent]  Reopen a failed GitHub check
   ./junior ask 42 "What changed in the latest release?"
   ./junior repair SOURCE TEST "Failure message" --root DIR --db NEW.sqlite
   ./junior continue RUN_ID
@@ -40,6 +41,10 @@ function number(input) {
 }
 
 async function main() {
+  if (process.argv[2] === 'check') {
+    const {check} = await import('./junior-check.mjs');
+    return check(process.argv.slice(3));
+  }
   const {values, positionals} = parseArgs({
     options: {db:{type:'string'},root:{type:'string'},save:{type:'string'},checkpoints:{type:'string'},
       model:{type:'string'},port:{type:'string'},listen:{type:'string'},json:{type:'boolean'},help:{type:'boolean',short:'h'}},

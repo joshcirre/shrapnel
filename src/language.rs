@@ -145,6 +145,8 @@ pub struct Program {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_prompts: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub read_bindings: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub components: BTreeMap<String, Component>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<Screen>,

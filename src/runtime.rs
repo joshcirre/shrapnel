@@ -101,14 +101,25 @@ impl Entry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Wait {
     pub step: usize,
     pub effect: String,
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
     pub args: Row,
     pub schema: Value,
+}
+
+impl Wait {
+    /// Only explicit observations can be reused outside their original host.
+    /// Replay also checks the entire request against the compiled program.
+    pub fn portable(&self) -> bool {
+        self.provider == "model" || (self.provider == "read" && self.binding.is_some())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

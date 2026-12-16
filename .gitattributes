@@ -1,4 +1,7 @@
 site/index.html -text -diff linguist-generated=true
 apps/repair.shr text eol=lf
+apps/junior-check.shr text eol=lf
+apps/junior-turn.shr text eol=lf
+examples/junior-check/review.shrun -text -diff
 examples/on-call/**/*.mjs text eol=lf
 examples/on-call/review.shrun -text -diff

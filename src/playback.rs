@@ -36,11 +36,8 @@ pub struct Playback {
 impl Playback {
     pub fn new(program: Program, seed: State, grants: Names, recording: Recording) -> Result<Self> {
         ensure!(
-            recording
-                .answers
-                .iter()
-                .all(|a| a.request.provider == "model"),
-            "Only recorded model replies can be reused"
+            recording.answers.iter().all(|a| a.request.portable()),
+            "Only recorded model replies and bound reads can be reused"
         );
         ensure!(
             recording.wait.provider == "approval",
@@ -65,7 +62,7 @@ impl Playback {
             .replay_preview(&self.seed, &self.recording.call, &self.grants, answers)
     }
 
-    /// Run different code against the same seed and exact model requests.
+    /// Run different code against the same seed and exact recorded requests.
     /// The draft may differ. Neither version can be approved by this call.
     pub fn compare_review(&self, candidate: &Program) -> Result<Value> {
         ensure!(
@@ -101,7 +98,7 @@ impl Playback {
             let next = wait.take().context("No pending model request")?;
             ensure!(
                 next.provider == "model",
-                "A model answer cannot approve a request"
+                "A model answer cannot replace a read or approve a request"
             );
             replies.to_mut().push(Answer {
                 request: next,

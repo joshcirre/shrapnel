@@ -35,7 +35,7 @@ fn xor(parity: &mut [u8], bytes: &[u8]) {
 }
 
 impl Checkpoint {
-    #[cfg(feature = "native")]
+    #[cfg(any(feature = "native", feature = "host"))]
     pub(super) fn encode(bytes: &[u8]) -> Result<Self> {
         ensure!(
             (1..=MAX_PAYLOAD).contains(&bytes.len()),

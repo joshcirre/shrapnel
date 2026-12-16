@@ -16,6 +16,7 @@ default = ["native"]
 native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile"]
 sessions = ["dep:subtle"]
 playback = ["dep:base64"]
+host = ["playback"]
 embed = ["native"]
 cloud = ["embed", "dep:postgres", "dep:tokio-postgres-rustls"]
 

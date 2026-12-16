@@ -1,0 +1,46 @@
+// Only slot numbers, result counts and the model stop status cross the boundary.
+// Junior holds the prompts, tool arguments, credentials and receipts.
+workspace JuniorTurn {
+  struct Request { slot: Int, results: Int }
+  enum Route { Tools, Text, Empty, CutOff, Invalid }
+
+  effect Next.checkTool(slot: Int)
+  effect Next.prepareRequest()
+  effect Next.handle(route: Route)
+
+  provide {
+    Next.checkTool: preview,
+    Next.prepareRequest: preview,
+    Next.handle: preview
+  }
+
+  fn hasPending(calls: Vec<Request>) -> Bool {
+    for call in calls {
+      if call.results == 0 { return true }
+    }
+    return false
+  }
+
+  // After a restart, reuse every result already in the thread.
+  expose cli
+  action next(calls: Vec<Request>)
+    needs { Next.checkTool, Next.prepareRequest } {
+    if hasPending(calls) {
+      for call in calls {
+        if call.results == 0 { emit Next.checkTool(slot: call.slot) }
+      }
+    } else {
+      emit Next.prepareRequest()
+    }
+  }
+
+  // A host still validates every call, including truncated calls.
+  expose cli
+  action afterModel(hasTools: Bool, stop: Text, visible: Bool) needs Next.handle {
+    if hasTools { emit Next.handle(route: Route.Tools) }
+    else if stop == "stop" and visible { emit Next.handle(route: Route.Text) }
+    else if stop == "stop" { emit Next.handle(route: Route.Empty) }
+    else if stop == "length" { emit Next.handle(route: Route.CutOff) }
+    else { emit Next.handle(route: Route.Invalid) }
+  }
+}

@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "exports": "./index.mjs",
-  "scripts": { "test": "node --test plugin.test.mjs" },
+  "scripts": {
+    "test": "node --test plugin.test.mjs check.test.mjs",
+    "test:checks": "node --test check.test.mjs"
+  },
   "peerDependencies": {
-    "@sentry/junior-plugin-api": "^0.347.0",
+    "@sentry/junior-plugin-api": "^0.347.0 || ^0.351.0",
     "zod": "^4.6.7"
   }
 }
