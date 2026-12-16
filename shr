@@ -15,18 +15,32 @@ fi
 # A file, branch or action named "pack" is an ordinary argument.
 subcommand=
 skip_value=no
+custom_wasm=no
+projects=no
+custom_player=no
 for argument in "$@"; do
   if [ "$skip_value" = yes ]; then
     skip_value=no
     continue
   fi
   case "$argument" in
-    --help|-h|--wasm|--wasm=*) subcommand=skip; break ;;
+    --help|-h) subcommand=skip; break ;;
+    --wasm) custom_wasm=yes; skip_value=yes ;;
+    --wasm=*) custom_wasm=yes ;;
+    --project|--project=*) projects=yes ;;
+    --player-wasm|--player-wasm=*) custom_player=yes ;;
     --app|--db|--allow) skip_value=yes ;;
     -*) ;;
     *) if [ -z "$subcommand" ]; then subcommand=$argument; fi ;;
   esac
 done
+if [ "$custom_wasm" = yes ]; then
+  if [ "$subcommand" = site ] && [ "$projects" = yes ] && [ "$custom_player" = no ]; then
+    subcommand=pack
+  else
+    subcommand=skip
+  fi
+fi
 if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = site ] || [ "${1-}" = dist ]; then
   if ! rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
     rustup target add wasm32-unknown-unknown
@@ -54,6 +68,9 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = s
     build_shrapnel_web sessions target/room-runtime
   elif [ "$subcommand" = site ]; then
     build_shrapnel_web playback target/site-runtime
+    if [ "$projects" = yes ] && [ "$custom_player" = no ]; then
+      build_shrapnel_web '' target
+    fi
   else
     build_shrapnel_web '' target
   fi

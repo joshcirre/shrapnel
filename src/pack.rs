@@ -1,6 +1,6 @@
 //! Build a single offline page. Only trusted source, synthetic seeds and
 //! optional scripted runs belong here. No workspace database is exported.
-use crate::web;
+use crate::{assets::digest, web};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
@@ -57,15 +57,33 @@ fn load(path: &Path) -> Result<Value> {
     )
 }
 
-pub fn build(app: PathBuf, options: Options) -> Result<Value> {
-    ensure!(
-        options.out.extension().is_some_and(|e| e == "html"),
-        "Output must be an .html file"
-    );
-    let wasm = crate::assets::player(options.wasm.as_deref())?;
+// Keep the executable text independent of the app, seed and run data so the
+// same CSP hashes authorize the player on every route and in downloaded copies.
+const ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 40'%3E%3Cpath fill='%23ee5128' d='M19 0C20 10 4 13 4 25a14 14 0 0 0 28 0c0-6-3-11-7-14 1 4-1 7-3 8 2-8 0-15-3-19Z'/%3E%3C/svg%3E";
+pub(crate) const STYLE: &str = include_str!("player/style.css");
+pub(crate) const SCRIPT: &str = concat!(
+    "'use strict';\n(() => {\n",
+    include_str!("player/render.js"),
+    "\n",
+    include_str!("player/player.js"),
+    "\n})();"
+);
+
+pub(crate) struct Bundle {
+    pub html: String,
+    pub workspaces: BTreeSet<String>,
+}
+
+pub(crate) fn render(
+    files: impl IntoIterator<Item = PathBuf>,
+    title: &str,
+    wasm: &[u8],
+    gallery: Option<&str>,
+    icon: Option<&str>,
+) -> Result<Bundle> {
     let mut workspaces = BTreeSet::new();
     let mut apps = vec![];
-    for file in std::iter::once(app).chain(options.others) {
+    for file in files {
         let data = load(&file).with_context(|| file.display().to_string())?;
         ensure!(
             workspaces.insert(data["workspace"].as_str().unwrap().to_owned()),
@@ -73,16 +91,38 @@ pub fn build(app: PathBuf, options: Options) -> Result<Value> {
         );
         apps.push(data);
     }
-    // Never interpolate user strings as HTML, CSS, script, or a closing tag.
-    let manifest = json!({"title":options.title, "apps":apps})
-        .to_string()
-        .replace('<', "\\u003c");
+    let mut manifest = json!({"title":title, "apps":apps});
+    if let Some(parent) = gallery {
+        manifest["gallery"] = parent.into();
+    }
+    // Insert untrusted strings last, as inert JSON. Never let them close a tag.
     let html = include_str!("player/index.html")
-        .replace("/* STYLE */", include_str!("player/style.css"))
-        .replace("/* RENDERER */", include_str!("player/render.js"))
-        .replace("/* PLAYER */", include_str!("player/player.js"))
+        .replace("PLAYER_ICON", icon.unwrap_or(ICON))
+        .replace("SCRIPT_HASH", &digest(SCRIPT))
+        .replace("STYLE_HASH", &digest(STYLE))
+        .replace("/* STYLE */", STYLE)
+        .replace("/* SCRIPT */", SCRIPT)
         .replace("RUNTIME_BASE64", &STANDARD.encode(wasm))
-        .replace("PACK_MANIFEST", &manifest);
+        .replace(
+            "PACK_MANIFEST",
+            &manifest.to_string().replace('<', "\\u003c"),
+        );
+    Ok(Bundle { html, workspaces })
+}
+
+pub fn build(app: PathBuf, options: Options) -> Result<Value> {
+    ensure!(
+        options.out.extension().is_some_and(|e| e == "html"),
+        "Output must be an .html file"
+    );
+    let wasm = crate::assets::player(options.wasm.as_deref())?;
+    let Bundle { html, workspaces } = render(
+        std::iter::once(app).chain(options.others),
+        &options.title,
+        &wasm,
+        None,
+        None,
+    )?;
     if let Some(dir) = options.out.parent() {
         fs::create_dir_all(dir)?;
     }

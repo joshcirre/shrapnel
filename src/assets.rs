@@ -1,7 +1,16 @@
 //! An explicit override wins, then the CLI's embedded copy, then a development build.
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeSet, fs, path::Path};
 use wasmparser::{ExternalKind, Parser, Payload};
+
+pub(crate) fn digest(text: &str) -> String {
+    format!(
+        "'sha256-{}'",
+        STANDARD.encode(Sha256::digest(text.as_bytes()))
+    )
+}
 
 pub fn player(path: Option<&Path>) -> Result<Cow<'static, [u8]>> {
     load(

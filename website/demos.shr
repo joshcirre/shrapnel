@@ -1,0 +1,58 @@
+workspace Demos {
+  screen "Demos · Shrapnel" {
+    nav {
+      link "Shrapnel" to "/"
+      link "Gallery source" to "/demos.shr.txt"
+    }
+
+    header {
+      badge "Built in Shrapnel"
+      title "Try it two ways."
+      text "Pick an app, make a decision, then rewind and try another. Compare both runs or share a playable copy."
+    }
+
+    grid {
+      panel {
+        image "/assets/drill.svg" alt "A block-built orange flame"
+        stack {
+          label "Incident response"
+          heading "Fire Drill"
+          text "Two payments time out. Find the missing receipts and get both orders through without charging anyone twice."
+          link "Play Fire Drill" to "/demos/fire-drill/"
+        }
+      }
+      panel {
+        image "/assets/seats.svg" alt "Two orange theater seats"
+        stack {
+          label "Ticket booking"
+          heading "Box Office"
+          text "Find two seats together for $60 or less. Go back to the first pick and see what a different pair would cost."
+          link "Pick seats" to "/demos/box-office/"
+        }
+      }
+      panel {
+        image "/assets/triage.svg" alt "An envelope waiting in an inbox"
+        stack {
+          label "Customer support"
+          heading "Triage"
+          text "Send two tickets to the right teams. Try skipping an urgent flag and see which rule catches the mistake."
+          link "Open the inbox" to "/demos/triage/"
+        }
+      }
+      panel {
+        image "/assets/rollout.svg" alt "Three rising orange columns"
+        stack {
+          label "Feature releases"
+          heading "Rollout"
+          text "Choose who gets a new search or checkout experience. Compare a gradual release with a full launch."
+          link "Plan a rollout" to "/demos/rollout/"
+        }
+      }
+    }
+
+    footer {
+      link "Shrapnel" to "/"
+      caption "Sample data only. Runs stay in this browser until you share them."
+    }
+  }
+}

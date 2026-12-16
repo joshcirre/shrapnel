@@ -1,0 +1,129 @@
+/* The gallery is a static Shrapnel screen. All four links work without JS. */
+body[data-workspace=Demos] {
+  max-width: 1490px;
+  --gutter: clamp(24px, 6.8vw, 108px);
+  letter-spacing: -.018em;
+}
+[data-workspace=Demos] .nav {
+  height: clamp(80px, 6.7vw, 108px);
+}
+[data-workspace=Demos] .header {
+  padding-block: clamp(38px, 5vw, 76px) clamp(36px, 4vw, 60px);
+}
+[data-workspace=Demos] .title {
+  margin: 18px 0 0 -.045em;
+  font-size: clamp(48px, 5.7vw, 86px);
+}
+[data-workspace=Demos] .header .text {
+  max-width: 33em;
+  margin: 18px 0 0;
+  font-size: clamp(17px, 1.37vw, 20px);
+}
+[data-workspace=Demos] .grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 1.65vw, 24px);
+}
+[data-workspace=Demos] .panel {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  align-items: center;
+  padding: clamp(22px, 2.5vw, 38px);
+  gap: clamp(18px, 2.3vw, 36px);
+  border-radius: 16px;
+  box-shadow: 0 2px 4px #23221d04;
+}
+[data-workspace=Demos] .stack {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  align-items: start;
+}
+[data-workspace=Demos] .image {
+  margin: 0;
+  aspect-ratio: 1;
+  object-fit: contain;
+  transform: none;
+}
+[data-workspace=Demos] .label {
+  font: 500 11px/1.4 var(--mono);
+  text-transform: uppercase;
+  color: var(--secondary);
+  letter-spacing: .07em;
+}
+[data-workspace=Demos] .panel .heading {
+  font-size: clamp(28px, 2.45vw, 38px);
+  margin: 9px 0;
+  line-height: 1.1;
+  letter-spacing: -.05em;
+}
+[data-workspace=Demos] .panel .text {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.55;
+  max-width: 35ch;
+}
+[data-workspace=Demos] .stack .link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #ad3903;
+  font-size: 15px;
+  letter-spacing: -.019em;
+  font-weight: 570;
+  margin: auto 0 -9px;
+}
+[data-workspace=Demos] .stack .link::before { content: ""; position: absolute; inset: 0 }
+[data-workspace=Demos] .stack .link::after {
+  content: ""; height: 18px; width: 18px; background: currentColor;
+  mask: url("/assets/arrow.svg") center / contain no-repeat;
+}
+[data-workspace=Demos] .panel:focus-within { outline: 3px solid #c74a11; outline-offset: 3px }
+[data-workspace=Demos] .panel a:focus-visible { outline: none }
+[data-workspace=Demos] .footer {
+  align-items: center;
+  margin-block: 36px;
+  gap: 12px;
+}
+[data-workspace=Demos] .footer .caption { color: var(--secondary); font-size: 14px }
+@media (hover:hover) and (pointer:fine) {
+  [data-workspace=Demos] .panel:hover { border-color: #c5c4ba; box-shadow: 0 4px 16px #27230b09 }
+  [data-workspace=Demos] .panel:hover .link { color: #822b03 }
+}
+@media (prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine) {
+  [data-workspace=Demos] .panel { transition: border-color .18s, box-shadow .18s }
+  [data-workspace=Demos] .image, [data-workspace=Demos] .stack .link::after {
+    transition: transform .2s cubic-bezier(.22,.74,.24,1);
+  }
+  [data-workspace=Demos] .panel:hover .image { transform: translateY(-3px) }
+  [data-workspace=Demos] .panel:hover .link::after { transform: translateX(3px) }
+}
+@media (max-width: 1000px) {
+  [data-workspace=Demos] .panel { grid-template-columns: 1fr; gap: 10px }
+  [data-workspace=Demos] .image { width: 96px; margin-bottom: 6px }
+}
+@media (max-width: 720px) {
+  [data-workspace=Demos] .grid { grid-template-columns: 1fr }
+  [data-workspace=Demos] .panel { grid-template-columns: minmax(80px, 26%) 1fr; gap: 16px }
+  [data-workspace=Demos] .image { width: 100% }
+  [data-workspace=Demos] .footer { display: grid; margin: 20px 0 36px; gap: 2px }
+}
+@media (max-width: 520px) {
+  [data-workspace=Demos] .title { font-size: clamp(38px, 11vw, 53px) }
+  [data-workspace=Demos] .header { padding-block: 24px 32px }
+  [data-workspace=Demos] .panel { display: block; padding: 23px }
+  [data-workspace=Demos] .stack { height: auto }
+  [data-workspace=Demos] .image { width: 70px; position: absolute; top: 15px; right: 19px }
+  [data-workspace=Demos] .panel .heading { margin: 8px 0 19px }
+  [data-workspace=Demos] .label { font-size: 10px }
+  [data-workspace=Demos] .panel .text { max-width: none }
+}
+@media (max-width: 365px) {
+  [data-workspace=Demos] .image { width: 52px; top: 22px; right: 14px }
+  [data-workspace=Demos] .nav a + a { font-size: 12px }
+}

@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src SCRIPT_HASH 'wasm-unsafe-eval'; style-src STYLE_HASH; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f6f6f3">
   <title>Shrapnel player</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 40'%3E%3Cpath fill='%23ee5128' d='M19 0C20 10 4 13 4 25a14 14 0 0 0 28 0c0-6-3-11-7-14 1 4-1 7-3 8 2-8 0-15-3-19Z'/%3E%3C/svg%3E">
+  <link rel="icon" href="PLAYER_ICON">
   <style>/* STYLE */</style>
 </head>
 <body>
@@ -51,12 +51,6 @@
   <script type="application/json" id="manifest">PACK_MANIFEST</script>
   <script type="application/octet-stream" id="runtime">RUNTIME_BASE64</script>
   <script type="application/json" id="start">null</script>
-  <script>
-    'use strict';
-    (() => {
-      /* RENDERER */
-      /* PLAYER */
-    })();
-  </script>
+  <script>/* SCRIPT */</script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 
 For a screen with [browser controls](browser.md), use `site`. The [language homepage on Cloudflare Pages](../website/README.md) uses this target. Publish the combined directory for a hosted site or share just `portable/index.html` to work offline.
 
-Fire Drill ships as [site/index.html](../site/index.html). Open it in a browser or serve the `site` directory. The same file carries Shrapnel source, imported components, synthetic seeds, checked example runs, the browser renderer and a WebAssembly build of the Rust interpreter. It makes no requests for application code, fonts or data.
+[Play Fire Drill](https://shrapnel-lang.pages.dev/demos/fire-drill/) or open [site/index.html](../site/index.html) directly. The file carries Shrapnel source, imported components, synthetic seeds, checked example runs, the browser renderer and a WebAssembly build of the Rust interpreter. It makes no requests for application code, fonts or data. See [publishing several players together](browser.md#publish-playable-projects-alongside-a-site) for the gallery setup.
 
 For durable multiplayer and human approval, see [Host a shared room](hosting.md). The instructions on this page cover the offline HTML build.
 

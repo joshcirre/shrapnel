@@ -67,13 +67,20 @@ echo "Both draft destinations replayed identically in network-disabled Linux."
 
 # The same website source builds with the standalone site compiler in Linux.
 # Give both hosts the same Wasm bytes to isolate packaging from compiler flags.
-./shr --app website/home.shr site --out "$work/host-site" >/dev/null
+set -- --project /demos/box-office/=apps/box-office.shr \
+  --project /demos/fire-drill/=apps/fire-drill/checkout.shr \
+  --project /demos/fire-drill/=apps/fire-drill/handoff.shr \
+  --project /demos/fire-drill/=apps/fire-drill/impact.shr \
+  --project /demos/triage/=apps/triage.shr \
+  --project /demos/rollout/=apps/rollout.shr
+./shr --app website/home.shr site --out "$work/host-site" "$@" >/dev/null
+cp target/wasm32-unknown-unknown/web/shrapnel.wasm "$work/player.wasm"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
   -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
   --app /source/home.shr site --out /work/container-site \
-  --wasm /work/host-site/assets/playback.wasm >/dev/null
+  --wasm /work/host-site/assets/playback.wasm --player-wasm /work/player.wasm "$@" >/dev/null
 diff -qr "$work/host-site" "$work/container-site"
-echo "Linux and the native CLI emitted identical sites from the same inputs."
+echo "Linux and the native CLI emitted identical sites and demos from the same inputs."
 
 # A plain container also builds from its embedded Wasm as the default unprivileged user.
 docker run --rm --network=none -v "$PWD/examples/browser:/source:ro" "$image" \

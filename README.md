@@ -2,9 +2,20 @@
 
 Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
 
-[Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
+[Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
 
 In the checkout example, a payment succeeds but its reply gets lost. Retrying charges the fictional customer twice. Rewind to the timeout, check for a receipt and compare both outcomes. Then [change the retry rule](website/fixed.shr) and run the original decisions against it. A person using the screen and an agent using the CLI must both get $48. Rewinding a simulation never reverses a real payment.
+
+## Take a demo from the browser to an agent
+
+In [Box Office](https://shrapnel-lang.pages.dev/demos/box-office/), pick **C2**. Under **Share run**, choose **Export run data**. Save the file as `seat.json` in this checkout. An agent can now pick the neighboring seat and reserve the pair for $40.
+
+```sh
+./shr --app apps/box-office.shr play --agent --brief --from seat.json \
+  'pick={"id":11}' confirm --save booking.json
+```
+
+Choose **Open run** and select `booking.json`. Go back to **Start**, pick A1 and A2, reserve them, then **Compare runs** to see the $88 alternative. You can also [investigate three incidents](https://shrapnel-lang.pages.dev/demos/fire-drill/), [route support tickets](https://shrapnel-lang.pages.dev/demos/triage/) or [plan a rollout](https://shrapnel-lang.pages.dev/demos/rollout/). These simulations use fictional data and run in the browser. **View Shrapnel** includes the program, seed and the current choices an agent sees.
 
 ## Rewind a recording without a model
 

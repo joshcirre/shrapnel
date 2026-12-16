@@ -62,6 +62,23 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     const index=join(cwd,'public','index.html');
     const before=await readFile(index,'utf8');
     assert.equal(run(['--app','editor.shr','site','--out','public']).html_bytes,site.html_bytes);
+    const project=['--app','editor.shr','site','--out','examples','--project'];
+    const published=run([...project,'/inbox/=app.shr']);
+    assert.deepEqual(published.projects,{'/inbox/':['AgentInbox']});
+    const example=join(cwd,'examples','inbox','index.html');
+    const hosted=await readFile(example,'utf8');
+    assert.equal(JSON.parse(hosted.match(/id="manifest">([^<]+)<\/script>/)[1]).gallery,'/');
+    assert.match(hosted,/module defaults/);
+    assert.doesNotMatch(hosted,/unsafe-inline/);
+    for (const mapping of ['app.shr','/=app.shr','//other/=app.shr','/../out/=app.shr',
+      '/assets/x/=app.shr','/portable/child/=app.shr','/not-a-directory=app.shr',
+      '/demo/=private.sqlite','/demo/=@embedded','/index.html/x/=app.shr']) {
+      const failure=spawnSync(binary,[...project,mapping],{cwd,env,encoding:'utf8'});
+      assert.ok(failure.status>0,mapping);
+    }
+    const duplicate=spawnSync(binary,[...project,'/inbox/=app.shr','--project','/inbox/=app.shr'],{cwd,env,encoding:'utf8'});
+    assert.match(duplicate.stderr,/unique workspace/);
+    assert.equal(await readFile(example,'utf8'),hosted);
     const unrelated=join(cwd,'public','personal.txt');
     await writeFile(unrelated,'Not part of this site.');
     const unsafe=spawnSync(binary,['--app','editor.shr','site','--out','public'],{cwd,env,encoding:'utf8'});
@@ -85,6 +102,8 @@ test('a single executable builds and serves a new app outside its checkout',asyn
       ['pack','--wasm','worker/shrapnel.wasm'],['worker','--wasm','offline.wasm'],
       ['pack','--wasm','public/assets/playback.wasm'],['worker','--wasm','public/assets/playback.wasm'],
       ['--app','editor.shr','site','--wasm','offline.wasm'],
+      [...project,'/inbox/=app.shr','--player-wasm','public/assets/playback.wasm'],
+      [...project,'/inbox/=app.shr','--player-wasm','worker/shrapnel.wasm'],
       ['--app','editor.shr','site','--wasm','worker/shrapnel.wasm']
     ]) {
       const result = spawnSync(binary,args,{cwd,env,encoding:'utf8'});

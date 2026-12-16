@@ -29,7 +29,6 @@ async function download(page,label,directory) {
 }
 
 async function accessible(page) {
-  if (!await page.evaluate(() => !!window.axe)) await page.addScriptTag({content:axe.source});
   const issues = await page.evaluate(async () => {
     const report = await window.axe.run(document, {
       runOnly: {type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
@@ -48,6 +47,7 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
     const issues = [];
     async function open(site) {
       const p = await browser.newPage({viewport:{width:1280,height:880}});
+      if (engine === 'chromium') await p.addInitScript({content:axe.source});
       p.setDefaultTimeout(4000);
       p.on('pageerror',e => issues.push(e.message));
       p.on('request',req => {
@@ -215,6 +215,7 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:375,height:860}});
+  await page.addInitScript({content:axe.source});
   page.setDefaultTimeout(5000);
   await page.context().setOffline(true);
   await page.goto(pathToFileURL(path).href);

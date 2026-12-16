@@ -64,6 +64,12 @@ svg { display: block; flex: none; pointer-events: none }
 .nav { min-height: 72px; gap: 16px }
 .brand { gap: 8px; font-weight: 740; font-size: 21px; letter-spacing: -.055em; white-space: nowrap }
 .brand svg { color: var(--accent); width: 28px; height: 32px; margin-bottom: 2px }
+.nav a.gallery { min-height: 44px; color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 570; letter-spacing: -.015em }
+.nav .gallery svg { width: 19px; height: 19px; transform: rotate(180deg); color: inherit; margin: 0 }
+.gallery:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px }
+@media (hover:hover) and (pointer:fine) {
+  a.gallery:hover span { text-decoration: underline; text-underline-offset: 4px }
+}
 .nav .separator { margin-left: 5px }
 .separator { width: 1px; background: var(--edge); height: 22px; flex: none }
 nav { margin-left: auto; gap: 12px }
@@ -172,6 +178,19 @@ h3 { font-size: 17px }
 .choice .detail { color: #c6cac1; text-wrap: pretty }
 kbd { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 520; line-height: 1; border: 1px solid #62665f; border-bottom-width: 2px; border-radius: 5px; width: 23px; height: 23px; flex: none; color: #eceee8; background: #3e423d }
 .choice .icon { color: #b4bab0; width: 16px; margin-top: 3px; transition: transform .15s ease-out, color .15s ease-out }
+/* Keep a short grid of choices aligned when a choice becomes a status badge. */
+.grid:not(:has(> :nth-child(5), > :not(.choice,.badge))) {
+  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 6px;
+}
+.grid > .choice, .grid > .badge {
+  min-height: 52px; padding: 5px 2px; display: grid; place-items: center;
+  grid-template-columns: minmax(0,1fr);
+  text-align: center; border-radius: 9px; width: 100%; white-space: normal;
+}
+.grid > .choice :is(kbd,.icon) { display: none }
+.grid > .choice:focus-visible { outline-color: var(--ink) }
+.grid > .badge.muted { color: #63655e }
+.grid > .badge.good { border: 1px solid #9ed9b6 }
 .entry { display: grid; gap: 16px; font-size: 14px }
 .entry-field { display: grid; gap: 7px; min-width: 0 }
 .entry label { font-weight: 560; width: fit-content; cursor: text }
@@ -217,6 +236,9 @@ body:has(dialog[open]) { overflow: hidden }
 .menu-item[aria-current] { background: #f8f8f5 }
 .menu-item[aria-current] .icon:last-child, .remove { color: var(--rust) }
 .source-tabs { display: flex; gap: 4px; flex-wrap: wrap }
+.project-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px }
+.project-files button { font: 500 13px/1.3 var(--mono); min-height: 44px; overflow-wrap: anywhere; white-space: normal }
+.caption code { font: 12.5px/1.5 var(--mono); color: var(--ink); overflow-wrap: anywhere }
 .source-tabs button[aria-pressed="true"] { background: var(--subtle); color: var(--ink) }
 .source { max-height: 57dvh; min-height: 300px; background: #222522; border-radius: 10px; color: #f5f6f1; padding: 18px; font: 12.5px/1.7 var(--mono); tab-size: 2; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
 .string { color: #c8e9b2 }

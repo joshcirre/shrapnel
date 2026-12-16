@@ -2,27 +2,29 @@
 //! public inputs. Inline only the typed asset paths the renderer emits.
 use super::files::{GENERATOR, Output};
 use crate::page::{BASE, escape};
+use crate::{assets::digest, pack};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use sha2::{Digest, Sha256};
 use shrapnel::language::browser::Browser;
 use std::fmt::Write;
 
-fn digest(text: &str) -> String {
-    format!(
-        "'sha256-{}'",
-        STANDARD.encode(Sha256::digest(text.as_bytes()))
-    )
-}
-
-pub(super) fn headers(name: &str) -> String {
+pub(super) fn headers(name: &str, projects: bool) -> String {
+    let (script, style, image) = if projects {
+        (
+            format!(" {}", digest(pack::SCRIPT)),
+            format!(" {}", digest(pack::STYLE)),
+            " data:",
+        )
+    } else {
+        (String::new(), String::new(), "")
+    };
     let hash = digest(BASE);
     format!(
-        "/*\n  Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self'; font-src 'self'; style-src 'self' {hash}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n  X-Frame-Options: DENY\n  Cache-Control: public, max-age=0, must-revalidate\n\n/portable/*\n  Content-Disposition: attachment; filename=\"{name}.html\"\n"
+        "/*\n  Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'{script}; img-src 'self'{image}; font-src 'self'; style-src 'self' {hash}{style}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n  X-Frame-Options: DENY\n  Cache-Control: public, max-age=0, must-revalidate\n\n/portable/*\n  Content-Disposition: attachment; filename=\"{name}.html\"\n"
     )
 }
 
-fn uri(name: &str, files: &Output) -> Result<String> {
+pub(super) fn uri(name: &str, files: &Output) -> Result<String> {
     let bytes = files
         .0
         .get(name)

@@ -39,6 +39,23 @@ Open `portable/index.html` inside the output directory. Click **Edit the example
 
 The section name links the editor to its fallback `panel`. With scripts disabled, visitors can still read the source. With the bridge running, they can edit and check it locally. The `sources` line makes a file public, adds it to the source viewer, and embeds it in the offline copy. A `.shr` file is served with an additional `.txt` suffix.
 
+## Publish playable projects alongside a site
+
+Use `--project` once per public program. Each mapping gives a directory URL and the path to a Shrapnel screen. Repeat a URL to put several screens in the same player. The first screen opens by default.
+
+```sh
+./shr --app examples/browser/editor.shr site --out target/showcase \
+  --project /tickets/=apps/box-office.shr \
+  --project /incidents/=apps/fire-drill/checkout.shr \
+  --project /incidents/=apps/fire-drill/handoff.shr
+```
+
+Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/incidents/` directly. To link from a gallery, use `link "Pick seats" to "/tickets/"` on a public page. In a screen with an offline version, put that link inside `audience online`. The player links back to a published parent page if one exists, otherwise to the site root.
+
+Each project page contains its expanded source, adjacent seed, checked examples, renderer and Wasm interpreter. Only include data you intend to publish. The build runs examples and scenarios before writing the output. The primary site's `portable/index.html` stays independent of the players. To take one with you, open **Share run → Save a playable copy** in that player.
+
+The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](../website/demos.shr) for its layout and [build.sh](../website/build.sh) for the list of programs. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
+
 ## A replay with a different ending
 
 [Palette](../examples/browser/palette.shr) uses one saved answer and a second possible color. Its [workflow](../examples/browser/picker.shr) waits for a review before saving a swatch in preview. The example uses a scripted answer so that anyone can reproduce it.

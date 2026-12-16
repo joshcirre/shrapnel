@@ -1,0 +1,17 @@
+{
+  "cart": [{ "id": 1, "first": 0, "second": 0, "total": 0, "confirmed": false }],
+  "seats": [
+    { "id": 1, "code": "A1", "row": "A", "price": 44, "taken": false },
+    { "id": 2, "code": "A2", "row": "A", "price": 44, "taken": false },
+    { "id": 3, "code": "A3", "row": "A", "price": 44, "taken": false },
+    { "id": 4, "code": "A4", "row": "A", "price": 44, "taken": true },
+    { "id": 5, "code": "B1", "row": "B", "price": 30, "taken": false },
+    { "id": 6, "code": "B2", "row": "B", "price": 30, "taken": true },
+    { "id": 7, "code": "B3", "row": "B", "price": 30, "taken": true },
+    { "id": 8, "code": "B4", "row": "B", "price": 30, "taken": false },
+    { "id": 9, "code": "C1", "row": "C", "price": 20, "taken": true },
+    { "id": 10, "code": "C2", "row": "C", "price": 20, "taken": false },
+    { "id": 11, "code": "C3", "row": "C", "price": 20, "taken": false },
+    { "id": 12, "code": "C4", "row": "C", "price": 20, "taken": false }
+  ]
+}

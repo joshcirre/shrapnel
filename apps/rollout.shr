@@ -1,17 +1,43 @@
 workspace Rollout {
   table features { id: Int, name: Text, percent: Int }
+  table plan { id: Int, ready: Bool }
 
   expose web, cli, agent
-  action set_traffic(id: Int, percent: Int) needs features.write {
+  action set_traffic(id: Int, percent: Int) needs features.write, plan.read {
+    let current = plan.get(1)
+    require not current.ready else "Rewind to change the plan."
     require percent >= 0 and percent <= 100 else "Choose a percentage from 0 to 100"
     features.update(id, percent: percent)
   }
 
-  component Traffic(id: Int) needs features.read {
+  expose web, cli, agent
+  action review() needs plan.write {
+    let current = plan.get(1)
+    require not current.ready else "This plan is already in review."
+    plan.update(1, ready: true)
+  }
+
+  example "Try Search first" {
+    set_traffic(id: 1, percent: 50)
+    set_traffic(id: 2, percent: 10)
+    review()
+    expect "Search users" == 50
+    expect "Checkout users" == 10
+  }
+
+  example "Pause both releases" {
+    set_traffic(id: 1, percent: 0)
+    review()
+    expect "Search users" == 0
+    expect "Checkout users" == 0
+  }
+
+  component Traffic(id: Int, ready: Bool) needs features.read {
     let feature = features.get(id)
     panel {
       heading feature.name
       bar "Traffic" from 0 to feature.percent of 100 unit "%" tone accent
+      if ready { metric "{feature.name} users" feature.percent at revision(feature) }
     }
   }
 
@@ -27,18 +53,27 @@ workspace Rollout {
     }
   }
 
-  screen "Traffic planner" needs features.read {
+  screen "Traffic planner" needs features.read, plan.read {
+    let current = plan.get(1)
     header {
-      title "Plan a gradual rollout"
-      text "Change a percentage, rewind and try another plan. The simulation saves your choices in this browser."
+      if current.ready {
+        title "Who gets the new features?"
+        text "Compare your plan with another rollout or rewind to change it. This simulation never touches live traffic."
+      } else {
+        title "Plan a gradual rollout"
+        text "Choose how many of 100 pilot users get each new feature. Review the plan to compare it with a different release."
+      }
     }
     split {
       for feature in features {
         stack {
-          Traffic(feature.id)
-          Controls(feature.id)
+          Traffic(feature.id, current.ready)
+          if not current.ready { Controls(feature.id) }
         }
       }
+    }
+    if not current.ready {
+      panel { button "Review rollout" -> review() }
     }
   }
 }

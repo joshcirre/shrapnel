@@ -434,7 +434,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   [data-workspace=Shrapnel] .nav a:first-child {font-size:21px;gap:6px}
   [data-workspace=Shrapnel] .nav a:first-child::before {width:28px;height:28px}
   [data-workspace=Shrapnel] .nav a[href^="#"]:not(:first-child) {display:none}
-  [data-workspace=Shrapnel] .nav:has(.mobile-menu) a:last-of-type {display:none}
+  [data-workspace=Shrapnel] .nav:has(.mobile-menu) a:not(:first-child) {display:none}
   .mobile-menu {display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:14px;font-weight:500}
   .mobile-menu .icon {width:14px;height:14px}
   .tools {margin-left:0}

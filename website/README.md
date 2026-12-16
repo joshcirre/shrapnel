@@ -2,6 +2,15 @@
 
 [Home](https://shrapnel-lang.pages.dev/) and [the checkout example](https://shrapnel-lang.pages.dev/example/) are Shrapnel screens. A visitor can replay a double charge, retest a fix or play a tune and give the saved decisions to an agent. The checkout decision tree works even with scripts off. Cloudflare Pages serves static files. No account, inference service, browser storage or API key is needed.
 
+## Try the demo projects
+
+The [gallery](https://shrapnel-lang.pages.dev/demos/) is a [Shrapnel screen](demos.shr) that works with scripts off. Each player runs its Shrapnel program locally in WebAssembly. **Share run** saves a playable HTML file, a checkpoint link or the decisions as JSON. **View Shrapnel** shows the choices an agent sees and downloads the program and sample data. Keep the two files together.
+
+- [Fire Drill](https://shrapnel-lang.pages.dev/demos/fire-drill/) groups three [incident simulations](../apps/fire-drill/). Use the screen name at the top to switch cases.
+- [Box Office](https://shrapnel-lang.pages.dev/demos/box-office/) is the [seat picker](../apps/box-office.shr) from the homepage coding prompt. A person and an agent compete for one seat in its stale proposal test.
+- [Triage](https://shrapnel-lang.pages.dev/demos/triage/) checks [ticket assignments](../apps/triage.shr) against a shared urgency rule.
+- [Rollout](https://shrapnel-lang.pages.dev/demos/rollout/) compares [release plans](../apps/rollout.shr) for 100 pilot users.
+
 ## Try the cube
 
 Pick a block or drag it into the score. The first gesture enables sound. Tap a note to put its block back, or use **Rewind** and pick a different ending. Switch between takes to hear what changed. With the cube focused, use **1–8** for the keyboard, **Left** or **Right** to choose a key, **Enter** to play and **Backspace** to rewind. The speaker control mutes sound. **Agent replay** switches to the incident timeline.
@@ -41,7 +50,7 @@ From the repository root with Rustup and a C toolchain, run the following comman
 ./website/build.sh
 ```
 
-Open `target/landing/portable/index.html` to try the full site without a server. The build script calls `./shr --app website/home.shr site` in a fresh directory and replaces `target/landing/` only after compilation succeeds. Set `SHR_BIN` and `SHR_PLAYBACK_WASM` to use existing binaries. The [standalone CLI](../docs/hosting.md) carries its own Wasm runtime.
+Open `target/landing/portable/index.html` to try the homepage lab without a server. Each `target/landing/demos/<name>/index.html` is also self-contained. The [build script](build.sh) passes [explicit project mappings](../docs/browser.md#publish-playable-projects-alongside-a-site) to `site` and replaces `target/landing/` only after compilation succeeds. Set `SHR_BIN`, `SHR_PLAYBACK_WASM` and `SHR_PLAYER_WASM` to use existing binaries. The [standalone CLI](../docs/hosting.md) carries both Wasm runtimes.
 
 ### What lives in Shrapnel
 

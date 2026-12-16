@@ -43,13 +43,15 @@ before(() => {
 
 test('only public screens, synthetic sample data and named assets are staged',async () => {
   assert.deepEqual([...files.keys()].sort(),[
-    '/', '/404.html', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/geist-license.txt',
+    '/', '/404.html', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/drill.svg', '/assets/geist-license.txt',
     '/assets/geist.woff2', '/assets/lab.js', '/assets/mark.svg', '/assets/playback.wasm',
-    '/assets/preview.png', '/assets/shrapnel.svg', '/assets/site.css', '/example.seed.json', '/example.shr.txt',
+    '/assets/preview.png', '/assets/rollout.svg', '/assets/seats.svg', '/assets/shrapnel.svg', '/assets/site.css', '/assets/triage.svg',
+    '/demos.shr.txt', '/demos/', '/demos/box-office/', '/demos/fire-drill/', '/demos/rollout/', '/demos/triage/',
+    '/example.seed.json', '/example.shr.txt',
     '/example/', '/fixed.seed.json', '/fixed.shr.txt', '/home.shr.txt','/incident.run.json','/incident.seed.json','/incident.shr.txt',
     '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/'
   ]);
-  for (const name of ['home','example','fixed','incident','melody','notify']) {
+  for (const name of ['home','demos','example','fixed','incident','melody','notify']) {
     assert.equal(read('/'+name+'.shr.txt'),readFileSync(join(root,'website',name+'.shr'),'utf8'));
   }
   assert.equal(downloadHeaders['Content-Disposition'],attachment);
@@ -232,6 +234,162 @@ function launch(engine,label,fn) {
     assert.deepEqual(errors,[]);
   });
 }
+
+const demos = [
+  ['fire-drill','Play Fire Drill','Checkout is timing out',['Checkout','Handoff','Impact']],
+  ['box-office','Pick seats','A night at the Glasshouse',['BoxOffice']],
+  ['triage','Open the inbox','Route incoming tickets',['Triage']],
+  ['rollout','Plan a rollout','Plan a gradual rollout',['Rollout']]
+];
+
+test('each published Shrapnel program and seed runs independently of the repository',t=>{
+  const tmp=mkdtempSync(join(tmpdir(),'shrapnel-programs-'));
+  t.after(()=>rmSync(tmp,{recursive:true,force:true}));
+  for (const [slug,,,workspaces] of demos) {
+    const html=read('/demos/'+slug+'/');
+    assert.doesNotMatch(html,/unsafe-inline|\/Users\/|\/home\/|<script[^>]* src=/);
+    const pack=JSON.parse(html.match(/id="manifest">([^<]+)<\/script>/)[1]);
+    assert.equal(pack.gallery,'/demos/');
+    assert.deepEqual(pack.apps.map(app=>app.workspace),workspaces);
+    for(const app of pack.apps) {
+      writeFileSync(join(tmp,app.workspace+'.shr'),app.source);
+      writeFileSync(join(tmp,app.workspace+'.seed.json'),app.seed);
+      assert.ok(Object.keys(app.runs).length);
+    }
+  }
+  const out=execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),['test',tmp,'--json'],{cwd:tmp});
+  assert.equal(JSON.parse(out).failed,0);
+});
+
+async function gallery({open,engine}) {
+  const page=await open(1280);
+  await page.goto(origin+'/');
+  await ready(page);
+  await page.getByRole('link',{name:'Demos',exact:true}).click();
+  await check(page,'Try it two ways.');
+  if(engine==='chromium') await accessibility(page);
+  for(const width of [320,390,720,768,1001,1280]) {
+    await page.setViewportSize({width,height:850});
+    await layout(page);
+    assert.ok(await page.locator('.grid .panel').evaluateAll(cards=>cards.length===4 && cards.every(card=>{
+      const img=card.querySelector('img'), a=img.getBoundingClientRect(), b=card.querySelector('.text').getBoundingClientRect();
+      return img.naturalWidth>0 && (a.bottom<=b.top || a.right<=b.left || a.left>=b.right);
+    })),'Gallery art overlaps the description at '+width);
+  }
+  for (const [slug,action,title] of demos) {
+    await page.getByRole('link',{name:action,exact:true}).click();
+    await page.getByRole('heading',{level:1,name:title}).waitFor();
+    assert.equal(page.url(),origin+'/demos/'+slug+'/');
+    if(engine==='chromium') await accessibility(page);
+    await page.setViewportSize({width:320,height:850});
+    await layout(page);
+    if(slug==='fire-drill') {
+      await page.locator('.choice').filter({hasText:'Check provider receipts'}).click();
+      await page.getByText('Payment captured',{exact:true}).waitFor();
+      await page.locator('#library').click();
+      assert.equal(await page.locator('.menu-item').count(),3);
+      await page.locator('.menu-item').filter({hasText:'Release handoff'}).click();
+      await page.locator('.choice').filter({hasText:'Look up #418'}).click();
+      await page.locator('#library').click();
+      await page.locator('.menu-item').filter({hasText:'Impact report'}).click();
+      await page.locator('.choice').filter({hasText:'Group failures by account'}).click();
+      await page.getByLabel('Customer accounts affected').waitFor();
+    } else if(slug==='triage') {
+      const ticket=page.locator('form').filter({hasText:'#43'});
+      await ticket.getByLabel('Team').selectOption('Identity');
+      await ticket.getByLabel('Urgent').selectOption('false');
+      await ticket.locator('button').click();
+      assert.match(await ticket.innerText(),/Mark issues affecting ten or more customers as urgent/);
+      await ticket.getByLabel('Urgent').selectOption('true');
+      await ticket.locator('button').click();
+      await page.getByLabel('Team').selectOption('Payments');
+      await click(page,'Assign ticket');
+      await page.getByRole('heading',{name:'All tickets assigned'}).waitFor();
+    } else if(slug==='rollout') {
+      await click(page,'Set Search to 50%');
+      await click(page,'Set Checkout to 10%');
+      await click(page,'Review rollout');
+      await click(page,'Compare runs');
+      assert.match(await text(page,'.results'),/Pause both releases/);
+      assert.equal(await page.locator('.different').count(),2);
+      await page.keyboard.press('Escape');
+    } else {
+      assert.equal(await page.locator('.choice').count(),8);
+      for (const grid of await page.locator('.grid').all()) {
+        if(!await grid.locator('.choice').count())continue;
+        assert.equal(await grid.evaluate(g=>new Set([...g.children].map(n=>n.offsetTop)).size),1);
+      }
+    }
+    await layout(page);
+    await page.getByRole('link',{name:'All demos'}).click();
+    await check(page,'Try it two ways.');
+    await page.setViewportSize({width:1280,height:850});
+  }
+  const small=await open(390);
+  await small.goto(origin+'/');
+  await ready(small);
+  await click(small,'Explore');
+  await small.locator('dialog a[href="/demos/"]').click();
+  await check(small,'Try it two ways.');
+}
+
+async function tickets({open,tmp,requests,engine}) {
+  const page=await open(1152);
+  const url=origin+'/demos/box-office/';
+  await page.goto(url);
+  await click(page,'C2');
+  assert.equal(await page.getByRole('button',{name:'C2',exact:true}).count(),0);
+  await click(page,'View Shrapnel');
+  await click(page,'Agent');
+  const brief=JSON.parse(await page.locator('.source').innerText());
+  assert.deepEqual(brief.run.steps,[{action:'pick',args:{id:10}}]);
+  if(engine==='chromium')await accessibility(page);
+  const code=await save(page,page.getByText('BoxOffice.shr',{exact:true}),tmp);
+  const seed=await save(page,page.getByText('BoxOffice.seed.json',{exact:true}),tmp);
+  assert.equal(seed,code.replace(/\.shr$/,'.seed.json'));
+  await page.keyboard.press('Escape');
+  await click(page,'Share run');
+  const data=await save(page,page.getByText('Export run data',{exact:true}),tmp);
+  const play=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),
+    ['--app',code,'play','--agent','--brief','--from',data,...args],{cwd:tmp}));
+  assert.deepEqual(brief,play());
+  const result=join(tmp,'booking.json');
+  const booked=play('pick={"id":11}','confirm','--save',result);
+  assert.deepEqual(booked.metrics,{'Seats together':2,'Total ($)':40});
+  await page.locator('#file').setInputFiles(result);
+  await page.getByRole('heading',{name:'Two seats reserved'}).waitFor();
+  await click(page,'Checkpoint 0 · Start');
+  await click(page,'A1');
+  await click(page,'A2');
+  await click(page,'Reserve both seats');
+  await click(page,'Compare runs');
+  assert.match(await text(page,'.different'),/Total \(\$\) 88 40/);
+  await page.keyboard.press('Escape');
+  // Exercise the manual clipboard fallback and import the exact fragment in a fresh browser.
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await click(page,'Share run');
+  await page.getByText('Copy checkpoint link',{exact:true}).click();
+  const link=await page.getByLabel('Checkpoint link').inputValue();
+  assert.ok(link.startsWith(url+'#run='));
+  const joined=await open(390);
+  await joined.goto(link);
+  await joined.getByRole('heading',{name:'Two seats reserved'}).waitFor();
+  assert.equal(joined.url(),url);
+  assert.match(await text(joined,'.grid .metric:first-child'),/88/);
+  await click(joined,'Share run');
+  const file=await save(joined,joined.getByText('Save a playable copy',{exact:true}),tmp);
+  const offline=await open(390);
+  await offline.context().setOffline(true);
+  const before=requests.length;
+  await offline.goto(pathToFileURL(file).href);
+  await offline.getByRole('heading',{name:'Two seats reserved'}).waitFor();
+  assert.equal(await offline.locator('a.gallery').count(),0);
+  await click(offline,'Try another choice');
+  await click(offline,'Reserve both seats');
+  await offline.getByRole('heading',{name:'Two seats reserved'}).waitFor();
+  assert.equal(requests.length,before);
+}
+
 
 async function slowInterpreter({open,requests}) {
   for(const width of [1440,390]) {
@@ -1067,6 +1225,8 @@ async function otherSites({open,tmp,requests}) {
 
 
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
+  launch(engine,'demo gallery, three incidents, seat map, typed forms and release comparison',gallery);
+  launch(engine,'demo run travels between the browser, a native agent and a disconnected copy',tickets);
   launch(engine,'the documented instrument and checkout work as independent sites',independentWidgets);
   launch(engine,'independent editor and palette sites work without a network',otherSites);
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);

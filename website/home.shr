@@ -1,4 +1,4 @@
-// Build this site with ./shr --app website/home.shr site
+// Build this site and the playable projects with ./website/build.sh
 // The browser block at the end generates the interactive controls.
 // These components receive typed values from the incident recording.
 workspace Shrapnel {
@@ -43,6 +43,7 @@ workspace Shrapnel {
     nav {
       link "Shrapnel" to "/"
       link "How it works" to "#checkout"
+      audience online { link "Demos" to "/demos/" }
       link "Agents" to "#replay"
       link "Language" to "#language"
       link "Benchmark" to "#benchmark"
@@ -170,7 +171,7 @@ workspace Shrapnel {
 
     footer {
       link "Shrapnel" to "/"
-      audience online { link "Checkout demo" to "/example/" }
+      audience online { link "All demos" to "/demos/" }
       audience offline { link "Checkout source" to "/example.shr.txt" }
       link "Page source" to "/home.shr.txt"
     }
@@ -180,16 +181,18 @@ workspace Shrapnel {
     description "Build software you can rewind. Try a different decision on a copy of your app, compare both outcomes and give an AI agent the same choices."
     icon "assets/mark.svg"
     preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Build software you can rewind. An orange cube comes apart one block at a time."
-    styles "assets/site.css", "assets/lab.css"
+    styles "assets/site.css", "assets/lab.css", "assets/demos.css"
     assets "assets/shrapnel.svg", "assets/arrow.svg", "assets/code.svg",
-           "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png"
+           "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png",
+           "assets/drill.svg", "assets/seats.svg", "assets/triage.svg", "assets/rollout.svg"
+    page "/demos/" from "demos.shr" description "Play four Shrapnel apps. Rewind a decision, compare runs and share a playable copy."
     page "/example/" from "example.shr" description "Try two decisions at the same checkout checkpoint and compare the results."
     page "/404.html" from "missing.shr" description "Page not found."
 
     // Only explicitly public files appear in the reader and offline copy.
     sources "home.shr", "incident.shr", "notify.shr", "incident.seed.json",
             "incident.run.json", "method.txt", "example.shr", "example.seed.json", "melody.shr",
-            "fixed.shr", "fixed.seed.json", "agent.txt"
+            "fixed.shr", "fixed.seed.json", "agent.txt", "demos.shr"
 
     compare "checkout" from "example.shr" {
       original "Retry duplicates the charge"

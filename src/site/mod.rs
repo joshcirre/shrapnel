@@ -1,10 +1,11 @@
-//! Compile a public, progressively enhanced screen. Only the explicit browser
-//! declaration can publish source, a recorded run or an asset.
+//! Compile a public, progressively enhanced screen. The browser declaration
+//! lists public files. Explicit --project arguments add standalone players.
 mod bindings;
 mod bridge;
 mod document;
 mod files;
 mod interactive;
+mod projects;
 
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -24,6 +25,12 @@ pub struct Options {
     /// Override the built-in WebAssembly compiler and playback runtime
     #[arg(long)]
     wasm: Option<PathBuf>,
+    /// Publish a playable screen and its public seed. Repeat a route to group screens.
+    #[arg(long = "project", value_name = "/path/=app.shr")]
+    projects: Vec<String>,
+    /// Override the WebAssembly interpreter for playable projects
+    #[arg(long, requires = "projects")]
+    player_wasm: Option<PathBuf>,
 }
 
 fn source_path(name: &str) -> String {
@@ -227,6 +234,16 @@ pub fn check(path: &Path, program: &Program, spec: &Browser) -> Result<Value> {
     }))
 }
 
+fn public_runtime(wasm: &[u8]) -> Result<()> {
+    ensure!(
+        ![b"/Users/".as_slice(), b"/home/"]
+            .iter()
+            .any(|dir| wasm.windows(dir.len()).any(|window| window == *dir)),
+        "Remap build paths before publishing the Wasm runtime"
+    );
+    Ok(())
+}
+
 pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     ensure!(
         path.extension().is_some_and(|ext| ext == "shr"),
@@ -246,12 +263,13 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         portable_css,
     } = prepare(&path, &program, spec)?;
     let wasm = crate::assets::playback(options.wasm.as_deref())?;
-    ensure!(
-        ![b"/Users/".as_slice(), b"/home/"]
-            .iter()
-            .any(|dir| wasm.windows(dir.len()).any(|window| window == *dir)),
-        "Remap build paths before publishing the Wasm runtime"
-    );
+    public_runtime(&wasm)?;
+    let projects = projects::publish(
+        &mut output,
+        &options.projects,
+        options.player_wasm.as_deref(),
+        spec.icon.as_deref(),
+    )?;
     let module = bridge::emit(spec)?;
     let page = document::Page {
         workspace: &program.workspace,
@@ -265,7 +283,7 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let report = json!({
         "directory":options.out, "workspace":program.workspace,
         "html_bytes":html.len(), "bridge_bytes":module.len(), "runtime_bytes":wasm.len(),
-        "portable_bytes":portable.len(), "sources":spec.sources
+        "portable_bytes":portable.len(), "sources":spec.sources, "projects":projects
     });
     output.add("assets/lab.js", module)?;
     output.add("assets/playback.wasm", wasm.as_ref())?;
@@ -273,7 +291,10 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     output.add("portable/index.html", portable)?;
     output.add(
         "_headers",
-        document::headers(&program.workspace.to_ascii_lowercase()),
+        document::headers(
+            &program.workspace.to_ascii_lowercase(),
+            !options.projects.is_empty(),
+        ),
     )?;
     output.publish(&options.out)?;
     Ok(report)

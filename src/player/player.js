@@ -374,7 +374,6 @@ function download(name, mime, value) {
   link.href = url;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  dialog.close();
 }
 
 function share() {
@@ -386,9 +385,11 @@ function share() {
       const copy = original.cloneNode(true);
       copy.querySelector('#start').textContent = data.replaceAll('<', '\\u003c');
       download(name + '.html','text/html', '<!doctype html>\n' + copy.outerHTML);
+      dialog.close();
     }),
     menuItem('file','Export run data','A small JSON file for another player or a command-line agent.', () => {
       download(name + '.json','application/json',data);
+      dialog.close();
     })
   ];
   if (location.protocol === 'https:' || location.protocol === 'http:') {
@@ -434,10 +435,18 @@ function fromHash() {
 }
 
 function source() {
-  const help = el('p','caption','The source contains the full simulation and can reveal the solution.');
+  const help = el('p','caption','The source includes the full simulation and can reveal the solution.');
   const tabs = Object.keys(app.runs).length ? ['Screen','Program','Examples','Agent'] : ['Screen','Program','Agent'];
   const panel = sourcePanel(app.source,tabs,'Screen',() => call(2,{run:frame.run}));
-  show('Shrapnel · ' + app.workspace, [help,...panel], 'wide');
+  // Use the compiled program (including imports) and original public seed.
+  // A downloaded project starts fresh, independent of the selected run.
+  const name = app.workspace;
+  const files = el('div', 'project-files',
+    button('line', () => download(name + '.shr', 'text/plain', app.source), icon('download'), name + '.shr'),
+    button('line', () => download(name + '.seed.json', 'application/json', app.seed), icon('download'), name + '.seed.json'));
+  const local = el('p', 'caption', 'Save both files in one folder, then run ',
+    el('code', '', 'shrapnel --app ' + name + '.shr play --agent --brief'), ' to see the first choices.');
+  show('Shrapnel · ' + name, [help,...panel,files,local], 'wide');
 }
 
 async function start() {
@@ -447,6 +456,12 @@ async function start() {
   const bytes = Uint8Array.from(atob(byId('runtime').textContent), c => c.charCodeAt(0));
   wasm = (await WebAssembly.instantiate(bytes, {})).instance.exports;
   byId('brand').textContent = pack.title;
+  if (pack.gallery && ['https:', 'http:'].includes(location.protocol)) {
+    const back = el('a', 'brand gallery', icon('arrow'), el('span', '', pack.gallery === '/' ? 'Home' : 'All demos'));
+    back.setAttribute('aria-label', back.textContent);
+    back.href = pack.gallery;
+    byId('brand').closest('.brand').replaceWith(back);
+  }
   byId('open').append(icon('open'), el('span','','Open run'));
   byId('share').append(icon('share'), el('span','','Share run'));
   byId('dismiss').append(icon('close'));

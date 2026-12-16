@@ -1,0 +1,157 @@
+workspace BoxOffice {
+  table seats { id: Int, code: Text, row: Text, price: Int, taken: Bool }
+  table cart { id: Int, first: Int, second: Int, total: Int, confirmed: Bool }
+  struct Seat { id: Int, code: Text, price: Int }
+
+  effect Tickets.reserve(first: Text, second: Text, total: Int)
+  provide { Tickets.reserve: preview }
+
+  // A click and an agent request go through the same checks.
+  expose web, cli, agent
+  action pick(id: Int) needs seats.write, cart.write {
+    let seat = seats.get(id)
+    let order = cart.get(1)
+    require not seat.taken else "Someone already picked this seat."
+    require order.second == 0 else "You already picked two seats."
+    seats.update(id, taken: true)
+    if order.first == 0 {
+      cart.update(1, first: id, total: seat.price)
+    } else {
+      cart.update(1, second: id, total: order.total + seat.price)
+    }
+  }
+
+  expose web, cli, agent
+  action confirm() needs seats.read, cart.write, Tickets.reserve {
+    let order = cart.get(1)
+    require order.second != 0 else "Pick two seats first."
+    require not order.confirmed else "This pair is already reserved."
+    let first = seats.get(order.first)
+    let second = seats.get(order.second)
+    cart.update(1, confirmed: true)
+    emit Tickets.reserve(first.code, second.code, order.total)
+  }
+
+  example "Front row" {
+    pick(id: 1)
+    pick(id: 2)
+    confirm()
+    expect "Total ($)" == 88
+    expect "Seats together" == 2
+  }
+
+  example "Together under $60" {
+    pick(id: 11)
+    pick(id: 10)
+    confirm()
+    expect "Total ($)" == 40
+    expect "Seats together" == 2
+  }
+
+  example "Opposite ends of a row" {
+    pick(id: 5)
+    pick(id: 8)
+    confirm()
+    expect "Total ($)" == 60
+    expect "Seats together" == 0
+  }
+
+  scenario "A person beats the agent to the same seat" {
+    agent pick(id: 1)
+    human pick(id: 1)
+    expect stale
+    reject "That seat just went. Choose another."
+    expect clear
+    expect "Total ($)" == 44
+  }
+
+  fn together(a: Int, b: Int) -> Bool needs seats.read {
+    if b == 0 { return false }
+    let first = seats.get(a)
+    let second = seats.get(b)
+    return first.row == second.row and (a + 1 == b or b + 1 == a)
+  }
+
+  component SeatRow(start: Int) needs seats.read, cart.read {
+    let order = cart.get(1)
+    let row = seats.get(start)
+    label "Row {row.row} · ${row.price} each"
+    grid {
+      for seat in seats {
+        if seat.row == row.row {
+          if seat.id == order.first or seat.id == order.second {
+            badge "{seat.code} yours" tone good
+          } else if seat.taken {
+            badge "{seat.code} sold" tone muted
+          } else if order.second != 0 {
+            badge seat.code
+          } else {
+            evidence Seat { id: seat.id, code: seat.code, price: seat.price }
+            button seat.code -> pick(seat.id)
+          }
+        }
+      }
+    }
+  }
+
+  screen "Box Office" needs seats.read, cart.read {
+    let order = cart.get(1)
+    let paired = together(order.first, order.second)
+    header {
+      label "Box Office · Friday · 8 pm"
+      if order.confirmed {
+        title "Two seats reserved"
+        text "This booking is a preview. Rewind to Start and try another pair to compare the cost."
+      } else if order.second != 0 {
+        title "Review your seats"
+        text "Reserve this pair for ${order.total} or rewind to change your picks. You won’t be charged."
+      } else {
+        title "A night at the Glasshouse"
+        text "Find two seats together for $60 or less. Pick any open seat to start. You can rewind either choice."
+      }
+    }
+    split {
+      panel {
+        label "Stage"
+        rule
+        SeatRow(1)
+        SeatRow(5)
+        SeatRow(9)
+      }
+      stack {
+        panel {
+          heading "Your tickets"
+          if order.first == 0 {
+            text "Pick your first seat on the map."
+          } else {
+            let first = seats.get(order.first)
+            fact "Seat {first.code}" "${first.price}"
+            if order.second == 0 {
+              caption "One more seat to go."
+            } else {
+              let second = seats.get(order.second)
+              fact "Seat {second.code}" "${second.price}"
+              if paired { badge "Side by side" tone good }
+              else { badge "Seats apart" tone warning }
+            }
+          }
+          grid {
+            metric "Total ($)" order.total
+            if order.second != 0 {
+              if paired { metric "Seats together" 2 }
+              else { metric "Seats together" 0 }
+            }
+          }
+          if order.total > 60 {
+            caption "Over budget. Try the back row on a new run." tone warning
+          } else {
+            caption "Simulation only. No payment or real reservation."
+          }
+        }
+        if order.second != 0 and not order.confirmed {
+          panel { button "Reserve both seats" -> confirm() }
+        }
+      }
+    }
+  }
+}
