@@ -54,6 +54,13 @@ main>.tools:first-child{float:right;margin-top:0}
 .visually-hidden,.scale{width:1px;height:1px;position:absolute;overflow:hidden;clip-path:inset(50%)}
 .steps,.stage-actions,.audit,.results,.benchmark,.timing,.plot,.edit-actions,.check-actions,.tamper,.compiler-result,.footer{margin-top:1rem}
 .timing strong{font-size:1.5rem;margin-right:.65rem}
+.review-facts>div{display:flex;gap:.6rem;justify-content:space-between;overflow-wrap:anywhere}
+.review-facts dd{margin-left:0}
+.review-code :is(ins,del){display:flex;gap:.6rem;padding:.4rem;text-decoration:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.review-code[data-original=true] ins,.review-badge[data-tone=good]{color:#19613c;background:#e9f7ed}
+.review-code[data-original=false] del,.review-badge[data-tone=danger]{color:#a52d13;background:#fff0e9}
+.timing-details{margin-top:1rem}
+.timing-details[open] summary .icon:last-child{transform:rotate(45deg)}
 .audit,.history-row,.plot input,.ruler input{width:100%}
 .plot{position:relative}
 .bars{height:80px;display:flex;align-items:end}

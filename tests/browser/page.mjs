@@ -109,6 +109,15 @@ test('native and zero-import Wasm agree at each checkpoint including an overridd
   assert.deepEqual(invoke(0,data),original);
   assert.equal(original.reused,3);
   assert.equal(original.wait.args.channel,'#identity');
+  const compared=invoke(6,data.source.replace('return "#identity"','return "#checkout"'));
+  assert.equal(compared.reused,3);
+  assert.equal(compared.matches,false);
+  assert.deepEqual(compared.original,original.wait);
+  assert.deepEqual(compared.wait.args,{...original.wait.args,channel:'#checkout'});
+  assert.match(invoke(6,data.source.replace('Choose the team','Select the team')).error,/Divergent replay at step 3/);
+  assert.deepEqual(invoke(6,data.source),cli('--compare','website/incident.shr'));
+  assert.equal(invoke(6,data.source).matches,true);
+  assert.deepEqual(invoke(1,{}),original);
   for (const through of [0,1,2,3]) {
     assert.deepEqual(invoke(1,{through}),cli('--through',String(through)));
   }
@@ -127,6 +136,7 @@ test('native and zero-import Wasm agree at each checkpoint including an overridd
   assert.deepEqual(invoke(1,{}),original);
   assert.match(invoke(0,{...data,seed:data.seed.replace('4810 ms','4811 ms')}).error,/Divergent replay at step 1/);
   assert.match(invoke(1,{}).error,/Load a recording first/);
+  assert.match(invoke(6,data.source).error,/Load a recording first/);
 });
 
 test('the web, Wasm agent and native CLI agree before and after a retry fix',()=>{
@@ -770,6 +780,10 @@ async function slowInterpreter({open,requests}) {
       await step.click();
       assert.deepEqual(await offset('.run-shell .stage-actions'),review);
     }
+    const fix=await offset('.review-body .action');
+    await click(page,'Test the fix');
+    assert.deepEqual(await offset('.review-body .action'),fix);
+    await page.locator('.timing-details summary').click();
     const run=await offset('.bench-body .action');
     // A 125 µs clock tick over ten replays should display 12.5 µs each.
     // The other tests use the browser clock and verify the exported numbers.
@@ -779,7 +793,8 @@ async function slowInterpreter({open,requests}) {
     });
     await click(page,'Run benchmark');
     await page.locator('.results strong').waitFor();
-    assert.equal(await text(page,'.timing strong'),'12.5 µs');
+    assert.equal(await text(page,'.timing strong'),'1.25 ms');
+    assert.equal(await text(page,'.timing .detail'),'12.5 µs each');
     assert.deepEqual(await offset('.bench-body .action'),run);
     const copy=await offset('.prompt-actions .action');
     for(const task of ['Build an app','Build an agent','Fix checkout']) {
@@ -796,6 +811,7 @@ async function staticScreen({open,requests}) {
   await page.goto(origin+'/');
   await check(page,'Build software you can rewind.');
   assert.ok(!requests.some(url=>url.endsWith('.wasm')),'static pages do not need the interpreter');
+  assert.match(await text(page,'#benchmark .panel'),/Draft after the update\s*#checkout.*Draft after the fix\s*#identity/);
   assert.ok(await page.locator('img').evaluate(img=>img.naturalWidth>0));
   const replay=page.getByRole('link',{name:'Try a replay'});
   await replay.focus();
@@ -853,7 +869,7 @@ async function interactions({open,requests,tmp}) {
   const sharedURL=await page.getByLabel('checkpoint link',{exact:true}).inputValue();
   assert.equal(sharedURL,origin+'/#replay/checkout/3');
   assert.match(await page.getByLabel('command',{exact:true}).inputValue(),/--through 2 --answer '{"team":"Checkout"}'/);
-  await page.locator('summary').click();
+  await page.locator('dialog summary').click();
   const result=await page.locator('dialog code .line').allTextContents();
   assert.deepEqual(JSON.parse(result.join('\n')),cli('--through','2','--answer','{"team":"Checkout"}'));
   await accessibility(page);
@@ -914,21 +930,33 @@ async function interactions({open,requests,tmp}) {
   assert.equal(await editor.inputValue(),notify);
   await dismiss(page);
   assert.equal(await text(page,'.stage-heading'),'Draft for #identity');
-  const samples=JSON.parse(readFileSync(join(root,'bench/runtime/chromium.json'),'utf8'));
-  const {before_ns,after_ns}=samples.results.find(item=>item.case==='replay');
-  assert.deepEqual(await page.locator('#benchmark .stack .fact strong').allTextContents(),
-    [before_ns,after_ns].map(ns=>(ns/1000).toFixed(1)+' µs'));
-  const comparison=await text(page,'#benchmark .stack');
-  assert.ok(comparison.includes(samples.cpu));
-  assert.ok(comparison.includes((100*(1-after_ns/before_ns)).toFixed(1)+'% less time'));
+  assert.match(await text(page,'#benchmark .heading'),/Did the AI pick the wrong team/);
+  assert.doesNotMatch(await text(page,'#benchmark .stack'),/µs|Chromium|%|benchmarks?/i);
+  const destinations=()=>page.locator('.review-facts dd').allTextContents();
+  assert.deepEqual(await destinations(),['Identity','#identity','#checkout']);
+  assert.equal(await text(page,'.review-badge'),'Wrong channel');
+  assert.equal(await page.locator('.timing').isVisible(),false);
+  await click(page,'Show code');
+  assert.match(await text(page,'.review-code del'),/Team.Identity .*return "#checkout"/);
+  assert.match(await text(page,'.review-code ins'),/Team.Identity .*return "#identity"/);
+  await click(page,'Test the fix');
+  assert.equal(await text(page,'.review-badge'),'Right channel');
+  assert.deepEqual(await destinations(),['Identity','#checkout','#identity']);
+  assert.match(await text(page,'.review-note'),/saved answer/);
+  await accessibility(page);
+  await click(page,'Show the bug');
+  assert.deepEqual(await destinations(),['Identity','#identity','#checkout']);
+  await click(page,'Hide code');
+  await click(page,'Test the fix');
+  await page.locator('.timing-details summary').click();
   await click(page,'Run benchmark');
   await page.locator('.results strong').waitFor();
-  assert.match(await text(page,'.results'),/100 verified · 300 replies reused · 0 new model calls/);
+  assert.match(await text(page,'.results'),/All 100 checks passed. Shrapnel made no new AI calls/);
   assert.equal(await page.locator('.bars i').count(),10);
   await click(page,'1,000 runs');
   await click(page,'Run benchmark');
   await page.locator('.results strong').waitFor();
-  assert.match(await text(page,'.results'),/1,000 verified · 3,000 replies reused · 0 new model calls/);
+  assert.match(await text(page,'.results'),/All 1,000 checks passed. Shrapnel made no new AI calls/);
   assert.equal(await page.locator('.bars i').count(),100);
   const batch=page.getByRole('slider',{name:'Inspect benchmark batches'});
   if(await batch.isVisible()) {
@@ -943,6 +971,14 @@ async function interactions({open,requests,tmp}) {
   const {runs,reused,modelCalls,batches,mean,elapsed}=JSON.parse(readFileSync(timing,'utf8'));
   assert.deepEqual([runs,reused,modelCalls,batches.length],[1000,3000,0,100]);
   assert.ok(mean>=0 && mean===elapsed/runs);
+  await page.locator('.history').click();
+  await page.locator('.history-row').filter({hasText:'Show the bug'}).click();
+  assert.equal(await page.locator('.plot').isVisible(),false);
+  assert.deepEqual(await destinations(),['Identity','#identity','#checkout']);
+  await page.locator('.history').click();
+  await page.locator('.history-row').filter({hasText:'Verified 1,000 replays'}).click();
+  assert.deepEqual(await destinations(),['Identity','#checkout','#identity']);
+  assert.match(await text(page,'.results'),/All 1,000 checks passed/);
   assert.deepEqual(requests.slice(afterLoad),[],'No networking during replay, compilation or timing');
   await page.locator('.history').click();
   await page.locator('.history-row').filter({hasText:'Forked to #checkout'}).click();
@@ -974,13 +1010,15 @@ async function interactions({open,requests,tmp}) {
   await click(other,'Play recording');
   assert.equal(await text(other,'.position b'),'03');
   await click(other,'Explore');
-  await other.getByRole('dialog').getByRole('link',{name:'Benchmark'}).click();
+  await other.getByRole('dialog').getByRole('link',{name:'Test a fix'}).click();
   await other.waitForURL('**/#benchmark');
+  await click(other,'Show code');
+  await other.locator('.timing-details summary').click();
   for(const width of [320,360,375,390,430,600,768,820,900,1024,1440]) {
     await other.setViewportSize({width,height:850});
     await layout(other);
     const clipped=await other.evaluate(()=>Array.from(document.querySelectorAll(
-      '.panel-bar,.run-shell,.stage-actions,.choices,.steps,.audit,.editor,.nav,.title,.transport'
+      '.panel-bar,.run-shell,.stage-actions,.choices,.steps,.audit,.editor,.nav,.title,.transport,.review-code,.review-body'
     )).filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className));
     assert.deepEqual(clipped,[],'Clipped control at '+width+'px');
   }
@@ -1318,9 +1356,13 @@ async function portable({open,requests,tmp}) {
   await click(offline,'Reset');
   assert.match(await text(offline,'.check-status'),/Notify compiled/);
   await dismiss(offline);
+  await click(offline,'Test the fix');
+  assert.equal(await text(offline,'.review-badge'),'Right channel');
+  assert.equal(await text(offline,'.review-facts div:last-child dd'),'#identity');
+  await offline.locator('.timing-details summary').click();
   await click(offline,'Run benchmark');
   await offline.locator('.results strong').waitFor();
-  assert.match(await text(offline,'.results'),/300 replies reused/);
+  assert.match(await text(offline,'.results'),/All 100 checks passed. Shrapnel made no new AI calls/);
   await offline.getByRole('link',{name:'Read the code'}).click();
   assert.equal(await offline.locator('select').inputValue(),'incident.shr');
   await dismiss(offline);
@@ -1387,7 +1429,10 @@ async function touch({open}) {
   assert.equal(await page.locator('.patch-results tbody tr').count(),2);
   await page.getByRole('button',{name:'Close',exact:true}).tap();
   await page.locator('.mobile-menu').tap();
-  await page.getByRole('dialog').getByRole('link',{name:'Benchmark'}).tap();
+  await page.getByRole('dialog').getByRole('link',{name:'Test a fix'}).tap();
+  await page.getByRole('button',{name:'Test the fix'}).tap();
+  assert.equal(await text(page,'.review-badge'),'Right channel');
+  await page.locator('.timing-details summary').tap();
   await page.getByRole('button',{name:'1,000 runs'}).tap();
   await page.getByRole('button',{name:'Run benchmark'}).tap();
   await page.locator('.results strong').waitFor();
@@ -1547,7 +1592,7 @@ async function otherSites({open,tmp,requests}) {
   await click(page,'50 runs');
   await click(page,'Run benchmark');
   await page.locator('.results strong').waitFor();
-  assert.match(await text(page,'.results'),/50 verified · 50 replies reused/);
+  assert.match(await text(page,'.results'),/All 50 checks passed. Shrapnel made no new AI calls/);
   await page.goto(url+'#palette/cobalt/1');
   await page.locator('.run-panel[data-approved=false]').waitFor();
   await click(page,'Inspect this checkpoint');

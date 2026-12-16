@@ -72,7 +72,7 @@ function mountBenchmark(engine,sound,history) {
   });
   batch.addEventListener('blur',summary);
   const metric=el('strong');
-  const caption=el('span','', 'per replay');
+  const caption=el('span');
   const sub=el('span','detail');
   const stats=el('div','timing',el('span','',metric,caption),sub);
   const btn=button('', 'action primary',run);
@@ -84,27 +84,42 @@ function mountBenchmark(engine,sound,history) {
   const buttons=el('div','stage-actions',btn,download);
   // Results expand below the controls, keeping the next run under the pointer.
   const view=el('div','bench-body',stats,output,buttons,chart);
+  let trial=null,details=null;
+  if (LAB.replay.trial) {
+    trial=mountReviewTrial(engine,sound,remember);
+    const title=el('summary','',icon('clock'),'Measure replay speed',icon('plus'));
+    details=el('details','timing-details',title,bar,view);
+    panel.replaceChildren(trial.header,trial.body,details);
+  } else panel.replaceChildren(bar,view);
   panel.classList.add('enhanced','performance');
-  panel.replaceChildren(bar,view);
+  function remember(name) {
+    const fixed=trial?.fixed,open=details?.open,count=runs,result=last;
+    history.add(name,section,()=>{
+      trial?.restore(fixed);
+      if(details)details.open=open;
+      select(count);
+      if(result)show(result,false);
+    });
+  }
   function select(count) {
     if(busy) return;
     runs=count;
     options.forEach((b,i)=>b.setAttribute('aria-pressed',String(count===counts[i])));
     last=null;
-    metric.textContent=format(count*engine.total,0);
-    caption.textContent='replies to verify';
-    sub.textContent='WebAssembly';
+    metric.textContent=format(count,0);
+    caption.textContent='checks';
+    sub.textContent=engine.total+' saved '+(engine.total===1?'answer':'answers');
     columns.replaceChildren();
     chart.hidden=true;
     btn.replaceChildren(icon('play'),'Run benchmark');
     download.hidden=true;
-    output.textContent='Check '+format(runs,0)+' runs against the saved '+target+'. No network requests during the test.';
+    output.textContent='Each run must reproduce the original '+target+' from the saved answers.';
   }
-  function show(result,remember=true) {
+  function show(result,save=true) {
     last=result;
-    metric.textContent=result.elapsed===0?'0 ms':duration(result.mean);
-    caption.textContent=result.elapsed===0?'below timer resolution':'per replay';
-    sub.textContent=display(result.elapsed)+' total';
+    metric.textContent=result.elapsed===0?'0 ms':display(result.elapsed);
+    caption.textContent='for '+format(runs,0)+' checks';
+    sub.textContent=result.elapsed===0?'below timer resolution':duration(result.mean)+' each';
     // Individual batches can be shorter than a browser clock tick.
     // Cumulative time shows the actual measured plateaus without inventing
     // sub-tick samples. The download retains all the raw batch means.
@@ -121,15 +136,16 @@ function mountBenchmark(engine,sound,history) {
     batch.max=String(result.batches.length-1);
     point(0);
     summary();
-    output.replaceChildren(el('strong','',format(runs,0)+' verified'), ' · '+format(result.reused,0)+' replies reused · 0 new model calls');
+    output.replaceChildren(el('strong','','All '+format(runs,0)+' checks passed.'),' Shrapnel made no new AI calls.');
     download.hidden=false;
     btn.replaceChildren(icon('reset'),'Run again');
-    if(remember) history.add('Verified '+format(runs,0)+' replays',section,()=>{select(result.runs);show(result,false)});
+    if(save) remember('Verified '+format(runs,0)+' replays');
   }
   async function run() {
     if(busy)return;
     busy=true;
     btn.disabled=true;
+    if(trial)trial.action.disabled=true;
     options.forEach(b=>b.disabled=true);
     download.hidden=true;
     btn.replaceChildren(icon('clock'),'Running…');
@@ -145,9 +161,14 @@ function mountBenchmark(engine,sound,history) {
     } finally {
       busy=false;
       btn.disabled=false;
+      if(trial)trial.action.disabled=false;
       options.forEach(b=>b.disabled=false);
     }
   }
   select(counts[0]);
-  return {restore:()=>select(counts[0]),get busy(){return busy}};
+  return {restore(){
+    select(counts[0]);
+    trial?.restore(false);
+    if(details)details.open=false;
+  },get busy(){return busy}};
 }

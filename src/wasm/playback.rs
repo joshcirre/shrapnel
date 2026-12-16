@@ -77,6 +77,12 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
             )?;
             Ok(frame.brief())
         }),
+        // Run a candidate against the original seed without replacing either slot.
+        6 => {
+            let player = slot.as_ref().context("Load a recording first")?;
+            let source: String = serde_json::from_slice(bytes)?;
+            player.compare_review(&compile(&source)?)
+        }
         _ => bail!("Unknown playback operation"),
     })
 }

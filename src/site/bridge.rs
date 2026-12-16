@@ -53,7 +53,10 @@ const LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.t
     if spec.editor.is_some() {
         include!("editor");
     }
-    if spec.benchmark.is_some() {
+    if let Some(benchmark) = &spec.benchmark {
+        if benchmark.trial.is_some() {
+            include!("review");
+        }
         include!("benchmark");
     }
     include!("navigation");

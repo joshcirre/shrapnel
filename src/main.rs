@@ -70,6 +70,9 @@ enum Command {
         /// Supply one replacement JSON value for the next model request
         #[arg(long, requires = "through")]
         answer: Option<String>,
+        /// Run another program on the original seed and compare its draft before approval
+        #[arg(long, conflicts_with_all = ["through", "answer"])]
+        compare: Option<PathBuf>,
     },
     /// Generate independent reviewer, agent and observer credentials locally
     Keys {
@@ -394,6 +397,7 @@ fn run(cli: Cli) -> Result<Value> {
         recording,
         through,
         answer,
+        compare,
     } = cli.command
     {
         use shrapnel::playback::{Playback, Request};
@@ -401,6 +405,10 @@ fn run(cli: Cli) -> Result<Value> {
         let recording = serde_json::from_reader(std::io::BufReader::new(file))
             .with_context(|| recording.display().to_string())?;
         let playback = Playback::new(p, seed, grants, recording)?;
+        if let Some(path) = compare {
+            return playback
+                .compare_review(&compile_file(&path).with_context(|| path.display().to_string())?);
+        }
         let answer = answer.map(|v| serde_json::from_str(&v)).transpose()?;
         return playback.run(Request {
             through,

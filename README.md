@@ -36,9 +36,11 @@ Qwen read a simulated trace, matched the slowest operation to a release, and cho
 
 The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/#replay) runs the same Rust interpreter as WebAssembly. Open the checkpoint in the agent section to get the matching command, or [take the lab offline](https://shrapnel-lang.pages.dev/portable/).
 
+You can also [test a code change with the original answers](https://shrapnel-lang.pages.dev/#benchmark). The AI chose Identity, but one line of code addressed the alert to `#checkout`. Run `playback --compare` to [check the draft from another version](docs/browser.md#test-a-code-change-with-the-same-ai-answers) without asking the AI again.
+
 ## Build an interactive site in Shrapnel
 
-The [homepage](website/home.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a benchmark. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
+The [homepage](website/home.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a test for the routing fix. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
 
 ```sh
 ./shr --app examples/browser/editor.shr site --out target/editor

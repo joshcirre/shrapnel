@@ -65,6 +65,31 @@ impl Playback {
             .replay_preview(&self.seed, &self.recording.call, &self.grants, answers)
     }
 
+    /// Run different code against the same seed and exact model requests.
+    /// The draft may differ. Neither version can be approved by this call.
+    pub fn compare_review(&self, candidate: &Program) -> Result<Value> {
+        ensure!(
+            candidate.tables == self.program.tables && candidate.types == self.program.types,
+            "Compare programs with the same tables and types"
+        );
+        let (review, effects) = candidate.replay_preview(
+            &self.seed,
+            &self.recording.call,
+            &self.grants,
+            &self.recording.answers,
+        )?;
+        ensure!(effects.is_empty(), "Unexpected effect before review");
+        let review = review
+            .filter(|wait| wait.provider == "approval")
+            .context("The comparison must stop at a review")?;
+        Ok(json!({
+            "reused":self.recording.answers.len(),
+            "matches":review == self.recording.wait,
+            "original":self.recording.wait,
+            "wait":review
+        }))
+    }
+
     pub fn run(&self, request: Request) -> Result<Value> {
         let saved = &self.recording.answers;
         let through = request.through.unwrap_or(saved.len());

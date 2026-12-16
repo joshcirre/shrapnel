@@ -116,6 +116,42 @@ Omit the `step` lines for default views of the pending requests. For custom view
 
 The native compiler evaluates the views for the declared outcomes. It checks each field and type against the recorded workflow, tries the fork, checks the approval boundary and rejects an invalid recording. In the browser the Rust interpreter replays the actual requests, verifies each reused reply, and decides whether to accept an approval. The bridge displays the corresponding view. A shared link carries a branch name and step number. The recipient repeats the run locally and starts without approval.
 
+## Test a code change with the same AI answers
+
+An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.pages.dev/#benchmark) runs both versions on the original answers and compares the drafts.
+
+To reproduce it locally, run these commands from the repo root. They change a copy of the [routing code](../website/incident.shr) and leave the recording intact.
+
+```sh
+mkdir -p target
+sed 's/return "#identity"/return "#checkout"/' website/incident.shr > target/wrong-channel.shr
+./shr --app website/incident.shr playback website/incident.run.json --compare target/wrong-channel.shr
+./shr --app website/incident.shr playback website/incident.run.json --compare website/incident.shr
+```
+
+The first comparison returns `matches: false`. The original channel is in `original.args.channel` and the new channel in `wait.args.channel`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse three answers and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
+
+To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [home.shr](../website/home.shr).
+
+```text
+component Channel(team: Text, channel: Text, matched: Bool) {
+  fact "The AI picked" team
+  fact "Draft addressed to" channel
+  if matched { badge "Right channel" tone good }
+  else { badge "Wrong channel" tone danger }
+}
+```
+
+```text
+benchmark "benchmark" runs 100, 1000 {
+  change "Show the bug" replace "return \"#identity\"" with "return \"#checkout\""
+    restore "Test the fix"
+  step "Alert preview" icon route show Channel(reply.team, review.channel, matched)
+}
+```
+
+The edit must match exactly once and produce a different review. Shrapnel checks both versions when building the site. The browser repeats the selected run in WebAssembly before showing its result. The component can use facts, a single badge and optional captions. It receives the final model request and reply, `original` and `changed` review fields, the selected `review` fields, `reused` and a Boolean `matched`. The timer always measures the original workflow.
+
 ## Compare decisions and test a fix
 
 The [checkout](../website/example.shr) and its [revision](../website/fixed.shr) each have matching seed files with the same [starting order](../website/example.seed.json). Put these files and [agent.txt](../website/agent.txt) next to your page. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.

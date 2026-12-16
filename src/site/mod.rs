@@ -124,10 +124,11 @@ fn manifest(program: &Program, spec: &Browser, files: &bindings::Files) -> Resul
     if let Some(instrument) = spec.timeline.as_ref().and_then(|t| t.instrument.as_ref()) {
         timeline["instrument"]["phrase"] = interactive::instrument(instrument, files)?;
     }
+    let trial = spec.benchmark.as_ref().and_then(|b| b.trial.as_ref());
     let replay = spec
         .replay
         .as_ref()
-        .map(|r| bindings::replay(program, r, files))
+        .map(|r| bindings::replay(program, r, files, trial))
         .transpose()?;
     let editor = spec
         .editor

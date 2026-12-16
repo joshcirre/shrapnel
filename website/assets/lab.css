@@ -301,17 +301,62 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .bars .selected {background:var(--strong-orange);min-height:2px}
 .bench-body .stage-actions {gap:23px}
 .bench-body .action {min-width:151px}
-/* Recorded Chromium replay, in nanoseconds. The live run has its own chart. */
-#benchmark .stack>.fact {
-  display:grid;grid-template-columns:6ch minmax(0,1fr) 7ch;align-items:center;
-  gap:12px;font:12px/1.5 var(--mono);letter-spacing:0;color:var(--secondary);margin:9px 0
+/* The result of changing one line, checked against the recorded review. */
+.review-body {padding:8px var(--edge) 24px}
+.review-badge {
+  display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:550;
+  padding:5px 9px;border-radius:6px;line-height:1.4
 }
-#benchmark .stack>.fact strong {font-weight:500;color:var(--ink);text-align:right}
-#benchmark .stack>.fact::before {
-  content:"";grid-column:2;grid-row:1;height:8px;border-radius:2px;background:#b6b8b1
+.review-badge .icon {width:15px;height:15px}
+.review-badge[data-tone=danger] {color:#a52d13;background:#fff0e9}
+.review-badge[data-tone=good] {color:#19613c;background:#e9f7ed}
+.review-facts {margin:0}
+.review-facts>div {
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;
+  padding:14px 0;font-size:15px;line-height:1.5;color:var(--secondary)
 }
-#benchmark .stack>.fact+.fact::before {width:calc(100% * 5371 / 11816);background:var(--hot)}
-#benchmark .stack>.fact+.link {margin-top:4px}
+.review-facts>div+div {border-top:1px solid #edede8}
+.review-facts dd {margin:0;color:var(--ink);font-weight:560;font-size:17px;letter-spacing:-.03em;overflow-wrap:anywhere}
+.review-facts [data-tone=danger] dd {color:#ae300f}
+.review-facts [data-tone=good] dd {color:#176941}
+.review-facts>div:last-child dd {font-size:clamp(22px,2vw,32px);line-height:1.2;letter-spacing:-.05em}
+.review-note {font-size:15px;line-height:1.5;color:var(--secondary);margin:2px 0 18px;text-wrap:pretty}
+.review-body {container-type:inline-size}
+@container (max-width:465px) { .review-note {min-height:2lh} }
+.review-body .stage-actions {gap:22px}
+.review-body .action {min-width:135px}
+.review-body .text-button {min-height:44px}
+.review-code {margin-top:20px;font:var(--code);border-radius:6px;overflow:hidden;background:var(--light)}
+.review-code :is(del,ins) {display:flex;gap:12px;padding:10px 13px;text-decoration:none;color:var(--secondary)}
+.review-code code {white-space:pre-wrap;overflow-wrap:anywhere}
+.review-code[data-original=false] del {background:#fff0e9;color:#98290f}
+.review-code[data-original=true] ins {background:#e9f7ed;color:#19613c}
+.timing-details {border-top:1px solid var(--line)}
+.timing-details summary {
+  display:flex;align-items:center;gap:8px;min-height:54px;padding:0 var(--edge);
+  font-size:14px;font-weight:510;color:#4c4e47;list-style:none;cursor:pointer
+}
+.timing-details summary::-webkit-details-marker {display:none}
+.timing-details summary:focus-visible {outline-offset:-4px}
+.timing-details summary .icon {width:16px;height:16px}
+.timing-details summary .icon:last-child {margin-left:auto}
+.timing-details[open] summary .icon:last-child {transform:rotate(45deg)}
+.timing-details .panel-bar {background:#fafaf7;border-top:1px solid var(--line)}
+.timing-details .bench-body {container-type:inline-size}
+@container (max-width:442px) {
+  .timing-details .timing .detail {flex-basis:100%}
+  .timing-details .results {min-height:2lh}
+}
+@media (hover:hover) { .timing-details summary:hover {background:var(--light)} }
+@media (max-width:540px) {
+  .review-badge {font-size:12px;padding:4px 6px;gap:4px}
+  .review-facts>div {font-size:14px;padding:12px 0}
+  .review-facts dd {font-size:16px}
+  .review-body .stage-actions {gap:15px}
+  .review-body .action {min-width:119px}
+  .review-body .text-button {font-size:13px}
+  .review-code :is(del,ins) {gap:7px;padding:9px}
+}
 .visit-count {font:11px/1.45 var(--mono);padding:2px 6px;background:#ebebe5;border-radius:4px}
 
 
@@ -670,7 +715,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {content:"";width:73px}
   html:not([data-lab=unavailable]) #replay .panel:not(.enhanced) {min-height:calc(365px + 2 * clamp(22px,2.35vw,36px))}
   html:not([data-lab=unavailable]) #language .panel:not(.enhanced) {min-height:378px}
-  html:not([data-lab=unavailable]) #benchmark .panel:not(.enhanced) {min-height:276px}
+  html:not([data-lab=unavailable]) #benchmark .panel:not(.enhanced) {min-height:418px}
 }
 @media (scripting:enabled) and (max-width:780px) {
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {display:none}

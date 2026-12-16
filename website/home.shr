@@ -39,6 +39,21 @@ workspace Shrapnel {
     label channel
   }
 
+  component Routing(team: Text, expected: Text, broken: Text, channel: Text, matched: Bool) {
+    fact "The AI picked" team
+    if matched {
+      badge "Right channel" tone good
+      fact "With the bug" broken
+      fact "With the fix" channel tone good
+      caption "The fix worked with the same saved answer. No alert was sent."
+    } else {
+      badge "Wrong channel" tone danger
+      fact "Expected channel" expected
+      fact "Draft addressed to" channel tone danger
+      caption "The AI was right. The code picked {channel}. No alert was sent."
+    }
+  }
+
   screen "Shrapnel · Build software you can rewind" {
     nav {
       link "Shrapnel" to "/"
@@ -46,7 +61,7 @@ workspace Shrapnel {
       audience online { link "Demos" to "/demos/" }
       link "Agents" to "#replay"
       link "Language" to "#language"
-      link "Benchmark" to "#benchmark"
+      link "Test a fix" to "#benchmark"
       link "Source" to "/home.shr.txt"
     }
 
@@ -96,8 +111,8 @@ workspace Shrapnel {
     section "replay" {
       stack {
         label "02 / The agent"
-        heading "Change who gets the alert."
-        text "An AI agent traced the delay to the sign-in service. Try routing its message to the Checkout team. Shrapnel reuses the work and asks you to approve the new draft."
+        heading "New recipient, new approval."
+        text "Approve a draft for the Identity team. Then change the recipient to Checkout. Shrapnel keeps the investigation and asks you to approve the new recipient."
         link "Read the recording" to "/incident.run.json"
         link "Read the code" to "/incident.shr.txt"
       }
@@ -113,8 +128,8 @@ workspace Shrapnel {
     section "language" {
       stack {
         label "03 / The language"
-        heading "Decide what the agent can do."
-        text "This action needs permission to post a message. Take that permission away. Shrapnel points to the line that would send it before the app can run."
+        heading "Block a chat message before the app runs."
+        text "Remove permission to post in chat. Shrapnel flags the line that tries to send the message."
         link "Edit the example" to "/notify.shr.txt"
       }
       panel {
@@ -128,10 +143,10 @@ workspace Shrapnel {
     section "build" {
       stack {
         label "04 / Build with AI"
-        heading "Build it once for people and AI."
-        text "Connect an action to a button. Your agent can run the same action by name. Change a rule in one place and it applies to both."
-        text "Pick a project and copy the prompt into your coding agent. Working Shrapnel examples come with it."
-        link "See the code behind the cube" to "/melody.shr.txt"
+        heading "Ask your agent to fix the double charge."
+        text "The retry button and the agent run the same payment code. Fix it once and check that both paths charge $48."
+        text "Copy the task into your coding agent. It comes with the sample code and data."
+        link "Read the checkout fix" to "/fixed.shr.txt"
       }
       panel {
         label "A task for your coding agent"
@@ -142,27 +157,27 @@ workspace Shrapnel {
 
     section "benchmark" {
       stack {
-        label "05 / Benchmark"
-        heading "Replay the same three answers."
-        text "Time the investigation on your device. Shrapnel checks all three saved replies on every run. Change the question and the replay stops."
-        text "We also timed two versions of Shrapnel in Chromium on an Apple M5 Max. The newer one took 54.5% less time per replay."
-        fact "Before" "11.8 µs"
-        fact "After" "5.4 µs"
-        link "How we measured" to "/method.txt"
+        label "05 / Test a fix"
+        heading "Did the AI pick the wrong team?"
+        text "Checkout timed out waiting for sign-in. The Identity team handles sign-in, but the alert is for Checkout."
+        text "Ask the AI again and it might change its answer. Shrapnel tests your fix with the original answer, so only the code changes."
+        link "How this test works" to "/method.txt"
       }
       panel {
-        label "100 replays"
-        fact "Recorded replies used" "300"
-        fact "New model calls" "0"
-        caption "The interpreter stops at the same review request each time."
+        label "Checkout alert"
+        fact "The AI picked" "Identity"
+        fact "Expected channel" "#identity"
+        fact "Draft after the update" "#checkout" tone danger
+        fact "Draft after the fix" "#identity" tone good
+        caption "One line sent the draft to the wrong channel. Both versions use the same saved answer. No message was sent."
       }
     }
 
     section "portable" {
       audience online {
         stack {
-          heading "Take the run offline."
-          text "One HTML file holds the interpreter, the code, and the recording. Open it on another machine with the network off."
+          heading "Send a teammate the same bug."
+          text "Share one HTML file. They can open it in a browser and test the fix without installing Shrapnel or connecting to an AI service."
         }
         link "Download the lab" to "/portable/" tone accent
       }
@@ -247,7 +262,13 @@ workspace Shrapnel {
         history "Changed the argument type"
     }
 
-    benchmark "benchmark" runs 100, 1000
+    benchmark "benchmark" runs 100, 1000 {
+      change "Show the bug"
+        replace "if team == Team.Identity { return \"#identity\" }"
+        with "if team == Team.Identity { return \"#checkout\" }"
+        restore "Test the fix"
+      step "Alert preview" icon route show Routing(reply.team, original.channel, changed.channel, review.channel, matched)
+    }
     timeline "intro" voxels rewind "rewind."
       instrument "melody.shr" beats 8 demo "Eight notes make a phrase"
     sound

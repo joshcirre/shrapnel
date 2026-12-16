@@ -76,7 +76,7 @@ pub enum Kind {
     Vector(Box<Kind>),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Definition {
     Struct(Fields),
     Enum(Names),

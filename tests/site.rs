@@ -163,6 +163,47 @@ fn a_changed_workflow_cannot_publish_a_misleading_demo() {
 }
 
 #[test]
+fn comparing_drafts_checks_the_code_change_and_both_component_bindings() {
+    let root = palette();
+    let demo = PALETTE
+        .replace(
+            "component Brief()",
+            r#"component Diff(before: Text, after: Text, same: Bool) {
+          if same { badge "Restored" } else { badge "Changed" }
+          fact "Saved" before
+          fact "Updated" after
+        }
+        component Brief()"#,
+        )
+        .replace(
+            "runs 20, 50",
+            r#"runs 20, 50 {
+          change "Change" replace "Review.swatch(choice.color)"
+            with "Review.swatch(Color.Cobalt)" restore "Restore"
+          step "Swatch" icon check show Diff(original.color, changed.color, matched)
+        }"#,
+        );
+    check(&root, "palette.shr", &demo).unwrap();
+    for (from, to, error) in [
+        ("Color.Cobalt", "Color.Mint", "different review"),
+        ("changed.color", "changed.size", "Missing changed.size"),
+        ("changed.color", "reused", "accept Int"),
+        ("changed.color", "matched", "accept Bool"),
+        ("badge \"Restored\"", "caption \"Restored\"", "one badge"),
+        ("matched)", "approved)", "Unknown recording binding"),
+        (
+            "Review.swatch(choice.color)",
+            "Review.unknown()",
+            "match exactly once",
+        ),
+    ] {
+        assert!(demo.contains(from));
+        let err = check(&root, "palette.shr", &demo.replace(from, to)).unwrap_err();
+        assert!(err.contains(error), "{err}");
+    }
+}
+
+#[test]
 fn browser_inputs_are_an_explicit_allowlist() {
     let root = tempdir().unwrap();
     for path in [

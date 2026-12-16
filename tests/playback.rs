@@ -83,6 +83,46 @@ fn a_fork_needs_its_own_review_and_preserves_the_recording() {
 }
 
 #[test]
+fn comparing_code_keeps_the_original_model_requests_and_never_approves() {
+    let original = recording();
+    let playback = load(PROGRAM, original.clone()).unwrap();
+    let compare = |source: &str| playback.compare_review(&compile(source).unwrap());
+    let changed = PROGRAM.replace("approve(owner.name)", r#"approve("Checkout")"#);
+    let diff = compare(&changed).unwrap();
+    assert_eq!(diff["matches"], false);
+    assert_eq!(diff["reused"], 1);
+    assert_eq!(diff["original"], original["wait"]);
+    assert_eq!(diff["wait"]["args"]["name"], "Checkout");
+    assert!(
+        playback
+            .run(serde_json::from_value(json!({"approval":diff["wait"]})).unwrap())
+            .is_err()
+    );
+    for invalid in [
+        PROGRAM.replace("Trace 42", "Trace 13"),
+        PROGRAM.replace("Pick a team", "Ask a different question"),
+        PROGRAM.replace(
+            "let approved =",
+            "emit Chat.post(owner.name) let approved =",
+        ),
+        PROGRAM.replace(
+            "let approved = await Review.approve(owner.name)",
+            "let approved = false",
+        ),
+        PROGRAM.replace("struct Team", "table users { id: Int } struct Team"),
+    ] {
+        assert!(compare(&invalid).is_err(), "{invalid}");
+    }
+    let fixed = compare(PROGRAM).unwrap();
+    assert_eq!(fixed["matches"], true);
+    assert_eq!(fixed["wait"], original["wait"]);
+    assert_eq!(
+        playback.run(Request::default()).unwrap()["wait"],
+        original["wait"]
+    );
+}
+
+#[test]
 fn mismatched_evidence_and_stored_approvals_do_not_travel() {
     for changed in [
         PROGRAM.replace("Trace 42", "Trace 13"),
@@ -147,6 +187,33 @@ fn the_cli_plays_a_file_without_opening_a_store_or_calling_a_provider() {
             .success()
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    fs::write(
+        dir.path().join("candidate.shr"),
+        PROGRAM.replace("approve(owner.name)", r#"approve("Checkout")"#),
+    )
+    .unwrap();
+    let result = cli(&["playback", "run.json", "--compare", "candidate.shr"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let draft: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(draft["matches"], false);
+    assert_eq!(draft["original"]["args"]["name"], "Identity");
+    assert_eq!(draft["wait"]["args"]["name"], "Checkout");
+    assert!(
+        !cli(&[
+            "playback",
+            "run.json",
+            "--compare",
+            "candidate.shr",
+            "--through",
+            "0"
+        ])
+        .status
+        .success()
+    );
 }
 
 #[test]

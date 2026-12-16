@@ -82,6 +82,14 @@ pub struct Task {
 pub struct Benchmark {
     pub section: String,
     pub runs: Vec<usize>,
+    #[serde(skip)]
+    pub trial: Option<ReviewTrial>,
+}
+
+#[derive(Debug)]
+pub struct ReviewTrial {
+    pub edit: Change,
+    pub step: Checkpoint,
 }
 
 #[derive(Debug)]
@@ -243,7 +251,7 @@ impl Parser<'_> {
         Ok(Value::Object(fields))
     }
 
-    fn checkpoint(&mut self, program: &Program) -> Result<Checkpoint> {
+    fn checkpoint(&mut self, program: &Program, comparison: bool) -> Result<Checkpoint> {
         let label = self.quoted()?;
         self.expect("icon")?;
         let icon = self.name()?;
@@ -282,10 +290,14 @@ impl Parser<'_> {
             }
             let key = self.dotted()?;
             match key.as_str() {
-                "forked" | "approved" | "stale" => {
+                "matched" if comparison => {
+                    ensure!(*ty == Kind::Bool, "Expected {name} to accept Bool")
+                }
+                "forked" | "approved" | "stale" if !comparison => {
                     ensure!(*ty == Kind::Bool, "Expected {name} to accept Bool")
                 }
                 "reused" => ensure!(*ty == Kind::Int, "Expected {name} to accept Int"),
+                _ if comparison && key.starts_with("changed.") => {}
                 _ => ensure!(
                     matches!(
                         key.split('.').next(),
@@ -350,7 +362,7 @@ impl Parser<'_> {
                     )?;
                 }
                 "change" => once(&mut replay.change, self.edit("explain")?, "input change")?,
-                "step" => replay.steps.push(self.checkpoint(program)?),
+                "step" => replay.steps.push(self.checkpoint(program, false)?),
                 _ => bail!("Expected model, original, fork, step or change in replay"),
             }
         }
@@ -575,7 +587,25 @@ impl Parser<'_> {
                                     break;
                                 }
                             }
-                            once(&mut browser.benchmark, Benchmark { section, runs }, item)?;
+                            let trial = if self.eat("{") {
+                                self.expect("change")?;
+                                let edit = self.edit("restore")?;
+                                self.expect("step")?;
+                                let step = self.checkpoint(program, true)?;
+                                self.expect("}")?;
+                                Some(ReviewTrial { edit, step })
+                            } else {
+                                None
+                            };
+                            once(
+                                &mut browser.benchmark,
+                                Benchmark {
+                                    section,
+                                    runs,
+                                    trial,
+                                },
+                                item,
+                            )?;
                         }
                     }
                 }

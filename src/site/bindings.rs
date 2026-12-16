@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use shrapnel::{
     language::{
         Program,
-        browser::{Change, Checkpoint, Editor, Replay},
+        browser::{Change, Checkpoint, Editor, Replay, ReviewTrial},
         compile,
     },
     playback::{Playback, Request},
@@ -44,7 +44,7 @@ fn player(source: &str, seed: &str, recording: &str) -> Result<Playback> {
     Playback::new(program, state, grants, serde_json::from_str(recording)?)
 }
 
-fn project(program: &Program, step: &Checkpoint, inputs: &Value) -> Result<Value> {
+fn elements(program: &Program, step: &Checkpoint, inputs: &Value) -> Result<Vec<Value>> {
     let component = &program.components[&step.component];
     let mut args = Row::new();
     for ((name, kind), key) in component.params.iter().zip(&step.inputs) {
@@ -60,9 +60,12 @@ fn project(program: &Program, step: &Checkpoint, inputs: &Value) -> Result<Value
         );
         args.insert(name.clone(), value.clone());
     }
-    let projection = program.present(&step.component, args)?;
+    Ok(program.present(&step.component, args)?.elements)
+}
+
+fn project(program: &Program, step: &Checkpoint, inputs: &Value) -> Result<Value> {
     let mut view = serde_json::Map::new();
-    for node in projection.elements {
+    for node in elements(program, step, inputs)? {
         let kind = node["kind"].as_str().context("Expected a text element")?;
         ensure!(
             matches!(kind, "heading" | "label" | "text" | "caption"),
@@ -159,7 +162,54 @@ fn verify_preview(engine: &Playback, args: Value, request: &Value) -> Result<()>
     Ok(())
 }
 
-pub(super) fn replay(program: &Program, spec: &Replay, files: &Files) -> Result<Value> {
+// Check both programs at build time. At runtime the browser must reproduce
+// the full review before it may show the corresponding component.
+fn review_trial(
+    program: &Program,
+    trial: &ReviewTrial,
+    engine: &Playback,
+    source: &str,
+    answer: &Value,
+) -> Result<Value> {
+    let altered = change(source, &trial.edit)?;
+    let changed = engine.compare_review(&compile(&altered)?)?;
+    let original = engine.compare_review(&compile(source)?)?;
+    let render = |result: &Value, matched: bool| -> Result<Value> {
+        ensure!(
+            result["matches"] == matched,
+            "The code change must produce a different review"
+        );
+        let inputs = json!({
+            "matched":matched, "reused":result["reused"],
+            "request":answer["request"]["args"], "reply":answer["value"],
+            "changed":changed["wait"]["args"],
+            "original":result["original"]["args"], "review":result["wait"]["args"],
+        });
+        let view = elements(program, &trial.step, &inputs)?;
+        ensure!(
+            view.iter()
+                .all(|item| matches!(item["kind"].as_str(), Some("fact" | "badge" | "caption")))
+                && view.iter().any(|item| item["kind"] == "fact")
+                && view.iter().filter(|item| item["kind"] == "badge").count() == 1,
+            "Use facts, one badge and optional captions in {}",
+            trial.step.component
+        );
+        Ok(json!({"wait":result["wait"], "view":view}))
+    };
+    Ok(json!({
+        "label":trial.step.label, "icon":trial.step.icon, "source":altered,
+        "originalCode":trial.edit.find, "changedCode":trial.edit.replace,
+        "restore":trial.edit.note, "change":trial.edit.label,
+        "changed":render(&changed, false)?, "original":render(&original, true)?
+    }))
+}
+
+pub(super) fn replay(
+    program: &Program,
+    spec: &Replay,
+    files: &Files,
+    trial: Option<&ReviewTrial>,
+) -> Result<Value> {
     let stem = spec
         .file
         .strip_suffix(".shr")
@@ -233,9 +283,20 @@ pub(super) fn replay(program: &Program, spec: &Replay, files: &Files) -> Result<
             + 1;
         changed = json!({"label":edit.label, "note":edit.note, "seed":altered, "line":line});
     }
+    let trial = trial
+        .map(|spec| {
+            review_trial(
+                program,
+                spec,
+                &engine,
+                source,
+                &recording["answers"][total - 1],
+            )
+        })
+        .transpose()?;
     Ok(json!({
         "section":spec.section, "file":spec.file, "seed":seed_file, "recording":run_file,
         "model":spec.model, "original":spec.original, "restore":spec.restore, "steps":steps,
-        "fork":fork, "change":changed
+        "fork":fork, "change":changed, "trial":trial
     }))
 }

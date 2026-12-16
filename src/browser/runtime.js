@@ -70,5 +70,6 @@ async function loadInterpreter() {
     return result;
   }
   if (branch) run(total,true);
-  return {total,check,player,run,checkSeed:seed=>instance()(0,{...input,seed}),repeat:()=>compare(invoke(1,{}))};
+  return {total,check,player,run,checkSeed:seed=>instance()(0,{...input,seed}),
+    compareReview:source=>invoke(6,source),repeat:()=>compare(invoke(1,{}))};
 }
