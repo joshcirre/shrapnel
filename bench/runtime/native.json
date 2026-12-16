@@ -1,0 +1,164 @@
+{
+  "baseline": "43006006ed3042935c184eb717ec7a8c3bb0d47f",
+  "revision": "8329a0f1eb8f0cdaed8d3366bb9797619a91f567",
+  "cpu": "Apple M5 Max",
+  "arch": "arm64",
+  "os": "darwin",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "rounds": 5,
+  "sample": "median of 31 warm batch means, ns/op",
+  "results": [
+    {
+      "case": "compile_checkout",
+      "before_ns": 93505,
+      "after_ns": 68351,
+      "before_runs_ns": [
+        93573,
+        92607,
+        93505,
+        91938,
+        94754
+      ],
+      "after_runs_ns": [
+        67491,
+        69633,
+        66282,
+        68537,
+        68351
+      ]
+    },
+    {
+      "case": "screen_one_of_1000",
+      "before_ns": 914,
+      "after_ns": 684,
+      "before_runs_ns": [
+        900,
+        915,
+        915,
+        908,
+        914
+      ],
+      "after_runs_ns": [
+        689,
+        671,
+        661,
+        699,
+        684
+      ]
+    },
+    {
+      "case": "write_one_of_1000",
+      "before_ns": 990,
+      "after_ns": 708,
+      "before_runs_ns": [
+        986,
+        990,
+        995,
+        996,
+        989
+      ],
+      "after_runs_ns": [
+        714,
+        688,
+        692,
+        709,
+        708
+      ]
+    },
+    {
+      "case": "checkout_three_choices_brief",
+      "before_ns": 45878,
+      "after_ns": 25556,
+      "before_runs_ns": [
+        45379,
+        45856,
+        46408,
+        45942,
+        45878
+      ],
+      "after_runs_ns": [
+        26114,
+        25168,
+        25260,
+        25556,
+        25673
+      ]
+    },
+    {
+      "case": "rollout_100_choices",
+      "before_ns": 640602,
+      "after_ns": 339339,
+      "before_runs_ns": [
+        634266,
+        639870,
+        656862,
+        643534,
+        640602
+      ],
+      "after_runs_ns": [
+        342423,
+        339339,
+        335159,
+        343548,
+        339042
+      ]
+    },
+    {
+      "case": "list_1000_buttons",
+      "before_ns": 326555,
+      "after_ns": 249048,
+      "before_runs_ns": [
+        316993,
+        328561,
+        327540,
+        324026,
+        326555
+      ],
+      "after_runs_ns": [
+        252249,
+        248247,
+        245652,
+        249048,
+        259098
+      ]
+    },
+    {
+      "case": "player_count_then_edit_1000",
+      "before_ns": 2803,
+      "after_ns": 1865,
+      "before_runs_ns": [
+        2741,
+        2840,
+        2804,
+        2803,
+        2780
+      ],
+      "after_runs_ns": [
+        1861,
+        1886,
+        1818,
+        1865,
+        1944
+      ]
+    },
+    {
+      "case": "wide_scope_3000",
+      "before_ns": 742745,
+      "after_ns": 273717,
+      "before_runs_ns": [
+        742745,
+        789977,
+        746518,
+        725990,
+        727661
+      ],
+      "after_runs_ns": [
+        280092,
+        274865,
+        269884,
+        273717,
+        268556
+      ]
+    }
+  ]
+}

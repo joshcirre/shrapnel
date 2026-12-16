@@ -1,0 +1,48 @@
+{
+  "baseline": "43006006ed3042935c184eb717ec7a8c3bb0d47f",
+  "revision": "c0c9a40c1c8931129add457421092cd3dac8349d",
+  "cpu": "Apple M5 Max",
+  "arch": "arm64",
+  "os": "darwin",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "browser": "webkit",
+  "version": "27.2",
+  "profile_override": null,
+  "min_batch_ms": 96,
+  "only": "check",
+  "modules": {
+    "before": {
+      "bytes": 664280,
+      "deflate_bytes": 207117,
+      "sha256": "50b32ce9be0d8019a696e7da5b2147035e52684b9efa4b861503ac5f890ede90"
+    },
+    "after": {
+      "bytes": 761494,
+      "deflate_bytes": 262853,
+      "sha256": "7af4b97308118211de31767fc73fd658ad64109bee1d954eecfb047537bb4391"
+    }
+  },
+  "rounds": 5,
+  "sample": "median of 31 warm batch means, ns/op",
+  "results": [
+    {
+      "case": "check",
+      "before_ns": 441406,
+      "after_ns": 480469,
+      "before_runs_ns": [
+        433594,
+        503906,
+        503906,
+        441406,
+        437500
+      ],
+      "after_runs_ns": [
+        476563,
+        503906,
+        484375,
+        480469,
+        472656
+      ]
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # Performance on the Fire Drill workloads
 
+For the recent compiler and runtime changes, see [the native and browser measurements](interpreter.md). The historical results below use an earlier baseline and cover the interpreter, HTTP requests and storage.
+
 Measured on [c82518f](https://github.com/joshcirre/shrapnel/commit/c82518f800b05e5695eacfd29156a3ea09e2e21f) with Rust 1.100.0, Node 26.14.0 and an Apple M5 Max running macOS on arm64. The interpreter, journal and HTTP measurements answer different questions. Each number describes this workload on this machine. CPU load, filesystem, network, host limits and model inference can change the results substantially.
 
 ## Interpreter

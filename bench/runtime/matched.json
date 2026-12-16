@@ -1,0 +1,122 @@
+{
+  "baseline": "43006006ed3042935c184eb717ec7a8c3bb0d47f",
+  "revision": "8329a0f1eb8f0cdaed8d3366bb9797619a91f567",
+  "cpu": "Apple M5 Max",
+  "arch": "arm64",
+  "os": "darwin",
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "browser": "chromium",
+  "version": "160.0.8195.19",
+  "profile_override": "s",
+  "modules": {
+    "before": {
+      "bytes": 664280,
+      "deflate_bytes": 207117,
+      "sha256": "50b32ce9be0d8019a696e7da5b2147035e52684b9efa4b861503ac5f890ede90"
+    },
+    "after": {
+      "bytes": 661983,
+      "deflate_bytes": 208381,
+      "sha256": "f6f184afde56a80eaa3cdb17b88d686d3f040ef72bab57411bfd42febd408bcd"
+    }
+  },
+  "rounds": 5,
+  "sample": "median of 31 warm batch means, ns/op",
+  "results": [
+    {
+      "case": "replay",
+      "before_ns": 11621,
+      "after_ns": 8203,
+      "before_runs_ns": [
+        11719,
+        11621,
+        11621,
+        11523,
+        11523
+      ],
+      "after_runs_ns": [
+        8203,
+        8203,
+        8203,
+        8105,
+        8203
+      ]
+    },
+    {
+      "case": "fork",
+      "before_ns": 19141,
+      "after_ns": 14453,
+      "before_runs_ns": [
+        19141,
+        19336,
+        19141,
+        19141,
+        19336
+      ],
+      "after_runs_ns": [
+        14355,
+        14453,
+        14453,
+        14453,
+        14355
+      ]
+    },
+    {
+      "case": "checkout",
+      "before_ns": 15039,
+      "after_ns": 12500,
+      "before_runs_ns": [
+        15039,
+        15039,
+        15039,
+        15039,
+        15039
+      ],
+      "after_runs_ns": [
+        12500,
+        12500,
+        12598,
+        12500,
+        12500
+      ]
+    },
+    {
+      "case": "melody",
+      "before_ns": 90625,
+      "after_ns": 70313,
+      "before_runs_ns": [
+        90625,
+        91406,
+        90625,
+        90625,
+        91406
+      ],
+      "after_runs_ns": [
+        70313,
+        70313,
+        70313,
+        70313,
+        70313
+      ]
+    },
+    {
+      "case": "check",
+      "before_ns": 88281,
+      "after_ns": 85938,
+      "before_runs_ns": [
+        112500,
+        75000,
+        88281,
+        68750,
+        112500
+      ],
+      "after_runs_ns": [
+        62500,
+        104688,
+        85938,
+        109375,
+        64063
+      ]
+    }
+  ]
+}
