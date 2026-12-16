@@ -3,34 +3,36 @@ use super::*;
 pub(super) struct ContextTypes<'a> {
     pub program: &'a Program,
     pub contract: &'a Contract,
-    pub scope: Scope,
+    // Most nested blocks only read names. Share the parent type map until
+    // a declaration first extends the current scope.
+    pub scope: Cow<'a, Scope>,
 }
 
-impl ContextTypes<'_> {
-    pub(super) fn read_table(&self, table: &str) -> Result<&Fields> {
+impl<'a> ContextTypes<'a> {
+    pub(super) fn read_table(&self, table: &str) -> Result<&'a Fields> {
         let fields = self
             .program
             .tables
             .get(table)
             .with_context(|| format!("Unknown table {table}"))?;
         ensure!(
-            self.contract.needs.contains(&format!("{table}.read"))
-                || self.contract.needs.contains(&format!("{table}.write")),
+            self.contract.needs.contains(&qualified(table, "read"))
+                || self.contract.needs.contains(&qualified(table, "write")),
             "Must declare {table}.read or {table}.write"
         );
         Ok(fields)
     }
 
-    pub(super) fn row_scope(&self, table: &str, binding: &str) -> Result<Scope> {
+    pub(super) fn bind_row(&mut self, table: &str, binding: &str) -> Result<()> {
         let fields = self.read_table(table)?;
-        let mut scope = self.scope.clone();
+        let scope = self.scope.to_mut();
         scope.extend(
             fields
                 .iter()
-                .map(|(k, t)| (format!("{binding}.{k}"), t.clone())),
+                .map(|(k, t)| (qualified(binding, k), t.clone())),
         );
-        scope.insert(format!("{binding}.$revision"), Kind::Revision);
-        Ok(scope)
+        scope.insert(qualified(binding, "$revision"), Kind::Revision);
+        Ok(())
     }
 
     fn resolve(&self, key: &str) -> Result<Kind> {
@@ -52,7 +54,11 @@ impl ContextTypes<'_> {
 
 impl Parser<'_> {
     pub(super) fn dotted(&mut self) -> Result<String> {
-        let mut path = self.name()?;
+        let name = self.identifier()?;
+        if !self.eat(".") {
+            return Ok(name.into());
+        }
+        let mut path = qualified(name, self.identifier()?);
         while self.eat(".") {
             path.push('.');
             path.push_str(self.identifier()?);
@@ -88,13 +94,13 @@ impl Parser<'_> {
                 self.next_is(":"),
                 "Use either named or positional arguments throughout a call"
             );
-            let name = self.name()?;
+            let name = self.identifier()?;
             self.expect(":")?;
             let (_, ty) = signature
                 .iter()
                 .find(|(k, _)| *k == name)
                 .with_context(|| format!("Unknown argument {name}"))?;
-            ensure!(!values.contains_key(&name), "Repeated argument {name}");
+            ensure!(!values.contains_key(name), "Repeated argument {name}");
             let value = self
                 .expr(cx, ty)
                 .with_context(|| format!("Argument {name}"))?;
@@ -107,7 +113,7 @@ impl Parser<'_> {
             .iter()
             .map(|(name, _)| {
                 let value = values
-                    .remove(name)
+                    .remove(name.as_str())
                     .with_context(|| format!("Missing argument {name}"))?;
                 Ok((name.clone(), value))
             })

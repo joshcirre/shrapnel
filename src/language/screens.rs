@@ -82,7 +82,7 @@ impl Parser<'_> {
         let cx = ContextTypes {
             program: p,
             contract: &contract,
-            scope: Scope::new(),
+            scope: Cow::Owned(Scope::new()),
         };
         self.expect("{")?;
         while !self.eat("}") {
@@ -165,7 +165,7 @@ impl Parser<'_> {
         }
         c.rendering = true;
         let body = self
-            .block(p, &c, params.iter().cloned().collect())
+            .block(p, &c, Cow::Owned(params.iter().cloned().collect()))
             .with_context(|| format!("In {name}"))?;
         ensure!(!body.is_empty(), "Empty screen or component");
         if component {
@@ -212,13 +212,13 @@ impl Parser<'_> {
                     serde_json::from_str(self.take()?).context("Use a quoted section name")?;
                 Display::Section(
                     section_id(&name)?,
-                    self.block(cx.program, cx.contract, cx.scope.clone())?,
+                    self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?,
                 )
             }
             "stack" | "row" | "grid" | "split" | "panel" | "notice" | "header" | "nav"
             | "footer" => {
                 let tone = self.tone()?;
-                let body = self.block(cx.program, cx.contract, cx.scope.clone())?;
+                let body = self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?;
                 Display::Group(kind, tone, body)
             }
             "audience" => {
@@ -232,7 +232,7 @@ impl Parser<'_> {
                 );
                 Display::Audience(
                     channel,
-                    self.block(cx.program, cx.contract, cx.scope.clone())?,
+                    self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?,
                 )
             }
             "title" | "heading" | "label" | "text" | "caption" | "badge" | "code" => {

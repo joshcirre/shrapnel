@@ -1,6 +1,6 @@
 pub mod browser;
 mod bundle;
-use bundle::ident;
+use bundle::identifier_token;
 mod declarations;
 mod expressions;
 mod scenarios;
@@ -12,7 +12,10 @@ pub use screens::{Component, Display, Example, Screen, Tone};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Site references are literals. A row, form or query cannot supply a URL.
 pub fn site_path(path: &str) -> Result<String> {
@@ -230,6 +233,25 @@ pub fn compile(source: &str) -> Result<Program> {
     compile_mapped(source, &[])
 }
 
+fn qualified(name: &str, field: &str) -> String {
+    let mut path = String::with_capacity(name.len() + 1 + field.len());
+    path.push_str(name);
+    path.push('.');
+    path.push_str(field);
+    path
+}
+
+// Most token boundaries have zero or one ASCII spaces. Preserve the full
+// Unicode whitespace rules, including vertical tab (outside trim_ascii_start).
+fn skip_space(input: &str) -> &str {
+    let rest = input.trim_ascii_start();
+    if matches!(rest.as_bytes().first(), Some(11 | 128..=255)) {
+        rest.trim_start()
+    } else {
+        rest
+    }
+}
+
 fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
     let source_lines: Vec<_> = source.lines().collect();
     let locate = |line: usize, byte: usize| {
@@ -250,7 +272,7 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
     };
     let mut words = Vec::with_capacity(source.len() / 6);
     for (line, s) in source_lines.iter().enumerate() {
-        let mut rest = s.trim_start();
+        let mut rest = skip_space(s);
         while !rest.is_empty() && !rest.starts_with("//") {
             let column = s.len() - rest.len() + 1;
             // All delimiters are ASCII, so a quote or backslash can never
@@ -280,7 +302,7 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
                 _ => rest.chars().next().unwrap().len_utf8(),
             };
             words.push((line + 1, &rest[..end], column));
-            rest = rest[end..].trim_start();
+            rest = skip_space(&rest[end..]);
         }
     }
     words.push((
@@ -354,7 +376,7 @@ impl<'source> Parser<'source> {
         Ok(())
     }
     fn identifier(&mut self) -> Result<&'source str> {
-        ensure!(ident(self.peek()), "Expected an identifier");
+        ensure!(identifier_token(self.peek()), "Expected an identifier");
         self.take()
     }
     fn name(&mut self) -> Result<String> {
@@ -363,7 +385,7 @@ impl<'source> Parser<'source> {
     fn path(&mut self) -> Result<String> {
         let root = self.identifier()?;
         self.expect(".")?;
-        Ok(format!("{root}.{}", self.identifier()?))
+        Ok(qualified(root, self.identifier()?))
     }
     fn list(&mut self, paths: bool) -> Result<Vec<String>> {
         let mut result = Vec::new();

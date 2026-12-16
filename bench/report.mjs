@@ -14,6 +14,7 @@ const names = {
   compile_checkout:'Compile checkout', screen_one_of_1000:'Read one row in 1,000',
   write_one_of_1000:'Plan one edit in 1,000', checkout_three_choices_brief:'Checkout · 3 choices',
   rollout_100_choices:'Rollout · 100 choices', list_1000_buttons:'Render 1,000 buttons',
+  wide_scope_3000:'Read 3,000 local names',
   player_count_then_edit_1000:'Count and edit · 1,000 rows', agent_observe:'Observe the incident',
   agent_preview:'Preview a draft',proposal_commit:'Save a draft',review_with_forecast:'Review with forecast',
   unchanged_poll:'Poll for changes',unchanged_poll_8_clients:'Poll · 8 clients'

@@ -148,7 +148,7 @@ impl Parser<'_> {
                 let mut c = self.contract(p)?;
                 c.returns = Some(output.clone());
                 let body = self
-                    .block(p, &c, params.iter().cloned().collect())
+                    .block(p, &c, Cow::Owned(params.iter().cloned().collect()))
                     .with_context(|| format!("In function {name}"))?;
                 ensure!(
                     terminates(&body),
@@ -335,7 +335,7 @@ impl Parser<'_> {
                     let mut c = self.contract(&p)?;
                     c.workflow = workflow;
                     let body = self
-                        .block(&p, &c, params.iter().cloned().collect())
+                        .block(&p, &c, Cow::Owned(params.iter().cloned().collect()))
                         .with_context(|| format!("In action {name}"))?;
                     ensure!(!body.is_empty(), "Empty action");
                     let action = Action {

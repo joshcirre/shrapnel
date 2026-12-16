@@ -33,7 +33,7 @@ impl Parser<'_> {
         let cx = ContextTypes {
             program: p,
             contract: &contract,
-            scope: Scope::new(),
+            scope: Cow::Owned(Scope::new()),
         };
         let mut steps = vec![];
         let mut assertions = 0;
@@ -104,7 +104,7 @@ impl Parser<'_> {
                             let preview = ContextTypes {
                                 program: p,
                                 contract: &contract,
-                                scope,
+                                scope: Cow::Owned(scope),
                             };
                             ScenarioStep::Preview {
                                 action: action.clone(),

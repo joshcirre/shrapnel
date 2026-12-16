@@ -84,6 +84,23 @@ fn main() {
     ))
     .unwrap();
     let scan = player(scan_app, &json!({"rows":data}).to_string());
+    // Small handwritten programs and machine-generated ones stress different
+    // lookup paths. This shape reads 3,000 names far from their declarations.
+    let mut wide = String::from("workspace Wide { screen \"Try\" { ");
+    for i in 0..3000 {
+        wide.push_str(&format!("let n{i} = {i}\n"));
+    }
+    for i in 0..3000 {
+        wide.push_str(&format!("let r{i} = n{i} + 1\n"));
+    }
+    wide.push_str("metric \"Result\" r2999 } }");
+    let wide = compile(&wide).unwrap();
+    let empty = wide.seed("{}").unwrap();
+    let wide_grants = wide.grants();
+    let read_wide = || {
+        wide.project(black_box(&empty), &wide_grants, "agent")
+            .unwrap()
+    };
     let list_buttons = || list.project(black_box(&state), &grants, "agent").unwrap();
     let scan_then_edit = || {
         scan.play(
@@ -125,6 +142,7 @@ fn main() {
     };
     assert_eq!(recover()["metrics"]["Duplicate charges"], 0);
     assert_eq!(list_buttons().choices.len(), 1000);
+    assert_eq!(read_wide().metrics["Result"], 3000);
     assert_eq!(scan_then_edit().projection.metrics["Count"], 1);
     assert_eq!(history().history.len(), 100);
     assert_eq!(
@@ -145,6 +163,7 @@ fn main() {
         measure("rollout_100_choices", history),
         measure("list_1000_buttons", list_buttons),
         measure("player_count_then_edit_1000", scan_then_edit),
+        measure("wide_scope_3000", read_wide),
     ];
     println!(
         "{}",

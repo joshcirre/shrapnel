@@ -135,21 +135,21 @@ impl Projection {
     }
 }
 
-impl Machine<'_> {
-    fn text(&mut self, expr: &Expr, vars: &Row) -> Result<String> {
+impl<'a> Machine<'a> {
+    fn text(&mut self, expr: &Expr, vars: &Locals<'_, '_>) -> Result<String> {
         match self.eval(expr, vars)? {
             Value::String(s) => Ok(s),
             _ => bail!("Expected text"),
         }
     }
 
-    fn number(&mut self, expr: &Expr, vars: &Row) -> Result<i64> {
+    fn number(&mut self, expr: &Expr, vars: &Locals<'_, '_>) -> Result<i64> {
         self.eval(expr, vars)?
             .as_i64()
             .context("Expected an integer")
     }
 
-    pub(super) fn render(&mut self, display: &Display, vars: &mut Row) -> Result<()> {
+    pub(super) fn render(&mut self, display: &'a Display, vars: &mut Locals<'a, '_>) -> Result<()> {
         // Replaying an intermediate checkpoint still evaluates expressions,
         // validates ranges and collects choices. Only the final projection
         // needs a JSON tree for the renderer.
@@ -325,9 +325,12 @@ impl Machine<'_> {
                 json!({"kind":kind, "index":index})
             }
             Display::Use(name, args) => {
-                let mut args = self.values(args, vars)?;
-                self.block(&self.app.components[name].body, &mut args)
-                    .with_context(|| format!("Rendering {name}"))?;
+                let args = self.values(args, vars)?;
+                self.block(
+                    &self.app.components[name].body,
+                    &mut Locals::with_args(&args),
+                )
+                .with_context(|| format!("Rendering {name}"))?;
                 return Ok(());
             }
         };
@@ -340,7 +343,7 @@ impl Program {
     /// Typed, pure components for a public recording. No table access or
     /// action invocation is granted to presentation code by the site builder.
     #[cfg(feature = "native")]
-    pub fn present(&self, name: &str, mut args: Row) -> Result<Projection> {
+    pub fn present(&self, name: &str, args: Row) -> Result<Projection> {
         let component = self
             .components
             .get(name)
@@ -352,8 +355,8 @@ impl Program {
         self.validate(&component.params, &args)?;
         let state = State::new();
         let grants = Names::new();
-        let mut m = Machine::new(self, &state, 0, &[], &grants, "web");
-        m.block(&component.body, &mut args)?;
+        let mut m = Machine::new(self, Cow::Borrowed(&state), 0, &[], &grants, "web");
+        m.block(&component.body, &mut Locals::with_args(&args))?;
         ensure!(
             m.projection.choices.is_empty(),
             "Presentation component {name} cannot contain actions"
@@ -374,7 +377,8 @@ impl Program {
         vars: &Row,
     ) -> Result<Row> {
         let grants = Names::new();
-        Machine::new(self, state, 0, &[], &grants, "web").values(expressions, vars)
+        Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web")
+            .values(expressions, &Locals::with_args(vars))
     }
     // Example arguments have an empty capability set. Only pure expressions
     // can produce inputs and expected numbers.
@@ -384,8 +388,8 @@ impl Program {
         state: &State,
     ) -> Result<(Vec<Decision>, BTreeMap<String, i64>)> {
         let grants = Names::new();
-        let mut m = Machine::new(self, state, 0, &[], &grants, "web");
-        let vars = Row::new();
+        let mut m = Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web");
+        let vars = Locals::default();
         let choices = example
             .choices
             .iter()
@@ -439,10 +443,10 @@ impl Program {
         if let Some(need) = screen.needs.difference(grants).next() {
             bail!("Missing grant {need} for screen");
         }
-        let mut m = Machine::new(self, state, 0, &[], grants, channel);
+        let mut m = Machine::new(self, Cow::Borrowed(state), 0, &[], grants, channel);
         m.paint = paint;
         m.offline = offline;
-        m.block(&screen.body, &mut Row::new())
+        m.block(&screen.body, &mut Locals::default())
             .with_context(|| format!("Rendering {}", screen.title))?;
         m.projection.validate_choices()?;
         Ok(m.projection)

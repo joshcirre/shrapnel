@@ -295,6 +295,17 @@ fn record_saves_only_verified_scenario_events_and_refuses_to_replace_any_file() 
 
 #[test]
 fn lexer_preserves_strings_whitespace_and_unicode_source_columns() {
+    for space in [
+        " ",
+        " \t",
+        "\u{b}",
+        " \u{a0}",
+        "\t\u{2000}\u{b}\t",
+        "\u{3000}",
+    ] {
+        let source = format!("workspace{space}_Valid1{space}{{{space}}}");
+        assert_eq!(compile(&source).unwrap().workspace, "_Valid1");
+    }
     for text in [
         "",
         "Café 東京 ☕",
@@ -328,4 +339,30 @@ fn lexer_preserves_strings_whitespace_and_unicode_source_columns() {
     assert!(format!("{failure:#}").contains("Unterminated string"));
     let invalid = compile("workspace C { screen \"例\" { title \"Hi\" ⌘ } }").unwrap_err();
     assert!(format!("{invalid:#}").contains("Expected an identifier"));
+}
+
+#[test]
+fn lexer_and_module_loader_reject_invalid_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.shr");
+    for name in [
+        "1st",
+        "true",
+        "false",
+        "__proto__",
+        "café",
+        "one.two",
+        "A/b",
+    ] {
+        assert!(
+            compile(&format!("workspace {name} {{}}")).is_err(),
+            "{name}"
+        );
+        fs::write(&file, format!("workspace Demo {{\n import {name}\n}}")).unwrap();
+        let error = shrapnel::language::compile_file(&file).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("Expected a sibling module name"),
+            "{name}: {error:#}"
+        );
+    }
 }

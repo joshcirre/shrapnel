@@ -13,23 +13,31 @@ export const environment = () => ({
   compiler:run('rustc',['--version']).trim()
 });
 
-export function binaries(baseline,example,measure) {
-  const build = cwd => run('cargo',['build','--locked','--release','--example',example,'--target-dir','target'],{cwd});
-  const out = join('target/release/examples',example);
+export function archived(baseline,measure) {
+  // Use the resolved object name in archive, even for a symbolic revision.
+  const rev=run('git',['rev-parse','--verify','--end-of-options',baseline+'^{commit}']).trim();
   mkdirSync('target',{recursive:true});
   const temp = mkdtempSync('target/comparison-');
   try {
     const files = ['Cargo.toml','Cargo.lock','src','apps'];
-    if (run('git',['ls-tree','--name-only',baseline,'build.rs']).trim()) files.push('build.rs');
-    const input = run('git',['archive',baseline,...files],{encoding:'buffer',maxBuffer:16*1024*1024});
+    if (run('git',['ls-tree','--name-only',rev,'build.rs']).trim()) files.push('build.rs');
+    const input = run('git',['archive',rev,...files],{encoding:'buffer',maxBuffer:16*1024*1024});
     run('tar',['-x','-C',temp],{input});
+    return measure(temp);
+  } finally {
+    rmSync(temp,{recursive:true,force:true});
+  }
+}
+
+export function binaries(baseline,example,measure) {
+  const build = cwd => run('cargo',['build','--locked','--release','--example',example,'--target-dir','target'],{cwd});
+  const out = join('target/release/examples',example);
+  return archived(baseline,temp=>{
     mkdirSync(join(temp,'examples'));
     const harness = 'examples/'+example+'.rs';
     copyFileSync(harness,join(temp,harness));
     build(temp);
     build('.');
     return measure(join(temp,out),out);
-  } finally {
-    rmSync(temp,{recursive:true,force:true});
-  }
+  });
 }

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {binaries,environment,median,run} from './build.mjs';
 
-const baseline = '12f24dce66a54eff8be0485d1f4ff34b7a471ea5';
+const baseline = process.argv[2] || '12f24dce66a54eff8be0485d1f4ff34b7a471ea5';
 const rounds = 5;
 binaries(baseline,'measure',(before,after) => {
   const cases = new Map();

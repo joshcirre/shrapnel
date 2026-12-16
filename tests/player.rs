@@ -581,3 +581,117 @@ fn command_line_form_submission_reports_invalid_input_by_name() {
     assert_eq!(answer["metrics"]["Count error"], 0);
     assert_eq!(answer["run"]["steps"][1]["args"]["id"], 63);
 }
+
+#[test]
+fn wide_scopes_keep_parent_bindings_and_reuse_names_across_iterations() {
+    // Exercise both small scopes and the transition to indexed lookup inside
+    // a loop, including the first iteration after the inner bindings pop.
+    for size in [3, 62, 63, 64, 65, 128] {
+        let mut source = String::from(
+            r#"workspace Wide {
+            table rows { id: Int, count: Int }
+            screen "Test" needs rows.read {
+                let first = rows.get(1)
+        "#,
+        );
+        for i in 0..size {
+            source.push_str(&format!("let n{i} = {i}\n"));
+        }
+        source.push_str(
+            r#"
+                for item in rows {
+                    let value = first.count + item.count + n1
+                    if value == 21 {
+                        let total = n2 + value
+                        metric "First" total
+                    } else {
+                        let total = n2 + value
+                        metric "Last" total
+                    }
+                }
+                let value = first.count + n0
+                metric "After" value
+            }
+        }"#,
+        );
+        let app = compile(&source).unwrap();
+        let state = app
+            .seed(r#"{"rows":[{"id":1,"count":10},{"id":2,"count":50}]}"#)
+            .unwrap();
+        let view = app.project(&state, &app.grants(), "agent").unwrap();
+        assert_eq!(view.metrics["First"], 23);
+        assert_eq!(view.metrics["Last"], 63);
+        assert_eq!(view.metrics["After"], 10);
+    }
+}
+
+#[test]
+fn replay_owns_each_branch_and_rows_keep_their_value_across_a_write() {
+    let source = r#"workspace Swap {
+        table pairs { id: Int, left: Int, right: Int }
+        expose web, agent
+        action reverse() needs pairs.write {
+            let old = pairs.get(1)
+            pairs.update(1, left: old.right, right: old.left)
+            let fresh = pairs.get(1)
+            require fresh.left == old.right and fresh.right == old.left else "Stale assignment"
+            if fresh.left < fresh.right {
+                let chosen = fresh.left
+                require chosen == 10 else "Wrong left"
+            } else {
+                let chosen = fresh.right
+                require chosen == 10 else "Wrong right"
+            }
+        }
+        screen "Pairs" needs pairs.read {
+            let pair = pairs.get(1)
+            metric "First" pair.left
+            metric "Second" pair.right
+            button "Swap" -> reverse()
+        }
+    }"#;
+    let app = compile(source).unwrap();
+    let seed = app
+        .seed(r#"{"pairs":[{"id":1,"left":10,"right":20}]}"#)
+        .unwrap();
+    let grants = app.grants();
+    let player = Player::new(app, seed, grants).unwrap();
+    let path = player
+        .play(
+            Request {
+                picks: vec![1; 99],
+                ..Default::default()
+            },
+            "agent",
+        )
+        .unwrap();
+    assert_eq!(path.projection.metrics["First"], 20);
+    for (at, expected) in [(0, 10), (1, 20), (98, 10), (99, 20)] {
+        let copy = player
+            .play(
+                Request {
+                    run: Some(path.run.clone()),
+                    at: Some(at),
+                    ..Default::default()
+                },
+                "web",
+            )
+            .unwrap();
+        assert_eq!(copy.projection.metrics["First"], expected);
+        assert_eq!(copy.projection.metrics["Second"], 30 - expected);
+    }
+    assert_eq!(
+        player
+            .play(Request::default(), "agent")
+            .unwrap()
+            .projection
+            .metrics["First"],
+        10
+    );
+    let invalid = source.replace(
+        "else \"Wrong right\"\n            }",
+        "else \"Wrong right\"\n            }\n            let another = chosen",
+    );
+    let error = compile(&invalid).expect_err("A branch local escaped its scope");
+    assert!(format!("{error:#}").contains("Unknown value chosen"));
+}

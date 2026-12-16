@@ -2,7 +2,7 @@
 //! is a list of decisions. Never accept saved rows, scores or rendered HTML.
 use crate::{
     language::{Kind, Names, Program},
-    runtime::{Call, Choice, Decision, Field, Projection, Row, State},
+    runtime::{Choice, Decision, Field, Projection, Row, State},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -284,7 +284,8 @@ impl Player {
         }
 
         let mut state = self.seed.clone();
-        let mut history = vec![];
+        let mut history = Vec::with_capacity(count);
+        run.steps.reserve(request.picks.len());
         let mut inputs = BTreeMap::new();
         let mut projection = self
             .app
@@ -329,11 +330,6 @@ impl Player {
                     )
                 })?;
             self.app.validate_fields(choice, decision)?;
-            let call = Call {
-                channel: channel.to_owned(),
-                action: decision.action.clone(),
-                args: decision.args.clone(),
-            };
             history.push(choice.label.clone());
             if !choice.fields.is_empty() {
                 inputs.insert(i, choice.fields.clone());
@@ -341,7 +337,7 @@ impl Player {
             // Seed rows have version 1. Steps are numbered from 1 in the UI.
             state = self
                 .app
-                .play_step(&state, i as i64 + 2, call, &self.grants)
+                .play_step(state, i as i64 + 2, decision, channel, &self.grants)
                 .with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
             projection = self
                 .app

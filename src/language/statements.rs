@@ -3,18 +3,23 @@ use super::{expressions::ContextTypes, *};
 impl Parser<'_> {
     fn conditional(&mut self, cx: &ContextTypes) -> Result<Step> {
         let condition = self.expr(cx, &Kind::Bool)?;
-        let yes = self.block(cx.program, cx.contract, cx.scope.clone())?;
+        let yes = self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?;
         let no = if !self.eat("else") {
             vec![]
         } else if self.eat("if") {
             vec![self.conditional(cx)?]
         } else {
-            self.block(cx.program, cx.contract, cx.scope.clone())?
+            self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?
         };
         Ok(Step::If(condition, yes, no))
     }
 
-    pub(super) fn block(&mut self, p: &Program, c: &Contract, scope: Scope) -> Result<Vec<Step>> {
+    pub(super) fn block(
+        &mut self,
+        p: &Program,
+        c: &Contract,
+        scope: Cow<'_, Scope>,
+    ) -> Result<Vec<Step>> {
         self.expect("{")?;
         let mut cx = ContextTypes {
             program: p,
@@ -27,7 +32,7 @@ impl Parser<'_> {
                 let binding = self.name()?;
                 ensure!(
                     !cx.scope.contains_key(&binding)
-                        && !cx.scope.contains_key(&format!("{binding}.id")),
+                        && !cx.scope.contains_key(&qualified(&binding, "id")),
                     "Duplicate binding {binding}"
                 );
                 self.expect("=")?;
@@ -40,7 +45,7 @@ impl Parser<'_> {
                         .with_context(|| format!("Expected a reply from {effect}"))?;
                     ensure!(c.needs.contains(&effect), "Must declare {effect}");
                     let args = self.args(&cx, &p.effects[&effect])?;
-                    cx.scope.insert(binding.clone(), output.clone());
+                    cx.scope.to_mut().insert(binding.clone(), output.clone());
                     Step::Await(binding, effect, args)
                 } else if p.tables.contains_key(self.peek())
                     && self.words.get(self.pos + 1).is_some_and(|x| x.1 == ".")
@@ -52,11 +57,11 @@ impl Parser<'_> {
                     self.expect("(")?;
                     let id = self.expr(&cx, &Kind::Int)?;
                     self.expect(")")?;
-                    cx.scope = cx.row_scope(&table, &binding)?;
+                    cx.bind_row(&table, &binding)?;
                     Step::Get(binding, table, id)
                 } else {
                     let (expr, ty) = self.infer(&cx, 0)?;
-                    cx.scope.insert(binding.clone(), ty);
+                    cx.scope.to_mut().insert(binding.clone(), ty);
                     Step::Bind(binding, expr)
                 }
             } else if self.eat("if") {
@@ -65,7 +70,7 @@ impl Parser<'_> {
                 let binding = self.name()?;
                 ensure!(
                     !cx.scope.contains_key(&binding)
-                        && !cx.scope.contains_key(&format!("{binding}.id")),
+                        && !cx.scope.contains_key(&qualified(&binding, "id")),
                     "Duplicate binding {binding}"
                 );
                 self.expect("in")?;
@@ -74,16 +79,21 @@ impl Parser<'_> {
                     && self.words.get(self.pos + 1).is_some_and(|x| x.1 == "{")
                 {
                     let table = self.name()?;
-                    let nested = cx.row_scope(&table, &binding)?;
-                    Step::ForRows(binding, table, self.block(p, c, nested)?)
+                    let mut nested = ContextTypes {
+                        program: p,
+                        contract: c,
+                        scope: Cow::Borrowed(&cx.scope),
+                    };
+                    nested.bind_row(&table, &binding)?;
+                    Step::ForRows(binding, table, self.block(p, c, nested.scope)?)
                 } else {
                     let (items, ty) = self.infer(&cx, 0)?;
                     let Kind::Vector(inner) = ty else {
                         bail!("Expected a Vec or table for iteration")
                     };
-                    let mut nested = cx.scope.clone();
+                    let mut nested = cx.scope.as_ref().clone();
                     nested.insert(binding.clone(), *inner);
-                    Step::For(binding, items, self.block(p, c, nested)?)
+                    Step::For(binding, items, self.block(p, c, Cow::Owned(nested))?)
                 }
             } else if c.rendering {
                 Step::Render(Box::new(self.display(&cx)?))
@@ -126,7 +136,7 @@ impl Parser<'_> {
                     .get(&table)
                     .with_context(|| format!("Unknown statement or table {table}"))?;
                 ensure!(
-                    c.needs.contains(&format!("{table}.write")),
+                    c.needs.contains(&qualified(&table, "write")),
                     "Must declare {table}.write"
                 );
                 self.expect(".")?;

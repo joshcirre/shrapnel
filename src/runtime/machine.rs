@@ -1,7 +1,10 @@
 use super::*;
 use crate::language::Assignments;
 use anyhow::bail;
+use std::fmt::Write as _;
 use std::{borrow::Cow, collections::BTreeSet};
+mod locals;
+use locals::{Local, Locals};
 pub(super) mod screen;
 
 #[derive(Default)]
@@ -59,11 +62,21 @@ impl Reads {
     }
 }
 
+/// Outputs needed by the caller. All modes evaluate the same program,
+/// including provider checks, instruction limits and every await.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    Decisions,
+    #[cfg(any(feature = "native", feature = "playback"))]
+    Preview,
+    Journal,
+}
+
 struct Machine<'a> {
     app: &'a Program,
     state: Cow<'a, State>,
     version: i64,
-    observe: bool,
+    capture: Capture,
     seen: BTreeMap<String, Reads>,
     effects: Vec<Effect>,
     answers: &'a [Answer],
@@ -85,7 +98,7 @@ enum Flow {
 impl<'a> Machine<'a> {
     fn new(
         app: &'a Program,
-        state: &'a State,
+        state: Cow<'a, State>,
         version: i64,
         answers: &'a [Answer],
         grants: &'a Names,
@@ -93,9 +106,9 @@ impl<'a> Machine<'a> {
     ) -> Self {
         Self {
             app,
-            state: Cow::Borrowed(state),
+            state,
             version,
-            observe: false,
+            capture: Capture::Decisions,
             answers,
             grants,
             channel,
@@ -116,10 +129,12 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
-    fn values(&mut self, args: &Assignments, vars: &Row) -> Result<Row> {
-        args.iter()
-            .map(|(k, e)| Ok((k.clone(), self.eval(e, vars)?)))
-            .collect()
+    fn values(&mut self, args: &Assignments, vars: &Locals<'_, '_>) -> Result<Row> {
+        let mut row = Row::new();
+        for (key, expr) in args {
+            row.insert(key.clone(), self.eval(expr, vars)?);
+        }
+        Ok(row)
     }
 
     fn scan(&mut self, table: &str) -> Result<&Table> {
@@ -130,62 +145,25 @@ impl<'a> Machine<'a> {
             .context("Instruction budget exhausted")?;
         // A projection never becomes a proposal. For a persistent action,
         // record all dependencies, including rows excluded by a filter.
-        if self.observe {
+        if self.capture == Capture::Journal {
             self.seen.entry(table.to_owned()).or_default().all = true;
         }
         Ok(rows)
     }
 
-    fn bind_record(vars: &mut Row, binding: &str, record: &Record) {
-        vars.insert(format!("{binding}.$revision"), record.version.into());
-        vars.extend(
-            record
-                .fields
-                .iter()
-                .map(|(k, v)| (format!("{binding}.{k}"), v.clone())),
-        );
-    }
-
-    // Loop bindings change value at each iteration. Reuse the owned names
-    // and map nodes instead of reconstructing the enclosing scope per row.
-    fn rebind(vars: &mut Row, name: &str, value: Value) {
-        if let Some(slot) = vars.get_mut(name) {
-            *slot = value;
-        } else {
-            vars.insert(name.to_owned(), value);
-        }
-    }
-
-    fn invoke(&mut self, name: &str, mut args: Row) -> Result<Value> {
+    fn invoke(&mut self, name: &str, args: Row) -> Result<Value> {
         let f = &self.app.functions[name];
-        match self.block(&f.body, &mut args)? {
+        match self.block(&f.body, &mut Locals::with_args(&args))? {
             Flow::Return(v) => Ok(v),
             _ => bail!("Missing return in {name}"),
         }
     }
 
-    fn eval(&mut self, e: &Expr, vars: &Row) -> Result<Value> {
+    fn eval(&mut self, e: &Expr, vars: &Locals<'_, '_>) -> Result<Value> {
         self.tick()?;
         Ok(match e {
             Expr::Value(v) => v.clone(),
-            Expr::Ref(key) => {
-                let mut path = key.as_str();
-                let mut fields = vec![];
-                let mut value = loop {
-                    if let Some(value) = vars.get(path) {
-                        break value;
-                    }
-                    let (root, field) = path
-                        .rsplit_once('.')
-                        .with_context(|| format!("Missing {key}"))?;
-                    fields.push(field);
-                    path = root;
-                };
-                for part in fields.into_iter().rev() {
-                    value = value.get(part).context("Missing field")?;
-                }
-                value.clone()
-            }
+            Expr::Ref(key) => vars.read(key)?,
             Expr::Compare(a, equal, b) => {
                 ((self.eval(a, vars)? == self.eval(b, vars)?) == *equal).into()
             }
@@ -221,7 +199,12 @@ impl<'a> Machine<'a> {
                 }
             }
             Expr::Template(parts) => {
-                let mut text = String::new();
+                if let [Expr::Value(Value::String(s))] = parts.as_slice() {
+                    self.tick()?;
+                    ensure!(s.len() <= 1_048_576, "Text limit exceeded");
+                    return Ok(Value::String(s.clone()));
+                }
+                let mut text = String::with_capacity(32);
                 for part in parts {
                     if let Expr::Value(Value::String(s)) = part {
                         // Literal segments need no intermediate JSON string.
@@ -230,7 +213,7 @@ impl<'a> Machine<'a> {
                     } else {
                         match self.eval(part, vars)? {
                             Value::String(s) => text.push_str(&s),
-                            v => text.push_str(&v.to_string()),
+                            v => write!(text, "{v}")?,
                         }
                     }
                     ensure!(text.len() <= 1_048_576, "Text limit exceeded");
@@ -241,7 +224,13 @@ impl<'a> Machine<'a> {
                 let args = self.values(args, vars)?;
                 self.invoke(name, args)?
             }
-            Expr::Record(args) => Value::Object(self.values(args, vars)?.into_iter().collect()),
+            Expr::Record(args) => {
+                let mut fields = serde_json::Map::new();
+                for (key, expr) in args {
+                    fields.insert(key.clone(), self.eval(expr, vars)?);
+                }
+                Value::Object(fields)
+            }
             Expr::List(items) => Value::Array(
                 items
                     .iter()
@@ -313,26 +302,22 @@ impl<'a> Machine<'a> {
         })
     }
 
-    // Layout and condition blocks commonly introduce no locals. Only a
-    // declaration in this scope can require an independent variable map.
-    fn nested(&mut self, steps: &[Step], vars: &mut Row) -> Result<Flow> {
-        if steps
-            .iter()
-            .any(|step| matches!(step, Step::Bind(..) | Step::Get(..) | Step::Await(..)))
-        {
-            self.block(steps, &mut vars.clone())
-        } else {
-            self.block(steps, vars)
-        }
+    // Blocks can declare locals but cannot assign to the enclosing scope.
+    // Popping the declarations preserves outer bindings across sibling blocks.
+    fn nested(&mut self, steps: &'a [Step], vars: &mut Locals<'a, '_>) -> Result<Flow> {
+        let mark = vars.len();
+        let flow = self.block(steps, vars);
+        vars.truncate(mark);
+        flow
     }
 
-    fn block(&mut self, steps: &[Step], vars: &mut Row) -> Result<Flow> {
+    fn block(&mut self, steps: &'a [Step], vars: &mut Locals<'a, '_>) -> Result<Flow> {
         for step in steps {
             self.tick()?;
             match step {
                 Step::Bind(name, expr) => {
                     let value = self.eval(expr, vars)?;
-                    vars.insert(name.clone(), value);
+                    vars.bind(name, Local::Value(value));
                 }
                 Step::Fail(name) => return Err(Failure(name.clone()).into()),
                 Step::Return(expr) => return Ok(Flow::Return(self.eval(expr, vars)?)),
@@ -351,14 +336,12 @@ impl<'a> Machine<'a> {
                     let Value::Array(values) = self.eval(items, vars)? else {
                         bail!("Expected a Vec")
                     };
-                    if values.is_empty() {
-                        continue;
-                    }
-                    let mut nested = vars.clone();
                     for item in values {
                         self.tick()?;
-                        Self::rebind(&mut nested, name, item);
-                        let flow = self.nested(body, &mut nested)?;
+                        let mark = vars.len();
+                        vars.bind(name, Local::Value(item));
+                        let flow = self.block(body, vars)?;
+                        vars.truncate(mark);
                         if !matches!(flow, Flow::Next) {
                             return Ok(flow);
                         }
@@ -368,21 +351,11 @@ impl<'a> Machine<'a> {
                     // Freeze the records at loop entry, in ascending ID order.
                     // Writes in the body cannot extend or change this iteration.
                     let rows = self.scan(table)?.clone();
-                    if rows.is_empty() {
-                        continue;
-                    }
-                    let mut nested = vars.clone();
-                    let revision = format!("{name}.$revision");
-                    let fields: Vec<_> = self.app.tables[table]
-                        .iter()
-                        .map(|(key, _)| (key, format!("{name}.{key}")))
-                        .collect();
                     for record in rows.values() {
-                        Self::rebind(&mut nested, &revision, record.version.into());
-                        for (key, binding) in &fields {
-                            Self::rebind(&mut nested, binding, record.fields[*key].clone());
-                        }
-                        let flow = self.nested(body, &mut nested)?;
+                        let mark = vars.len();
+                        vars.bind(name, Local::Record(record.clone()));
+                        let flow = self.block(body, vars)?;
+                        vars.truncate(mark);
                         if !matches!(flow, Flow::Next) {
                             return Ok(flow);
                         }
@@ -393,10 +366,10 @@ impl<'a> Machine<'a> {
                     let record = self.state[table]
                         .get(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
-                    if self.observe {
+                    if self.capture == Capture::Journal {
                         self.seen.entry(table.clone()).or_default().point(id);
                     }
-                    Self::bind_record(vars, binding, record);
+                    vars.bind(binding, Local::Record(record.clone()));
                 }
                 Step::Require(pred, message) => {
                     if self.eval(pred, vars)? != true {
@@ -445,13 +418,13 @@ impl<'a> Machine<'a> {
                         } else {
                             self.invoke(provider, args)?
                         };
-                    vars.insert(binding.clone(), value);
+                    vars.bind(binding, Local::Value(value));
                 }
                 Step::Emit(name, params) => {
                     let provider = self.app.provider(name);
                     ensure!(provider != "disabled", "{name} disabled by provider");
                     let args = self.values(params, vars)?;
-                    if self.observe {
+                    if self.capture != Capture::Decisions {
                         self.effects.push(Effect {
                             effect: name.clone(),
                             args,
@@ -461,7 +434,12 @@ impl<'a> Machine<'a> {
                 }
                 Step::Update(table, key, assignments) => {
                     let id = self.eval(key, vars)?.as_i64().context("Invalid row ID")?;
-                    let changes = self.values(assignments, vars)?;
+                    // Evaluate all right-hand sides before mutating the row.
+                    // Its validated keys are already present in the table.
+                    let mut changes = Vec::with_capacity(assignments.len());
+                    for (key, expression) in assignments {
+                        changes.push((key, self.eval(expression, vars)?));
+                    }
                     let record = self
                         .state
                         .to_mut()
@@ -469,16 +447,19 @@ impl<'a> Machine<'a> {
                         .unwrap()
                         .get_mut(&id)
                         .with_context(|| format!("Missing {table} #{id}"))?;
-                    if self.observe {
+                    if self.capture == Capture::Journal {
                         self.seen.entry(table.clone()).or_default().point(id);
                     }
                     record.version = self.version;
-                    record.fields_mut().extend(changes);
+                    let fields = record.fields_mut();
+                    for (key, value) in changes {
+                        *fields.get_mut(key).context("Missing row field")? = value;
+                    }
                 }
                 Step::Insert(table, assignments) => {
                     let fields = self.values(assignments, vars)?;
                     let id = fields["id"].as_i64().context("Invalid row ID")?;
-                    if self.observe {
+                    if self.capture == Capture::Journal {
                         self.seen.entry(table.clone()).or_default().point(id);
                     }
                     let record = Record {
@@ -492,6 +473,37 @@ impl<'a> Machine<'a> {
             }
         }
         Ok(Flow::Next)
+    }
+
+    fn action(&mut self, name: &str, args: &Row) -> Result<Option<Wait>> {
+        let action = self
+            .app
+            .actions
+            .get(name)
+            .with_context(|| format!("Unknown action {name}"))?;
+        ensure!(
+            self.capture == Capture::Journal || !action.proposal,
+            "Proposals require a shared session. Use serve."
+        );
+        ensure!(
+            action.channels.contains(self.channel),
+            "{name} unavailable through {}",
+            self.channel
+        );
+        for need in &action.needs {
+            ensure!(self.grants.contains(need), "Missing grant {need}");
+        }
+        self.app.validate(&action.params, args)?;
+        let wait = match self.block(&action.body, &mut Locals::with_args(args))? {
+            Flow::Wait(request) => Some(request),
+            Flow::Next => None,
+            Flow::Return(_) => bail!("Unexpected return"),
+        };
+        ensure!(
+            self.answers.len() == self.cursor,
+            "Unused replies in journal"
+        );
+        Ok(wait)
     }
 }
 
@@ -527,61 +539,16 @@ impl Program {
         grants: &Names,
         answers: &[Answer],
     ) -> Result<Execution> {
-        self.interpret(state, version, call, grants, answers, true)
-    }
-
-    /// An offline journal stores only the decisions. Evaluate every guard,
-    /// effect argument and provider, but skip audit data nobody will consume.
-    pub(crate) fn play_step(
-        &self,
-        state: &State,
-        version: i64,
-        call: Call,
-        grants: &Names,
-    ) -> Result<State> {
-        let result = self.interpret(state, version, call, grants, &[], false)?;
-        ensure!(
-            result.wait.is_none(),
-            "Use a workflow run to save this wait"
+        let mut m = Machine::new(
+            self,
+            Cow::Borrowed(state),
+            version,
+            answers,
+            grants,
+            &call.channel,
         );
-        Ok(result.state)
-    }
-
-    fn interpret(
-        &self,
-        state: &State,
-        version: i64,
-        call: Call,
-        grants: &Names,
-        answers: &[Answer],
-        observe: bool,
-    ) -> Result<Execution> {
-        let action = self
-            .actions
-            .get(&call.action)
-            .with_context(|| format!("Unknown action {}", call.action))?;
-        ensure!(
-            observe || !action.proposal,
-            "Proposals require a shared session. Use serve."
-        );
-        ensure!(
-            action.channels.contains(&call.channel),
-            "{} unavailable through {}",
-            call.action,
-            call.channel
-        );
-        for need in &action.needs {
-            ensure!(grants.contains(need), "Missing grant {need}");
-        }
-        self.validate(&action.params, &call.args)?;
-        let mut m = Machine::new(self, state, version, answers, grants, &call.channel);
-        m.observe = observe;
-        let wait = match m.block(&action.body, &mut call.args.clone())? {
-            Flow::Wait(request) => Some(request),
-            Flow::Next => None,
-            Flow::Return(_) => bail!("Unexpected return"),
-        };
-        ensure!(answers.len() == m.cursor, "Unused replies in journal");
+        m.capture = Capture::Journal;
+        let wait = m.action(&call.action, &call.args)?;
         let (records, table_sizes) = Reads::collect(m.seen, state, &m.state, version);
         let effects = m.effects;
         Ok(Execution {
@@ -595,5 +562,48 @@ impl Program {
             },
             wait,
         })
+    }
+
+    /// A portable run owns its private state. Move it through the interpreter
+    /// so later decisions can reuse unshared rows and table paths in place.
+    pub(crate) fn play_step(
+        &self,
+        state: State,
+        version: i64,
+        decision: &Decision,
+        channel: &str,
+        grants: &Names,
+    ) -> Result<State> {
+        let mut m = Machine::new(self, Cow::Owned(state), version, &[], grants, channel);
+        let wait = m.action(&decision.action, &decision.args)?;
+        ensure!(wait.is_none(), "Use a workflow run to save this wait");
+        Ok(m.state.into_owned())
+    }
+
+    /// Playback only returns the next wait and preview effects. Keep the
+    /// recording borrowed and discard all local writes with the machine.
+    #[cfg(any(feature = "native", feature = "playback"))]
+    pub(crate) fn replay_preview(
+        &self,
+        state: &State,
+        call: &Call,
+        grants: &Names,
+        answers: &[Answer],
+    ) -> Result<(Option<Wait>, Vec<Effect>)> {
+        let mut m = Machine::new(
+            self,
+            Cow::Borrowed(state),
+            2,
+            answers,
+            grants,
+            &call.channel,
+        );
+        m.capture = Capture::Preview;
+        let wait = m.action(&call.action, &call.args)?;
+        ensure!(
+            m.effects.iter().all(|effect| effect.preview),
+            "Playback permits preview effects only"
+        );
+        Ok((wait, m.effects))
     }
 }

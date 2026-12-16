@@ -1,10 +1,15 @@
 //! The CLI and optional Cargo embedder resolve the same sibling modules.
 use anyhow::{Context, Result, ensure};
 
-pub(super) fn ident(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+/// The lexer groups only ASCII letters, digits and underscores into words.
+/// A raw module name below also needs its remaining bytes checked.
+pub(super) fn identifier_token(s: &str) -> bool {
+    matches!(s.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
         && !matches!(s, "true" | "false" | "__proto__")
+}
+
+fn ident(s: &str) -> bool {
+    identifier_token(s) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 pub(super) struct Bundle {

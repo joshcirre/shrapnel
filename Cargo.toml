@@ -45,7 +45,9 @@ tempfile = "3"
 
 [profile.web]
 inherits = "release"
-opt-level = "s"
+# This interpreter runs repeatedly for every replay, fork and screen update.
+# Use CARGO_PROFILE_WEB_OPT_LEVEL=s for size-constrained builds.
+opt-level = 2
 panic = "abort"
 lto = true
 codegen-units = 1

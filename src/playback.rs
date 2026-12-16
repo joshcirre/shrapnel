@@ -3,7 +3,7 @@
 //! A recording is trusted input, not a signed assertion about its author.
 use crate::{
     language::{Names, Program},
-    runtime::{Answer, Call, Execution, State, Wait},
+    runtime::{Answer, Call, Effect, State, Wait},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -52,65 +52,54 @@ impl Playback {
             grants,
             recording,
         };
-        let initial = playback.execute(&playback.recording.answers)?;
+        let (initial, _) = playback.execute(&playback.recording.answers)?;
         ensure!(
-            initial.wait.as_ref() == Some(&playback.recording.wait),
+            initial.as_ref() == Some(&playback.recording.wait),
             "The program no longer produces this review request"
         );
         Ok(playback)
     }
 
-    fn execute(&self, answers: &[Answer]) -> Result<Execution> {
-        let result = self.program.execute(
-            &self.seed,
-            2,
-            self.recording.call.clone(),
-            &self.grants,
-            answers,
-        )?;
-        ensure!(
-            result.entry.effects.iter().all(|effect| effect.preview),
-            "Playback permits preview effects only"
-        );
-        Ok(result)
+    fn execute(&self, answers: &[Answer]) -> Result<(Option<Wait>, Vec<Effect>)> {
+        self.program
+            .replay_preview(&self.seed, &self.recording.call, &self.grants, answers)
     }
 
     pub fn run(&self, request: Request) -> Result<Value> {
         let saved = &self.recording.answers;
         let through = request.through.unwrap_or(saved.len());
         let prefix = saved.get(..through).context("Unknown checkpoint")?;
-        let mut execution = self.execute(prefix)?;
+        let mut replies = std::borrow::Cow::Borrowed(prefix);
+        let (mut wait, mut effects) = self.execute(&replies)?;
         let replaced = request.answer.is_some();
         if let Some(value) = request.answer {
-            let next = execution.wait.take().context("No pending model request")?;
+            let next = wait.take().context("No pending model request")?;
             ensure!(
                 next.provider == "model",
                 "A model answer cannot approve a request"
             );
-            let mut replies = execution.entry.answers;
-            replies.push(Answer {
+            replies.to_mut().push(Answer {
                 request: next,
                 value,
             });
-            execution = self.execute(&replies)?;
+            (wait, effects) = self.execute(&replies)?;
         }
         if let Some(review) = request.approval {
             ensure!(
-                review.provider == "approval" && execution.wait.as_ref() == Some(&review),
+                review.provider == "approval" && wait.as_ref() == Some(&review),
                 "Review the current preview before approving"
             );
-            let mut replies = execution.entry.answers;
-            replies.push(Answer {
+            replies.to_mut().push(Answer {
                 request: review,
                 value: Value::Bool(true),
             });
-            execution = self.execute(&replies)?;
+            (wait, effects) = self.execute(&replies)?;
         }
         Ok(json!({
             "reused":through,
             "replaced":replaced,
-            "wait":execution.wait,
-            "effects":execution.entry.effects,
+            "wait":wait,
+            "effects":effects,
         }))
     }
 }
