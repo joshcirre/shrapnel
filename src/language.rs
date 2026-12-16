@@ -27,6 +27,27 @@ pub fn site_path(path: &str) -> Result<String> {
     Ok(path.to_owned())
 }
 
+pub fn section_id(name: &str) -> Result<String> {
+    ensure!(
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !name.starts_with("step-")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
+        "Use a section name such as replay or read-code. The step- prefix is reserved."
+    );
+    Ok(name.to_owned())
+}
+
+pub fn site_link(path: &str) -> Result<String> {
+    if let Some(name) = path.strip_prefix('#') {
+        section_id(name)?;
+        Ok(path.to_owned())
+    } else {
+        site_path(path)
+    }
+}
+
 impl Parser<'_> {
     fn site_path(&mut self) -> Result<String> {
         let path: String = serde_json::from_str(self.take()?).context("Use a quoted site path")?;

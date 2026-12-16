@@ -160,14 +160,18 @@ impl Machine<'_> {
                 }
                 return Ok(());
             }
-            Display::Group(kind, tone, body) => {
+            Display::Section(_, body) | Display::Group(_, _, body) => {
                 let start = self.projection.elements.len();
                 self.nested(body, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
                 let children = self.projection.elements.split_off(start);
-                let mut node = json!({"kind":kind, "tone":tone});
+                let mut node = match display {
+                    Display::Section(id, _) => json!({"kind":"section","id":id}),
+                    Display::Group(kind, tone, _) => json!({"kind":kind, "tone":tone}),
+                    _ => unreachable!(),
+                };
                 node["children"] = Value::Array(children);
                 node
             }

@@ -4,11 +4,11 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{compile_file, read_seed, site_path},
+    language::{compile_file, read_seed, section_id, site_link, site_path},
     play::{Frame, Request},
     room::App,
 };
-use std::{fmt::Write, fs, path::PathBuf};
+use std::{collections::BTreeSet, fmt::Write, fs, path::PathBuf};
 
 #[derive(Args)]
 pub struct Options {
@@ -18,6 +18,9 @@ pub struct Options {
     /// Site-relative path of an additional stylesheet, e.g. /assets/site.css
     #[arg(long, value_parser = site_path)]
     stylesheet: Option<String>,
+    /// Optional trusted, root-relative module for progressive enhancement
+    #[arg(long, value_parser = site_path)]
+    module: Option<String>,
     /// Site-relative path of a favicon
     #[arg(long, value_parser = site_path)]
     icon: Option<String>,
@@ -31,7 +34,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 // The root is last. A targeted branch hides it, including on browsers that
 // lack :has(). Back/forward, bookmarks and keyboard activation work natively.
-const BASE: &str = r#"body{font:1rem/1.5 system-ui;max-width:70rem;margin:auto;padding:1.5rem}img{max-width:100%}pre{overflow:auto}.row,.nav,.footer{display:flex;gap:1rem;flex-wrap:wrap}.button,.rewind{display:inline-block;margin:1em 1em 1em 0}.button span{display:block}.metric,.fact{display:flex;gap:.6em}.checkpoint{display:none}.checkpoint:target,.checkpoint:last-of-type{display:block}.checkpoint:target~.checkpoint:last-of-type{display:none}"#;
+const BASE: &str = r#"body{font:1rem/1.5 system-ui;max-width:70rem;margin:auto;padding:1.5rem}img{max-width:100%}pre{overflow:auto}.row,.nav,.footer{display:flex;gap:1rem;flex-wrap:wrap}.button,.rewind{display:inline-block;margin:1em 1em 1em 0}.button span{display:block}.metric,.fact{display:flex;gap:.6em}.checkpoint{display:none}.checkpoint:target,.checkpoint:last-of-type{display:block}.checkpoint:target~.checkpoint:last-of-type{display:none}.checkpoint:has(.section:target){display:block}.checkpoint:has(.section:target)~.checkpoint:last-of-type{display:none}"#;
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -41,25 +44,62 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn render(out: &mut String, nodes: &[Value], frame: &Frame, first_child: usize) -> Result<()> {
+#[derive(Default)]
+struct Sections {
+    step: usize,
+    names: BTreeSet<String>,
+    links: BTreeSet<String>,
+}
+
+impl Sections {
+    fn anchor(&self, name: &str) -> String {
+        if self.step == 0 {
+            name.to_owned()
+        } else {
+            format!("step-{}--{name}", self.step)
+        }
+    }
+}
+
+fn render(
+    out: &mut String,
+    nodes: &[Value],
+    frame: &Frame,
+    first_child: usize,
+    sections: &mut Sections,
+) -> Result<()> {
     for node in nodes {
         let kind = node["kind"].as_str().context("Missing screen element")?;
         let tone = node["tone"].as_str().unwrap_or("normal");
         let text = escape(node["text"].as_str().unwrap_or_default());
         let class = format!(r#"class="{kind}" data-tone="{tone}""#);
         match kind {
-            "nav" | "header" | "footer" | "row" | "grid" | "stack" | "split" | "panel"
-            | "notice" => {
+            "section" | "nav" | "header" | "footer" | "row" | "grid" | "stack" | "split"
+            | "panel" | "notice" => {
                 let tag = match kind {
-                    "nav" | "header" | "footer" => kind,
+                    "section" | "nav" | "header" | "footer" => kind,
                     _ => "div",
                 };
-                write!(out, "<{tag} {class}>")?;
+                if kind == "section" {
+                    let name = section_id(node["id"].as_str().context("Missing section name")?)?;
+                    ensure!(
+                        sections.names.insert(name.clone()),
+                        "Duplicate section {name}"
+                    );
+                    write!(
+                        out,
+                        r#"<section {class} id="{}" tabindex="-1">"#,
+                        sections.anchor(&name)
+                    )?;
+                } else {
+                    write!(out, "<{tag} {class}>")?;
+                }
                 render(
                     out,
                     node["children"].as_array().context("Missing children")?,
                     frame,
                     first_child,
+                    sections,
                 )?;
                 write!(out, "</{tag}>")?;
             }
@@ -76,14 +116,16 @@ fn render(out: &mut String, nodes: &[Value], frame: &Frame, first_child: usize) 
             "rule" => out.push_str("<hr>"),
             "image" | "link" => {
                 let image = kind == "image";
-                let path = site_path(
-                    node[if image { "src" } else { "href" }]
-                        .as_str()
-                        .context("Missing site path")?,
-                )?;
                 if image {
+                    let path = site_path(node["src"].as_str().context("Missing site path")?)?;
                     write!(out, r#"<img {class} src="{path}" alt="{text}">"#)?;
                 } else {
+                    let mut path =
+                        site_link(node["href"].as_str().context("Missing link target")?)?;
+                    if let Some(name) = path.strip_prefix('#') {
+                        sections.links.insert(name.to_owned());
+                        path = format!("#{}", sections.anchor(name));
+                    }
                     write!(out, r#"<a {class} href="{path}">{text}</a>"#)?;
                 }
             }
@@ -155,6 +197,9 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     if let Some(path) = options.icon {
         write!(html, r#"<link rel="icon" href="{path}">"#)?;
     }
+    if let Some(path) = options.module {
+        write!(html, r#"<script type="module" src="{path}"></script>"#)?;
+    }
     let mut paths = vec![(Vec::new(), None)];
     let mut pages = Vec::new();
     let mut bytes = html.len();
@@ -185,12 +230,20 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
             "A static page can have at most {MAX_PAGES} checkpoints. Use pack for open-ended screens."
         );
         let mut section = format!(r#"<main class="checkpoint" id="step-{step}" tabindex="-1">"#);
+        let mut sections = Sections {
+            step,
+            ..Default::default()
+        };
         render(
             &mut section,
             &frame.projection.elements,
             &frame,
             first_child,
+            &mut sections,
         )?;
+        if let Some(name) = sections.links.difference(&sections.names).next() {
+            bail!("No section named {name} at checkpoint {step}");
+        }
         if let Some(parent) = parent {
             write!(
                 section,

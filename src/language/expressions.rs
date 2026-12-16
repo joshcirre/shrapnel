@@ -183,6 +183,18 @@ impl Parser<'_> {
             self.expect("]")?;
             return Ok((Expr::List(items), Kind::Vector(Box::new(ty))));
         }
+        // A source or JSON example can contain braces without interpolating
+        // them. Keep "raw" usable as a normal binding before other tokens.
+        if self.peek() == "raw"
+            && self
+                .words
+                .get(self.pos + 1)
+                .is_some_and(|w| w.1.starts_with('"'))
+        {
+            self.take()?;
+            let value: String = serde_json::from_str(self.take()?)?;
+            return Ok((Expr::Value(value.into()), Kind::Text));
+        }
         if self.peek().starts_with('"') {
             let value: String = serde_json::from_str(self.take()?)?;
             if !value.contains('{') {

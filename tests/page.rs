@@ -163,3 +163,83 @@ fn invalid_paths_forms_and_unbounded_trees_do_not_produce_files() {
     }
     assert!(!dir.path().join("public/index.html").exists());
 }
+
+#[test]
+fn site_sections_support_local_links_and_literal_code_without_authorizing_remote_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r##"workspace Guide {
+      screen "Guide" {
+        nav { link "Example" to "#example" }
+        section "example" { code raw "fn how() { <never html> }" }
+      }
+    }"##;
+    let output = build(&dir, program, &["--module", "/assets/demo.js"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(dir.path().join("public/index.html")).unwrap();
+    assert!(html.contains(r##"href="#example""##));
+    assert!(html.contains(r#"id="example" tabindex="-1""#));
+    assert!(html.contains("fn how() { &lt;never html&gt; }"));
+    assert!(html.contains(r#"<script type="module" src="/assets/demo.js"></script>"#));
+    assert!(
+        !build(&dir, program, &["--module", "//example.com/track.js"])
+            .status
+            .success()
+    );
+    for source in [
+        program.replace("#example", "#typo"),
+        program.replace("example", "step-1"),
+        program.replace("example", "<form>"),
+        program.replace("nav {", r#"section "example" { } nav {"#),
+        program.replace("code raw", "code"),
+    ] {
+        assert!(!build(&dir, &source, &[]).status.success());
+    }
+}
+
+#[test]
+fn page_links_stay_on_the_selected_branch_and_each_target_is_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r##"workspace Example {
+      table visits { id: Int, n: Int }
+      expose web
+      action go() needs visits.write { visits.update(1, n: 1) }
+      screen "Two steps" needs visits.read {
+        let visit = visits.get(1)
+        link "Details" to "#details"
+        if visit.n == 0 { button "Continue" -> go() }
+        section "details" { metric "Visits" visit.n }
+      }
+    }"##;
+    fs::write(
+        dir.path().join("app.seed.json"),
+        r#"{"visits":[{"id":1,"n":0}]}"#,
+    )
+    .unwrap();
+    let result = build(&dir, program, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let file = dir.path().join("public/index.html");
+    let html = fs::read_to_string(&file).unwrap();
+    for name in ["details", "step-1--details"] {
+        assert_eq!(html.matches(&format!("id=\"{name}\"")).count(), 1);
+        assert_eq!(html.matches(&format!("href=\"#{name}\"")).count(), 1);
+    }
+    let broken = program.replace(
+        r#"section "details" { metric "Visits" visit.n }"#,
+        r#"if visit.n == 0 { section "details" { metric "Visits" visit.n } }"#,
+    );
+    let result = build(&dir, &broken, &[]);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("No section named details at checkpoint 1")
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), html);
+}

@@ -40,8 +40,10 @@ fn load(
         })?)
     };
     let marker = b"shrapnel_room_v1";
+    let playback = b"shrapnel_playback_v1";
     ensure!(
         bytes.starts_with(b"\0asm\x01\0\0\0")
+            && !bytes.windows(playback.len()).any(|w| w == playback)
             && bytes.windows(marker.len()).any(|w| w == marker) == sessions,
         "Expected the {name} WebAssembly runtime."
     );

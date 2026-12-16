@@ -38,6 +38,7 @@ pub enum Tone {
 pub enum Display {
     Audience(String, Vec<Step>),
     Group(String, Tone, Vec<Step>),
+    Section(String, Vec<Step>),
     Copy(String, Expr, Tone),
     Link(Expr, String, Tone),
     Image(String, Expr),
@@ -206,6 +207,14 @@ impl Parser<'_> {
     pub(super) fn display(&mut self, cx: &ContextTypes) -> Result<Display> {
         let kind = self.dotted()?;
         Ok(match kind.as_str() {
+            "section" => {
+                let name: String =
+                    serde_json::from_str(self.take()?).context("Use a quoted section name")?;
+                Display::Section(
+                    section_id(&name)?,
+                    self.block(cx.program, cx.contract, cx.scope.clone())?,
+                )
+            }
             "stack" | "row" | "grid" | "split" | "panel" | "notice" | "header" | "nav"
             | "footer" => {
                 let tone = self.tone()?;
@@ -229,7 +238,9 @@ impl Parser<'_> {
             "link" => {
                 let label = self.expr(cx, &Kind::Text)?;
                 self.expect("to")?;
-                Display::Link(label, self.site_path()?, self.tone()?)
+                let path: String =
+                    serde_json::from_str(self.take()?).context("Use a quoted link target")?;
+                Display::Link(label, site_link(&path)?, self.tone()?)
             }
             "image" => {
                 let path = self.site_path()?;

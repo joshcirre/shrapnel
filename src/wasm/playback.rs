@@ -1,0 +1,54 @@
+//! A host with no network, clock, storage, model or delivery imports.
+//! Source, seed and answers are supplied by the same trusted page build.
+use crate::{
+    language::compile,
+    playback::{Playback, Recording},
+};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+
+thread_local! {
+    static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) };
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    source: String,
+    seed: String,
+    recording: Recording,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn shrapnel_playback_v1() -> u32 {
+    1
+}
+
+pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
+    PLAYBACK.with_borrow_mut(|slot| match op {
+        0 => {
+            *slot = None;
+            let setup: Setup = serde_json::from_slice(bytes)?;
+            let program = compile(&setup.source)?;
+            let seed = program.seed(&setup.seed)?;
+            let grants = program.grants();
+            let player = Playback::new(program, seed, grants, setup.recording)?;
+            let result = player.run(Default::default())?;
+            *slot = Some(player);
+            Ok(result)
+        }
+        1 => slot
+            .as_ref()
+            .context("Load a recording first")?
+            .run(serde_json::from_slice(bytes)?),
+        2 => {
+            // A separate compiler check cannot replace the loaded recording.
+            let source: String = serde_json::from_slice(bytes)?;
+            let program = compile(&source)?;
+            Ok(json!({"workspace":program.workspace, "grants":program.grants()}))
+        }
+        _ => bail!("Unknown playback operation"),
+    })
+}

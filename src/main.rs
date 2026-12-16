@@ -58,6 +58,16 @@ enum Command {
     Worker(worker::Options),
     /// Publish a small screen and its finite button paths as static HTML
     Page(page::Options),
+    /// Inspect a recorded workflow from its seed, without opening a database
+    Playback {
+        recording: PathBuf,
+        /// Reuse this many answers (all by default)
+        #[arg(long)]
+        through: Option<usize>,
+        /// Supply one replacement JSON value for the next model request
+        #[arg(long, requires = "through")]
+        answer: Option<String>,
+    },
     /// Generate independent reviewer, agent and observer credentials locally
     Keys {
         #[arg(long, default_value = ".shrapnel/members.json")]
@@ -338,6 +348,12 @@ fn run(cli: Cli) -> Result<Value> {
         return pack::build(app_path, options);
     }
     let embedded = app_path.extension().is_some_and(|ext| ext == "sqlite");
+    if matches!(cli.command, Command::Playback { .. }) {
+        ensure!(
+            app_path.extension().is_some_and(|ext| ext == "shr") && cli.db.is_none(),
+            "Use a .shr file and its seed without --db."
+        );
+    }
     ensure!(
         !embedded || cli.db.is_none(),
         "A .sqlite workspace already contains its database. Omit --db."
@@ -363,6 +379,24 @@ fn run(cli: Cli) -> Result<Value> {
             "Unknown grant. Run check to list declared capabilities."
         );
         grants = subset;
+    }
+    if let Command::Playback {
+        recording,
+        through,
+        answer,
+    } = cli.command
+    {
+        use shrapnel::playback::{Playback, Request};
+        let file = fs::File::open(&recording).with_context(|| recording.display().to_string())?;
+        let recording = serde_json::from_reader(std::io::BufReader::new(file))
+            .with_context(|| recording.display().to_string())?;
+        let playback = Playback::new(p, seed, grants, recording)?;
+        let answer = answer.map(|v| serde_json::from_str(&v)).transpose()?;
+        return playback.run(Request {
+            through,
+            answer,
+            approval: None,
+        });
     }
     if matches!(cli.command, Command::Check) {
         let mut summary = json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
@@ -460,6 +494,7 @@ fn run(cli: Cli) -> Result<Value> {
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
         | Command::Page(_)
+        | Command::Playback { .. }
         | Command::Keys { .. }
         | Command::Worker(_)
         | Command::VerifySession
