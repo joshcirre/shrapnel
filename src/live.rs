@@ -240,6 +240,22 @@ fn open_local(
     Ok((session, path.display().to_string(), demo_source))
 }
 
+pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
+    let options = Options {
+        demo: true,
+        container: false,
+        cloud: false,
+        postgres: false,
+        port: Some(port),
+    };
+    serve(
+        file.to_owned(),
+        None,
+        Some(grants.into_iter().collect()),
+        options,
+    )
+}
+
 pub fn serve(
     file: PathBuf,
     db: Option<PathBuf>,

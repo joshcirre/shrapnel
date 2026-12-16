@@ -1,9 +1,11 @@
 //! A portable checkpoint of one suspended workflow, including its original
 //! tables. No file I/O, SQLite, inference or remote tools in the verifier.
 mod blocks;
+mod compatibility;
 #[cfg(any(feature = "native", feature = "host"))]
 pub mod host;
 pub use blocks::{Checkpoint, MAX_INPUT};
+pub use compatibility::{ABI, FEATURES, FORMAT, LEGACY};
 
 use crate::{
     language::{Program, compile},
@@ -34,8 +36,8 @@ pub struct Recovered {
 
 impl Image {
     #[cfg(any(feature = "native", feature = "host"))]
-    pub(crate) fn seal(&self) -> Result<Checkpoint> {
-        let checkpoint = Checkpoint::encode(&serde_json::to_vec(self)?)?;
+    pub(crate) fn seal(&self, program: &Program) -> Result<Checkpoint> {
+        let checkpoint = Checkpoint::encode(&serde_json::to_vec(self)?, program)?;
         // Refuse to hand out a checkpoint a fresh host cannot verify.
         checkpoint.recover(None, None)?;
         Ok(checkpoint)
@@ -94,6 +96,7 @@ impl Checkpoint {
         let (bytes, repaired) = self.decode(expected)?;
         let image: Image = serde_json::from_slice(&bytes)?;
         let program = compile(&image.source)?;
+        let runtime = self.requirements(&program)?;
         image.validate(&program)?;
         let answers = &image.entry.answers;
         let keep = through.unwrap_or(answers.len());
@@ -112,6 +115,7 @@ impl Checkpoint {
             .as_ref()
             .context("Expected a pending request")?;
         let report = json!({
+            "format": self.format, "runtime":runtime,
             "verified":true, "digest":self.digest, "blocks":self.count(), "repaired_block":repaired,
             "workspace":program.workspace, "action":image.entry.call.action,
             "source_digest":crate::sha256(image.source.as_bytes()),

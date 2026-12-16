@@ -57,7 +57,7 @@ fn fresh(path: &Path) -> Result<fs::File> {
         .with_context(|| format!("Use a new file for {}", path.display()))
 }
 
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let metadata = path.metadata()?;
     ensure!(
         metadata.is_file() && metadata.len() <= limit as u64,
@@ -92,7 +92,11 @@ pub fn recover(options: Recover) -> Result<Value> {
 
 pub fn save(store: &Store, id: i64, through: Option<usize>, out: &Path) -> Result<Value> {
     let checkpoint = store.save_run(id, through)?;
-    let bytes = serde_json::to_vec(&checkpoint)?;
+    write_checkpoint(&checkpoint, out)
+}
+
+pub fn write_checkpoint(checkpoint: &Checkpoint, out: &Path) -> Result<Value> {
+    let bytes = serde_json::to_vec(checkpoint)?;
     ensure!(bytes.len() <= MAX_INPUT, "Checkpoint too large");
     // A watcher may copy each new .shrun to another machine. Only publish
     // the final name after all bytes are durable, without replacing a backup.

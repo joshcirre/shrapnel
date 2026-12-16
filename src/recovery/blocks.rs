@@ -1,11 +1,11 @@
 //! The digest is over the original bytes. Block order and parity are transport
 //! details. Only a digest kept separately can establish which bytes to trust.
-use crate::sha256 as hash;
+use super::compatibility::{FORMAT, LEGACY, Requirements};
+use crate::{language::Program, sha256 as hash};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
-const FORMAT: &str = "shrapnel.checkpoint/1";
 const BLOCK: usize = 512;
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
 pub const MAX_INPUT: usize = 4 * 1024 * 1024;
@@ -20,7 +20,9 @@ struct Block {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    format: String,
+    pub(super) format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime: Option<Requirements>,
     length: usize,
     pub digest: String,
     hashes: Vec<String>,
@@ -36,7 +38,7 @@ fn xor(parity: &mut [u8], bytes: &[u8]) {
 
 impl Checkpoint {
     #[cfg(any(feature = "native", feature = "host"))]
-    pub(super) fn encode(bytes: &[u8]) -> Result<Self> {
+    pub(super) fn encode(bytes: &[u8], program: &Program) -> Result<Self> {
         ensure!(
             (1..=MAX_PAYLOAD).contains(&bytes.len()),
             "A checkpoint can hold up to 2 MiB"
@@ -54,6 +56,10 @@ impl Checkpoint {
         }
         Ok(Self {
             format: FORMAT.into(),
+            runtime: Some(Requirements::new(
+                program,
+                Some(env!("CARGO_PKG_VERSION").into()),
+            )),
             length: bytes.len(),
             digest: hash(bytes),
             hashes,
@@ -64,6 +70,18 @@ impl Checkpoint {
 
     pub fn count(&self) -> usize {
         self.hashes.len()
+    }
+
+    pub(super) fn requirements(&self, program: &Program) -> Result<Requirements> {
+        // Compute the requirements again from the verified program. A header
+        // is a compatibility hint, never a grant or proof of provenance.
+        let writer = self.runtime.as_ref().and_then(|r| r.writer.clone());
+        let actual = Requirements::new(program, writer);
+        ensure!(
+            self.runtime.as_ref().is_none_or(|saved| saved == &actual),
+            "Checkpoint requirements do not match its program"
+        );
+        Ok(actual)
     }
 
     /// Drop one actual data block and reverse the remaining transport order.
@@ -85,11 +103,18 @@ impl Checkpoint {
     }
 
     pub(super) fn decode(&self, expected: Option<&str>) -> Result<(Vec<u8>, Option<usize>)> {
-        ensure!(self.format == FORMAT, "Unsupported checkpoint format");
         ensure!(
             expected.is_none_or(|s| s == self.digest),
             "Unexpected checkpoint digest"
         );
+        match (self.format.as_str(), &self.runtime) {
+            (LEGACY, None) => (),
+            (FORMAT, Some(runtime)) => runtime.check()?,
+            (LEGACY | FORMAT, _) => anyhow::bail!("Invalid checkpoint runtime header"),
+            _ => anyhow::bail!(
+                "Unsupported checkpoint format. Use a compatible Shrapnel release. This build reads {LEGACY} and {FORMAT}."
+            ),
+        }
         let count = self.count();
         ensure!(
             (1..=MAX_PAYLOAD).contains(&self.length)

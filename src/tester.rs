@@ -96,6 +96,19 @@ fn suite(path: &Path, allow: Option<&[String]>) -> Result<Suite> {
         workspace: Some(program.workspace.clone()),
         tests: vec![],
     };
+    let recording = path.with_extension("test.json");
+    if path.extension().is_some_and(|ext| ext == "shr") && recording.try_exists()? {
+        let check = || -> Result<()> {
+            let bytes = crate::transfer::read(&recording, shrapnel::recovery::MAX_INPUT)?;
+            let trace: shrapnel::playback::Recording = serde_json::from_slice(&bytes)?;
+            trace.verify(&program, &state, &grants)
+        };
+        result.tests.push(Case::run(
+            "replay",
+            &recording.display().to_string(),
+            check(),
+        ));
+    }
     if program.screen.is_some() {
         let examples = program.examples.keys().cloned().collect::<Vec<_>>();
         let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
@@ -129,6 +142,9 @@ pub fn run(
     ensure!(db.is_none(), "Tests always use fresh seeds. Omit --db.");
     paths.extend(app);
     if paths.is_empty() {
+        if crate::project::local_app().is_none() && !Path::new("apps").try_exists()? {
+            anyhow::bail!("{}", crate::project::NO_PROJECT)
+        }
         paths.push(crate::project::local_app().unwrap_or_else(|| "apps".into()));
     }
     let mut files = BTreeSet::new();

@@ -5,6 +5,12 @@ use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeSet, fs, path::Path};
 use wasmparser::{ExternalKind, Parser, Payload};
 
+pub fn bundled() -> bool {
+    !include_bytes!(concat!(env!("OUT_DIR"), "/player.wasm")).is_empty()
+        && !include_bytes!(concat!(env!("OUT_DIR"), "/sessions.wasm")).is_empty()
+        && !include_bytes!(concat!(env!("OUT_DIR"), "/playback.wasm")).is_empty()
+}
+
 pub(crate) fn digest(text: &str) -> String {
     format!(
         "'sha256-{}'",

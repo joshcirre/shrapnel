@@ -129,7 +129,16 @@ test('a new worker can carry the same review from SQLite to Wasm and back', (t) 
       value
     );
   }
-  assert.deepEqual(current.checkpoint, example);
+  const { format, runtime, ...payload } = current.checkpoint;
+  assert.equal(format, 'shrapnel.checkpoint/2');
+  assert.equal(runtime.abi, 1);
+  assert.deepEqual(runtime.bindings, ['github.check/v1', 'github.evidence/v1']);
+  assert.deepEqual({ ...payload, format: 'shrapnel.checkpoint/1' }, example);
+  const newer = {checkpoint: current.checkpoint, digest};
+  assert.equal(host.inspect(newer).format, format);
+  assert.throws(() => host.inspect({
+    checkpoint: {...current.checkpoint, runtime: {...runtime, abi: 999}}, digest,
+  }), /interpreter ABI/);
   assert.deepEqual(current.wait, original.wait);
   const saved = { checkpoint: example, digest };
   assert.throws(() => host.inspect({ ...saved, digest: '0'.repeat(64) }));

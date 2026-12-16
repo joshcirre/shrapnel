@@ -1,4 +1,6 @@
 mod assets;
+mod demo;
+mod distribution;
 mod drive;
 mod live;
 mod pack;
@@ -23,8 +25,9 @@ use std::{fs, path::PathBuf};
 
 #[derive(Parser)]
 #[command(
-    version,
-    about = "Run a Shrapnel workspace. All effects are recorded locally."
+    version = env!("SHRAPNEL_BUILD_LABEL"),
+    about = "Run an agent, recover its work and try another decision.",
+    after_help = "Start here\n  shrapnel demo                       Reopen a real failed check offline\n  shrapnel new inbox --template agent  Write your first workflow\n  shrapnel doctor                     Check your installation"
 )]
 struct Cli {
     /// A .shr file, a saved .sqlite or @embedded. Defaults to app.shr in a new project.
@@ -42,8 +45,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Reopen Junior's investigation and compare plans offline
+    Demo(demo::Options),
+    /// Show the build, target and supported recording formats
+    Version {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check this executable and the local project's version pin
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a runnable project with typed forms, an agent trial and tests
-    New { directory: PathBuf },
+    New {
+        directory: PathBuf,
+        #[arg(long, value_enum, default_value_t = project::Template::Inbox)]
+        template: project::Template,
+    },
     /// Test examples and multi-participant scenarios, without a database
     Test {
         /// Program files or directories. Defaults to apps/
@@ -299,13 +318,18 @@ fn run(cli: Cli) -> Result<Value> {
         );
         return transfer::recover(options);
     }
-    if let Command::New { directory } = cli.command {
+    if let Command::New {
+        directory,
+        template,
+    } = cli.command
+    {
         ensure!(
             cli.app.is_none() && cli.db.is_none() && cli.allow.is_none(),
             "Use new with just the destination directory."
         );
-        return project::new(&directory);
+        return project::new(&directory, template);
     }
+    let implicit = cli.app.is_none();
     let app_path = cli
         .app
         .or_else(project::local_app)
@@ -324,6 +348,9 @@ fn run(cli: Cli) -> Result<Value> {
     }
     if let Command::Keys { out, with_export } = cli.command {
         return live::keys(&out, with_export);
+    }
+    if implicit && app_path == std::path::Path::new("apps/desk.shr") && !app_path.try_exists()? {
+        anyhow::bail!("{}", project::NO_PROJECT);
     }
     if let Command::Worker(options) = cli.command {
         ensure!(
@@ -554,10 +581,24 @@ fn run(cli: Cli) -> Result<Value> {
         }
         return Ok(if brief { result.brief() } else { json!(result) });
     }
-    if matches!(cli.command, Command::Dev { .. }) {
+    if let Command::Dev {
+        port,
+        container,
+        model_stdio,
+    } = &cli.command
+    {
+        if p.view.is_none()
+            && p.screen.is_some()
+            && !embedded
+            && !container
+            && !model_stdio
+            && cli.db.is_none()
+        {
+            return live::local_demo(&app_path, grants, *port);
+        }
         ensure!(
             p.view.is_some(),
-            "Add a view to use the database host, or run pack --serve for a screen"
+            "Use dev with a view or local screen. For a workflow, run shrapnel test or shrapnel playback app.test.json."
         );
     }
     let path = if embedded { Some(app_path) } else { cli.db }
@@ -567,7 +608,12 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::New { .. } | Command::Test { .. } | Command::Trial(_) => unreachable!(),
+        Command::Demo(_)
+        | Command::Version { .. }
+        | Command::Doctor { .. }
+        | Command::New { .. }
+        | Command::Test { .. }
+        | Command::Trial(_) => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
@@ -684,7 +730,23 @@ fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let comparing = matches!(cli.command, Command::Compare { .. });
     let driving = matches!(cli.command, Command::Drive { .. });
-    let result = if let Command::Test { paths, json } = cli.command {
+    let result = if matches!(
+        cli.command,
+        Command::Demo(_) | Command::Version { .. } | Command::Doctor { .. }
+    ) {
+        if cli.app.is_some() || cli.db.is_some() || cli.allow.is_some() {
+            Err(anyhow::anyhow!(
+                "Omit --app, --db and --allow for this command."
+            ))
+        } else {
+            match cli.command {
+                Command::Demo(options) => demo::run(options),
+                Command::Version { json } => distribution::version(json),
+                Command::Doctor { json } => distribution::doctor(json),
+                _ => unreachable!(),
+            }
+        }
+    } else if let Command::Test { paths, json } = cli.command {
         tester::run(paths, cli.app, cli.db, cli.allow, json)
     } else if let Command::Trial(options) = cli.command {
         trial::run(

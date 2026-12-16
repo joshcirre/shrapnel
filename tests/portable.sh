@@ -104,7 +104,9 @@ recover_in_linux --app /copy/repair.sqlite export-files --out /copy/before
 recover_in_linux --app /copy/repair.sqlite resume 1 --step 3 true | grep '"status": "completed"'
 recover_in_linux --app /copy/repair.sqlite export-files --out /copy/after
 recover_in_linux --app /copy/repair.sqlite save-run 1 --through 2 --out /copy/rebuilt.shrun
-cmp examples/on-call/review.shrun "$work/recovery/rebuilt.shrun"
+./shr recover examples/on-call/review.shrun --out "$work/legacy.sqlite" >/dev/null
+./shr --app "$work/legacy.sqlite" save-run 1 --out "$work/upgraded.shrun" >/dev/null
+cmp "$work/upgraded.shrun" "$work/recovery/rebuilt.shrun"
 cmp examples/on-call/alerts.mjs "$work/recovery/before/alerts.mjs"
 cmp examples/on-call/expected/alerts.mjs "$work/recovery/after/alerts.mjs"
 for name in before after; do

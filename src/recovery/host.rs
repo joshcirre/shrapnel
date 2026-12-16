@@ -119,7 +119,7 @@ fn finish(program: &Program, execution: Execution, origin: Origin) -> Result<Val
             entry: execution.entry,
             wait,
         };
-        result["checkpoint"] = json!(image.seal()?);
+        result["checkpoint"] = json!(image.seal(program)?);
     } else {
         ensure!(
             execution

@@ -1,7 +1,10 @@
 [package]
 name = "shrapnel"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
+license = "MIT"
+description = "A language and runtime for recoverable agent workflows"
+repository = "https://github.com/joshcirre/shrapnel"
 publish = false
 
 [lib]

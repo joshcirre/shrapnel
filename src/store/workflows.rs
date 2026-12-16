@@ -193,7 +193,7 @@ impl Store {
                 "Save a waiting run or choose an earlier --through step before approval",
             )?,
         }
-        .seal()
+        .seal(&self.program)
     }
 
     /// Called only on a freshly created DB. Keep row versions and the seed

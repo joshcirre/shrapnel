@@ -6,6 +6,24 @@ mod bundle;
 
 fn main() -> anyhow::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=SHRAPNEL_REVISION");
+    let version = std::env::var("CARGO_PKG_VERSION")?;
+    if let Ok(commit) = std::env::var("SHRAPNEL_REVISION") {
+        anyhow::ensure!(
+            commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()),
+            "SHRAPNEL_REVISION must be a full Git commit ID"
+        );
+        println!(
+            "cargo:rustc-env=SHRAPNEL_BUILD_LABEL={version} ({})",
+            &commit[..12]
+        );
+    } else {
+        println!("cargo:rustc-env=SHRAPNEL_BUILD_LABEL={version} (local)");
+    }
+    println!(
+        "cargo:rustc-env=SHRAPNEL_TARGET={}",
+        std::env::var("TARGET")?
+    );
     #[cfg(feature = "native")]
     runtimes()?;
     #[cfg(feature = "embed")]

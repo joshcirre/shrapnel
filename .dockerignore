@@ -3,6 +3,7 @@
 !apps/
 !examples/browser/
 !examples/on-call/
+!examples/junior-check/
 !tests/
 !Cargo.toml
 !Cargo.lock

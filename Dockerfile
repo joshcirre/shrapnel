@@ -6,6 +6,7 @@ COPY src src
 COPY tests tests
 COPY examples/browser examples/browser
 COPY examples/on-call examples/on-call
+COPY examples/junior-check/review.shrun examples/junior-check/review.shrun
 COPY apps apps
 RUN cargo test --locked
 RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \
@@ -17,6 +18,7 @@ RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build
     cargo build --locked --profile web --lib --no-default-features --features playback \
       --target wasm32-unknown-unknown --target-dir target/site-runtime
 ARG SHRAPNEL_EMBED=apps/fire-drill/live.shr
+ARG SHRAPNEL_REVISION
 RUN SHRAPNEL_WEB_TARGET=/build/target SHRAPNEL_EMBED="$SHRAPNEL_EMBED" \
     cargo build --locked --profile dist --features embed && \
     target/dist/shrapnel --app @embedded test

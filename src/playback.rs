@@ -33,28 +33,34 @@ pub struct Playback {
     recording: Recording,
 }
 
-impl Playback {
-    pub fn new(program: Program, seed: State, grants: Names, recording: Recording) -> Result<Self> {
+impl Recording {
+    pub fn verify(&self, program: &Program, seed: &State, grants: &Names) -> Result<()> {
         ensure!(
-            recording.answers.iter().all(|a| a.request.portable()),
+            self.answers.iter().all(|a| a.request.portable()),
             "Only recorded model replies and bound reads can be reused"
         );
         ensure!(
-            recording.wait.provider == "approval",
+            self.wait.provider == "approval",
             "The recording must stop before review"
         );
-        let playback = Self {
+        let (initial, _) = program.replay_preview(seed, &self.call, grants, &self.answers)?;
+        ensure!(
+            initial.as_ref() == Some(&self.wait),
+            "The program no longer produces this review request"
+        );
+        Ok(())
+    }
+}
+
+impl Playback {
+    pub fn new(program: Program, seed: State, grants: Names, recording: Recording) -> Result<Self> {
+        recording.verify(&program, &seed, &grants)?;
+        Ok(Self {
             program,
             seed,
             grants,
             recording,
-        };
-        let (initial, _) = playback.execute(&playback.recording.answers)?;
-        ensure!(
-            initial.as_ref() == Some(&playback.recording.wait),
-            "The program no longer produces this review request"
-        );
-        Ok(playback)
+        })
     }
 
     fn execute(&self, answers: &[Answer]) -> Result<(Option<Wait>, Vec<Effect>)> {

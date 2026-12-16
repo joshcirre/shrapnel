@@ -123,7 +123,17 @@ fn recover_recreates_the_exact_review_from_the_current_example_and_a_fresh_captu
     }
     let seal = saved(&["save-run", "1", "--out", "captured.shrun"]);
     assert_eq!(seal["digest"], example["digest"]);
-    assert_eq!(fs::read(dir.join("captured.shrun")).unwrap(), EXAMPLE);
+    let bytes = fs::read(dir.join("captured.shrun")).unwrap();
+    // Upgrading the transport preserves every payload byte, block and hash.
+    let mut captured: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(captured["format"], "shrapnel.checkpoint/2");
+    assert_eq!(
+        captured["runtime"]["requires"],
+        json!(["workflow/v1", "model/v1"])
+    );
+    captured.as_object_mut().unwrap().remove("runtime");
+    captured["format"] = json!("shrapnel.checkpoint/1");
+    assert_eq!(captured, serde_json::from_slice::<Value>(EXAMPLE).unwrap());
     fail(
         dir,
         &[
@@ -199,7 +209,7 @@ fn recover_recreates_the_exact_review_from_the_current_example_and_a_fresh_captu
     // approval and the later table contents never cross that boundary.
     let historical = new(&["save-run", "1", "--through", "2", "--out", "earlier.shrun"]);
     assert_eq!(historical["digest"], example["digest"]);
-    assert_eq!(fs::read(dir.join("earlier.shrun")).unwrap(), EXAMPLE);
+    assert_eq!(fs::read(dir.join("earlier.shrun")).unwrap(), bytes);
     fail(
         dir,
         &[
