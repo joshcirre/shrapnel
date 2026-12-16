@@ -56,6 +56,17 @@ For an offline assignment, return `{tenant, principal, target, recording: {check
 
 The verifier checks the embedded program against the installed source digest. To continue a known older compatible version, provide its exact source in `previousSources`. The worker replays the old code from the recording. Keep the corresponding interpreter build if the grammar or runtime changes. An unrecognized version stops instead of silently starting over.
 
+## Check portability across runtimes
+
+With Docker, Node, Rustup and Cloudflare's `workerd` executable installed, run the following from the repository root. Set `WORKERD_BIN` to an absolute path if needed. The first build may download dependencies.
+
+~~~sh
+docker build -t shrapnel:local .
+./integrations/junior/verify-portable.sh
+~~~
+
+The native CLI and a network-disabled Linux container independently choose `CompareParent` from the public recording. The script compares the two files byte for byte. A local Worker then resumes the two reads exported by Linux, makes the same choice and checks the resulting digest and pending approval. This exercises the interpreter on Workers without deploying a service or using a Cloudflare account.
+
 ## Test against the real Junior engine
 
 Use Node 24, pnpm, Rustup, a C toolchain and a local clone containing [this public release](https://github.com/getsentry/junior/tree/6043b19bd9fe46f3ab63079470a0b214ecc270b8).
