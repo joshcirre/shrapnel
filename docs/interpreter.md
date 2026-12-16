@@ -19,6 +19,8 @@ This compares the [prior interpreter](https://github.com/joshcirre/shrapnel/comm
 
 [Native samples](../bench/runtime/native.json) · [Rust harness](../examples/measure.rs)
 
+Each of the 40 paired native measurements (eight workloads × five rounds) cleared the 10% target. The smallest reduction was 11.69% in one round building 1,000 buttons. The table reports the change between medians, so it describes typical performance on this machine.
+
 Three changes removed repeated work.
 
 - **Reading a row.** A local name can refer to the exact record version read by the program. Reading a field no longer builds a map of every field. A later write leaves the earlier value intact. Small scopes use a stack. Larger generated programs get a name index after 64 bindings, so the thousandth lookup stays cheap.
@@ -50,6 +52,18 @@ The default `web` profile changed from `opt-level = "s"` to `2`. The site interp
 The fresh WebKit editor check took 484 µs before and 531 µs after. A [second run](../bench/runtime/webkit-check.json) targeting 96 ms batches measured 602 → 617 µs. Fresh checks include WebAssembly instance setup. The editor gives each check its own isolated instance. These results do not establish a speedup for that path.
 
 [Chromium 160](../bench/runtime/chromium.json) · [WebKit 27.2](../bench/runtime/webkit.json) · [Firefox 162](../bench/runtime/firefox.json) · [Matched size profile](../bench/runtime/matched.json)
+
+## Check a time budget
+
+Run the [checker](../bench/check.mjs) against the recorded samples with Node. It reads the saved measurements offline. To check your own build, run the comparison below first and substitute your files from `target/`.
+
+```sh
+node bench/check.mjs --each bench/runtime/native.json bench/runtime/journal.json
+node bench/check.mjs --min=10 bench/runtime/chromium.json bench/runtime/firefox.json
+node bench/check.mjs --min=10 bench/runtime/webkit.json
+```
+
+Each workload has to meet the target individually. The default requires a 10% drop between the two medians. `--each` also tests every paired round. `--min=0` checks for regressions. The checker exits with `1` on a missed target and `2` for invalid input. The WebKit command above intentionally reports the slower editor check and exits with `1`.
 
 ## Reproduce this comparison
 

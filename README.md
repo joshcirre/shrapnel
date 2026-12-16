@@ -326,7 +326,7 @@ cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknow
 cargo clippy --locked --no-default-features --features playback --lib --target wasm32-unknown-unknown -- -D warnings
 ./shr test website
 ./website/build.sh
-node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs
+node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/bench.mjs
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
 npm ci --prefix integrations/mcp
