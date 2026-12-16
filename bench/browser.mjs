@@ -14,6 +14,10 @@ const name=process.env.BROWSER||'chromium';
 const engine=require('playwright-core')[name];
 const baseline=process.argv[2]||'43006006ed3042935c184eb717ec7a8c3bb0d47f';
 const rounds=5;
+// Longer batches help when the browser rounds performance.now() to 1 ms.
+const minBatchMs=Number(process.env.MIN_BATCH_MS??8);
+const only=process.env.ONLY_CASE||null;
+assert.ok(Number.isInteger(minBatchMs) && minBatchMs>=1 && minBatchMs<=1000);
 const html=readFileSync('target/landing/index.html','utf8');
 const template=html.match(/<template data-shrapnel[^>]*>[\s\S]*?<\/template>/)?.[0];
 assert.ok(template,'Run ./website/build.sh first');
@@ -47,7 +51,7 @@ try {
       await page.setContent(template);
       await page.addScriptTag({content:bridge});
       console.error(name,round+1,'/',rounds,side);
-      const samples=await page.evaluate(async wasm=>{
+      const samples=await page.evaluate(async ({wasm,minBatchMs,only})=>{
         window.LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.textContent);
         LAB.wasm=wasm;
         const engine=await loadInterpreter();
@@ -65,6 +69,7 @@ try {
         };
         const measurements={};
         for(const [key,run] of Object.entries(cases)) {
+          if(only && only!==key)continue;
           const expected=run();
           for(let i=0;i<50;++i)run();
           let result;
@@ -74,13 +79,14 @@ try {
             return performance.now()-start;
           }
           let n=1;
-          while(time(n)<8 && n<65536)n*=2;
+          while(time(n)<minBatchMs && n<65536)n*=2;
           const times=Array.from({length:31},()=>Math.round(time(n)*1e6/n));
           if(JSON.stringify(result)!==JSON.stringify(expected))throw new Error(key+' was inconsistent');
           measurements[key]={result,times};
         }
         return measurements;
-      },deflateSync(modules[side]).toString('base64'));
+      },{wasm:deflateSync(modules[side]).toString('base64'),minBatchMs,only});
+      assert.ok(Object.keys(samples).length,'Unknown ONLY_CASE');
       await page.close();
       for(const [key,{result,times}] of Object.entries(samples)) {
         if(!cases.has(key))cases.set(key,{expected:result,before:[],after:[]});
@@ -97,7 +103,7 @@ try {
     case:key,before_ns:median(before),after_ns:median(after),before_runs_ns:before,after_runs_ns:after
   }));
   console.log(JSON.stringify({baseline,...environment(),browser:name,version:browser.version(),
-    profile_override:process.env.CARGO_PROFILE_WEB_OPT_LEVEL??null,
+    profile_override:process.env.CARGO_PROFILE_WEB_OPT_LEVEL??null,min_batch_ms:minBatchMs,only,
     modules:info,rounds,sample:'median of 31 warm batch means, ns/op',results},null,2));
 } finally {
   await browser.close();
