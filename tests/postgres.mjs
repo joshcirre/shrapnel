@@ -72,10 +72,10 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
     assert.deepEqual(await verify(reopened.url),result);
     await reopened.close();
 
-    const wrong = spawnSync(binary,['--app',join(root,'apps/rollout.shr'),'serve','--postgres'],{env,cwd,timeout:4000,encoding:'utf8'});
+    const wrong = spawnSync(binary,['--app',join(root,'apps/rollout.shr'),'serve','--postgres','--port','0'],{env,cwd,timeout:4000,encoding:'utf8'});
     assert.ok(wrong.status>0);
     assert.match(wrong.stderr,/different program/);
-    const insecure = spawnSync(binary,['--app','@embedded','serve','--postgres'],
+    const insecure = spawnSync(binary,['--app','@embedded','serve','--postgres','--port','0'],
       {env:{...env,DATABASE_URL:postgres.DATABASE_URL.replace('127.0.0.1','invalid.example')},cwd,timeout:4000,encoding:'utf8'});
     assert.ok(insecure.status>0);
     assert.match(insecure.stderr,/requires TLS/);

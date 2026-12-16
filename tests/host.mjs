@@ -24,7 +24,8 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
     temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
     db = join(temp,'room.sqlite');
   }
-  const args = postgres ? ['--app',app,'serve',cloud ? '--cloud' : '--postgres'] :
+  // Only cloud mode reads PORT. Keep local Postgres tests off the demo port.
+  const args = postgres ? ['--app',app,'serve',...cloud ? ['--cloud'] : ['--postgres','--port','0']] :
     ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port','0',...keys ? [] : ['--demo']];
   const env = {...process.env,PORT:'0'};
   if (postgres) Object.assign(env,postgres);
