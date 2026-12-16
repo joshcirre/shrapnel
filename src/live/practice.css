@@ -40,6 +40,13 @@ main { padding-top: 14px }
 #reviews .review > .text { font-size: 17px; color: var(--ink); overflow-wrap: anywhere }
 #reviews .notice .text { overflow-wrap: anywhere }
 #reviews .notice.danger { --red: #a22418; color: var(--red) }
+#reviews .draft-details { display: grid; gap: 12px; margin: 0 }
+#reviews .draft-details dt { margin-bottom: 3px; font-weight: 500 }
+#reviews .draft-details dd { margin: 0; line-height: 1.4; font-size: 17px; overflow-wrap: anywhere }
+#reviews .draft-details .current-data { padding-top: 11px; border-top: 1px solid var(--edge) }
+#reviews .draft-details .current-data dd { font-weight: 600 }
+#reviews .reason summary { cursor: pointer; padding-block: 6px; width: fit-content }
+#reviews .reason .text { padding-block: 4px }
 #workspace .flat, #workspace .log { min-height: 44px }
 @media (min-width: 801px) {
   #layout > aside { position: sticky; top: 14px; align-self: start }

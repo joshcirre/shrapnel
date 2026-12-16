@@ -22,14 +22,14 @@ const correction={kind:'move',id:9,street:'41 Maple St'};
 const increase={kind:'reprice',dollars:29};
 // The expected printed fields are independent of both implementations.
 const cases=[
-  ['Delivery address',[correction],{street:'41 Maple St'},true],
-  ['Recipient',[{kind:'rename',name:'Ada Chen'}],{name:'Ada Chen'},true],
-  ['Another address',[{kind:'move',id:10,street:'25 Birch Rd'}],{},false],
-  ['Nickname only',[{kind:'nickname',value:'House'}],{},true],
-  ['Change it back',[correction,{kind:'move',id:9,street:'14 Maple St'}],{},true],
-  ['No edits',[],{},false],
-  ['Price · label only',[increase],{},false],
-  ['Price · with delivery',[increase],{dollars:29},true],
+  ['address','Delivery address',[correction],{street:'41 Maple St'},true],
+  ['recipient','Recipient',[{kind:'rename',name:'Ada Chen'}],{name:'Ada Chen'},true],
+  ['office','Another address',[{kind:'move',id:10,street:'25 Birch Rd'}],{},false],
+  ['nickname','Nickname only',[{kind:'nickname',value:'House'}],{},true],
+  ['changed-back','Change it back',[correction,{kind:'move',id:9,street:'14 Maple St'}],{},true],
+  ['unchanged','No edits',[],{},false],
+  ['label','Price · label only',[increase],{},false],
+  ['courier','Price · with delivery',[increase],{dollars:29},true],
 ];
 
 function typescript(file,edits,policy,delivery) {
@@ -105,6 +105,13 @@ async function shrapnel(db,edits,delivery) {
     const review=before.reviews[0];
     assert.deepEqual(preview(review),initial);
     const held=review.status==='stale';
+    // A visitor can take over this very run before the first approval.
+    // Export only the short, synthetic input history, with its replay hash.
+    const prefix=await request('lead',{op:'verify'});
+    assert.ok(prefix.verified);
+    const recording=await request('lead',{op:'recording',after:0,through:prefix.events,digest:prefix.digest});
+    assert.equal(recording.steps.length,before.at);
+    assert.equal(recording.steps.at(-1).digest,prefix.digest);
     // Submit even a disabled approval, at the current head. This tests
     // the server's read check, independent of button state or old cursors.
     const decision=await approve(before.at,review.id,'first',held?409:200);
@@ -132,7 +139,7 @@ async function shrapnel(db,edits,delivery) {
     await host.close();
     const compare=JSON.parse(execFileSync(binary,['--app',app,'compare','--from',db],{cwd:root}));
     assert.equal(compare.matches,true);
-    return {first:held?null:final,final,events:journal.events,reason:review.reason,digest:journal.digest};
+    return {recording,outcome:{first:held?null:final,final,events:journal.events,reason:review.reason,digest:journal.digest}};
   } finally {
     for(const close of cleanup.reverse())await close();
   }
@@ -140,15 +147,18 @@ async function shrapnel(db,edits,delivery) {
 
 const tmp=mkdtempSync(join(tmpdir(),'shipping-check-'));
 const results=[];
+const recordings={};
 try {
-  for (const [i,[name,edits,expected,changedRow]] of cases.entries()) {
+  for (const [i,[key,name,edits,expected,changedRow]] of cases.entries()) {
     const delivery=Object.hasOwn(expected,'dollars');
     const correct={...original,...expected};
     const initial=delivery?{...original,dollars:9}:original;
     const db=tag=>join(tmp,i+'-'+tag+'.sqlite');
     const outputs={};
     for (const policy of ['order','text','versions','request']) outputs[policy]=typescript(db(policy),edits,policy,delivery);
-    outputs.shrapnel=await shrapnel(db('shrapnel'),edits,delivery);
+    const {recording,outcome}=await shrapnel(db('shrapnel'),edits,delivery);
+    recordings[key]=recording;
+    outputs.shrapnel=outcome;
     assert.deepEqual(outputs.order.first,initial);
     const sameLabel=original.street===correct.street && original.name===correct.name;
     assert.deepEqual(outputs.text.first,sameLabel?initial:null);
@@ -185,6 +195,7 @@ const inputs=Object.fromEntries(['shipping.shr','shipping.ts','shipping.seed.jso
   [name,createHash('sha256').update(read(name)).digest('hex')]));
 const artifacts={
   'compare.seed.json':{cases:rows,counts,session:[{id:1,selected:1,stage:0}]},
+  'shipping.recordings.json':recordings,
   'shipping.run.json':{format:'shipping-comparison/1',inputs,original,results,counts}
 };
 for (const [file,body] of Object.entries(artifacts)) {

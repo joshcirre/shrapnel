@@ -7,6 +7,7 @@ stage=$(mktemp -d target/landing.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 set -- --app website/home.shr site --out "$stage" \
   --practice /compare/try/=website/shipping.shr \
+  --practice-recordings /compare/try/=website/shipping.recordings.json \
   --project /demos/fire-drill/=apps/fire-drill/checkout.shr \
   --project /demos/fire-drill/=apps/fire-drill/handoff.shr \
   --project /demos/fire-drill/=apps/fire-drill/impact.shr \

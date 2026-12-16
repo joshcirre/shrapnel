@@ -2,7 +2,7 @@
 
 An agent makes a shipping label for Ada at **14 Maple St**. Ada corrects it to **41 Maple St** before you approve. The order number is still 42. The label is already wrong.
 
-[Try the same order five ways](https://shrapnel-lang.pages.dev/compare/) or [run the Shrapnel app with your own edits](https://shrapnel-lang.pages.dev/compare/try/).
+[Try the same order five ways](https://shrapnel-lang.pages.dev/compare/) or [take over Ada’s order](https://shrapnel-lang.pages.dev/compare/try/#run-address) just before approval.
 
 ## The short answer
 
@@ -39,7 +39,15 @@ Each row covers the same eight cases. Three changed what would be printed or boo
 - Raising the courier quote from $9 to $29 made no difference to a label-only draft. The quote was visible on screen.
 - With delivery included, that same edit mattered. Checking only the printed text accepted the old $9 request. The full request check and both record checks stopped it. The reviewer could then approve a fresh $29 request.
 
-See [all inputs, outputs, event counts and hashes](../website/shipping.run.json). The [comparison screen](../website/compare.shr) uses a [compact projection](../website/compare.seed.json) from those runs. Its buttons follow the recorded outcomes even with scripts off. The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) runs the actual Shrapnel program in WebAssembly, with an in-memory journal. Neither page runs Node or SQLite.
+See [all inputs, outputs, event counts and hashes](../website/shipping.run.json). The [comparison screen](../website/compare.shr) uses a [summary](../website/compare.seed.json) of those runs. Its buttons follow the recorded outcomes even with scripts off. The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) runs the actual Shrapnel program in WebAssembly, with an in-memory journal. Neither page runs Node or SQLite.
+
+## Take over the test
+
+Try the same $20 increase twice. Open [just the label](https://shrapnel-lang.pages.dev/compare/try/#run-label) and [the label with delivery](https://shrapnel-lang.pages.dev/compare/try/#run-courier). In the first, you can approve. In the second, the $9 draft is blocked. Choose **Request fresh draft** to see the $29 price before you decide.
+
+Each **Open this draft** link loads the [steps saved by the SQLite test](../website/shipping.recordings.json) up to the first approval attempt. Shrapnel runs those steps again in your tab. You can inspect the original draft, make new edits and approve or return it. Refresh to return to the same decision. To start from scratch, open the [empty desk](https://shrapnel-lang.pages.dev/compare/try/).
+
+The site build checks each recording against the program and seed. The browser tests download the history before taking the next step and compare every event and digest with the original. You can make the same check by choosing **Verify replay** and **Download recording**.
 
 ## What each app owns
 
@@ -100,7 +108,7 @@ node examples/shipping.mjs
 
 With a matching standalone executable, use `SHRAPNEL_BIN=/path/to/shrapnel node examples/shipping.mjs`. For just the eight Shrapnel scenarios, use `./shr test website/shipping.shr`.
 
-By default the runner compares its output byte for byte with the two checked-in result files. If the program or cases change, inspect the outcomes, run `node examples/shipping.mjs --write` and review the resulting diff. The [browser tests](../tests/browser/page.mjs) also exercise the generated decision tree and restore a two-room browser run into native SQLite.
+By default the runner compares its output byte for byte with the three checked-in files containing results, screen data and recordings. If the program or cases change, inspect the outcomes, run `node examples/shipping.mjs --write` and review the resulting diff. The [browser tests](../tests/browser/page.mjs) also exercise the generated decision tree and restore a two-room browser run into native SQLite.
 
 ## Limits
 

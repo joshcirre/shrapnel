@@ -204,7 +204,7 @@ async function start() {
     demo = true;
     byId('source').hidden = false;
     status('Checking examples');
-    await localSession.start();
+    const resumed = await localSession.start();
     const count = localSession.scenarios.length;
     if (count) byId('checks').textContent = count + (count === 1 ? ' test passed' : ' tests passed');
     const picker = byId('recording-file');
@@ -223,6 +223,10 @@ async function start() {
       }
     }));
     await join('Demo lead');
+    if (resumed && frame.reviews.length && matchMedia('(max-width: 800px)').matches) {
+      byId('reviews').focus({preventScroll:true});
+      byId('reviews').scrollIntoView({block:'start'});
+    }
     return;
   }
   const response = await fetch('/config',{cache:'no-store',redirect:'error'});

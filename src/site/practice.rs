@@ -1,11 +1,14 @@
 //! A practice room is a public program and seed with a disposable, in-memory
 //! host. A private Worker bundle or session database is never an input.
-use super::{Output, projects, public_runtime};
+use super::{Output, Root, projects, public_runtime};
 use crate::{assets, live};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use shrapnel::{language, room::Image};
+use shrapnel::{
+    language,
+    room::{App, Image, Journal},
+};
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub(super) const STYLE: &str = concat!(
@@ -16,7 +19,37 @@ pub(super) const STYLE: &str = concat!(
     include_str!("../live/practice.css")
 );
 
-fn page(file: &Path, wasm: &str, parent: &str) -> Result<(String, String)> {
+// Only the CLI can opt into publishing a set of recordings. Verify the
+// entire input history of each one against the bundled app before writing.
+// Keep the validated JSON as text, so JS cannot round 64-bit input values.
+fn recordings(app: &App, file: Option<&Path>) -> Result<BTreeMap<String, String>> {
+    let Some(file) = file else {
+        return Ok(BTreeMap::new());
+    };
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("Expected a recordings file")?;
+    ensure!(
+        name.ends_with(".json"),
+        "Use a JSON map of public recordings"
+    );
+    let source = Root::new(file)?.text(name)?;
+    let entries: BTreeMap<String, Value> = serde_json::from_str(&source)?;
+    ensure!(!entries.is_empty(), "Expected at least one recording");
+    entries
+        .into_iter()
+        .map(|(key, value)| {
+            language::section_id(&key)?;
+            let text = serde_json::to_string(&value)?;
+            Journal::from_recording(app, text.as_bytes(), None)
+                .with_context(|| format!("Cannot replay sample {key}"))?;
+            Ok((key, text))
+        })
+        .collect()
+}
+
+fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result<(String, String)> {
     // A single explicit source. No module traversal into the parent project.
     let source = fs::read_to_string(file)?;
     let program = language::compile(&source)?;
@@ -25,9 +58,9 @@ fn page(file: &Path, wasm: &str, parent: &str) -> Result<(String, String)> {
         grants: program.grants(),
         seed: language::read_seed(file)?,
     };
-    image.compile()?;
+    let recordings = recordings(&image.compile()?, samples)?;
     let checks = program.scenarios.keys().collect::<Vec<_>>();
-    let data = json!({"image":image, "scenarios":checks});
+    let data = json!({"image":image, "scenarios":checks, "recordings":recordings});
     let policy = format!(
         "default-src 'none'; script-src 'wasm-unsafe-eval' {}; style-src {}; img-src data:; base-uri 'none'; form-action 'none'",
         assets::digest(live::PRACTICE),
@@ -36,7 +69,7 @@ fn page(file: &Path, wasm: &str, parent: &str) -> Result<(String, String)> {
     let controls = format!(
         r#"<div class="practice">
         <a id="back" href="{parent}">Back to site</a>
-        <span>Refresh to start over.</span>
+        <span id="practice-note">Refresh to start over.</span>
         <span id="checks" role="status"></span>
         <button type="button" id="open-run" class="line">Open recording</button>
         <input type="file" id="recording-file" accept=".json,application/json" aria-label="Choose a recording" hidden>
@@ -69,9 +102,21 @@ fn page(file: &Path, wasm: &str, parent: &str) -> Result<(String, String)> {
 pub(super) fn publish(
     output: &mut Output,
     entries: &[String],
+    samples: &[String],
     session_wasm: Option<&Path>,
 ) -> Result<Value> {
     let groups = projects::groups(entries, "--practice")?;
+    let mut files_by_room = BTreeMap::new();
+    for mapping in samples {
+        let (route, path) = mapping
+            .split_once('=')
+            .context("Use --practice-recordings /path/=samples.json")?;
+        ensure!(groups.contains_key(route), "No practice room at {route}");
+        ensure!(
+            files_by_room.insert(route, Path::new(path)).is_none(),
+            "Use one recordings file per room"
+        );
+    }
     let mut rooms = BTreeMap::new();
     if !groups.is_empty() {
         let wasm = assets::sessions(session_wasm)?;
@@ -80,7 +125,7 @@ pub(super) fn publish(
         for (route, files) in groups {
             ensure!(files.len() == 1, "Use a single app per practice room");
             let parent = projects::parent(output, route);
-            let (name, html) = page(&files[0], &wasm, &parent)
+            let (name, html) = page(&files[0], files_by_room.remove(route), &wasm, &parent)
                 .with_context(|| format!("Building practice room {route}"))?;
             output.add(&format!("{}index.html", &route[1..]), html)?;
             rooms.insert(route, name);

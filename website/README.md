@@ -6,7 +6,7 @@
 
 The [walkthrough](https://shrapnel-lang.pages.dev/compare/) is a [Shrapnel screen](compare.shr) with a finite set of recorded decisions. Choose **Approve the old label**, then **See the fresh draft**. Try a courier price change with and without delivery. These choices work with scripts disabled.
 
-The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) runs [shipping.shr](shipping.shr) in memory with the session interpreter. Each tab starts fresh. Change an address, fork the history and use **Verify replay** to save a recording that the native CLI can restore. No data is submitted to a live room.
+The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) runs [shipping.shr](shipping.shr) in memory. Select **Open this draft** on any result to resume the SQLite test before approval. Compare [just the label](https://shrapnel-lang.pages.dev/compare/try/#run-label) and [the same label with delivery](https://shrapnel-lang.pages.dev/compare/try/#run-courier). Each tab has its own copy. Change an address, fork the history and use **Verify replay** to save a recording that the native CLI can restore. No data is submitted to a live room.
 
 ```sh
 node examples/shipping.mjs

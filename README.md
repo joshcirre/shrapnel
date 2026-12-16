@@ -4,7 +4,9 @@ Shrapnel is a language for apps where people and agents take turns. An agent can
 
 **[Would you ship this?](https://shrapnel-lang.pages.dev/compare/)** An agent made a label for 14 Maple St. The customer corrected it to 41 Maple St before you approved. Shrapnel remembers which records the draft used and checks them at approval.
 
-We ran the same order through four TypeScript checks and a Shrapnel proposal. Comparing the whole request in TypeScript caught all three outdated drafts with the fewest reviews. Shrapnel and TypeScript with record versions also asked for review twice when the result still matched. Shrapnel tracks those records automatically. [See the code and all eight cases](docs/shipping.md) or [try your own edits in the browser](https://shrapnel-lang.pages.dev/compare/try/).
+We ran the same order through four TypeScript checks and a Shrapnel proposal. Comparing the whole request in TypeScript caught all three outdated drafts with the fewest reviews. Shrapnel and TypeScript with record versions also asked for review twice when the result still matched. Shrapnel tracks those records automatically.
+
+[Take over the order](https://shrapnel-lang.pages.dev/compare/try/#run-address) just before approval. The browser picks up where the SQLite test left off. Change the address again or request a fresh draft. [See the code and all eight cases](docs/shipping.md).
 
 [Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
 

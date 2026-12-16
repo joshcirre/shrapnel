@@ -64,11 +64,7 @@ struct Recording {
 impl Journal {
     /// Replay typed inputs against the trusted program, never executable state
     /// supplied by the recording. Publish the result only after the last check.
-    pub(crate) fn from_recording(
-        app: &App,
-        bytes: &[u8],
-        expected_digest: Option<&str>,
-    ) -> Result<Self> {
+    pub fn from_recording(app: &App, bytes: &[u8], expected_digest: Option<&str>) -> Result<Self> {
         ensure!(
             bytes.len() <= MAX_RECORDING_BYTES,
             "Recording exceeds the session size limit."

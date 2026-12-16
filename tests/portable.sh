@@ -74,13 +74,15 @@ set -- --project /demos/box-office/=apps/box-office.shr \
   --project /demos/triage/=apps/triage.shr \
   --project /demos/rollout/=apps/rollout.shr
 ./shr --app website/home.shr site --out "$work/host-site" \
-  --practice /compare/try/=website/shipping.shr "$@" >/dev/null
+  --practice /compare/try/=website/shipping.shr \
+  --practice-recordings /compare/try/=website/shipping.recordings.json "$@" >/dev/null
 cp target/wasm32-unknown-unknown/web/shrapnel.wasm "$work/player.wasm"
 cp target/room-runtime/wasm32-unknown-unknown/web/shrapnel.wasm "$work/session.wasm"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
   -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
   --app /source/home.shr site --out /work/container-site \
   --practice /compare/try/=/source/shipping.shr --session-wasm /work/session.wasm \
+  --practice-recordings /compare/try/=/source/shipping.recordings.json \
   --wasm /work/host-site/assets/playback.wasm --player-wasm /work/player.wasm "$@" >/dev/null
 diff -qr "$work/host-site" "$work/container-site"
 echo "Linux and the native CLI emitted identical sites and demos from the same inputs."

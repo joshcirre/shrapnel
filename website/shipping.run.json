@@ -1,7 +1,7 @@
 {
   "format": "shipping-comparison/1",
   "inputs": {
-    "shipping.shr": "a11d18f749e4a4bd7f949b20986b617b468b4f1e4c719accc229e657629abfe2",
+    "shipping.shr": "7446528c1da80990f8d931c3af6766e5bd42a837a203a372c6beb5c945da50e6",
     "shipping.ts": "09c4c79fbb8143e44587bb64728060cbbae00cd7a53c456b7a90471cb9ce5356",
     "shipping.seed.json": "2adef574c70548aaf32a66afd77720c4c5f3aba19b32bf0e5d6c35018fe1fc10"
   },
@@ -81,7 +81,7 @@
           },
           "events": 4,
           "reason": "addresses #9 changed since the proposal. Review the latest record.",
-          "digest": "1bb07623bb8bd6777489578d352c6f4f2c995c7fe8501ec96eab697de83850b4"
+          "digest": "9deb54bb64eb8e9d31b7c9d9ffebe63d2557e2f4b4d7aa0cfa608b6164a50d21"
         }
       }
     },
@@ -154,7 +154,7 @@
           },
           "events": 4,
           "reason": "customers #7 changed since the proposal. Review the latest record.",
-          "digest": "f156f7b426203f0c1e2f323fd6aaf91bb5d8d2a5ae01ee4e97f98c7a3ca8f54f"
+          "digest": "f4bb19f5ea674acdf515c2252929067504aa3592588bf86f6e9aed83d8a7b009"
         }
       }
     },
@@ -244,7 +244,7 @@
           },
           "events": 3,
           "reason": null,
-          "digest": "5537cea98dafd22b03d4a3536cf9f54566f93e575e31a2a64ff6efc8b486a242"
+          "digest": "8ea557e1b98e573db4c65c0be3401929ecc27dcd0b3ffdc4c4fe2e04b6a24aa3"
         }
       }
     },
@@ -325,7 +325,7 @@
           },
           "events": 4,
           "reason": "addresses #9 changed since the proposal. Review the latest record.",
-          "digest": "1a452c9baeb907e24cc9d6fd9dd6a009df71a25c4a3397a20a0e6ec36ea450ac"
+          "digest": "1c95982439a335cd4a164ad98b06791283bcb0fe7f37ba07977766348a01132d"
         }
       }
     },
@@ -412,7 +412,7 @@
           },
           "events": 5,
           "reason": "addresses #9 changed since the proposal. Review the latest record.",
-          "digest": "f6eb8c8f9614c288054977cce6aae1fb729d80e70b596bb7d0ea48dcab5cdb90"
+          "digest": "5c2b8095feb49b55afa196384fde3dd86d1c97c99006ebe5df89f52a27730632"
         }
       }
     },
@@ -496,7 +496,7 @@
           },
           "events": 2,
           "reason": null,
-          "digest": "c2c620afad4a115777ffbac7775a5e70341fa47894417b51f9e0e8bfa0009dad"
+          "digest": "6cd3dbdec8b4714bf8236217f37c84f987ab6cf9679fcb5351b6b1c35458930f"
         }
       }
     },
@@ -585,7 +585,7 @@
           },
           "events": 3,
           "reason": null,
-          "digest": "ce5758b37a70047e6afd2ce9686a148e5b6d8ea9bcc9a1c6c03f14352c5dc969"
+          "digest": "39493afa0808a5b11bde332a84e81a441ad0aa942c6641165854747c8b5770f8"
         }
       }
     },
@@ -671,7 +671,7 @@
           },
           "events": 5,
           "reason": "quotes #42 changed since the proposal. Review the latest record.",
-          "digest": "f9072bc80ac5b988b6b2bcac625871243c11f0422de09ee775f26c417f07283c"
+          "digest": "03d9df32b2985d16a0fb05d3d3689a34f7ebd2f09c6064688f4b73c48c2f5cfa"
         }
       }
     }

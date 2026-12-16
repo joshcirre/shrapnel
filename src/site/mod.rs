@@ -35,6 +35,9 @@ pub struct Options {
     /// Publish a public in-memory review session and its seed. Never takes a database.
     #[arg(long = "practice", value_name = "/path/=app.shr")]
     practices: Vec<String>,
+    /// Embed named, public input recordings in a practice room. Never use private data.
+    #[arg(long, value_name = "/path/=samples.json", requires = "practices")]
+    practice_recordings: Vec<String>,
     /// Override the WebAssembly session runtime in practice rooms
     #[arg(long, requires = "practices")]
     session_wasm: Option<PathBuf>,
@@ -280,6 +283,7 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let practices = practice::publish(
         &mut output,
         &options.practices,
+        &options.practice_recordings,
         options.session_wasm.as_deref(),
     )?;
     let module = bridge::emit(spec)?;

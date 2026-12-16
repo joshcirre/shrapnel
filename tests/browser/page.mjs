@@ -371,6 +371,76 @@ async function shipping({open,engine}) {
   await check(small,'Would you ship this?');
 }
 
+async function resume({open,tmp,engine}) {
+  const seed=JSON.parse(read('/compare.seed.json'));
+  const recordings=JSON.parse(readFileSync(join(root,'website','shipping.recordings.json'),'utf8'));
+  const page=await open(engine==='firefox'?1280:390);
+  const seen=new Set();
+  for(const row of seed.cases) {
+    await page.goto(origin+'/compare/#cases');
+    await page.getByRole('link',{name:row.title,exact:true}).click();
+    const resume=page.getByRole('link',{name:'Open this draft',exact:true});
+    const path=await resume.getAttribute('href');
+    assert.ok(path.startsWith('/compare/try/#run-'));
+    assert.equal(await page.getByRole('link',{name:'Edit a copy',exact:true}).getAttribute('href'),path);
+    const name=path.split('#run-')[1];
+    seen.add(name);
+    const pending=recordings[name];
+    assert.ok(pending,row.title);
+    await resume.click();
+    await page.waitForURL(origin+path);
+    const review=page.locator('.review');
+    const approve=review.getByRole('button',{name:'Approve',exact:true});
+    await review.waitFor();
+    assert.equal(await approve.isEnabled(),row.shrapnel==='Approved');
+    assert.ok((await text(page,'#practice-note')).startsWith('Replayed '+pending.events+' step'));
+    assert.equal(await page.locator('#open-run').isVisible(),false);
+    if(row.reason) {
+      assert.ok(await review.locator('.draft-data dd').isVisible());
+      assert.match(await text(page,'.review .draft-data dd'),/Ada Lee · 14 Maple St/);
+      if(row.shrapnel==='Extra review') {
+        assert.equal(await review.locator('.current-data').count(),0);
+        assert.match(await text(page,'.review'),/details still match/);
+      } else {
+        assert.ok(await review.locator('.current-data dd').isVisible());
+        const current=await text(page,'.review .current-data dd');
+        assert.ok(current.includes(row.street)&&current.includes(row.name));
+        if(row.delivery)assert.ok(current.includes('$29 delivery'));
+      }
+      await review.getByText('Why was it blocked?').click();
+      assert.ok((await text(page,'.review')).includes(row.reason));
+    }
+    await layout(page);
+    if(row.id===1)await accessibility(page);
+    // The exact native SQLite prefix, including every event digest, should
+    // round-trip from the browser before this visitor takes a different path.
+    await click(page,'Verify replay');
+    await page.getByRole('heading',{name:'Replay verified'}).waitFor();
+    const file=await save(page,page.getByRole('button',{name:'Download recording'}),tmp);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),pending);
+    await page.keyboard.press('Escape');
+    if(row.shrapnel!=='Approved') await click(page,'Request fresh draft');
+    await review.getByText('Ready for review').waitFor();
+    await approve.click();
+    await page.getByRole('heading',{name:'Label approved',exact:true}).waitFor();
+    const result=await text(page,'#screen');
+    assert.ok(result.includes(row.street)&&result.includes(row.name),row.title);
+    if(row.delivery) {
+      const price=page.locator('#screen .metric').filter({hasText:'Delivery approved ($)'});
+      assert.equal(await price.locator('.value').textContent(),String(row.cost));
+    }
+  }
+  assert.deepEqual([...seen].sort(),Object.keys(recordings).sort());
+  // A new fragment must not replace an active room or load arbitrary input.
+  await page.evaluate(()=>{location.hash='run-nickname'});
+  await page.getByText(/Your work is still here/).waitFor();
+  await page.getByRole('heading',{name:'Label approved',exact:true}).waitFor();
+  await page.goto(origin+'/compare/');
+  await page.goto(origin+'/compare/try/#run-constructor');
+  await page.getByText(/Recording unavailable/).waitFor();
+  assert.equal(await page.locator('#rail .step').innerText(),'Step 00');
+}
+
 async function practice({open,tmp,engine,requests}) {
   const site=origin+'/compare/try/';
   const page=await open(1280);
@@ -396,7 +466,8 @@ async function practice({open,tmp,engine,requests}) {
     await review.getByText('Approval blocked').waitFor();
     assert.equal(await approve.isDisabled(),true);
     assert.ok((await text(view,'#screen')).includes(street));
-    assert.ok(!(await text(view,'.review')).includes(street));
+    assert.equal(await text(view,'.review .draft-data dd'),'Ada Lee · 14 Maple St');
+    assert.equal(await text(view,'.review .current-data dd'),'Ada Lee · '+street);
     if(view===page)await accessibility(view);
     await click(view,'Request fresh draft');
     await review.getByText('Ready for review').waitFor();
@@ -423,6 +494,8 @@ async function practice({open,tmp,engine,requests}) {
   await page.getByLabel('New quote',{exact:true}).fill('33');
   await click(page,'Change delivery quote');
   await page.getByText('Approval blocked').waitFor();
+  assert.match(await text(page,'.review .draft-data dd'),/\$9 delivery/);
+  assert.match(await text(page,'.review .current-data dd'),/\$33 delivery/);
   await click(page,'Request fresh draft');
   await page.getByText('Ready for review').waitFor();
   assert.ok((await text(page,'.review')).includes('$33 delivery'));
@@ -1461,6 +1534,7 @@ async function otherSites({open,tmp,requests}) {
 
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
   launch(engine,'shipping comparison, all six labels, two quote choices and approval history',shipping);
+  launch(engine,'resume each SQLite draft in the browser and verify all eight histories',resume);
   launch(engine,'practice room works offline, forks, checks the changed price and restores into native SQLite',practice);
   launch(engine,'demo gallery, three incidents, seat map, typed forms and release comparison',gallery);
   launch(engine,'demo run travels between the browser, a native agent and a disconnected copy',tickets);

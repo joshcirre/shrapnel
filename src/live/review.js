@@ -97,12 +97,17 @@ function impactDialog(result) {
 
 function reviewPanel(review) {
   const stale = review.status === 'stale';
+  const status = stale ? (localSession ? 'Out of date' : 'Stale') : 'Ready for review';
   const card = el('section','panel review' + (stale ? ' stale' : ''),
     el('div','row',el('span','label','Draft #' + review.id + ' · ' + review.author.id),
-      el('span','badge ' + (stale ? 'danger' : 'good'),stale ? 'Stale' : 'Ready for review')),
+      el('span','badge ' + (stale ? 'danger' : 'good'),status)),
     el('h2','',localSession ? review.label : review.previews.map(e => e.effect).join(' · ') || review.label));
-  if (review.detail) card.append(el('p','text',review.detail));
-  if (stale) card.append(el('div','notice danger',el('strong','','Approval blocked'),el('p','text',review.reason)));
+  const comparison = stale && localSession?.comparison(review,frame.sample);
+  if (comparison) card.append(...comparison);
+  else {
+    if (review.detail) card.append(el('p','text',review.detail));
+    if (stale) card.append(el('div','notice danger',el('strong','','Approval blocked'),el('p','text',review.reason)));
+  }
   const fields = el('dl','fields');
   for (const field of review.fields) {
     const value = typeof field.value === 'boolean' ? (field.value ? 'Yes' : 'No') : String(field.value);

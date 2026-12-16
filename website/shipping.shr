@@ -68,9 +68,9 @@ workspace Shipping {
       } else {
         title "Shipping label"
         if order.delivery {
-          text "Run the demo agent, then change the delivery price. See if you can still approve the old quote."
+          text "Compare the agent’s draft with the current price. A new quote needs a fresh draft. Nothing gets booked."
         } else {
-          text "Run the demo agent, then change the street before you approve. Use a made-up address. Nothing gets printed."
+          text "Compare the agent’s draft with the current address. Try changing the street before you approve. Use a made-up address. Nothing gets printed."
         }
       }
     }

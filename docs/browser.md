@@ -62,12 +62,15 @@ Use `--practice` for a screen with proposals, reviews and a session history. A v
 
 ```sh
 ./shr --app examples/browser/editor.shr site --out target/practice \
-  --practice /shipping/=website/shipping.shr
+  --practice /shipping/=website/shipping.shr \
+  --practice-recordings /shipping/=website/shipping.recordings.json
 ```
 
 Open `target/practice/shipping/index.html` in a browser, even with networking off. The page includes the session runtime used by the Worker. It compiles the program and runs its scenarios before opening an empty journal. Under **Verify replay** you can download the decisions. **Open recording** on a fresh page checks each step against the bundled program and seed. Refreshing clears the tab's journal.
 
-Each route takes one explicit, public, single-file `.shr` program and its optional adjacent `.seed.json`. Use fictional data. The browser contains the full source, seed and role definitions. Anyone can try every role. A recording includes participant IDs and any values entered. For separate users, durable storage and access control use [a hosted room](hosting.md).
+The optional `--practice-recordings` argument embeds a JSON object mapping names to [input recordings](../website/shipping.recordings.json). Use one file per practice route. Names follow the same rules as section IDs. The compiler checks every recording by replaying it against the app. Open `index.html#run-address` to continue the saved address test. A plain link to `index.html` starts empty. The fragment only selects a bundled name when the page loads. It cannot supply data or replace a run in progress.
+
+Each route takes one explicit, public, single-file `.shr` program and its optional adjacent `.seed.json`. Use fictional data. The browser contains the full source, seed and role definitions. Anyone can try every role. A recording includes participant IDs and any values entered. **All bundled recordings are public**, including ones with no links. For separate users, durable storage and access control use [a hosted room](hosting.md).
 
 Use `--session-wasm` to supply the sessions runtime explicitly. The [standalone executable](hosting.md#a-single-executable-for-local-use-and-packaging) includes it. The compiler accepts no SQLite or Worker bundle as a practice room source.
 
