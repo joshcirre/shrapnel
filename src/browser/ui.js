@@ -12,6 +12,11 @@ function el(tag,cls,...children) {
 }
 
 const paths = {
+  note:'M9 17V5L21 3v12M9 9L21 7M9 17a3.5 2.8 0 1 1-7 0 3.5 2.8 0 1 1 7 0M21 15a3.5 2.8 0 1 1-7 0 3.5 2.8 0 1 1 7 0',
+  undo:'M8 5l-5 5 5 5M3 10h11a6 6 0 0 1 0 12h-1',
+  switch:'M4 8h16l-4-4M20 16H4l4 4',
+  code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 3l-4 18',
+  stop:'M6 6h12v12H6z',
   play:'M7 4v16L20 12Z',
   back:'M12 5v14L2 12zM22 5v14l-10-7z',
   pause:'M6 5h4v14H6zM14 5h4v14h-4z',
@@ -69,4 +74,30 @@ function saveFile(name,text,type='text/plain') {
   a.click();
   a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+function copyField(label,value,multiline=false) {
+  const input=el(multiline?'textarea':'input','copy-value');
+  input.value=value;
+  input.readOnly=true;
+  if(multiline) input.rows=value.length>90?3:2;
+  input.setAttribute('aria-label',label);
+  input.addEventListener('click',()=>input.select());
+  const copy=button('Copy '+label,'icon-button',async()=>{
+    try {
+      await navigator.clipboard.writeText(value);
+      copy.replaceChildren(icon('check'));
+    } catch {
+      input.focus();
+      input.select();
+      copy.replaceChildren(icon('copy'));
+      copy.title='Selected for copying';
+    }
+    setTimeout(()=>{
+      copy.replaceChildren(icon('copy'));
+      copy.title='Copy '+label;
+    },1500);
+  },icon('copy'));
+  copy.title='Copy '+label;
+  return el('div','copy-field',input,copy);
 }

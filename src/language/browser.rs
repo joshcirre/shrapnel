@@ -12,6 +12,8 @@ pub struct Browser {
     pub assets: Vec<String>,
     pub pages: Vec<Page>,
     pub sources: Vec<String>,
+    pub comparison: Option<Comparison>,
+    pub prompt: Option<Prompt>,
     pub replay: Option<Replay>,
     pub editor: Option<Editor>,
     pub benchmark: Option<Benchmark>,
@@ -32,6 +34,48 @@ pub struct Page {
 pub struct Timeline {
     pub section: String,
     pub rewind: Option<String>,
+    pub instrument: Option<Instrument>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Instrument {
+    pub file: String,
+    pub beats: usize,
+    pub demo: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    pub section: String,
+    pub file: String,
+    pub original: String,
+    pub alternative: String,
+    pub metric: String,
+    pub prefix: Option<String>,
+    pub action: String,
+    pub explanation: String,
+    pub retest: Option<Retest>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Retest {
+    pub file: String,
+    pub target: i64,
+    pub action: String,
+    pub explanation: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Prompt {
+    pub section: String,
+    pub tasks: Vec<Task>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Task {
+    pub label: String,
+    pub text: Option<String>,
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -317,6 +361,101 @@ impl Parser<'_> {
         Ok(replay)
     }
 
+    fn comparison(&mut self, section: String) -> Result<Comparison> {
+        self.expect("from")?;
+        let file = self.public_file(&[".shr"])?;
+        self.expect("{")?;
+        self.expect("original")?;
+        let original = self.quoted()?;
+        self.expect("alternative")?;
+        let alternative = self.quoted()?;
+        ensure!(
+            original != alternative,
+            "Choose two different examples to compare"
+        );
+        self.expect("metric")?;
+        let metric = self.quoted()?;
+        let prefix = self.eat("prefix").then(|| self.quoted()).transpose()?;
+        self.expect("action")?;
+        let action = self.quoted()?;
+        self.expect("explain")?;
+        let explanation = self.quoted()?;
+        let retest = if self.eat("retest") {
+            let candidate = self.public_file(&[".shr"])?;
+            ensure!(file != candidate, "Retest with a different program");
+            self.expect("expect")?;
+            let sign = if self.eat("-") { "-" } else { "" };
+            let target = format!("{sign}{}", self.take()?)
+                .parse()
+                .context("Expected an Int target")?;
+            self.expect("action")?;
+            let action = self.quoted()?;
+            self.expect("explain")?;
+            Some(Retest {
+                file: candidate,
+                target,
+                action,
+                explanation: self.quoted()?,
+            })
+        } else {
+            None
+        };
+        self.expect("}")?;
+        Ok(Comparison {
+            section,
+            file,
+            original,
+            alternative,
+            metric,
+            prefix,
+            action,
+            explanation,
+            retest,
+        })
+    }
+
+    fn prompt(&mut self, section: String) -> Result<Prompt> {
+        self.expect("{")?;
+        let mut tasks = vec![];
+        let mut labels = Names::new();
+        while !self.eat("}") {
+            self.expect("task")?;
+            let label = self.quoted()?;
+            ensure!(
+                labels.insert(label.clone()),
+                "Duplicate prompt label {label}"
+            );
+            // The first task is also the static fallback for script-free pages.
+            let text = if tasks.is_empty() {
+                self.expect("from")?;
+                self.expect("panel")?;
+                None
+            } else {
+                self.expect("text")?;
+                Some(self.quoted()?)
+            };
+            let mut files = vec![];
+            if self.eat("include") {
+                self.public_list(&mut files, &[".shr", ".seed.json", ".run.json", ".txt"])?;
+            }
+            tasks.push(Task { label, text, files });
+        }
+        ensure!(!tasks.is_empty(), "Give the prompt a task");
+        Ok(Prompt { section, tasks })
+    }
+
+    fn instrument(&mut self) -> Result<Instrument> {
+        let file = self.public_file(&[".shr"])?;
+        self.expect("beats")?;
+        let beats = self
+            .take()?
+            .parse::<usize>()
+            .context("Expected an instrument length")?;
+        ensure!((2..=16).contains(&beats), "Use 2 to 16 beats");
+        let demo = self.eat("demo").then(|| self.quoted()).transpose()?;
+        Ok(Instrument { file, beats, demo })
+    }
+
     pub(super) fn browser(&mut self, program: &Program) -> Result<Browser> {
         self.expect("browser")?;
         self.expect("{")?;
@@ -382,13 +521,19 @@ impl Parser<'_> {
                     browser.history = true;
                 }
                 "shortcut" => browser.shortcuts.push((self.quoted()?, self.quoted()?)),
-                "editor" | "replay" | "benchmark" | "timeline" => {
+                "editor" | "replay" | "benchmark" | "timeline" | "compare" | "prompt" => {
                     let section = section_id(&self.quoted()?)?;
                     ensure!(
                         sections.insert(section.clone()),
                         "Duplicate browser section {section}"
                     );
                     match item {
+                        "compare" => {
+                            once(&mut browser.comparison, self.comparison(section)?, item)?
+                        }
+                        "prompt" => {
+                            once(&mut browser.prompt, self.prompt(section)?, item)?;
+                        }
                         "editor" => once(&mut browser.editor, self.editor(section)?, item)?,
                         "replay" => once(
                             &mut browser.replay,
@@ -398,7 +543,19 @@ impl Parser<'_> {
                         "timeline" => {
                             self.expect("voxels")?;
                             let rewind = self.eat("rewind").then(|| self.quoted()).transpose()?;
-                            once(&mut browser.timeline, Timeline { section, rewind }, item)?;
+                            let instrument = self
+                                .eat("instrument")
+                                .then(|| self.instrument())
+                                .transpose()?;
+                            once(
+                                &mut browser.timeline,
+                                Timeline {
+                                    section,
+                                    rewind,
+                                    instrument,
+                                },
+                                item,
+                            )?;
                         }
                         _ => {
                             self.expect("runs")?;
@@ -425,12 +582,25 @@ impl Parser<'_> {
                 _ => bail!("Unknown browser declaration {item}"),
             }
         }
+        let instrument = browser
+            .timeline
+            .as_ref()
+            .and_then(|t| t.instrument.as_ref());
         ensure!(
-            browser.editor.is_some() || browser.replay.is_some(),
-            "Add an editor or replay, or use page for static HTML"
+            browser.editor.is_some()
+                || browser.replay.is_some()
+                || browser.comparison.is_some()
+                || instrument.is_some(),
+            "Add an editor, comparison, instrument or replay, or use page for static HTML"
         );
         ensure!(
-            browser.replay.is_some() || browser.timeline.is_none() && browser.benchmark.is_none(),
+            instrument.is_none() || browser.sound,
+            "Enable sound for a block instrument"
+        );
+        ensure!(
+            browser.replay.is_some()
+                || (browser.timeline.is_none() || instrument.is_some())
+                    && browser.benchmark.is_none(),
             "A timeline or benchmark needs a replay"
         );
         let published = |name: &str| {
@@ -442,6 +612,20 @@ impl Parser<'_> {
         };
         if let Some(editor) = &browser.editor {
             published(&editor.file)?;
+        }
+        if let Some(prompt) = &browser.prompt {
+            for file in prompt.tasks.iter().flat_map(|task| &task.files) {
+                published(file)?;
+            }
+        }
+        if let Some(comparison) = &browser.comparison {
+            published(&comparison.file)?;
+            if let Some(retest) = &comparison.retest {
+                published(&retest.file)?;
+            }
+        }
+        if let Some(instrument) = instrument {
+            published(&instrument.file)?;
         }
         if let Some(replay) = &browser.replay {
             published(&replay.file)?;

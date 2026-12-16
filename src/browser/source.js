@@ -1,7 +1,7 @@
 // All source and responses are rendered as text nodes. Nothing in a
 // recording is interpreted as markup or executed as a script.
 function highlight(text,badLine=null) {
-  const keywords=new Set('action workspace screen section view provide needs effect emit expose let workflow fn if else enum struct table await return model true false preview approval cli web component title label caption text heading image badge panel stack code button link nav split footer row from show browser replay editor timeline benchmark history sources styles assets icon step change fork answer replace with shortcut audience offline online'.split(' '));
+  const keywords=new Set('action workspace screen section view provide needs effect emit expose let workflow fn if else enum struct table await return model true false preview approval cli web agent component title label caption text heading image badge panel stack code button link nav split footer row from show browser replay editor timeline benchmark history sources styles assets icon step change fork answer replace with shortcut audience offline online example expect require metric fact evidence for in form field compare original alternative prefix explain retest prompt task include voxels instrument beats demo rewind sound'.split(' '));
   return text.replace(/\n$/,'').split('\n').map((line,i)=>{
     const item=el('span',badLine===i+1?'line invalid':'line');
     item.dataset.line=i+1;
@@ -40,6 +40,12 @@ function showSheet(name,title,...nodes) {
   dialog.showModal();
   close.focus({preventScroll:true});
   return dialog;
+}
+
+// Wait until the old dialog has released focus and its labelled heading.
+function readFromSheet(sheet,file) {
+  sheet.addEventListener('close',()=>openSource(file),{once:true});
+  sheet.close('source');
 }
 
 function openSource(initial,startEditing=null) {

@@ -1,7 +1,7 @@
 function createVisit() {
   // This short, in-memory UI history is local to this tab. Older branches
   // stay reachable when a different interaction follows a restored step.
-  const entries=[{name:'Original page',section:LAB.timeline?.section??LAB.replay?.section??LAB.editor.section,parent:null}];
+  const entries=[{name:'Original page',section:LAB.timeline?.section??LAB.comparison?.section??LAB.replay?.section??LAB.editor.section,parent:null}];
   let current=0;
   const counter=el('span','visit-count','0');
   const history=button('','text-button history',show,icon('clock'),'History',counter);

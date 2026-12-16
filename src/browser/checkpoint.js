@@ -75,32 +75,6 @@ async function saveCheckpoint(id,control) {
   } finally {control.removeAttribute('aria-busy')}
 }
 
-function copyField(label,value,multiline=false) {
-  const input=el(multiline?'textarea':'input','copy-value');
-  input.value=value;
-  input.readOnly=true;
-  if(multiline) input.rows=value.length>90?3:2;
-  input.setAttribute('aria-label',label);
-  input.addEventListener('click',()=>input.select());
-  const copy=button('Copy '+label,'icon-button',async()=>{
-    try {
-      await navigator.clipboard.writeText(value);
-      copy.replaceChildren(icon('check'));
-    } catch {
-      input.focus();
-      input.select();
-      copy.replaceChildren(icon('copy'));
-      copy.title='Selected for copying';
-    }
-    setTimeout(()=>{
-      copy.replaceChildren(icon('copy'));
-      copy.title='Copy '+label;
-    },1500);
-  },icon('copy'));
-  copy.title='Copy '+label;
-  return el('div','copy-field',input,copy);
-}
-
 function openCheckpoint() {
   if(!workbench.run || $('dialog[open]')) return;
   transport.move(transport.step);

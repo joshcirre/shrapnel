@@ -5,9 +5,9 @@ workspace ShrapnelPreview {
       image "/assets/mark.svg" alt ""
       label "Shrapnel"
     }
-    title "Build agents\nyou can rewind."
-    text "A programming language for AI agents."
-    footer { label "3 replies reused · 0 new model calls" }
+    title "Build software\nyou can rewind."
+    text "A language for apps and AI agents."
+    footer { label "One decision. Two outcomes you can compare." }
     image "/assets/shrapnel.svg" alt "Orange blocks forming a cube"
   }
 }

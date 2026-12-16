@@ -2,6 +2,7 @@
 //! Source, seed and answers are supplied by the same trusted page build.
 use crate::{
     language::compile,
+    play::Player,
     playback::{Playback, Recording},
 };
 use anyhow::{Context, Result, bail};
@@ -11,6 +12,14 @@ use std::cell::RefCell;
 
 thread_local! {
     static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) };
+    static APP: RefCell<Option<Player>> = const { RefCell::new(None) };
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct App {
+    source: String,
+    seed: String,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +58,25 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
             let program = compile(&source)?;
             Ok(json!({"workspace":program.workspace, "grants":program.grants()}))
         }
+        // Interactive examples use the same player and decisions as the CLI.
+        // This slot is separate from the saved model conversation and the editor.
+        3 => APP.with_borrow_mut(|app| {
+            *app = None;
+            let App { source, seed } = serde_json::from_slice(bytes)?;
+            let program = compile(&source)?;
+            let state = program.seed(&seed)?;
+            let grants = program.grants();
+            *app = Some(Player::new(program, state, grants)?);
+            Ok(Value::Null)
+        }),
+        4 | 5 => APP.with_borrow(|app| {
+            let player = app.as_ref().context("Load an example first")?;
+            let frame = player.play(
+                serde_json::from_slice(bytes)?,
+                if op == 4 { "web" } else { "agent" },
+            )?;
+            Ok(frame.brief())
+        }),
         _ => bail!("Unknown playback operation"),
     })
 }

@@ -21,14 +21,22 @@ async function loadInterpreter() {
       new Uint8Array(api.memory.buffer,ptr,request.length).set(request);
       const size=api.invoke(op);
       const result=JSON.parse(decoder.decode(new Uint8Array(api.memory.buffer,api.output(),size)));
-      if(result.error) throw Object.assign(new Error(result.error), {location:result.location});
+      if(result?.error) throw Object.assign(new Error(result.error), {location:result.location});
       return result;
     };
   }
   // Untrusted edits get a fresh instance, no playback state and no host.
   const check=source=>instance()(2,source);
+  // Program text and any seed come only from the public site manifest.
+  // Each widget has its own memory, independent of the editor and replay.
+  const player=file=>{
+    const app=instance();
+    const seed=LAB.files[file.slice(0,-4)+'.seed.json']??'{}';
+    app(3,{source:LAB.files[file],seed});
+    return (request={},agent=false)=>app(agent?5:4,request);
+  };
   const spec=LAB.replay;
-  if(!spec) return {check};
+  if(!spec) return {check,player};
   const recording=JSON.parse(LAB.files[spec.recording]);
   const input={source:LAB.files[spec.file],seed:LAB.files[spec.seed],recording};
   const invoke=instance();
@@ -53,5 +61,5 @@ async function loadInterpreter() {
     return result;
   }
   if (branch) run(total,true);
-  return {total,check,run,checkSeed:seed=>instance()(0,{...input,seed}),repeat:()=>compare(invoke(1,{}))};
+  return {total,check,player,run,checkSeed:seed=>instance()(0,{...input,seed}),repeat:()=>compare(invoke(1,{}))};
 }

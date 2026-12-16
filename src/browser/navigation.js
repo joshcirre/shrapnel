@@ -15,7 +15,7 @@ function navigation() {
     take.download=LAB.filename+'.html';
   }
   if(LAB.wasm) {
-    const section=LAB.replay?.section??LAB.editor.section;
+    const section=LAB.replay?.section??LAB.comparison?.section??LAB.timeline?.section??LAB.editor.section;
     const back=$$('.section > a').find(a=>a.getAttribute('href')==='#'+section);
     back?.append(icon('back'));
   }
@@ -62,7 +62,8 @@ function navigation() {
 function unavailable(error) {
   document.documentElement.dataset.lab='unavailable';
   const info=el('p','unavailable','The interpreter couldn’t start. The static example and source files are still available.');
-  const section=LAB.replay?.section??LAB.editor.section;
-  $('.panel',currentSection(section)).prepend(info);
+  const section=LAB.replay?.section??LAB.comparison?.section??LAB.editor?.section??LAB.timeline.section;
+  const host=currentSection(section);
+  ($('.panel',host)??host).prepend(info);
   console.warn('Shrapnel:',error.message);
 }

@@ -46,6 +46,8 @@ pub(super) fn offline_body(mut html: String, spec: &Browser, output: &Output) ->
         .replay
         .as_ref()
         .map(|x| &x.section)
+        .or_else(|| spec.comparison.as_ref().map(|x| &x.section))
+        .or_else(|| spec.timeline.as_ref().map(|x| &x.section))
         .or_else(|| spec.editor.as_ref().map(|x| &x.section))
         .context("Missing interactive section")?;
     html = html.replace("href=\"/portable/\"", &format!("href=\"#{start}\""));

@@ -10,7 +10,8 @@ function mountReplay(engine,transport,sound,history) {
   const proof=button('','proof',()=>openCheckpoint(),icon('terminal'),el('span'),icon('arrow'));
   proof.title='See the exact replay command';
   proof.setAttribute('aria-haspopup','dialog');
-  hero?.querySelector('.row')?.after(proof);
+  if (LAB.timeline?.instrument) currentSection(section).querySelector('.stack')?.append(proof);
+  else hero?.querySelector('.row')?.after(proof);
   const file=button('Open '+program,'file-link',()=>openSource(program),icon('file'),program);
   const meta=el('span','meta',el('i','signal'),model?model+' · Recorded':'Recorded');
   const inspect=button('Share or inspect this checkpoint','icon-button inspect',()=>openCheckpoint(),icon(LAB.wasm?'terminal':'share'));

@@ -42,19 +42,34 @@ export function makeVoxels() {
   for (const origin of [92,310]) for (let x=0; x<8; x++) for(let y=-x; y<=x; y++) {
     skin[i++].target = [origin+x*28.5,245+y*21.5];
   }
+  // Fixed keys, independent of the camera, the depth sort and the playhead.
+  // Higher blocks sound higher, with a slight rise from left to right.
+  const rank=c=>c.u*.24-c.v;
+  cells.slice().sort((a,b)=>rank(a)-rank(b)||a.depth-b.depth)
+    .forEach((cell,index)=>{cell.id=index+1});
   return cells;
 }
 
 // t runs from zero at the seed to one at the last checkpoint.
 // Coordinates depend only on the playhead. Rewinding retraces every path.
-export function scene(cells,t,reverse=0,pointer=null) {
+export function scene(cells,t,reverse=0,pointer=null,removed=null) {
   const visible = [];
   const amount = bounded(t);
+  // When you lift a block, reveal the three faces just behind it.
+  // Preserve the original geometry and depth order of every other block.
+  const exposed=new Set();
+  if(removed?.size) cells.forEach((c,i)=>{
+    if(!removed.has(c.id)) return;
+    if(c.x) exposed.add(cells[i-81]);
+    if(c.y) exposed.add(cells[i-9]);
+    if(c.z) exposed.add(cells[i-1]);
+  });
   for (const c of cells) {
-    if (!c.edge && c.cut>9) continue;
+    const inside=exposed.has(c) && !c.edge;
+    if (!inside && !c.edge && c.cut>9) continue;
     const split = amount === 0 ? 0 :
       smoothStep(bounded((amount*7.0-c.cut)/4.25))*smoothStep(bounded(amount*4));
-    if (!c.edge && split===0 && c.cut>amount*7+2.3) continue;
+    if (!inside && !c.edge && split===0 && c.cut>amount*7+2.3) continue;
     let x=300-46*amount+c.u+split*(c.vx-46*(1-amount));
     let y=245+c.v+split*c.vy-45*split*(1-split);
     let size=1-(1-c.size)*split;
@@ -84,7 +99,7 @@ export function scene(cells,t,reverse=0,pointer=null) {
         size*=1-f;
       }
     }
-    if (size>.014) visible.push({x,y,size,yaw,pitch,shade:c.shade,
+    if (size>.014) visible.push({id:c.id,inside,x,y,size,yaw,pitch,shade:c.shade,
       depth:(c.depth+split*c.vz)*(1-reverse)+(y/18)*reverse,split});
   }
   return visible.sort((a,b)=>a.depth-b.depth);
@@ -99,4 +114,32 @@ export function corners(yaw,pitch) {
   const Z=[21.6*(sin+cos)*sp,-12.47*((cos-sin)*sp+2*cp)];
   return [[1,1,1],[-1,1,1],[-1,-1,1],[1,-1,1],[1,-1,-1],[1,1,-1],[-1,1,-1]]
     .map(([a,b,c]) => [0,1].map(i=>(a*X[i]+b*Y[i]+c*Z[i])/2));
+}
+
+// Use the same painter order and projected faces as the canvas. Near misses
+// only count when no solid face was hit, useful for tiny, detached blocks.
+export function pickVoxel(frame,{x,y},hidden,slop=0) {
+  let nearest=null, gap=slop;
+  for(let i=frame.length-1;i>=0;i--) {
+    const c=frame[i];
+    if(hidden.has(c.id)) continue;
+    const dx=x-c.x,dy=y-c.y;
+    const radius=29*c.size;
+    if(Math.abs(dx)>radius+gap || Math.abs(dy)>radius+gap) continue;
+    const u=dx/c.size,v=dy/c.size;
+    const points=corners(c.yaw,c.pitch);
+    for(const face of faces) {
+      let pos=false,neg=false;
+      for(let j=0;j<4;j++) {
+        const [a,b]=points[face[j]], [p,q]=points[face[(j+1)%4]];
+        const d=(p-a)*(v-b)-(q-b)*(u-a);
+        if(d<-.001) neg=true;
+        if(d>.001) pos=true;
+      }
+      if(!pos || !neg) return c;
+    }
+    const distance=Math.hypot(dx,dy)-18*c.size;
+    if(distance<gap) {nearest=c;gap=distance}
+  }
+  return nearest;
 }

@@ -9,6 +9,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
+import {makeVoxels,scene,pickVoxel} from '../../src/browser/geometry.js';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
 const site = join(root,'target','landing');
@@ -20,6 +21,9 @@ let headers, downloadHeaders;
 const read = name => readFileSync(files.get(name),'utf8');
 const cli = (...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/shrapnel'),[
   '--app','website/incident.shr','playback','website/incident.run.json',...args
+],{cwd:root}));
+const agent = (app,...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/shrapnel'),[
+  '--app','website/'+app+'.shr','play','--agent','--brief',...args
 ],{cwd:root}));
 const attachment = 'attachment; filename="shrapnel.html"';
 
@@ -39,13 +43,13 @@ before(() => {
 
 test('only public screens, synthetic sample data and named assets are staged',async () => {
   assert.deepEqual([...files.keys()].sort(),[
-    '/', '/404.html', '/assets/arrow.svg', '/assets/code.svg', '/assets/geist-license.txt',
+    '/', '/404.html', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/geist-license.txt',
     '/assets/geist.woff2', '/assets/lab.js', '/assets/mark.svg', '/assets/playback.wasm',
     '/assets/preview.png', '/assets/shrapnel.svg', '/assets/site.css', '/example.seed.json', '/example.shr.txt',
-    '/example/', '/home.shr.txt','/incident.run.json','/incident.seed.json','/incident.shr.txt',
-    '/method.txt','/notify.shr.txt','/portable/'
+    '/example/', '/fixed.seed.json', '/fixed.shr.txt', '/home.shr.txt','/incident.run.json','/incident.seed.json','/incident.shr.txt',
+    '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/'
   ]);
-  for (const name of ['home','example','incident','notify']) {
+  for (const name of ['home','example','fixed','incident','melody','notify']) {
     assert.equal(read('/'+name+'.shr.txt'),readFileSync(join(root,'website',name+'.shr'),'utf8'));
   }
   assert.equal(downloadHeaders['Content-Disposition'],attachment);
@@ -68,7 +72,7 @@ test('only public screens, synthetic sample data and named assets are staged',as
   assert.equal(missing.status,404);
 });
 
-test('native and zero-import Wasm agree at each checkpoint including an overridden reply',()=>{
+function interpreter() {
   const wasm=new WebAssembly.Module(readFileSync(files.get('/assets/playback.wasm')));
   assert.deepEqual(WebAssembly.Module.imports(wasm),[]);
   const api=new WebAssembly.Instance(wasm).exports;
@@ -80,6 +84,11 @@ test('native and zero-import Wasm agree at each checkpoint including an overridd
     const length=api.invoke(op);
     return JSON.parse(Buffer.from(api.memory.buffer,api.output(),length).toString());
   }
+  return invoke;
+}
+
+test('native and zero-import Wasm agree at each checkpoint including an overridden reply',()=>{
+  const invoke=interpreter();
   const data={source:read('/incident.shr.txt'),seed:read('/incident.seed.json'),recording:JSON.parse(read('/incident.run.json'))};
   const original=cli();
   assert.deepEqual(invoke(0,data),original);
@@ -103,6 +112,54 @@ test('native and zero-import Wasm agree at each checkpoint including an overridd
   assert.deepEqual(invoke(1,{}),original);
   assert.match(invoke(0,{...data,seed:data.seed.replace('4810 ms','4811 ms')}).error,/Divergent replay at step 1/);
   assert.match(invoke(1,{}).error,/Load a recording first/);
+});
+
+test('the web, Wasm agent and native CLI agree before and after a retry fix',()=>{
+  const invoke=interpreter();
+  assert.match(invoke(4,{}).error,/Load an example/);
+  const load=app=>invoke(3,{source:read('/'+app+'.shr.txt'),seed:read('/'+app+'.seed.json')});
+  assert.equal(load('example'),null);
+  const first=invoke(4,{picks:[1]});
+  const second=invoke(4,{run:first.run,at:0,picks:[2]});
+  assert.deepEqual(first.metrics,agent('example','1').metrics);
+  assert.deepEqual(second.metrics,agent('example','2').metrics);
+  assert.deepEqual([first.metrics['Total charged'],second.metrics['Total charged']],[96,48]);
+  assert.deepEqual(invoke(5,{run:first.run}),agent('example','1'));
+  assert.deepEqual(invoke(5,{run:second.run}),agent('example','2'));
+  assert.equal(load('fixed'),null);
+  assert.ok(invoke(4,{run:first.run}).error,'A foreign fingerprint is rejected');
+  for(const [index,choice] of [first,second].entries()) {
+    const actual=invoke(5,{choose:choice.run.steps});
+    assert.deepEqual(actual,agent('fixed',String(index+1)));
+    assert.deepEqual(invoke(4,{run:actual.run}).metrics,actual.metrics);
+    assert.equal(actual.metrics['Total charged'],48);
+    assert.equal(actual.metrics['Duplicate charges'],0);
+  }
+  assert.ok(invoke(3,{source:'broken',seed:'{}'}).error);
+  assert.match(invoke(5,{}).error,/Load an example/);
+});
+
+test('musical block IDs have stable positions, hit targets and pitch evidence',()=>{
+  const cells=makeVoxels();
+  assert.deepEqual(cells.map(c=>c.id).sort((a,b)=>a-b),Array.from({length:729},(_,i)=>i+1));
+  const full=scene(cells,1),hidden=new Set();
+  const at={x:252,y:244};
+  const front=pickVoxel(full,at,hidden);
+  assert.equal(front.id,369);
+  hidden.add(front.id);
+  const behind=scene(cells,1,0,null,hidden);
+  assert.notEqual(pickVoxel(behind,at,hidden).id,front.id);
+  assert.equal(pickVoxel(full,{x:50,y:10},hidden,8),null);
+  const invoke=interpreter();
+  invoke(3,{source:read('/melody.shr.txt'),seed:'{}'});
+  const block=id=>({picks:[1],fields:{block:id}});
+  const frame=invoke(5,block(front.id));
+  assert.deepEqual(frame,agent('melody','1={"block":369}'));
+  assert.deepEqual(frame.facts.Note,[{block:369,pitch:67}]);
+  for(const id of [0,730,369])assert.ok(invoke(5,{run:frame.run,...block(id)}).error);
+  const changed=invoke(5,{run:frame.run,at:0,...block(729)});
+  assert.deepEqual(changed.facts.Note,[{block:729,pitch:84}]);
+  assert.deepEqual(invoke(5,{run:frame.run}),frame);
 });
 
 async function accessibility(page) {
@@ -179,7 +236,7 @@ function launch(engine,label,fn) {
 async function staticScreen({open}) {
   const page=await open(320,{javaScriptEnabled:false});
   await page.goto(origin+'/');
-  await check(page,'Build agents you can rewind.');
+  await check(page,'Build software you can rewind.');
   assert.ok(await page.locator('img').evaluate(img=>img.naturalWidth>0));
   const replay=page.getByRole('link',{name:'Try a replay'});
   await replay.focus();
@@ -198,7 +255,7 @@ async function staticScreen({open}) {
   await check(page,'Checkout timed out.');
   const desktop=await open(1280);
   for(const [address,heading] of [
-    [origin+'/','Build agents you can rewind.'],
+    [origin+'/','Build software you can rewind.'],
     [origin+'/example/','Checkout timed out.'],
     [branch,'One order. One charge.']
   ]) {
@@ -217,6 +274,7 @@ async function interactions({open,requests,tmp}) {
   assert.equal(await text(page,'.stage-heading'),'Draft for #identity');
   assert.match(await text(page,'.proof'),/3 replies reused/);
   const afterLoad=requests.length;
+  await click(page,'Agent replay');
   await page.locator('.ruler input').press('ArrowLeft');
   assert.equal(await text(page,'.position b'),'02');
   assert.match(await text(page,'.stage-heading'),/v91/);
@@ -227,7 +285,7 @@ async function interactions({open,requests,tmp}) {
   await click(page,'Skip to draft');
   await click(page,'Approve preview');
   assert.match(await text(page,'.stage-note'),/No message was sent/);
-  await click(page,'Fork to #checkout');
+  await click(page,'Try #checkout');
   assert.match(await text(page,'.stage-note'),/old approval was rejected/);
   assert.match(await text(page,'.stage-heading'),/#checkout/);
   assert.match(await text(page,'.audit'),/2 answers reused/);
@@ -283,7 +341,7 @@ async function interactions({open,requests,tmp}) {
   assert.match(await text(page,'dialog code'),/workspace NewExample/);
   const saved=await save(page,page.getByRole('button',{name:'Save file'}),tmp);
   assert.equal(readFileSync(saved,'utf8'),edited);
-  for(const program of ['home.shr','example.shr','incident.shr','notify.shr']){
+  for(const program of ['home.shr','example.shr','fixed.shr','incident.shr','melody.shr','notify.shr']){
     await page.locator('select').selectOption(program);
     await click(page,'Edit');
     assert.match(await text(page,'.check-status'),/compiled/);
@@ -328,6 +386,7 @@ async function interactions({open,requests,tmp}) {
   await page.keyboard.press('?');
   await page.getByRole('heading',{name:'Things to try'}).waitFor();
   await dismiss(page);
+  await click(page,'Mute sound effects');
   await click(page,'Enable sound effects');
   await click(page,'Mute sound effects');
   const other=await open(375,{reducedMotion:'reduce'});
@@ -339,10 +398,10 @@ async function interactions({open,requests,tmp}) {
   await other.locator('.nav a').first().click();
   assert.equal(await other.locator('.fig-label').textContent(),'Reverse mode');
   await other.locator('.sculpture').click();
-  assert.equal(await other.locator('.fig-label').textContent(),'Drag to rewind');
+  assert.equal(await other.locator('.fig-label').textContent(),'Pick a block');
   await other.locator('.title button').click();
   assert.equal(await text(other,'.position b'),'00');
-  await other.getByRole('link',{name:'Try the replay'}).click();
+  await click(other,'Play recording');
   assert.equal(await text(other,'.position b'),'03');
   await click(other,'Explore');
   await other.getByRole('dialog').getByRole('link',{name:'Benchmark'}).click();
@@ -358,13 +417,267 @@ async function interactions({open,requests,tmp}) {
 }
 
 
+async function checkoutLab({open,requests,tmp}) {
+  const page=await open(1280,{reducedMotion:'reduce'});
+  // Keep the test isolated from the operating system clipboard.
+  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{
+    value:{writeText(value){window.copied=value}}
+  }));
+  await page.goto(origin+'/');
+  await ready(page);
+  const loaded=requests.length;
+  await page.getByRole('link',{name:'Try a $48 mistake'}).click();
+  await page.waitForURL('**/#checkout');
+  const totals=()=>page.locator('.comparison-total').allTextContents();
+  assert.deepEqual(await totals(),['$96','—']);
+  assert.deepEqual(await page.locator('.comparison-action').allTextContents(),['Retry payment','Check receipt']);
+  await click(page,'Rewind and check the receipt');
+  assert.deepEqual(await totals(),['$96','$48']);
+  await accessibility(page);
+  await click(page,'See agent view');
+  const json=async()=>JSON.parse((await page.locator('dialog code .line').allTextContents()).join('\n'));
+  assert.deepEqual(await json(),agent('example'));
+  for(const [button,index] of [['Original','1'],['Your copy','2']]) {
+    await click(page.getByRole('dialog'),button);
+    const actual=await json();
+    assert.deepEqual(actual,agent('example',index));
+    const path=await save(page,page.getByRole('button',{name:'Save run'}),tmp);
+    assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),actual.run);
+    assert.deepEqual(agent('example','--from',path),actual);
+    assert.ok((await page.getByLabel('agent command',{exact:true}).inputValue()).endsWith(' --from example-'+index+'.json'));
+  }
+  await accessibility(page);
+  await dismiss(page);
+  await click(page,'Test a safer retry');
+  assert.deepEqual(await page.locator('.patch-results td').allTextContents(),['$96','$48','$48','$48']);
+  await accessibility(page);
+  await click(page,'Read fixed.shr');
+  assert.equal(await page.locator('select').inputValue(),'fixed.shr');
+  assert.match(await text(page,'dialog code'),/if order.charges > 0/);
+  await dismiss(page);
+  assert.deepEqual(await totals(),['$96','$48']);
+  await click(page,'Start over');
+  assert.deepEqual(await totals(),['$96','—']);
+  await page.locator('.history').click();
+  await page.locator('.history-row').filter({hasText:'Tested fixed.shr'}).click();
+  assert.deepEqual(await totals(),['$96','$48']);
+  await click(page,'Test a safer retry');
+  await page.getByRole('dialog').getByRole('link',{name:'Build with AI'}).click();
+  await page.waitForURL('**/#build');
+  for(const [task,match,paths] of [
+    ['Fix checkout',/Reproduce the \$96/,['example.shr','example.seed.json']],
+    ['Build an app',/seat picker/,['example.shr','example.seed.json']],
+    ['Build an agent',/support agent/,['incident.shr','incident.seed.json','incident.run.json']]
+  ]) {
+    await click(page,task);
+    assert.match(await text(page,'.prompt-panel code'),match);
+    await click(page,'Copy agent prompt');
+    const prompt=await page.evaluate(()=>window.copied);
+    assert.match(prompt,match);
+    for(const name of [...paths,'agent.txt']) {
+      const contents=read('/'+name+(name.endsWith('.shr')?'.txt':''));
+      assert.ok(prompt.includes('--- '+name+' ---\n'+contents.trimEnd()));
+    }
+    assert.doesNotMatch(prompt,/--- fixed\.shr ---|--- home\.shr ---/);
+    await click(page,'View full prompt');
+    assert.equal(await page.getByLabel('Full agent prompt').inputValue(),prompt);
+    const saved=await save(page,page.getByRole('button',{name:'Save prompt'}),tmp);
+    assert.equal(readFileSync(saved,'utf8'),prompt);
+    await dismiss(page);
+  }
+  await page.setViewportSize({width:320,height:720});
+  await page.evaluate(()=>navigator.clipboard.writeText=()=>Promise.reject(new Error('blocked')));
+  await click(page,'Copy agent prompt');
+  const selected=page.getByLabel('Full agent prompt');
+  assert.ok(await selected.evaluate(e=>e.readOnly && e.selectionEnd===e.value.length && e.selectionStart===0));
+  await layout(page);
+  await accessibility(page);
+  await dismiss(page);
+  assert.deepEqual(requests.slice(loaded),[]);
+}
+
+const score=page=>page.locator('.score button[data-block]').evaluateAll(buttons=>buttons.map(b=>({
+  block:Number(b.dataset.block),pitch:Number(b.dataset.pitch)
+})));
+const cubePoint=async(page,u,v)=>{
+  const {x,y,width,height}=await page.locator('.sculpture canvas').boundingBox();
+  return [x+width*u/600,y+height*v/488];
+};
+
+async function playMusic({open,requests,tmp}) {
+  const page=await open(1180,{reducedMotion:'reduce'});
+  await page.goto(origin+'/');
+  await ready(page);
+  const loaded=requests.length;
+  const cube=page.locator('.sculpture');
+  await page.locator('.sculpture.has-frame').waitFor();
+  const initial=await cube.locator('canvas').evaluate(c=>c.toDataURL());
+  const press=key=>cube.press(key);
+  await page.mouse.click(...await cubePoint(page,252,244));
+  const first=await score(page);
+  assert.deepEqual(first,[{block:369,pitch:67}]);
+  await page.waitForFunction(before=>document.querySelector('.sculpture canvas').toDataURL()!==before,initial);
+  await page.locator('.music-slot').first().click();
+  assert.deepEqual(await score(page),[]);
+  await page.waitForFunction(before=>document.querySelector('.sculpture canvas').toDataURL()===before,initial);
+  await click(page,'Switch to take A');
+  await click(page,'Stop playback');
+  assert.deepEqual(await score(page),first);
+  await press('1');
+  await press('2');
+  const original=await score(page);
+  assert.deepEqual(original.map(n=>n.pitch),[67,60,64]);
+  await click(page,'Rewind one note');
+  await press('5');
+  const changed=await score(page);
+  assert.deepEqual(changed.map(n=>n.pitch),[67,60,72]);
+  await click(page,'Switch to take A');
+  await click(page,'Stop playback');
+  assert.deepEqual(await score(page),original);
+  await click(page,'Switch to take B');
+  await click(page,'Stop playback');
+  assert.deepEqual(await score(page),changed);
+  await page.locator('.music-slot').nth(1).click();
+  assert.deepEqual(await score(page),[changed[0],changed[2]],'A middle note can be returned');
+  await accessibility(page);
+  await click(page,'How the cube works');
+  const link=await page.getByLabel('melody link',{exact:true}).inputValue();
+  assert.equal(link,origin+'/#music/'+[changed[0].block,changed[2].block].join('.'));
+  const path=await save(page,page.getByRole('button',{name:'Save melody'}),tmp);
+  const actual=agent('melody','--from',path);
+  assert.deepEqual(actual.facts.Note,await score(page));
+  await accessibility(page);
+  await click(page,'Read melody.shr');
+  assert.equal(await page.locator('select').inputValue(),'melody.shr');
+  await dismiss(page);
+  await press('Backspace');
+  assert.deepEqual(await score(page),first);
+  await press('ArrowRight');
+  await press('Enter');
+  assert.equal((await score(page)).length,2);
+  await page.locator('.title button').click();
+  assert.deepEqual(await score(page),[]);
+  await press('1');
+  assert.equal((await score(page)).length,1);
+  await page.locator('.history').click();
+  await page.locator('.history-row').filter({hasText:'Put C4 back'}).last().click();
+  assert.deepEqual(await score(page),actual.facts.Note);
+  assert.deepEqual(requests.slice(loaded),[]);
+  const other=await open(390,{reducedMotion:'reduce'});
+  await other.goto(link);
+  await ready(other);
+  assert.deepEqual(await score(other),actual.facts.Note);
+  assert.equal(await other.locator('.music-slot.sounding').count(),0,'Opening a link is silent');
+  for(const bad of ['0','730','1.1','1.2.3.4.5.6.7.8.9','001','..','one']) {
+    await other.goto(origin+'/#music/'+bad);
+    assert.deepEqual(await score(other),actual.facts.Note);
+  }
+  await click(other,'Put all blocks back');
+  assert.deepEqual(await score(other),[]);
+  await click(other,'Play tune');
+  await other.locator('.instrument[data-length="8"]').waitFor();
+  await other.getByRole('button',{name:'Play your melody',exact:true}).waitFor();
+  const full=await score(other);
+  assert.deepEqual(full.map(n=>n.pitch),[60,64,67,69,72,69,67,64]);
+  await other.locator('.sculpture').press('7');
+  assert.equal((await score(other)).length,8);
+  assert.deepEqual((await score(other)).slice(0,7),full.slice(0,7));
+  await layout(other);
+  await click(other,'Agent replay');
+  assert.equal(await other.locator('.instrument').isVisible(),false);
+  await click(other,'Play music');
+  assert.equal((await score(other)).length,8);
+}
+
+
+async function synthAndDrag({open}) {
+  const page=await open(1200);
+  // Tap the audio bus and silence the physical output. This exercises actual
+  // Web Audio rendering, including the envelopes, with no speakers required.
+  await page.addInitScript(()=>{
+    const connect=AudioNode.prototype.connect;
+    window.signals=[];
+    AudioNode.prototype.connect=function(target,...rest) {
+      if(target!==this.context.destination)return connect.call(this,target,...rest);
+      const analyser=this.context.createAnalyser();
+      const sink=this.context.createGain();
+      sink.gain.value=0;
+      connect.call(this,analyser);
+      connect.call(analyser,sink);
+      connect.call(sink,target);
+      const signal={peak:0,device:this.context};
+      window.signals.push(signal);
+      const samples=new Float32Array(analyser.fftSize);
+      function read() {
+        if(signal.device.state==='closed')return;
+        analyser.getFloatTimeDomainData(samples);
+        for(const amplitude of samples) signal.peak=Math.max(signal.peak,Math.abs(amplitude));
+        requestAnimationFrame(read);
+      }
+      read();
+      return target;
+    };
+  });
+  await page.goto(origin+'/');
+  await ready(page);
+  await page.locator('.sculpture.has-frame').waitFor();
+  const [x,y]=await cubePoint(page,252,244);
+  await page.mouse.move(x,y);
+  assert.equal(await page.evaluate(()=>window.signals.length),0);
+  await page.mouse.down();
+  await page.mouse.move(x+55,y+55,{steps:5});
+  assert.equal((await score(page)).length,0,'Lifting does not commit a choice');
+  const painted=()=>page.locator('.flight-layer').evaluate(c=>{
+    const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+    return pixels.some((v,i)=>i%4===3&&v>0);
+  });
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.ok(await painted());
+  await page.mouse.up();
+  assert.deepEqual(await score(page),[{block:369,pitch:67}]);
+  await page.waitForFunction(()=>window.signals[0]?.peak>.01);
+  assert.ok(await page.evaluate(()=>window.signals[0].peak<1));
+  // Turn the same block around during the flight back to its slot.
+  await page.locator('.music-slot').first().click();
+  await page.waitForFunction(()=>{
+    const c=document.querySelector('.flight-layer');
+    return !c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v);
+  });
+  assert.deepEqual(await score(page),[]);
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x-45,y-40,{steps:5});
+  await page.mouse.move(x,15,{steps:5});
+  await page.mouse.up();
+  assert.deepEqual(await score(page),[],'Dropping outside cancels the lift');
+  await click(page,'Mute sound effects');
+  await page.waitForFunction(()=>window.signals[0]?.device.state==='closed');
+  await page.locator('.sculpture').press('1');
+  await page.locator('.sculpture').press('2');
+  await click(page,'Play your melody');
+  await click(page,'Stop playback');
+  assert.equal(await page.evaluate(()=>window.signals.length),1,'Muted notes do not reopen a device');
+  await click(page,'Enable sound effects');
+  await click(page,'Play your melody');
+  await page.waitForFunction(()=>window.signals[1]?.peak>.01);
+  await click(page,'Mute sound effects');
+  await page.waitForFunction(()=>window.signals[1]?.device.state==='closed');
+  await click(page,'Stop playback');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.mouse.click(x,y);
+  assert.equal((await score(page)).length,3);
+  assert.equal(await painted(),false);
+  assert.equal(await page.locator('.music-slot.flying').count(),0);
+}
+
+
 async function portable({open,requests,tmp}) {
   const page=await open(1180);
   await page.goto(origin+'/');
   await ready(page);
   const original=await save(page,page.locator('#portable > a'),tmp);
   assert.ok(readFileSync(original).equals(readFileSync(files.get('/portable/'))));
-  await click(page,'Fork to #checkout');
+  await click(page,'Try #checkout');
   await click(page,'Approve preview');
   await click(page,'Share or inspect this checkpoint');
   const fork=await save(page,page.getByRole('button',{name:'Download this checkpoint'}),tmp);
@@ -377,6 +690,23 @@ async function portable({open,requests,tmp}) {
   await layout(offline);
   assert.match(await text(offline,'.stage-heading'),/#checkout/);
   assert.equal(await offline.locator('.run-panel').getAttribute('data-approved'),'false');
+  await offline.locator('.sculpture').press('1');
+  await offline.locator('.sculpture').press('3');
+  assert.deepEqual((await score(offline)).map(n=>n.pitch),[60,67]);
+  await click(offline,'How the cube works');
+  assert.equal(await offline.getByLabel('melody link',{exact:true}).count(),0);
+  const melody=await save(offline,offline.getByRole('button',{name:'Save melody'}),tmp);
+  assert.deepEqual(agent('melody','--from',melody).facts.Note,await score(offline));
+  await dismiss(offline);
+  await click(offline,'Rewind and check the receipt');
+  await click(offline,'Test a safer retry');
+  assert.deepEqual(await offline.locator('.patch-results td').allTextContents(),['$96','$48','$48','$48']);
+  await dismiss(offline);
+  await click(offline,'Build an agent');
+  await click(offline,'View full prompt');
+  assert.match(await offline.getByLabel('Full agent prompt').inputValue(),/--- incident.run.json ---/);
+  await dismiss(offline);
+  assert.match(await text(offline,'.stage-heading'),/#checkout/);
   await click(offline,'Show original');
   assert.equal(await text(offline,'.stage-heading'),'Draft for #identity');
   await click(offline,'Remove permission');
@@ -399,6 +729,7 @@ async function drag({open}) {
   const page=await open(1100);
   await page.goto(origin+'/');
   await ready(page);
+  await click(page,'Agent replay');
   const {x,y,width,height}=await page.locator('.sculpture').boundingBox();
   const p=t=>[x+width*t,y+height*.6];
   await page.mouse.move(...p(.9));
@@ -439,6 +770,20 @@ async function touch({open}) {
   const page=await open(390,{hasTouch:true,isMobile:true,deviceScaleFactor:2});
   await page.goto(origin+'/');
   await ready(page);
+  await page.locator('.sculpture.has-frame').waitFor();
+  await page.touchscreen.tap(...await cubePoint(page,252,244));
+  assert.deepEqual(await score(page),[{block:369,pitch:67}]);
+  await page.locator('.music-slot').first().tap();
+  assert.deepEqual(await score(page),[]);
+  await page.locator('.music-slot').nth(1).tap();
+  assert.equal((await score(page)).length,1);
+  await page.locator('.music-rewind').tap();
+  assert.deepEqual(await score(page),[]);
+  await page.locator('.comparison-actions .action').tap();
+  assert.deepEqual(await page.locator('.comparison-total').allTextContents(),['$96','$48']);
+  await page.locator('.comparison-actions .action').tap();
+  assert.equal(await page.locator('.patch-results tbody tr').count(),2);
+  await page.getByRole('button',{name:'Close',exact:true}).tap();
   await page.locator('.mobile-menu').tap();
   await page.getByRole('dialog').getByRole('link',{name:'Benchmark'}).tap();
   await page.getByRole('button',{name:'1,000 runs'}).tap();
@@ -563,8 +908,11 @@ for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')
   launch(engine,'independent editor and palette sites work without a network',otherSites);
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);
   launch(engine,'keyboard, Wasm replay, fork, compiler, measurements, history and small screens',interactions);
+  launch(engine,'checkout replay, revised code and agent prompt files',checkoutLab);
+  launch(engine,'the cube plays a forkable melody and shares a native run',playMusic);
   launch(engine,'the downloaded file preserves the branch, resets approval and works offline',portable);
   if(engine==='chromium') {
+    launch(engine,'the synth renders real audio and block gestures can be cancelled',synthAndDrag);
     launch(engine,'drag, pause and rewind the illustrated timeline',drag);
     launch(engine,'static answers and source stay available if the interpreter fails to load',unavailable);
   }

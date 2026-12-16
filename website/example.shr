@@ -1,13 +1,14 @@
 // A simulated checkout. The first charge succeeded, but the reply got lost.
 // Save /example.seed.json beside this file as example.seed.json.
 workspace Checkout {
-  table orders { id: Int, charges: Int, resolved: Bool }
+  table orders { id: Int, price: Int, paid: Int, charges: Int, resolved: Bool }
+  struct Order { id: Int, price: Int }
 
   expose web, cli, agent
   action retry() needs orders.write {
     let order = orders.get(42)
     require order.resolved == false else "Order already resolved"
-    orders.update(42, charges: order.charges + 1, resolved: true)
+    orders.update(42, paid: order.paid + order.price, charges: order.charges + 1, resolved: true)
   }
 
   expose web, cli, agent
@@ -20,9 +21,12 @@ workspace Checkout {
 
   screen "A checkout replay — Shrapnel" needs orders.read {
     let order = orders.get(42)
-    nav {
-      link "Shrapnel" to "/"
-      link "Example source" to "/example.shr.txt"
+    evidence Order { id: order.id, price: order.price }
+    audience web {
+      nav {
+        link "Shrapnel" to "/"
+        link "Example source" to "/example.shr.txt"
+      }
     }
     split {
       stack {
@@ -48,10 +52,11 @@ workspace Checkout {
       }
       panel {
         heading "Order #42"
-        fact "Amount" "$48.00"
+        fact "Amount" "${order.price}.00"
         fact "Provider" "Timed out"
         rule
         if order.resolved {
+          metric "Total charged" order.paid
           metric "Charges" order.charges
           metric "Duplicate charges" order.charges - 1
         } else {
@@ -64,10 +69,12 @@ workspace Checkout {
 
   example "Retry duplicates the charge" {
     retry()
+    expect "Total charged" == 96
     expect "Duplicate charges" == 1
   }
   example "Reading the receipt avoids a duplicate" {
     check_receipt()
+    expect "Total charged" == 48
     expect "Duplicate charges" == 0
   }
 }

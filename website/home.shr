@@ -1,6 +1,6 @@
 // Build this site with ./shr --app website/home.shr site
 // The browser block at the end generates the interactive controls.
-// Each component below receives typed values from the recording.
+// These components receive typed values from the incident recording.
 workspace Shrapnel {
   component Start() {
     heading "Checkout timed out"
@@ -39,10 +39,11 @@ workspace Shrapnel {
     label channel
   }
 
-  screen "Shrapnel — Build agents you can rewind" {
+  screen "Shrapnel · Build software you can rewind" {
     nav {
       link "Shrapnel" to "/"
-      link "Replay" to "#replay"
+      link "How it works" to "#checkout"
+      link "Agents" to "#replay"
       link "Language" to "#language"
       link "Benchmark" to "#benchmark"
       link "Source" to "/home.shr.txt"
@@ -51,26 +52,47 @@ workspace Shrapnel {
     section "intro" {
       split {
         stack {
-          badge "Developer preview"
-          title "Build agents\nyou can rewind."
-          text "Shrapnel is a programming language for AI agents. Save every model reply, fork a run, and try another outcome without repeating a single model call."
+          badge "A programming language for people and AI"
+          title "Build software\nyou can rewind."
+          text "A Shrapnel app saves the steps that led to a mistake. You or your AI agent can try a fix on a copy and see what changes."
           row {
-            link "Try the replay" to "#replay" tone accent
-            link "Read the code" to "/incident.shr.txt"
+            link "Try a $48 mistake" to "#checkout" tone accent
+            link "Build with AI" to "#build"
           }
         }
         stack {
-          image "/assets/shrapnel.svg" alt "A cube of orange blocks coming apart at one corner"
+          image "/assets/shrapnel.svg" alt "An orange cube coming apart one block at a time"
         }
+      }
+    }
+
+    section "checkout" {
+      stack {
+        label "01 / The app"
+        heading "A $48 order.\nA $96 charge."
+        text "Checkout froze after a customer paid. Your agent tried again and charged them twice."
+        text "Go back to the timeout and check the receipt instead. The original order stays intact."
+        link "Read the checkout code" to "/example.shr.txt"
+      }
+      panel {
+        heading "Order #42"
+        badge "Simulation"
+        label "Payment timed out"
+        fact "Retry payment" "$96"
+        fact "Check receipt" "$48"
+        caption "This is a simulation. Rewinding an app can’t reverse a real payment."
+        audience online { link "Try a replay" to "/example/" }
+        audience offline { link "Read the checkout example" to "/example.shr.txt" }
       }
     }
 
     section "replay" {
       stack {
-        label "01 / Replay"
-        heading "Change the ending."
-        text "Qwen traced a simulated checkout delay to token refresh and drafted a note to Identity. Fork the run and route the draft to Checkout."
+        label "02 / The agent"
+        heading "Change who gets the alert."
+        text "An AI agent traced the delay to the sign-in service. Try routing its message to the Checkout team. Shrapnel reuses the work and asks you to approve the new draft."
         link "Read the recording" to "/incident.run.json"
+        link "Read the code" to "/incident.shr.txt"
       }
       panel {
         label "Recorded with Qwen3 4B"
@@ -78,16 +100,14 @@ workspace Shrapnel {
         fact "Related release" "v91"
         fact "Draft for" "#identity"
         caption "This is a real recording of a fictional incident. The draft waits for a person to approve it."
-        audience online { link "Try a replay" to "/example/" }
-        audience offline { link "Read the checkout example" to "/example.shr.txt" }
       }
     }
 
     section "language" {
       stack {
-        label "02 / Language"
-        heading "Take away a permission."
-        text "An action declares the services it needs. Remove permission to post a message and the compiler tells you exactly where the code breaks."
+        label "03 / The language"
+        heading "Decide what the agent can do."
+        text "This action needs permission to post a message. Take that permission away. Shrapnel points to the line that would send it before the app can run."
         link "Edit the example" to "/notify.shr.txt"
       }
       panel {
@@ -98,11 +118,26 @@ workspace Shrapnel {
       }
     }
 
+    section "build" {
+      stack {
+        label "04 / Build with AI"
+        heading "Build it once for people and AI."
+        text "Write one action in Shrapnel. You get a button. Your agent gets a command it can run directly. Change a rule and it applies to both."
+        text "Pick a project and copy the prompt into your coding agent. Working Shrapnel examples come with it."
+        link "See the code behind the cube" to "/melody.shr.txt"
+      }
+      panel {
+        label "A task for your coding agent"
+        code raw "Reproduce the $96 charge in this Shrapnel checkout. Fix the retry button so it checks for an existing payment first. Test both choices on the same order and show me that each charges exactly $48."
+        caption "Includes example.shr, example.seed.json and agent.txt"
+      }
+    }
+
     section "benchmark" {
       stack {
-        label "03 / Benchmark"
-        heading "Run it a hundred times."
-        text "Each replay checks three saved replies against the requests that produced them. Time the interpreter in your browser, with the model offline."
+        label "05 / Benchmark"
+        heading "Run it 100 times. Ask the AI zero times."
+        text "Time the investigation on your device. Shrapnel checks each saved answer against the question that produced it. Change even one timing in the input and the replay stops."
         link "How it works" to "/method.txt"
       }
       panel {
@@ -139,9 +174,9 @@ workspace Shrapnel {
   }
 
   browser {
-    description "A programming language for AI agents. Rewind an incident, fork a saved answer and time a hundred replays on your device."
+    description "Build software you can rewind. Try a different decision on a copy of your app, compare both outcomes and give an AI agent the same choices."
     icon "assets/mark.svg"
-    preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Build agents you can rewind. Three replies reused, zero new model calls."
+    preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Build software you can rewind. An orange cube comes apart one block at a time."
     styles "assets/site.css", "assets/lab.css"
     assets "assets/shrapnel.svg", "assets/arrow.svg", "assets/code.svg",
            "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png"
@@ -150,12 +185,35 @@ workspace Shrapnel {
 
     // Only explicitly public files appear in the reader and offline copy.
     sources "home.shr", "incident.shr", "notify.shr", "incident.seed.json",
-            "incident.run.json", "method.txt", "example.shr", "example.seed.json"
+            "incident.run.json", "method.txt", "example.shr", "example.seed.json", "melody.shr",
+            "fixed.shr", "fixed.seed.json", "agent.txt"
+
+    compare "checkout" from "example.shr" {
+      original "Retry duplicates the charge"
+      alternative "Reading the receipt avoids a duplicate"
+      metric "Total charged" prefix "$"
+      action "Rewind and check the receipt"
+      explain "Your copy charged $48 once. The retry button can still charge twice. Test a new rule that checks for a receipt before every retry."
+      retest "fixed.shr" expect 48
+        action "Test a safer retry"
+        explain "The new retry rule checks for an existing payment first. Shrapnel tried both saved choices again on the same sample order."
+    }
+
+    prompt "build" {
+      task "Fix checkout" from panel
+        include "example.shr", "example.seed.json", "agent.txt"
+      task "Build an app"
+        text "Build a seat picker in Shrapnel. Let a person click a seat or an AI agent choose one. Save the steps so I can rewind, pick a different seat and compare both bookings. Prove a seat can’t be booked twice."
+        include "example.shr", "example.seed.json", "agent.txt"
+      task "Build an agent"
+        text "Build a support agent in Shrapnel that drafts a reply and waits for my approval. Let me try a different reply without repeating the investigation. Show that the new draft needs fresh approval. Keep all messages in preview."
+        include "incident.shr", "incident.seed.json", "incident.run.json", "agent.txt"
+    }
 
     replay "replay" from "incident.shr" {
       model "Qwen3 4B"
       original "identity" history "Restored #identity"
-      fork "checkout" answer { team: "Checkout" } label "Fork to #checkout" history "Forked to #checkout"
+      fork "checkout" answer { team: "Checkout" } label "Try #checkout" history "Forked to #checkout"
 
       step "Incident" icon clock show Start()
       step "Trace" icon trace show Trace(reply.name, reply.ms, request.trace)
@@ -176,8 +234,11 @@ workspace Shrapnel {
 
     benchmark "benchmark" runs 100, 1000
     timeline "intro" voxels rewind "rewind."
+      instrument "melody.shr" beats 8 demo "Eight notes make a phrase"
     sound
     history
+    shortcut "Cube" "Pick a block to play a note. Tap a note to put it back."
+    shortcut "1–8" "With the cube focused, play a row of notes on the keyboard"
     shortcut "Logo" "Find the rewind symbol inside the cube"
     shortcut "Rewind" "Click the word in the headline to rewind"
     shortcut "+1 ms" "Open the recording and change one timing"

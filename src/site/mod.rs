@@ -4,6 +4,7 @@ mod bindings;
 mod bridge;
 mod document;
 mod files;
+mod interactive;
 
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -54,6 +55,8 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
             .with_context(|| format!("Missing browser section {id}"))
     };
     for id in [
+        spec.comparison.as_ref().map(|x| &x.section),
+        spec.prompt.as_ref().map(|x| &x.section),
         spec.editor.as_ref().map(|x| &x.section),
         spec.replay.as_ref().map(|x| &x.section),
         spec.benchmark.as_ref().map(|x| &x.section),
@@ -64,6 +67,12 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
         let panel = find(section(id)?, "kind", "panel")
             .with_context(|| format!("Add a fallback panel to section {id}"))?;
         if let Some(children) = panel["children"].as_array() {
+            if spec.prompt.as_ref().is_some_and(|p| p.section == *id) {
+                ensure!(
+                    find(children, "kind", "code").is_some(),
+                    "Add a code block with the prompt to {id}"
+                );
+            }
             ensure!(
                 find(children, "kind", "section").is_none(),
                 "Place sections outside the fallback panel in {id}. A control replaces that panel"
@@ -89,6 +98,15 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
 }
 
 fn manifest(program: &Program, spec: &Browser, files: &bindings::Files) -> Result<Value> {
+    let comparison = spec
+        .comparison
+        .as_ref()
+        .map(|c| interactive::comparison(c, files))
+        .transpose()?;
+    let mut timeline = serde_json::to_value(&spec.timeline)?;
+    if let Some(instrument) = spec.timeline.as_ref().and_then(|t| t.instrument.as_ref()) {
+        timeline["instrument"]["phrase"] = interactive::instrument(instrument, files)?;
+    }
     let replay = spec
         .replay
         .as_ref()
@@ -102,8 +120,8 @@ fn manifest(program: &Program, spec: &Browser, files: &bindings::Files) -> Resul
     Ok(json!({
         "name":program.workspace, "filename":program.workspace.to_ascii_lowercase(),
         "files":files, "sources":spec.sources, "editor":editor, "replay":replay,
-        "benchmark":spec.benchmark, "timeline":spec.timeline, "history":spec.history,
-        "shortcuts":spec.shortcuts
+        "benchmark":spec.benchmark, "timeline":timeline, "history":spec.history,
+        "shortcuts":spec.shortcuts, "comparison":comparison, "prompt":spec.prompt
     }))
 }
 
@@ -205,7 +223,7 @@ pub fn check(path: &Path, program: &Program, spec: &Browser) -> Result<Value> {
     Ok(json!({
         "sources":spec.sources, "checkpoints":data["replay"]["steps"].as_array().map_or(0,Vec::len),
         "editor_choices":data["editor"]["choices"].as_array().map_or(0,Vec::len),
-        "benchmark":spec.benchmark, "timeline":spec.timeline
+        "benchmark":spec.benchmark, "timeline":spec.timeline, "comparison":spec.comparison, "prompt":spec.prompt
     }))
 }
 

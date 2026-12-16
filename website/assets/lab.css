@@ -646,24 +646,218 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 
 /* Keep the headline, poster and deep links still as the module and interpreter load. */
 @media (scripting:enabled) {
-  #intro .split>.stack:first-child:not(:has(.proof))::after,
-  #intro .split>.stack:last-child:not(:has(.transport))::after {display:block;content:"";height:50px}
-  #intro .split>.stack:last-child:not(:has(.transport))::after {height:48px}
+  #intro .split>.stack:last-child:not(:has(.transport))::after {display:block;content:"";height:108px}
+  html:not([data-lab=unavailable]) #checkout .panel:not(.enhanced) {min-height:416px}
   [data-workspace=Shrapnel] .nav:not(:has(.tools)) {margin-right:-9px}
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {content:"";width:73px}
   html:not([data-lab=unavailable]) #replay .panel:not(.enhanced) {min-height:calc(365px + 2 * clamp(22px,2.35vw,36px))}
   html:not([data-lab=unavailable]) #language .panel:not(.enhanced) {min-height:378px}
   html:not([data-lab=unavailable]) #benchmark .panel:not(.enhanced) {min-height:276px}
 }
-@media (scripting:enabled) and (max-width:955px) {
-  #intro .split>.stack:last-child:not(:has(.transport))::after {height:39px}
-}
 @media (scripting:enabled) and (max-width:780px) {
-  #intro .split>.stack:first-child:not(:has(.proof))::after {height:45px}
-  #intro .split>.stack:last-child:not(:has(.transport))::after {height:48px}
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {display:none}
 }
 @media (scripting:enabled) and (max-width:570px) {
   html:not([data-lab=unavailable]) #replay .panel:not(.enhanced) {min-height:425px}
   html:not([data-lab=unavailable]) #language .panel:not(.enhanced) {min-height:380px}
+}
+
+/* The cube doubles as a playable Shrapnel application. */
+.music-figure {position:relative;isolation:isolate}
+.music-mode-on .sculpture {cursor:grab}
+.music-mode-on .sculpture:active {cursor:grabbing}
+.music-mode-on .sculpture::before {background:var(--hot);opacity:1;width:7px;height:7px;border-radius:50%;margin:2px}
+.music-mode-on .fig-label {color:#50524c}
+.cube-stage .sculpture::after,.music-mode-on .readout {display:none}
+.cube-stage .readout {left:2%;right:auto}
+.music-mode {
+  display:flex;gap:6px;align-items:center;font:11px/1.35 var(--mono);color:var(--muted);
+  position:absolute;bottom:calc(6% - 16px);right:2%;min-height:44px;letter-spacing:-.02em
+}
+.music-mode .icon {width:14px;height:14px}
+.cube-stage .transport {height:108px;margin-block:0}
+.instrument {width:min(82%,446px);height:108px;padding-top:10px;margin:auto;user-select:none}
+.flight-layer {position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
+.score {display:grid;grid-template-columns:repeat(var(--beats),minmax(0,1fr));gap:5px}
+.music-slot {
+  position:relative;display:grid;align-content:center;justify-items:center;gap:1px;
+  font:11px/14px var(--mono);color:#666860;height:48px;min-width:0;
+  border-radius:6px;border:1px solid #deded7;background:#fff9;
+  box-shadow:0 2px 0 #e8e8e2,inset 0 1px 0 #fff
+}
+.music-slot[data-block] {color:#7d320f;background:#fff6eb;border-color:#f2bc91;box-shadow:0 2px 0 #f6dac3}
+.music-slot canvas {width:24px;height:24px;pointer-events:none}
+.music-slot.flying canvas {visibility:hidden}
+.music-slot:not([data-block]) canvas {display:none}
+.music-slot.sounding {background:#ffe2c0;border-color:#e66529;box-shadow:0 2px 0 #ed8955,0 0 0 3px #f8651210}
+.music-controls {height:50px;display:flex;gap:5px;align-items:center;margin-inline:-8px}
+.music-controls button {
+  min-height:44px;min-width:44px;border-radius:6px;color:#54564e;display:inline-flex;
+  align-items:center;justify-content:center;gap:7px;padding:0 9px;font-size:13px;font-weight:500;white-space:nowrap
+}
+.music-controls .icon {width:16px;height:16px}
+.music-controls button:disabled {color:#898a83}
+.music-controls .music-play {min-width:88px;justify-content:flex-start;color:var(--ink)}
+.music-play .icon {fill:currentColor}
+.music-controls .music-clear {margin-left:auto}
+.music-controls .music-switch {color:var(--strong-orange)}
+.music-controls .music-info .icon {width:19px;height:19px}
+.music-sheet .sheet-description {padding-top:0}
+.music-sheet .action {margin-top:0}
+@media (hover:hover) and (pointer:fine) {
+  .music-slot:hover {background:#fff;border-color:#ed864c;color:var(--strong-orange)}
+  .music-controls button:hover:not(:disabled),.music-mode:hover {color:var(--strong-orange)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .music-slot {transition:transform .14s var(--ease),background .14s,border-color .14s}
+  .music-slot:active,.music-slot.sounding {transform:translateY(2px)}
+  .music-controls button:active:not(:disabled) {transform:scale(.97)}
+}
+@media(max-width:1060px) {
+  .instrument {width:94%}
+  .music-controls {gap:2px}
+  .music-controls button {font-size:12px;gap:5px;padding-inline:6px}
+}
+@media(max-width:780px) {
+  .instrument {width:min(100%,414px)}
+  .music-mode {right:0}
+  .music-controls {margin-inline:-5px}
+  .music-mode {font-size:10px}
+}
+@media(max-width:380px) {
+  #intro .badge {font-size:9.5px;letter-spacing:.04em}
+  .music-controls button {min-width:34px;padding-inline:4px;gap:4px}
+  .music-controls .music-play {min-width:70px}
+  .music-slot canvas {width:20px;height:20px}
+  .score {gap:3px}
+  .music-mode {font-size:9px}
+}
+/* The two branches share one starting point. */
+.section>.stack>.text+.text {margin-top:0}
+.section>.stack>.link+.link {margin-left:17px}
+#checkout .heading {white-space:pre-line}
+.comparison-top,.comparison-actions,.prompt-actions,.comparison-command {
+  display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap
+}
+.comparison-top {
+  min-height:60px;padding:10px var(--pad);border-bottom:1px solid var(--line);justify-content:space-between
+}
+#checkout .comparison-top .heading {font-size:17px;letter-spacing:-.024em;margin:0}
+.comparison-top .badge {font:11px/1.4 var(--mono);color:var(--muted);letter-spacing:0;text-transform:none;gap:7px}
+.comparison-top .badge::before {height:6px;width:6px}
+.comparison-root {
+  display:flex;justify-content:center;align-items:center;gap:7px;margin:24px auto 32px;
+  color:#4e514a;font-size:15px;font-weight:520;position:relative
+}
+.comparison-root .icon {width:16px;height:16px}
+.comparison-root::after,.comparison-paths::before {content:"";position:absolute;pointer-events:none}
+.comparison-root::after {height:14px;width:1px;top:calc(100% + 5px);background:#c9cac3;left:50%}
+.comparison-paths {
+  position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;
+  margin-inline:var(--pad)
+}
+.comparison-paths::before {
+  top:-14px;left:calc(25% - 3.5px);right:calc(25% - 3.5px);
+  height:14px;border:1px solid #c9cac3;border-bottom:none;border-radius:9px 9px 0 0
+}
+.comparison-path {
+  display:flex;flex-direction:column;align-items:center;text-align:center;
+  min-width:0;padding:17px 8px 20px;border:1px solid var(--line);border-radius:9px;background:#fafaf8
+}
+.comparison-label {font:11px/1.45 var(--mono);text-transform:uppercase;color:var(--muted);letter-spacing:.06em}
+.comparison-action {font-size:16px;font-weight:550;margin-top:4px;letter-spacing:-.026em}
+.comparison .comparison-total {
+  font:575 clamp(42px,4.3vw,66px)/1.1 "Geist",sans-serif;letter-spacing:-.064em;
+  font-variant-numeric:tabular-nums;margin:14px 0 2px
+}
+.comparison-metric {font-size:13px;color:#61635d}
+.comparison-path+.comparison-path {background:white;border-style:dashed;border-color:#c9c9c2}
+[data-compared=false] .comparison-path+.comparison-path .comparison-total {color:#888a83}
+[data-compared=true] .comparison-path+.comparison-path {background:#f3f9f3;border:1px solid #bddac5}
+[data-compared=true] .comparison-path+.comparison-path .comparison-total {color:#196441}
+.comparison-explain {
+  margin:16px var(--pad) 0;font-size:14px;line-height:1.55;min-height:3.1em;text-wrap:pretty;color:var(--secondary)
+}
+.comparison-actions {margin:16px var(--pad) 24px;justify-content:space-between}
+.comparison-actions .action {min-height:44px}
+.prompt-panel>pre,.prompt-panel>code,.prompt-panel .code {
+  white-space:pre-wrap;display:block;font:500 19px/1.48 "Geist",sans-serif;letter-spacing:-.025em;
+  padding:0;margin:20px 0;background:none;overflow-wrap:anywhere
+}
+.prompt-actions {margin-top:22px}
+.agent-view,.prompt-view {width:min(650px,calc(100vw - 32px))}
+.agent-content,.prompt-view .prompt-actions {padding:0 var(--edge) var(--edge)}
+.agent-view .sheet-description {padding-inline:0}
+.agent-view .editor {max-height:42svh;overflow:auto;margin:15px 0;background:#fbfbfa;border:1px solid var(--line);border-radius:7px}
+.agent-view .choice {min-height:36px;font-size:13px}
+.comparison-command {justify-content:space-between}
+.agent-code {font:12px/1.6 var(--mono);overflow-wrap:anywhere;flex:1 1 210px}
+.prompt-view .prompt-actions {margin-top:15px}
+.prompt-text {min-height:140px;border-block:1px solid var(--line);font:13px/1.65 var(--mono)}
+@media(max-width:780px) {
+  .comparison-actions {gap:8px}
+  .comparison-paths {gap:10px}
+  .comparison-path {padding-inline:4px}
+  .comparison-action {font-size:14px}
+  .prompt-panel>pre,.prompt-panel>code,.prompt-panel .code {font-size:17px}
+}
+@media(max-width:570px) {
+  .comparison-top {min-height:52px}
+  .comparison-label {font-size:10px}
+  .comparison-metric {font-size:12px}
+  .comparison-explain {min-height:4.65em}
+  .comparison-actions {display:grid;grid-template-columns:1fr;margin-block:13px 15px}
+  .comparison-actions button {min-height:44px}
+  .comparison-root {font-size:14px}
+  .agent-view .choices {width:100%}
+  .agent-view .choice {flex:1}
+  .prompt-actions {gap:6px 14px}
+}
+@media(max-width:365px) {
+  .comparison-action {font-size:12px}
+  .comparison-actions .action,.agent-view .choice {font-size:12px}
+  .comparison-top .badge {font-size:10px}
+  .comparison .comparison-total {font-size:36px}
+  .agent-view .choice {font-size:11px}
+}
+
+
+.comparison-actions .agent-data {margin-left:auto}
+.comparison-actions button {min-height:44px}
+.comparison-command .copy-field {flex:1 1 300px}
+.patch-view {width:min(540px,calc(100vw - 32px))}
+.patch-body {padding:0 var(--edge) var(--edge)}
+.patch-body .sheet-description {padding-inline:0}
+.patch-body .prompt-actions {margin-top:2px;gap:10px}
+.patch-body .action {font-size:14px;font-weight:500;min-height:44px;text-decoration:none}
+.patch-results {width:100%;border-spacing:0;font-size:14px;text-align:right;overflow-wrap:anywhere}
+.patch-results caption {font-size:18px;font-weight:560;text-align:left;margin-bottom:5px}
+.patch-results th,.patch-results td {padding:14px 0;border-bottom:1px solid var(--line)}
+.patch-results th {font-weight:500}
+.patch-results thead th {font:11px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.patch-results th:first-child {text-align:left}
+.patch-results td {font:500 18px/1.25 var(--mono);font-variant-numeric:tabular-nums}
+.patch-results td:last-child {color:#14623d}
+.patch-results td .icon {height:17px;margin-right:6px}
+.prompt-panel .choices {display:flex;flex-wrap:wrap}
+.prompt-panel .choice {min-height:40px;flex:1 1 auto;font-weight:500}
+.prompt-panel .prompt-actions .action {min-width:191px}
+.prompt-panel pre code {font:inherit;color:inherit;letter-spacing:inherit}
+@media(max-width:570px) {
+  .comparison-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px}
+  .comparison-actions .action {width:100%}
+  .comparison-actions .agent-data {margin-left:0}
+  .agent-view .copy-value:is(textarea) {height:76px}
+  .patch-body .action {flex:auto;font-size:13px}
+  .patch-results td {font-size:16px}
+  .patch-results td .icon {width:14px;margin-right:3px}
+  [data-workspace=Shrapnel] .prompt-panel {padding:18px 16px}
+  .prompt-panel .choice {font-size:12px;padding-inline:5px}
+}
+@media(max-width:365px) {
+  .comparison-actions {gap:6px 9px}
+  .comparison-actions .text-button {font-size:12px;gap:4px}
+  .prompt-panel .choice {font-size:11px;padding-inline:2px}
+  .prompt-panel .choices {margin-inline:-5px}
+  .prompt-panel .prompt-actions {flex-direction:column;align-items:stretch}
 }

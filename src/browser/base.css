@@ -98,3 +98,28 @@ dd{margin-bottom:.8rem}
   .audit span .icon{display:none}
   .run-panel .meta{order:1;flex-basis:100%}
 }
+
+.cube-stage,.music-figure{position:relative;min-width:0}
+.music-mode-on .readout{display:none}
+.music-mode-on .sculpture{cursor:grab}
+.music-mode-on .sculpture:active{cursor:grabbing}
+.flight-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.instrument{margin-top:.65rem}
+.score{display:grid;grid-template-columns:repeat(var(--beats),minmax(0,1fr));gap:.25rem}
+.music-slot{display:grid;place-items:center;font-size:.8rem;min-width:0;padding:.2rem}
+.music-slot.sounding{background:#ffe9d9}
+.music-slot canvas{width:22px;height:22px}
+.music-slot.flying canvas{visibility:hidden}
+.music-slot:not([data-block]) canvas{display:none}
+.music-controls,.comparison-top,.comparison-actions,.prompt-actions,.comparison-command{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+.music-controls button{display:inline-flex;gap:.4rem;align-items:center}
+.comparison-top{justify-content:space-between;margin:0}
+.comparison-root{padding:1rem 0}
+.comparison-paths{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}
+.comparison-path{display:grid;gap:.5rem;padding:.7rem;border-radius:.6rem;background:#f6f6f3}
+.comparison-label,.comparison-metric{font-size:.85rem;color:#535550}
+.comparison-total{font-size:2em}
+.comparison[data-compared=true] .comparison-path:last-child{background:#ecf8ec}
+.prompt-text{height:40svh}
+.prompt-panel code{white-space:pre-wrap}
+@media(max-width:500px){.score{gap:.12rem}.music-slot canvas{width:16px;height:16px}}
