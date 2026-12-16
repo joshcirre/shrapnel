@@ -233,10 +233,75 @@ function launch(engine,label,fn) {
   });
 }
 
-async function staticScreen({open}) {
+async function slowInterpreter({open,requests}) {
+  for(const width of [1440,390]) {
+    const page=await open(width);
+    const start=requests.length;
+    // Hold the real module until the static poster and links have been laid out.
+    const gate=Promise.withResolvers();
+    await page.route('**/assets/playback.wasm',async route=>{
+      await gate.promise;
+      if(width===390 && !remote) {
+        // Older static servers don't label Wasm for streaming compilation.
+        return route.fulfill({path:files.get('/assets/playback.wasm'),contentType:'application/octet-stream'});
+      }
+      await route.fallback();
+    });
+    const positions=()=>page.evaluate(()=>['#intro .title','#intro .row a','#intro .image','#checkout']
+      .map(selector=>{
+        const {x,y}=document.querySelector(selector).getBoundingClientRect();
+        return [x,y].map(Math.round);
+      }));
+    let before;
+    try {
+      await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+      // WebKit's fonts.ready can wait for every preload, including our gate.
+      await page.evaluate(()=>document.fonts.load('400 16px Geist'));
+      await page.locator('html[data-lab=loading]').waitFor();
+      before=await positions();
+    } finally {
+      gate.resolve();
+    }
+    await ready(page);
+    assert.deepEqual(await positions(),before,'loading the instrument moved the page at '+width+'px');
+    for(const file of ['playback.wasm','geist.woff2']) {
+      assert.equal(requests.slice(start).filter(url=>url.endsWith('/'+file)).length,1,
+        file+' should be downloaded only once');
+    }
+    const offset=selector=>page.locator(selector).evaluate(button=>{
+      const {x,y}=button.getBoundingClientRect();
+      const panel=button.closest('.panel').getBoundingClientRect();
+      return [x-panel.x,y-panel.y].map(Math.round);
+    });
+    const inspect=await offset('.agent-data');
+    await click(page,'Rewind and check the receipt');
+    assert.deepEqual(await offset('.agent-data'),inspect);
+    const run=await offset('.bench-body .action');
+    // A 125 µs clock tick over ten replays should display 12.5 µs each.
+    // The other tests use the browser clock and verify the exported numbers.
+    await page.evaluate(()=>{
+      let now=performance.now();
+      Object.defineProperty(performance,'now',{value:()=>now+=.125});
+    });
+    await click(page,'Run benchmark');
+    await page.locator('.results strong').waitFor();
+    assert.equal(await text(page,'.timing strong'),'12.5 µs');
+    assert.deepEqual(await offset('.bench-body .action'),run);
+    const copy=await offset('.prompt-actions .action');
+    for(const task of ['Build an app','Build an agent','Fix checkout']) {
+      await click(page,task);
+      assert.deepEqual(await offset('.prompt-actions .action'),copy);
+      assert.equal(await page.locator('.prompt-panel code>span:visible').count(),1);
+    }
+    await page.close();
+  }
+}
+
+async function staticScreen({open,requests}) {
   const page=await open(320,{javaScriptEnabled:false});
   await page.goto(origin+'/');
   await check(page,'Build software you can rewind.');
+  assert.ok(!requests.some(url=>url.endsWith('.wasm')),'static pages do not need the interpreter');
   assert.ok(await page.locator('img').evaluate(img=>img.naturalWidth>0));
   const replay=page.getByRole('link',{name:'Try a replay'});
   await replay.focus();
@@ -351,6 +416,13 @@ async function interactions({open,requests,tmp}) {
   assert.equal(await editor.inputValue(),notify);
   await dismiss(page);
   assert.equal(await text(page,'.stage-heading'),'Draft for #identity');
+  const samples=JSON.parse(readFileSync(join(root,'bench/runtime/chromium.json'),'utf8'));
+  const {before_ns,after_ns}=samples.results.find(item=>item.case==='replay');
+  assert.deepEqual(await page.locator('#benchmark .stack .fact strong').allTextContents(),
+    [before_ns,after_ns].map(ns=>(ns/1000).toFixed(1)+' µs'));
+  const comparison=await text(page,'#benchmark .stack');
+  assert.ok(comparison.includes(samples.cpu));
+  assert.ok(comparison.includes((100*(1-after_ns/before_ns)).toFixed(1)+'% less time'));
   await click(page,'Run benchmark');
   await page.locator('.results strong').waitFor();
   assert.match(await text(page,'.results'),/100 verified · 300 replies reused · 0 new model calls/);
@@ -715,6 +787,7 @@ async function portable({open,requests,tmp}) {
   assert.equal(readFileSync(fork,'utf8').replace(' data-checkpoint="checkout/3"','')===read('/portable/'),true);
   const loaded=requests.length;
   const offline=await open(390,{reducedMotion:'reduce'});
+  await offline.addInitScript(()=>Object.defineProperty(Uint8Array,'fromBase64',{value:undefined}));
   await offline.context().setOffline(true);
   await offline.goto(pathToFileURL(fork).href);
   await ready(offline);
@@ -992,6 +1065,7 @@ for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')
   launch(engine,'the documented instrument and checkout work as independent sites',independentWidgets);
   launch(engine,'independent editor and palette sites work without a network',otherSites);
   launch(engine,'static example, disabled scripts, native history and accessibility',staticScreen);
+  launch(engine,'the first screen stays still while loading the instrument',slowInterpreter);
   launch(engine,'keyboard, Wasm replay, fork, compiler, measurements, history and small screens',interactions);
   launch(engine,'checkout replay, revised code and agent prompt files',checkoutLab);
   launch(engine,'the cube plays a forkable melody and shares a native run',playMusic);

@@ -27,6 +27,7 @@ function mountBenchmark(engine,sound,history) {
   let runs=counts[0],busy=false,last=null;
   const format=(n,d=2)=>n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
   const display=ms=>ms===0?'0 ms (rounded)':ms<.01?'<0.01 ms':format(ms)+' ms';
+  const duration=ms=>ms>=1?display(ms):ms<.0001?'<0.1 µs':format(ms*1000,1)+' µs';
   const output=el('div','results');
   output.setAttribute('role','status');
   const options=counts.map(n=>button(null,'choice',()=>select(n),format(n,0)+' runs'));
@@ -81,7 +82,8 @@ function mountBenchmark(engine,sound,history) {
     },null,2)+'\n','application/json');
   },'Save results',icon('down'));
   const buttons=el('div','stage-actions',btn,download);
-  const view=el('div','bench-body',stats,chart,output,buttons);
+  // Results expand below the controls, keeping the next run under the pointer.
+  const view=el('div','bench-body',stats,output,buttons,chart);
   panel.classList.add('enhanced','performance');
   panel.replaceChildren(bar,view);
   function select(count) {
@@ -100,7 +102,7 @@ function mountBenchmark(engine,sound,history) {
   }
   function show(result,remember=true) {
     last=result;
-    metric.textContent=result.elapsed===0?'0 ms':display(result.mean);
+    metric.textContent=result.elapsed===0?'0 ms':duration(result.mean);
     caption.textContent=result.elapsed===0?'below timer resolution':'per replay';
     sub.textContent=display(result.elapsed)+' total';
     // Individual batches can be shorter than a browser clock tick.

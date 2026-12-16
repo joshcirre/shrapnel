@@ -137,8 +137,11 @@ workspace Shrapnel {
       stack {
         label "05 / Benchmark"
         heading "Run it 100 times. Ask the AI zero times."
-        text "Time the investigation on your device. Shrapnel checks each saved answer against the question that produced it. Change even one timing in the input and the replay stops."
-        link "How it works" to "/method.txt"
+        text "Time the investigation on your device. Shrapnel checks all three saved replies on every run. Change the question and the replay stops."
+        text "In a longer test on an Apple M5 Max, the updated interpreter took 54.5% less time per replay in Chromium."
+        fact "Before" "11.8 µs"
+        fact "After" "5.4 µs"
+        link "How we measured" to "/method.txt"
       }
       panel {
         label "100 replays"
@@ -193,7 +196,7 @@ workspace Shrapnel {
       alternative "Reading the receipt avoids a duplicate"
       metric "Total charged" prefix "$"
       action "Rewind and check the receipt"
-      explain "Your copy charged $48 once. The retry button can still charge twice. Test a new rule that checks for a receipt before every retry."
+      explain "Your copy charged $48 once. Now test a fix that checks for a receipt on every retry."
       retest "fixed.shr" expect 48
         action "Test a safer retry"
         explain "The new retry rule checks for an existing payment first. Shrapnel tried both saved choices again on the same sample order."
@@ -206,7 +209,7 @@ workspace Shrapnel {
         text "Build a seat picker in Shrapnel. Let a person click a seat or an AI agent choose one. Save the steps so I can rewind, pick a different seat and compare both bookings. Prove a seat can’t be booked twice."
         include "example.shr", "example.seed.json", "agent.txt"
       task "Build an agent"
-        text "Build a support agent in Shrapnel that drafts a reply and waits for my approval. Let me try a different reply without repeating the investigation. Show that the new draft needs fresh approval. Keep all messages in preview."
+        text "Build a support agent in Shrapnel. Let me revise its draft without repeating the investigation. Show that every new draft needs fresh approval. Keep all messages in preview."
         include "incident.shr", "incident.seed.json", "incident.run.json", "agent.txt"
     }
 

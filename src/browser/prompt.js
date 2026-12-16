@@ -11,14 +11,25 @@ function mountPrompt({section,tasks}) {
   choices.setAttribute('aria-label',label?.textContent??'Agent task');
   const buttons=tasks.map(({label},i)=>button('','choice',()=>choose(i),label));
   choices.append(...buttons);
+  // Size the task and file list to their longest alternatives at this width.
+  // The selected prompt alone is exposed to readers and the clipboard.
+  const alternatives=(container,describe)=>{
+    const items=tasks.map(task=>el('span','',describe(task)));
+    container.classList.add('prompt-options');
+    container.replaceChildren(...items);
+    return items;
+  };
+  const descriptions=alternatives(example,task=>task.text??text);
+  const filenames=alternatives(filesLabel,task=>task.files.length?'Includes '+task.files.join(', '):'');
   let body,selected;
   function choose(index) {
     const task=tasks[index];
     selected=index;
-    for(const [i,b] of buttons.entries())b.setAttribute('aria-pressed',String(index===i));
-    const description=task.text??text;
-    example.textContent=description;
-    filesLabel.textContent=task.files.length?'Includes '+task.files.join(', '):'';
+    for(const [i,b] of buttons.entries()) {
+      b.setAttribute('aria-pressed',String(index===i));
+      descriptions[i].hidden=filenames[i].hidden=index!==i;
+    }
+    const description=descriptions[index].textContent;
     body=[description,...task.files.map(name=>'--- '+name+' ---\n'+LAB.files[name].trimEnd())].join('\n\n')+'\n';
     restore();
   }

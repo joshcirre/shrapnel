@@ -24,6 +24,8 @@ In [the checkout](https://shrapnel-lang.pages.dev/#checkout), compare a retry wi
 2. Open the recording and change one timing by 1 ms. The request for the first answer no longer matches. Restore it to see the original input.
 3. [Remove a permission](https://shrapnel-lang.pages.dev/#language), then edit the example. Restore `needs Chat.post` yourself. **Check code** invokes the Rust compiler in a separate Wasm instance. You can also edit any of the other single-file Shrapnel examples, including the page. Edits are kept in the open panel and can be downloaded. The compiler never runs user edits.
 4. [Time the replay](https://shrapnel-lang.pages.dev/#benchmark) and save the JSON measurements. The [method](method.txt) describes the warmup, batching, verification and timer limitations. The numbers measure local replay, including serialization and verification. They exclude inference and initial compilation.
+
+The two reference bars show [a separate comparison](../docs/interpreter.md) on the same hardware across two builds. The live test runs the version you have open. It shows short averages in microseconds and exports milliseconds. Browser tests check the published figure against the [recorded sample](../bench/runtime/chromium.json).
 5. Open the checkpoint in the agent section or press the backtick key. The panel gives you the native command for that checkpoint, the interpreter result and a link. [This fork](https://shrapnel-lang.pages.dev/#replay/checkout/3) selects the public draft for Checkout. The fragment never carries an approval or custom code.
 6. Download the current checkpoint and open the HTML file on a disconnected machine. Its script, interpreter, sources, recording, styles and fonts are all inline. The [direct download](https://shrapnel-lang.pages.dev/portable/) opens at the original draft.
 
@@ -46,6 +48,8 @@ Open `target/landing/portable/index.html` to try the full site without a server.
 The [home screen](home.shr) defines the layout, controls and public files. The [instrument](melody.shr) maps block IDs to pitches, enforces the rules and defines the example tune. The [incident workflow](incident.shr) owns the model requests, routing, review gate and draft. [notify.shr](notify.shr) is the editable example. The [checkout screen](example.shr) and [fictional order](example.seed.json) also define the separate decision tree.
 
 The application has no handwritten JavaScript. Shrapnel's [site compiler](../src/site/mod.rs) chooses [shared browser controls](../src/browser) and emits a JavaScript module. The module handles events, drawing, measurements, downloads and communication with the Rust interpreter in WebAssembly. The same module runs in the hosted and offline builds. See [browser controls](../docs/browser.md) for a small example and the current limits.
+
+On the hosted page, the browser can start fetching the interpreter alongside the module. The preload and fetch must use the same mode and credentials to share the download. Serve the site on its own public origin and send `application/wasm` to enable streaming compilation. The bridge also handles a generic binary response. The offline file embeds both the module and the interpreter.
 
 The files listed under `sources` are public. Never include real transactions, tokens or private inputs. Node is used for tests and optional development tools. To verify the checked-in poster and [social card](preview.shr), install the browser test dependencies and run `node tests/browser/artwork.mjs`. Use `--write` to regenerate both.
 

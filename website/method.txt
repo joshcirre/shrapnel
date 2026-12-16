@@ -31,7 +31,8 @@ total measured time divided by completed runs. The bars show cumulative
 elapsed time every ten runs. Scrub across them or focus the chart and press
 the arrow keys. The JSON download includes each batch mean. Timers can be
 rounded for privacy, which may give neighboring bars equal heights. The result is
-specific to this browser, machine, workload and system load.
+specific to this browser, machine, workload and system load. A microsecond
+(µs) is one millionth of a second. The JSON file uses milliseconds.
 
 The reuse count measures access to recorded answers. It cannot tell you
 how much money or time another agent would have spent on live inference.
@@ -40,10 +41,16 @@ authenticate who created it or establish that a model answer was correct.
 
 How much faster is this interpreter?
 
-In a separate test on an Apple M5 Max, replaying the same investigation in
-Chromium took 5.4 microseconds, down from 11.8. The new build also takes
-about 56 KB more space compressed. Results vary by task. In the same test
-on WebKit, a fresh editor check took 0.53 ms, up from 0.48 ms.
+The Before and After bars show a separate test on an Apple M5 Max. One
+replay in Chromium took 5,371 nanoseconds, down from 11,816. The 54.5%
+reduction uses those values before rounding. That comparison alternates
+builds over five rounds and takes the median of longer, warmed-up samples.
+The short device test above can include more browser warmup and timer
+rounding. Even on the same machine the two tests can give different times.
+
+The new build takes about 56 KB more space compressed. Results vary by
+task. In the same test on WebKit, a fresh editor check took 0.53 ms,
+up from 0.48 ms.
 
 The page times the version you have open. To see both versions, sample
 data, matched compiler settings and how to reproduce the measurements, see

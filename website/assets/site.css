@@ -6,12 +6,43 @@
   src: url("/assets/geist.woff2") format("woff2");
 }
 
+/* Match Geist's line metrics and the widths of the copy, navigation and headings
+   while the variable font is on the wire. */
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 100 449;
+  size-adjust: 102.4%;
+  ascent-override: 98.14%;
+  descent-override: 28.81%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  font-weight: 450 500;
+  size-adjust: 105.45%;
+  ascent-override: 95.31%;
+  descent-override: 27.98%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold");
+  font-weight: 501 900;
+  size-adjust: 101%;
+  ascent-override: 99.5%;
+  descent-override: 29.21%;
+  line-gap-override: 0%;
+}
+
 :root {
   --paper: #f8f8f5;
   --ink: #1b1b19;
   --secondary: #575854;
   --orange: #f15c19;
   --gutter: clamp(24px, 7vw, 112px);
+  --sans: Geist, "Geist Fallback", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   color: var(--ink);
   background-color: var(--paper);
@@ -19,7 +50,7 @@
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box }
-body { padding: 0 var(--gutter); max-width: 1512px; font: 400 16px/1.5 Geist, sans-serif }
+body { padding: 0 var(--gutter); max-width: 1512px; font: 400 16px/1.5 var(--sans) }
 ::selection { color: #20170f; background: #ffcfad }
 .checkpoint { min-height: 100svh; outline: none }
 h1, h2, p { margin: 0 }

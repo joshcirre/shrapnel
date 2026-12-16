@@ -125,4 +125,7 @@ dd{margin-bottom:.8rem}
 .comparison[data-compared=true] .comparison-path:last-child{background:#ecf8ec}
 .prompt-text{height:40svh}
 .prompt-panel code{white-space:pre-wrap}
+.prompt-panel .prompt-options{display:grid;grid-template-columns:minmax(0,1fr)}
+.prompt-options>span{grid-area:1/1}
+.prompt-options>span[hidden]{display:block!important;visibility:hidden}
 @media(max-width:500px){.score{gap:.12rem}.music-slot canvas{width:16px;height:16px}}

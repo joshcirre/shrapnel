@@ -1,14 +1,23 @@
 // The host owns byte exchange and the clock. The import-free interpreter
 // owns request equality, reply types, approvals, effects and diagnostics.
+async function compileInterpreter() {
+  if(LAB.wasm) {
+    const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(LAB.wasm)
+      :Uint8Array.from(atob(LAB.wasm),c=>c.charCodeAt(0));
+    const inflated=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+    return WebAssembly.compile(await new Response(inflated).arrayBuffer());
+  }
+  // Match the HTML preload's mode and credentials. This is a fixed local
+  // asset, like the stylesheet. A cross-origin response is never readable.
+  const response=await fetch('/assets/playback.wasm',{mode:'no-cors',credentials:'include'});
+  if(!response.ok) throw new Error('The local interpreter could not be loaded.');
+  // Plain static hosts may label Wasm as application/octet-stream.
+  if(WebAssembly.compileStreaming && response.headers.get('content-type')==='application/wasm')
+    return WebAssembly.compileStreaming(response);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
 async function loadInterpreter() {
-  const data=LAB.wasm
-    ? await new Response(new Blob([Uint8Array.from(atob(LAB.wasm),c=>c.charCodeAt(0))])
-        .stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()
-    : await fetch('/assets/playback.wasm',{credentials:'omit'}).then(r=>{
-      if(!r.ok) throw new Error('The local interpreter could not be loaded.');
-      return r.arrayBuffer();
-    });
-  const module=await WebAssembly.compile(data);
+  const module=await compileInterpreter();
   if(WebAssembly.Module.imports(module).length) throw new Error('Expected a self-contained runtime.');
   const encoder=new TextEncoder(),decoder=new TextDecoder();
   function instance() {

@@ -131,6 +131,31 @@ impl Page<'_> {
             )?;
             data.to_string()
         } else {
+            // Start the interpreter alongside the bridge only if scripts can
+            // run. Keep this request in sync with compileInterpreter().
+            head.push_str(
+                r#"<link rel="preload" href="/assets/playback.wasm" as="fetch" type="application/wasm" media="(scripting: enabled)">"#,
+            );
+            // Use only a declared font referenced by the stylesheet. Don't
+            // preload a whole family of unused weights.
+            let css = self
+                .assets
+                .0
+                .get("assets/site.css")
+                .context("Missing site stylesheet")?;
+            let css = std::str::from_utf8(css)?;
+            if let Some(font) = self.spec.assets.iter().find(|name| {
+                name.ends_with(".woff2")
+                    && ["\"", "'", ""]
+                        .iter()
+                        .any(|quote| css.contains(&format!("url({quote}/{name}{quote})")))
+            }) {
+                write!(
+                    head,
+                    r#"<link rel="preload" href="/{}" as="font" type="font/woff2" crossorigin>"#,
+                    escape(font)
+                )?;
+            }
             write!(
                 head,
                 r#"<style>{BASE}</style><link rel="stylesheet" href="/assets/site.css"><script type="module" src="/assets/lab.js"></script>"#

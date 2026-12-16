@@ -10,6 +10,7 @@ body[data-workspace=Shrapnel] {
   --ink: #1b1c1a;
   --ease: cubic-bezier(.22,.74,.24,1);
   --code: 12px/1.6 var(--mono);
+  --instrument-height:132px;
   margin-inline:auto;
   max-width: 1550px;
   padding: 0 var(--gutter);
@@ -276,12 +277,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 }
 .compiler-result .icon {width:16px;height:16px}
 .compiler-result .icon path {stroke-width:2.3}
-.compiler-result .fix {margin-left:auto;font-family:Geist,sans-serif;font-size:13px;white-space:nowrap;color:inherit}
+.compiler-result .fix {margin-left:auto;font-family:var(--sans);font-size:13px;white-space:nowrap;color:inherit}
 [data-compile=error] .compiler-result {color:#97380d;background:#fff6ee;border-top-color:#f1d7c9}
 .timing {display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:14px}
-.timing strong {font:550 clamp(37px,3.6vw,56px)/1 Geist,sans-serif; letter-spacing:-.06em; color:var(--ink);margin-right:10px;font-variant-numeric:tabular-nums}
+.timing strong {font:550 clamp(37px,3.6vw,56px)/1 var(--sans); letter-spacing:-.06em; color:var(--ink);margin-right:10px;font-variant-numeric:tabular-nums}
 .detail {font:12px/1.4 var(--mono);color:var(--secondary)}
-.results {font-size:15px;line-height:1.55;color:var(--secondary);margin:17px 0 22px}
+.results {font-size:15px;line-height:1.55;min-height:1.55em;color:var(--secondary);margin:17px 0 22px}
 .results strong {color:var(--ink)}
 .plot {position:relative;margin-top:22px}
 .plot input {
@@ -299,6 +300,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .bars i {flex:1;background:var(--hot);border-radius:2px 2px 0 0}
 .bars .selected {background:var(--strong-orange);min-height:2px}
 .bench-body .stage-actions {gap:23px}
+.bench-body .action {min-width:151px}
+/* Recorded Chromium replay, in nanoseconds. The live run has its own chart. */
+#benchmark .stack>.fact {
+  display:grid;grid-template-columns:6ch minmax(0,1fr) 7ch;align-items:center;
+  gap:12px;font:12px/1.5 var(--mono);letter-spacing:0;color:var(--secondary);margin:9px 0
+}
+#benchmark .stack>.fact strong {font-weight:500;color:var(--ink);text-align:right}
+#benchmark .stack>.fact::before {
+  content:"";grid-column:2;grid-row:1;height:8px;border-radius:2px;background:#b6b8b1
+}
+#benchmark .stack>.fact+.fact::before {width:calc(100% * 5371 / 11816);background:var(--hot)}
+#benchmark .stack>.fact+.link {margin-top:4px}
 .visit-count {font:11px/1.45 var(--mono);padding:2px 6px;background:#ebebe5;border-radius:4px}
 
 
@@ -385,6 +398,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .stage-outcome {min-height:103px}
 }
 @media (max-width:955px) {
+  .results {min-height:3.1em}
   #intro .split {padding:32px 0 50px}
   #intro .row {gap:19px}
   #intro .row a[data-tone=accent] {padding:0 16px;gap:12px}
@@ -402,6 +416,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .stage-note {min-height:39px}
 }
 @media (max-width:870px) {
+  .results {min-height:1.55em}
   [data-workspace=Shrapnel] .nav {gap:19px}
   [data-workspace=Shrapnel] .section:not(#intro):not(#portable) {grid-template-columns:minmax(0,1fr);gap:22px;padding:52px 0}
   .section>.stack {max-width:none}
@@ -495,7 +510,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .timing .detail {font-size:11px}
   .bench-body {padding-block:23px}
   .bench-body .stage-actions {gap:16px}
-  .results {font-size:14px;margin:13px 0 17px}
+  .results {font-size:14px;min-height:3.1em;margin:13px 0 17px}
+  .bench-body .action {min-width:129px}
   .bars {gap:1px}
   .bench-body .text-button {font-size:13px;gap:5px}
   #portable {padding:42px 0}
@@ -528,6 +544,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .stage-outcome {min-height:105px}
 }
 @media (max-width:365px) {
+  .timing .detail {flex-basis:100%}
   [data-workspace=Shrapnel] .nav {gap:9px}
   [data-workspace=Shrapnel] .nav a:first-child {font-size:19px}
   .tools::before,.mobile-menu .icon,.stage-actions .action:not(.primary) .icon,.compiler-result .fix .icon {display:none}
@@ -646,8 +663,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 
 /* Keep the headline, poster and deep links still as the module and interpreter load. */
 @media (scripting:enabled) {
-  #intro .split>.stack:last-child:not(:has(.transport))::after {display:block;content:"";height:108px}
-  html:not([data-lab=unavailable]) #checkout .panel:not(.enhanced) {min-height:416px}
+  #intro .split>.stack:last-child:not(:has(.transport))::after {display:block;content:"";height:var(--instrument-height)}
+  html:not([data-lab=unavailable]) #checkout .panel:not(.enhanced) {min-height:calc(402px + 1.1 * clamp(42px,4.3vw,66px))}
   [data-workspace=Shrapnel] .nav:not(:has(.tools)) {margin-right:-9px}
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {content:"";width:73px}
   html:not([data-lab=unavailable]) #replay .panel:not(.enhanced) {min-height:calc(365px + 2 * clamp(22px,2.35vw,36px))}
@@ -658,8 +675,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   [data-workspace=Shrapnel] .nav:not(:has(.tools))::after {display:none}
 }
 @media (scripting:enabled) and (max-width:570px) {
+  html:not([data-lab=unavailable]) #checkout .panel:not(.enhanced) {min-height:493px}
   html:not([data-lab=unavailable]) #replay .panel:not(.enhanced) {min-height:425px}
   html:not([data-lab=unavailable]) #language .panel:not(.enhanced) {min-height:380px}
+}
+/* Leave room for the permission clause even when the example removes it. */
+@media (max-width:454px) {
+  #language .compiler .editor {min-height:250px}
+}
+@media (max-width:345px) {
+  #language .compiler .editor {min-height:271px}
 }
 
 /* The cube doubles as a playable Shrapnel application. */
@@ -675,10 +700,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   position:absolute;bottom:calc(6% - 16px);right:2%;min-height:44px;letter-spacing:-.02em
 }
 .music-mode .icon,.music-share .icon {width:14px;height:14px}
+.music-mode {min-width:calc(20px + 12ch)}
 .music-share {left:2%;right:auto}
 .cube-stage:not(.music-mode-on) .music-share {display:none}
-.cube-stage .transport {height:132px;margin-block:0}
-.instrument {width:min(82%,446px);height:132px;padding-top:10px;margin:auto;user-select:none}
+.cube-stage .transport {height:var(--instrument-height);margin-block:0}
+.instrument {width:min(82%,446px);height:var(--instrument-height);padding-top:10px;margin:auto;user-select:none}
 .music-guide {font-size:13px;line-height:20px;text-align:center;color:var(--muted);letter-spacing:-.01em}
 .flight-layer {position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
 .score {display:grid;grid-template-columns:repeat(var(--beats),minmax(0,1fr));gap:5px}
@@ -701,7 +727,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 }
 .music-controls .icon {width:16px;height:16px}
 .music-controls button:disabled {color:#898a83}
-.music-controls .music-play {min-width:88px;justify-content:flex-start;color:var(--ink)}
+.music-controls .music-play {min-width:98px;justify-content:flex-start;color:var(--ink)}
 .music-play .icon {fill:currentColor}
 .music-controls .music-clear {margin-left:auto}
 .music-controls .music-switch {color:var(--strong-orange)}
@@ -732,7 +758,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 @media(max-width:380px) {
   #intro .badge {font-size:9.5px;letter-spacing:.04em}
   .music-controls button {min-width:34px;padding-inline:4px;gap:4px}
-  .music-controls .music-play {min-width:70px}
+  .music-controls .music-play {min-width:79px}
   .music-slot canvas {width:20px;height:20px}
   .score {gap:3px}
   .music-mode,.music-share {font-size:9px}
@@ -773,7 +799,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .comparison-label {font:11px/1.45 var(--mono);text-transform:uppercase;color:var(--muted);letter-spacing:.06em}
 .comparison-action {font-size:16px;font-weight:550;margin-top:4px;letter-spacing:-.026em}
 .comparison .comparison-total {
-  font:575 clamp(42px,4.3vw,66px)/1.1 "Geist",sans-serif;letter-spacing:-.064em;
+  font:575 clamp(42px,4.3vw,66px)/1.1 var(--sans);letter-spacing:-.064em;
   font-variant-numeric:tabular-nums;margin:14px 0 2px
 }
 .comparison-metric {font-size:13px;color:#61635d}
@@ -787,7 +813,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .comparison-actions {margin:16px var(--pad) 24px;justify-content:space-between}
 .comparison-actions .action {min-height:44px}
 .prompt-panel>pre,.prompt-panel>code,.prompt-panel .code {
-  white-space:pre-wrap;display:block;font:500 19px/1.48 "Geist",sans-serif;letter-spacing:-.025em;
+  white-space:pre-wrap;display:block;font:500 19px/1.48 var(--sans);letter-spacing:-.025em;
   padding:0;margin:20px 0;background:none;overflow-wrap:anywhere
 }
 .prompt-actions {margin-top:22px}
@@ -812,7 +838,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
   .comparison-label {font-size:10px}
   .comparison-metric {font-size:12px}
   .comparison-explain {min-height:4.65em}
-  .comparison-actions {display:grid;grid-template-columns:1fr;margin-block:13px 15px}
+  .comparison-actions {margin-block:13px 15px;gap:6px 14px}
   .comparison-actions button {min-height:44px}
   .comparison-root {font-size:14px}
   .agent-view .choices {width:100%}
@@ -849,10 +875,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .prompt-panel .choice {min-height:40px;flex:1 1 auto;font-weight:500}
 .prompt-panel .prompt-actions .action {min-width:191px}
 .prompt-panel pre code {font:inherit;color:inherit;letter-spacing:inherit}
+.prompt-panel .prompt-options {display:grid;grid-template-columns:minmax(0,1fr)}
+.prompt-options>span {grid-area:1/1}
+.prompt-options>span[hidden] {display:block!important;visibility:hidden}
 @media(max-width:570px) {
-  .comparison-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px}
   .comparison-actions .action {width:100%}
-  .comparison-actions .agent-data {margin-left:0}
   .agent-view .copy-value:is(textarea) {height:76px}
   .patch-body .action {flex:auto;font-size:13px}
   .patch-results td {font-size:16px}
