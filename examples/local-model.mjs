@@ -116,8 +116,10 @@ async function bridge(args, {id, server, port, model, report}) {
   }
 }
 
-export function drive({db,...options}) {
-  return bridge(['--app',db,'drive',String(options.id)],options);
+export function drive({db,checkpoints,...options}) {
+  const args = ['--app',db,'drive',String(options.id)];
+  if (checkpoints) args.push('--checkpoints',checkpoints);
+  return bridge(args,options);
 }
 
 export function desk({app,db,listen,...options}) {

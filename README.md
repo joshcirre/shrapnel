@@ -1,6 +1,44 @@
 # Shrapnel
 
-Shrapnel is a language for apps where people and agents take turns. An agent can draft a change, a person can review it and either can try a different path on a copy. The interpreter is written in Rust and runs natively or as WebAssembly.
+**[Recover an interrupted agent in your browser](https://shrapnel-lang.pages.dev/)** · [Read the agent](apps/repair.shr) · [Try your own files](docs/recovery.md#run-junior-on-your-own-files)
+
+Shrapnel is a programming language for agents that can resume from a saved step. You write the agent in Shrapnel. The code it fixes can stay in its original language.
+
+Junior found a bug in a JavaScript app. An alert should fire on the fifth error, but it waits for the sixth. Junior proposed a fix. Imagine losing the machine before you open the review.
+
+Try this from the repository root with Rustup and a C toolchain. After the first build, the example works offline.
+
+~~~sh
+./shr recover --demo
+~~~
+
+Shrapnel rebuilds the missing piece of a saved run, verifies the original requests and reuses both model replies. It stops at `Review.approve`. With Node 22.14 or newer, you can also run the original tests before and after the fix on a temporary copy.
+
+~~~sh
+node examples/recover.mjs
+~~~
+
+The [local Junior example](apps/repair.shr) uses ordinary workflow code.
+
+~~~text
+let issue = await Model.diagnose(failure, source.content, tests.content)
+let patch = await Model.fix(source.content, issue.cause)
+let fixed = replace_once(source.content, patch.before, patch.after)
+let approved = await Review.approve(source.path, issue.cause, patch.before, patch.after)
+~~~
+
+Each `await` gives the runtime a place to persist a decision and check it on replay. The program supplies the logic and permissions. The Rust interpreter runs natively or as WebAssembly. The local model adapter handles inference. The production Junior service is separate.
+
+The [same agent](examples/repair-check.mjs) has also repaired a Python function that read the first item instead of the last and a Rust function that added a unit price and quantity. Each test starts a real local model, removes its temporary journal and checks that the same edit survives recovery.
+
+**Developer preview.** Keep a trusted copy of the checkpoint on another machine. It contains the agent program, its starting tables and its recorded requests and answers in plain text. It can only recover data you saved.
+
+[Recovery walkthrough and measurements](docs/recovery.md) · [Preview packages](docs/release.md) · [Junior plugin](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
+
+## Other experiments
+
+<details>
+<summary>Compare a Shrapnel approval with four TypeScript checks</summary>
 
 **[Would you ship this?](https://shrapnel-lang.pages.dev/compare/)** An agent made a label for 14 Maple St. The customer corrected it to 41 Maple St before you approved. Shrapnel remembers which records the draft used and checks them at approval.
 
@@ -10,9 +48,11 @@ We ran the same order through four TypeScript checks and a Shrapnel proposal. Co
 
 [Would you ship the update?](https://shrapnel-lang.pages.dev/compare/#replay) We put a bug in a copy of the app. All eight tests passed. Replaying a saved $31 order showed the new version would ask the courier for $29. Run `node examples/shipping.mjs` to reproduce the comparison.
 
-[Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
+[Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/lab/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/lab/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/lab/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/lab/#build) · [Build the site](website/README.md)
 
 In the checkout example, a payment succeeds but its reply gets lost. Retrying charges the fictional customer twice. Rewind to the timeout, check for a receipt and compare both outcomes. Then [change the retry rule](website/fixed.shr) and run the original decisions against it. A person using the screen and an agent using the CLI must both get $48. Rewinding a simulation never reverses a real payment.
+
+</details>
 
 ## Take a demo from the browser to an agent
 
@@ -34,13 +74,13 @@ Qwen read a simulated trace, matched the slowest operation to a release, and cho
 ./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
-The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/#replay) runs the same Rust interpreter as WebAssembly. Open the checkpoint in the agent section to get the matching command, or [take the lab offline](https://shrapnel-lang.pages.dev/portable/).
+The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/lab/#replay) runs the same Rust interpreter as WebAssembly. Open the checkpoint in the agent section to get the matching command, or [take the lab offline](https://shrapnel-lang.pages.dev/portable/).
 
-You can also [test a code change with the original answers](https://shrapnel-lang.pages.dev/#benchmark). The AI chose Identity, but one line of code addressed the alert to `#checkout`. Run `playback --compare` to [check the draft from another version](docs/browser.md#test-a-code-change-with-the-same-ai-answers) without asking the AI again.
+You can also [test a code change with the original answers](https://shrapnel-lang.pages.dev/lab/#benchmark). The AI chose Identity, but one line of code addressed the alert to `#checkout`. Run `playback --compare` to [check the draft from another version](docs/browser.md#test-a-code-change-with-the-same-ai-answers) without asking the AI again.
 
 ## Build an interactive site in Shrapnel
 
-The [homepage](website/home.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a test for the routing fix. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
+The [lab](website/lab.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a test for the routing fix. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
 
 ```sh
 ./shr --app examples/browser/editor.shr site --out target/editor
@@ -342,6 +382,8 @@ cargo build --locked
 ./shr test
 ./shr dist
 node --test tests/standalone.mjs
+node examples/recover.mjs
+node bench/recovery.mjs --runs 2
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --no-default-features --features playback --lib --target wasm32-unknown-unknown -- -D warnings

@@ -7,6 +7,7 @@ mod files;
 mod interactive;
 mod practice;
 mod projects;
+mod recovery;
 
 use anyhow::{Context, Result, ensure};
 use clap::Args;
@@ -23,6 +24,15 @@ pub struct Options {
     /// Public static output directory. Keep private files out of this directory.
     #[arg(long, default_value = "target/browser-site")]
     out: PathBuf,
+    /// Explicit public recording for a recovery screen. Only use synthetic data.
+    #[arg(long)]
+    checkpoint: Option<PathBuf>,
+    /// Reviewed original, test and expected JavaScript files for the two-file repair example
+    #[arg(long, requires = "checkpoint")]
+    checks: Option<PathBuf>,
+    /// Keep a second interactive screen at /lab/ and use it for the offline file
+    #[arg(long, requires = "checkpoint")]
+    lab: Option<PathBuf>,
     /// Override the built-in WebAssembly compiler and playback runtime
     #[arg(long)]
     wasm: Option<PathBuf>,
@@ -76,6 +86,7 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
         spec.prompt.as_ref().map(|x| &x.section),
         spec.editor.as_ref().map(|x| &x.section),
         spec.replay.as_ref().map(|x| &x.section),
+        spec.recovery.as_ref().map(|x| &x.section),
         spec.benchmark.as_ref().map(|x| &x.section),
     ]
     .into_iter()
@@ -95,6 +106,25 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
                 "Place sections outside the fallback panel in {id}. A control replaces that panel"
             );
         }
+    }
+    if let Some(recovery) = &spec.recovery {
+        let id = &recovery.section;
+        let nodes = section(id)?;
+        let stack = nodes
+            .iter()
+            .find(|node| node["kind"] == "stack")
+            .and_then(|node| node["children"].as_array())
+            .with_context(|| format!("Add a stack to recovery section {id}"))?;
+        for kind in ["badge", "heading", "text", "label", "caption"] {
+            ensure!(
+                find(stack, "kind", kind).is_some(),
+                "Add a {kind} to the recovery stack in {id}"
+            );
+        }
+        ensure!(
+            nodes.iter().any(|node| node["kind"] == "panel"),
+            "Put the recovery panel next to the stack in {id}"
+        );
     }
     if let Some(timeline) = &spec.timeline {
         let nodes = section(&timeline.section)?;
@@ -136,7 +166,7 @@ fn manifest(program: &Program, spec: &Browser, files: &bindings::Files) -> Resul
         .map(|e| bindings::editor(e, files))
         .transpose()?;
     Ok(json!({
-        "name":program.workspace, "filename":program.workspace.to_ascii_lowercase(),
+        "name":program.workspace, "filename":program.workspace.to_ascii_lowercase(), "recovery":spec.recovery,
         "files":files, "sources":spec.sources, "editor":editor, "replay":replay,
         "benchmark":spec.benchmark, "timeline":timeline, "history":spec.history,
         "shortcuts":spec.shortcuts, "comparison":comparison, "prompt":spec.prompt
@@ -200,7 +230,7 @@ fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
         }
         css.push_str(&root.text(file)?);
     }
-    output.add("assets/site.css", css.as_bytes())?;
+    output.add(document::styles(spec), css.as_bytes())?;
     for sibling in &spec.pages {
         let mut route = sibling.route[1..].to_string();
         if route.ends_with('/') {
@@ -241,7 +271,8 @@ pub fn check(path: &Path, program: &Program, spec: &Browser) -> Result<Value> {
     Ok(json!({
         "sources":spec.sources, "checkpoints":data["replay"]["steps"].as_array().map_or(0,Vec::len),
         "editor_choices":data["editor"]["choices"].as_array().map_or(0,Vec::len),
-        "benchmark":spec.benchmark, "timeline":spec.timeline, "comparison":spec.comparison, "prompt":spec.prompt
+        "benchmark":spec.benchmark, "timeline":spec.timeline, "comparison":spec.comparison, "prompt":spec.prompt,
+        "recovery":spec.recovery
     }))
 }
 
@@ -268,13 +299,42 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let screen = program.screen.as_ref().context("Expected a screen")?;
     let Site {
         mut output,
-        data,
+        mut data,
         online,
         offline,
         portable_css,
     } = prepare(&path, &program, spec)?;
+    ensure!(
+        spec.recovery.is_some() == options.checkpoint.is_some(),
+        "Use --checkpoint PUBLIC.shrun only with a recovery screen"
+    );
+    if let (Some(config), Some(file)) = (&spec.recovery, &options.checkpoint) {
+        data["lab"] = json!(options.lab.is_some());
+        recovery::publish(
+            &mut output,
+            &mut data,
+            config,
+            file,
+            options.checks.as_deref(),
+        )?;
+    }
     let wasm = crate::assets::playback(options.wasm.as_deref())?;
     public_runtime(&wasm)?;
+    let module = bridge::emit(spec)?;
+    let page = document::Page {
+        workspace: &program.workspace,
+        title: &screen.title,
+        spec,
+        assets: &output,
+        bindings: &data,
+    };
+    let html = page.html(&online, None)?;
+    let portable = if let Some(lab) = &options.lab {
+        recovery::lab(&mut output, lab, &wasm)?
+    } else {
+        page.html(&offline, Some((&module, &wasm, &portable_css)))?
+    };
+    // Project and practice back links depend on all parent routes.
     let projects = projects::publish(
         &mut output,
         &options.projects,
@@ -287,23 +347,17 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         &options.practice_recordings,
         options.session_wasm.as_deref(),
     )?;
-    let module = bridge::emit(spec)?;
-    let page = document::Page {
-        workspace: &program.workspace,
-        title: &screen.title,
-        spec,
-        assets: &output,
-        bindings: &data,
-    };
-    let html = page.html(&online, None)?;
-    let portable = page.html(&offline, Some((&module, &wasm, &portable_css)))?;
     let report = json!({
         "directory":options.out, "workspace":program.workspace,
         "html_bytes":html.len(), "bridge_bytes":module.len(), "runtime_bytes":wasm.len(),
         "portable_bytes":portable.len(), "sources":spec.sources, "projects":projects,
         "practice":practices
     });
-    output.add("assets/lab.js", module)?;
+    if spec.recovery.is_some() {
+        output.add("assets/recovery.js", module)?;
+    } else {
+        output.add("assets/lab.js", module)?;
+    }
     output.add("assets/playback.wasm", wasm.as_ref())?;
     output.add("index.html", html)?;
     output.add("portable/index.html", portable)?;

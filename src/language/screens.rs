@@ -240,10 +240,21 @@ impl Parser<'_> {
             }
             "link" => {
                 let label = self.expr(cx, &Kind::Text)?;
-                self.expect("to")?;
+                let external = self.eat("external");
+                if !external {
+                    self.expect("to")?;
+                }
                 let path: String =
                     serde_json::from_str(self.take()?).context("Use a quoted link target")?;
-                Display::Link(label, site_link(&path)?, self.tone()?)
+                Display::Link(
+                    label,
+                    if external {
+                        external_link(&path)?
+                    } else {
+                        site_link(&path)?
+                    },
+                    self.tone()?,
+                )
             }
             "image" => {
                 let path = self.site_path()?;

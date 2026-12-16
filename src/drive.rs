@@ -13,7 +13,13 @@ enum Reply {
     Unavailable { error: String },
 }
 
-pub fn run(store: &mut Store, id: i64, limit: u8, expected_step: Option<usize>) -> Result<Value> {
+pub fn run(
+    store: &mut Store,
+    id: i64,
+    limit: u8,
+    expected_step: Option<usize>,
+    checkpoints: Option<&std::path::Path>,
+) -> Result<Value> {
     // Check the program, grants, journal and pending request before revealing
     // any observations. No transaction remains open during inference.
     let mut run = store.replay_run(id)?["run"].take();
@@ -23,9 +29,29 @@ pub fn run(store: &mut Store, id: i64, limit: u8, expected_step: Option<usize>) 
             "This model request has changed. Refresh the run."
         );
     }
+    if let Some(dir) = checkpoints {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(dir)
+            .context("Choose a new directory for checkpoints")?;
+    }
     let mut input = io::stdin().lock();
     for turn in 0..=limit {
         let wait = &run["wait"];
+        // Save before handing control to an external process. Even if the
+        // host dies during inference, all previous answers are recoverable.
+        if let Some(dir) = checkpoints
+            && !wait.is_null()
+        {
+            let step = wait["step"].as_u64().context("Missing workflow step")?;
+            let out = dir.join(format!("step-{step:03}.shrun"));
+            crate::transfer::save(store, id, None, &out)?;
+        }
         let reason = if wait.is_null() {
             "terminal"
         } else if wait["provider"] != "model" {

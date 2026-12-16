@@ -59,6 +59,25 @@ pub fn site_link(path: &str) -> Result<String> {
     }
 }
 
+/// External links are opt-in literals. Keep ordinary paths and asset URLs
+/// local, and disallow credentials, query strings or encoded delimiters.
+pub fn external_link(url: &str) -> Result<String> {
+    let destination = url
+        .strip_prefix("https://")
+        .context("Use an explicit HTTPS link")?;
+    let (host, path) = destination.split_once('/').unwrap_or((destination, ""));
+    ensure!(
+        host.contains('.')
+            && host.split('.').all(|part| !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')),
+        "Invalid external host"
+    );
+    site_path(&format!("/{path}"))?;
+    Ok(url.into())
+}
+
 impl Parser<'_> {
     fn site_path(&mut self) -> Result<String> {
         let path: String = serde_json::from_str(self.take()?).context("Use a quoted site path")?;
@@ -209,6 +228,7 @@ pub enum Expr {
     Len(Box<Expr>),
     Grouped(Box<Expr>),
     Join(Box<Expr>, Box<Expr>),
+    ReplaceOnce(Box<Expr>, Box<Expr>, Box<Expr>),
     Count(String, Option<(String, Box<Expr>)>),
     Sum(String, String),
 }

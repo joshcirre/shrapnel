@@ -5,6 +5,27 @@ import {Client} from '@modelcontextprotocol/client';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {start, send, members} from '../../tests/host.mjs';
 
+test('MCP recovery exposes only the installed run and no room credentials',async t=>{
+  const client=new Client({name:'recovery-test',version:'1.0.0'});
+  const project=fileURLToPath(new URL('../../',import.meta.url));
+  const transport=new StdioClientTransport({
+    command:process.execPath,
+    args:[project+'integrations/mcp/server.mjs','--recover',project+'target/landing/example.shrun',
+      'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2']
+  });
+  t.after(()=>client.close());
+  await client.connect(transport);
+  const {tools}=await client.listTools();
+  assert.deepEqual(tools.map(t=>t.name),['shrapnel_inspect']);
+  assert.equal(tools[0].annotations.readOnlyHint,true);
+  const call=args=>client.callTool({name:'shrapnel_inspect',arguments:args});
+  assert.equal((await call({through:1})).structuredContent.next,'Model.fix');
+  const {structuredContent:decision}=await call({});
+  assert.equal(decision.repairedBlock,3);
+  assert.equal(decision.proposed.path,'alerts.mjs');
+  assert.equal((await call({approve:true})).isError,true);
+});
+
 async function launch(t,url,key) {
   const client = new Client({name:'room-integration-test',version:'1.0.0'});
   const transport = new StdioClientTransport({

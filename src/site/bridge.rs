@@ -21,6 +21,15 @@ const LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.t
         }};
     }
     include!("ui");
+    if spec.recovery.is_some() {
+        include!("runtime");
+        include!("recovery");
+        ensure!(
+            !js.to_ascii_lowercase().contains("</script"),
+            "Unexpected script delimiter"
+        );
+        return Ok(js);
+    }
     include!("source");
     include!("runtime");
     if spec.sound {

@@ -151,6 +151,89 @@ fn run_id(tx: &Connection) -> Result<i64> {
 }
 
 impl Store {
+    pub fn save_run(&self, id: i64, through: Option<usize>) -> Result<crate::recovery::Checkpoint> {
+        ensure!(
+            self.grants == self.program.grants(),
+            "Export with the program's original capabilities"
+        );
+        let mut run = read(&self.db, id)?;
+        let (_, state) = head(&self.db, &run.branch, Some(run.base))?;
+        if let Some(keep) = through {
+            self.verify_run(&run, &state)?;
+            let replies = run
+                .entry
+                .answers
+                .get(..keep)
+                .context("Unknown model checkpoint")?;
+            ensure!(
+                replies.iter().all(|a| a.request.provider == "model"),
+                "Only initial model replies can travel. Approvals require a fresh decision."
+            );
+            // Recompute every field at the requested step. Truncating just
+            // the answers could leak an approved edit or later observations.
+            let version = run.base.checked_add(1).context("Invalid base checkpoint")?;
+            let earlier = self.program.execute(
+                &state,
+                version,
+                run.entry.call.clone(),
+                &self.grants,
+                replies,
+            )?;
+            run.wait = earlier.wait;
+            run.entry = earlier.entry;
+        }
+        crate::recovery::Image {
+            source: self.program.source.clone(),
+            run: run.id,
+            branch: run.branch,
+            base: run.base,
+            state,
+            entry: run.entry,
+            wait: run.wait.context(
+                "Save a waiting run or choose an earlier --through step before approval",
+            )?,
+        }
+        .seal()
+    }
+
+    /// Called only on a freshly created DB. Keep row versions and the seed
+    /// checkpoint ID so the next edit receives a strictly newer revision.
+    pub fn import_run(path: &Path, recovered: crate::recovery::Recovered) -> Result<Value> {
+        let crate::recovery::Recovered {
+            program,
+            image,
+            execution,
+            mut report,
+        } = recovered;
+        let grants = program.grants();
+        let mut store = Self::create(path, program, image.state, grants)?;
+        let tx = store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            next_id(&tx)? == 2 && run_id(&tx)? == 1,
+            "Use a fresh workspace"
+        );
+        tx.execute("UPDATE log SET id=? WHERE id=1", [image.base])?;
+        let run = Run {
+            id: 1,
+            branch: "main".into(),
+            base: image.base,
+            parent: None,
+            status: "waiting".into(),
+            entry: execution.entry,
+            wait: execution.wait,
+            checkpoint: None,
+            failure: None,
+        };
+        save(&tx, &run)?;
+        tx.commit()?;
+        store.replay_run(1)?;
+        report["run"] = json!(1);
+        report["out"] = json!(path);
+        Ok(report)
+    }
+
     pub fn runs(&self, id: Option<i64>) -> Result<Value> {
         match id {
             Some(n) => Ok(json!(read(&self.db, n)?)),
@@ -184,9 +267,14 @@ impl Store {
     pub fn replay_run(&self, id: i64) -> Result<Value> {
         let run = read(&self.db, id)?;
         let (_, base) = head(&self.db, &run.branch, Some(run.base))?;
+        self.verify_run(&run, &base)?;
+        Ok(json!({"verified":true,"reused":run.entry.answers.len(),"run":run}))
+    }
+
+    fn verify_run(&self, run: &Run, base: &State) -> Result<()> {
         let version = run.checkpoint.unwrap_or(next_id(&self.db)?);
         let result = self.program.execute(
-            &base,
+            base,
             version,
             run.entry.call.clone(),
             &self.grants,
@@ -200,7 +288,7 @@ impl Store {
             Err(e) => return Err(e),
         };
         ensure!(matches, "Journal diverged from the original run");
-        Ok(json!({"verified":true,"reused":run.entry.answers.len(),"run":run}))
+        Ok(())
     }
 
     pub fn fork_run(

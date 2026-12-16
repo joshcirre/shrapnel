@@ -4,9 +4,11 @@ A screen is a function of workspace state. It reads rows and describes what a pe
 
 For a public screen with a finite tree of button outcomes, the [page compiler](../website/README.md#compile-your-own-page) emits HTML that works with scripts disabled. See the [checkout example](../website/example.shr).
 
-For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [landing page](../website/home.shr). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
+For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [interactive lab](../website/lab.shr). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
 
 In a page, `link "Replay" to "#replay"` targets `section "replay" { ... }` in the same checkpoint. Each name starts with an ASCII letter and may also contain digits, underscores or hyphens. The compiler reserves the `step-` prefix for navigation between checkpoints. Page export checks every reachable branch for missing targets and duplicate names. Use `code raw "fn example() { ... }"` to show literal braces. The renderer escapes that text as usual.
+
+Use `link "Code" external "https://github.com/joshcirre/shrapnel"` for an explicit external link in a page. Only literal HTTPS destinations with a host and a simple path are allowed. Keep assets local. Use `audience online` around navigation that cannot work offline.
 
 Open [the rollout planner](../apps/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
 

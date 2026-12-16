@@ -1,6 +1,30 @@
-# Fire Drill for Junior
+# Shrapnel tools for Junior
 
 This directory installs a Shrapnel tool into an existing Junior host. To run the other direction, with Shrapnel controlling the workflow and a local model choosing evidence, see [Junior in Shrapnel](../../docs/junior.md).
+
+## Inspect a saved repair
+
+Run `./website/build.sh` and `npm ci --prefix integrations/junior`. The site build supplies the same public, damaged checkpoint and Wasm interpreter as [the browser example](https://shrapnel-lang.pages.dev/). From the repository root, run this code in a Node ES module.
+
+~~~js
+import {readFileSync} from 'node:fs'
+import {shrapnelRecoveryPlugin} from './integrations/junior/index.mjs'
+
+const plugin = shrapnelRecoveryPlugin({
+  wasm: readFileSync('target/landing/assets/playback.wasm'),
+  checkpoint: readFileSync('target/landing/example.shrun'),
+  digest: 'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2'
+})
+const {inspect} = plugin.hooks.tools()
+const review = await inspect.execute(inspect.prepareArguments({through: 2}))
+console.log(review.proposed)
+~~~
+
+The operator pins one trusted [Junior repair](../../apps/repair.shr) and the expected digest. Give the plugin to your host in the same way as the example below. `inspect` takes only an optional number of recorded model replies. Zero returns the failure. One adds the diagnosis. Two adds the proposed replacement. Omit the field for the last saved step.
+
+No inference, shell, outbound request or approval is available through this tool. The tool returns text from the selected files and recorded answers. Only give it data the agent may read. Treat the result as untrusted content. See the [recovery guide](../../docs/recovery.md) for storage limits.
+
+## Play a local incident
 
 The optional `fireDrillPlugin` exposes one local simulation tool. It uses the same WebAssembly interpreter as the [human player](../../site/index.html). The installer supplies the trusted file. The model can submit decisions and saved run JSON. It cannot supply a new interpreter, read a path or select a network destination through this tool.
 
@@ -10,6 +34,7 @@ From the Shrapnel repository root, with Node 26 and Rust available, run the foll
 
 ```sh
 ./fire-drill build
+./website/build.sh
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
 ```

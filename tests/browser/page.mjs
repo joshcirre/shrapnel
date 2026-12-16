@@ -43,17 +43,18 @@ before(() => {
 
 test('only public screens, synthetic sample data and named assets are staged',async () => {
   assert.deepEqual([...files.keys()].sort(),[
-    '/', '/404.html', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/drill.svg', '/assets/geist-license.txt',
+    '/', '/404.html', '/agent.shr.txt', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/drill.svg', '/assets/geist-license.txt',
     '/assets/geist.woff2', '/assets/lab.js', '/assets/mark.svg', '/assets/playback.wasm',
-    '/assets/preview.png', '/assets/rollout.svg', '/assets/seats.svg', '/assets/shrapnel.svg', '/assets/site.css', '/assets/triage.svg',
+    '/assets/preview.png', '/assets/recovery.css','/assets/recovery.js', '/assets/rollout.svg', '/assets/seats.svg', '/assets/shrapnel.svg', '/assets/site.css', '/assets/triage.svg', '/assets/wordmark.svg',
+    '/checks/after/alerts.mjs','/checks/after/check.mjs','/checks/before/alerts.mjs','/checks/before/check.mjs',
     '/compare.seed.json', '/compare.shr.txt', '/compare/', '/compare/try/',
     '/demos.shr.txt', '/demos/', '/demos/box-office/', '/demos/fire-drill/', '/demos/rollout/', '/demos/triage/',
-    '/example.seed.json', '/example.shr.txt',
+    '/example.seed.json', '/example.shr.txt', '/example.shrun',
     '/example/', '/fixed.seed.json', '/fixed.shr.txt', '/home.shr.txt','/incident.run.json','/incident.seed.json','/incident.shr.txt',
-    '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/',
+    '/lab.shr.txt','/lab/', '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/',
     '/shipping.run.json','/shipping.seed.json','/shipping.shr.txt','/shipping.ts.txt'
   ]);
-  for (const name of ['home','compare','demos','example','fixed','incident','melody','notify','shipping']) {
+  for (const name of ['home','lab','compare','demos','example','fixed','incident','melody','notify','shipping']) {
     assert.equal(read('/'+name+'.shr.txt'),readFileSync(join(root,'website',name+'.shr'),'utf8'));
   }
   assert.equal(read('/shipping.ts.txt'),readFileSync(join(root,'website/shipping.ts'),'utf8'));
@@ -85,6 +86,43 @@ test('the shipping comparison matches both SQLite implementations after reopenin
   for (const file of ['compare.seed.json','shipping.run.json','shipping.seed.json']) {
     assert.equal(read('/'+file),readFileSync(join(root,'website',file),'utf8'));
   }
+});
+
+test('the public run is missing a real block and recovers the same workflow in Wasm and SQLite',t=>{
+  const raw=read('/example.shrun');
+  const checkpoint=JSON.parse(raw);
+  const digest=JSON.parse(readFileSync(join(root,'examples/on-call/review.shrun'),'utf8')).digest;
+  assert.equal(checkpoint.blocks.length,10);
+  assert.equal(checkpoint.hashes.length,11);
+  assert.deepEqual(checkpoint.blocks.map(b=>b.index),[10,9,8,7,6,5,4,2,1,0]);
+  assert.equal(read('/agent.shr.txt'),readFileSync(join(root,'apps/repair.shr'),'utf8'));
+  const manifest=JSON.parse(read('/').match(/<template data-shrapnel>(.*?)<\/template>/s)[1]);
+  assert.deepEqual(manifest.checkpoint,checkpoint);
+  assert.equal(manifest.recovery.digest,digest);
+  const invoke=interpreter();
+  const tmp=mkdtempSync(join(tmpdir(),'shrapnel-checkpoint-'));
+  t.after(()=>rmSync(tmp,{force:true,recursive:true}));
+  const recover=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),
+    ['recover',files.get('/example.shrun'),'--expect-digest',digest,...args],{cwd:tmp}));
+  for(let through=0;through<=2;through++) {
+    const web=invoke(7,{checkpoint,digest,through});
+    const native=recover('--preview','--through',String(through));
+    assert.deepEqual(web,native);
+    assert.equal(web.reused,through);
+    assert.equal(web.repaired_block,3);
+    assert.equal(web.committed,false);
+    assert.equal(web.wait.effect,['Model.diagnose','Model.fix','Review.approve'][through]);
+    if(through===2) {
+      assert.equal(web.state.files[1].fields.content,read('/checks/before/alerts.mjs'));
+      assert.equal(web.preview.state.files[1].fields.content,read('/checks/after/alerts.mjs'));
+      assert.equal(web.state.files[2].fields.content,read('/checks/after/check.mjs'));
+      assert.equal(read('/checks/before/check.mjs'),read('/checks/after/check.mjs'));
+      assert.deepEqual(recover('--out','copy.sqlite').wait,web.wait);
+    }
+  }
+  assert.match(invoke(7,{checkpoint,digest:'wrong'}).error,/digest/);
+  checkpoint.blocks.pop();
+  assert.match(invoke(7,{checkpoint,digest}).error,/More than one/);
 });
 
 function interpreter() {
@@ -265,6 +303,88 @@ const demos = [
   ['rollout','Plan a rollout','Plan a gradual rollout',['Rollout']]
 ];
 
+async function recoverJunior({open,requests,engine}) {
+  const page=await open(1280,{reducedMotion:'reduce'});
+  await page.goto(origin+'/');
+  await ready(page);
+  assert.equal(await page.locator('main>.section:visible').count(),1);
+  assert.equal(await page.locator('.document .piece').count(),11);
+  assert.equal(await page.locator('.document .missing').count(),1);
+  assert.equal(await page.locator('.document .missing').getAttribute('data-block'),'3');
+  assert.equal(await page.locator('canvas,#benchmark,#checkout').count(),0);
+  assert.equal(await page.locator('a[href="https://github.com/joshcirre/shrapnel"]').first().innerText(),'GitHub ↗');
+  for(const width of [320,360,390,480,640,750,751,900,1024,1280]) {
+    await page.setViewportSize({width,height:850});
+    await layout(page);
+    const cta=await page.locator('.primary').boundingBox();
+    assert.ok(cta.width>132&&cta.height>=44);
+  }
+  await accessibility(page);
+  await page.getByRole('link',{name:'How it works'}).click();
+  await page.locator('dialog[open]').waitFor();
+  assert.match(await text(page,'dialog[open]'),/Rust, Go or Blood/);
+  await accessibility(page);
+  await page.keyboard.press('Escape');
+  await page.getByRole('link',{name:'Run locally'}).click();
+  assert.match(await text(page,'dialog[open]'),/shr recover --demo/);
+  assert.equal(await page.locator('dialog[open] a[href="/example.shrun"]').count(),1);
+  await click(page,'Close');
+  await page.waitForLoadState('networkidle');
+  const afterLoad=requests.length;
+  await page.getByRole('button',{name:'Recover Junior'}).press('Enter');
+  await page.locator('#incident[data-step="review"]').waitFor();
+  assert.match(await text(page,'#incident .caption'),/2 saved answers reused/);
+  await click(page,'Failure');
+  assert.match(await text(page,'#incident .caption'),/Before the first model call/);
+  await click(page,'Replay diagnosis');
+  assert.match(await text(page,'#incident .stack .text'),/false for 5 errors/);
+  await click(page,'Replay the fix');
+  assert.match(await page.locator('#incident .outcome').textContent(),/errors >= 5/);
+  await accessibility(page);
+  await click(page,'Test the fix');
+  await page.getByRole('heading',{name:'The fix works.'}).waitFor();
+  assert.deepEqual(await page.locator('.cases tbody tr').allTextContents(),['4QuietPassPass','5PageFailPass','6PagePassPass']);
+  await accessibility(page);
+  assert.equal(requests.length,afterLoad,'recovery and tests must work after disconnect');
+  await click(page,'Replay');
+  await page.locator('label.paper').click();
+  await page.locator('#incident[data-step="review"]').waitFor();
+  assert.match(await page.locator('#receipt').textContent(),/fifth error and every error after that/);
+  await click(page,'Start over');
+  await page.setViewportSize({width:320,height:680});
+  for(const action of ['Recover Junior','Diagnosis','Fix','Test the fix','Replay']) {
+    await click(page,action);
+    await layout(page);
+  }
+  await page.getByRole('link',{name:'Lab',exact:true}).click();
+  await page.waitForURL(origin+'/lab/');
+  await ready(page);
+  if(engine==='chromium') {
+    const old=await open(900);
+    await old.goto(origin+'/#replay/checkout/3');
+    await old.waitForURL(origin+'/lab/#replay/checkout/3');
+    await ready(old);
+    assert.match(await text(old,'.stage-heading'),/#checkout/);
+    const staticPage=await open(340,{javaScriptEnabled:false});
+    await staticPage.goto(origin+'/');
+    await layout(staticPage);
+    assert.match(await text(staticPage,'#incident .panel'),/return errors > 5/);
+    assert.ok(await staticPage.locator('#language').isVisible());
+    const failure=await open(940);
+    await failure.route(origin+'/',route=>route.fulfill({contentType:'text/html',headers,body:read('/').replace(
+      /<template data-shrapnel>(.*?)<\/template>/s,(_,data)=>{
+        const lab=JSON.parse(data);lab.checkpoint.blocks.pop();
+        return '<template data-shrapnel>'+JSON.stringify(lab).replaceAll('<','\\u003c')+'</template>';
+      })}));
+    await failure.goto(origin+'/');
+    await ready(failure);
+    await click(failure,'Recover Junior');
+    await failure.locator('#incident[data-step="broken"]').waitFor();
+    assert.equal(await failure.locator('.cases').count(),0);
+    assert.equal(await failure.getByRole('button',{name:'Test the fix'}).count(),0);
+  }
+}
+
 test('each published Shrapnel program and seed runs independently of the repository',t=>{
   const tmp=mkdtempSync(join(tmpdir(),'shrapnel-programs-'));
   t.after(()=>rmSync(tmp,{recursive:true,force:true}));
@@ -292,7 +412,7 @@ async function shipping({open,engine}) {
   const label=()=>main.locator('.panel .heading').allTextContents();
   const values=()=>main.locator('.split > .stack:first-child .fact strong').allTextContents();
   const cases=origin+'/compare/#cases';
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   await page.getByRole('link',{name:'Try the shipping label'}).click();
   await check(page,'Would you ship this?');
@@ -604,7 +724,7 @@ async function practice({open,tmp,engine,requests}) {
 
 async function gallery({open,engine}) {
   const page=await open(1280);
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   await page.getByRole('link',{name:'Demos',exact:true}).click();
   await check(page,'Try it two ways.');
@@ -667,7 +787,7 @@ async function gallery({open,engine}) {
     await page.setViewportSize({width:1280,height:850});
   }
   const small=await open(390);
-  await small.goto(origin+'/');
+  await small.goto(origin+'/lab/');
   await ready(small);
   await click(small,'Explore');
   await small.locator('dialog a[href="/demos/"]').click();
@@ -753,7 +873,7 @@ async function slowInterpreter({open,requests}) {
       }));
     let before;
     try {
-      await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+      await page.goto(origin+'/lab/',{waitUntil:'domcontentloaded'});
       // WebKit's fonts.ready can wait for every preload, including our gate.
       await page.evaluate(()=>document.fonts.load('400 16px Geist'));
       await page.locator('html[data-lab=loading]').waitFor();
@@ -808,7 +928,7 @@ async function slowInterpreter({open,requests}) {
 
 async function staticScreen({open,requests}) {
   const page=await open(320,{javaScriptEnabled:false});
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await check(page,'Build software you can rewind.');
   assert.ok(!requests.some(url=>url.endsWith('.wasm')),'static pages do not need the interpreter');
   assert.match(await text(page,'#benchmark .panel'),/Draft after the update\s*#checkout.*Draft after the fix\s*#identity/);
@@ -830,12 +950,12 @@ async function staticScreen({open,requests}) {
   await check(page,'Checkout timed out.');
   const desktop=await open(1280);
   for(const [address,heading] of [
-    [origin+'/','Build software you can rewind.'],
+    [origin+'/lab/','Build software you can rewind.'],
     [origin+'/example/','Checkout timed out.'],
     [branch,'One order. One charge.']
   ]) {
     await desktop.goto(address);
-    if(address===origin+'/')await ready(desktop);
+    if(address===origin+'/lab/')await ready(desktop);
     await check(desktop,heading);
     await accessibility(desktop);
   }
@@ -844,7 +964,7 @@ async function staticScreen({open,requests}) {
 
 async function interactions({open,requests,tmp}) {
   const page=await open(1280);
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   assert.equal(await text(page,'.stage-heading'),'Draft for #identity');
   assert.match(await text(page,'.proof'),/3 replies reused/);
@@ -867,7 +987,7 @@ async function interactions({open,requests,tmp}) {
   await click(page,'Approve preview');
   await page.keyboard.press('Backquote');
   const sharedURL=await page.getByLabel('checkpoint link',{exact:true}).inputValue();
-  assert.equal(sharedURL,origin+'/#replay/checkout/3');
+  assert.equal(sharedURL,origin+'/lab/#replay/checkout/3');
   assert.match(await page.getByLabel('command',{exact:true}).inputValue(),/--through 2 --answer '{"team":"Checkout"}'/);
   await page.locator('dialog summary').click();
   const result=await page.locator('dialog code .line').allTextContents();
@@ -920,7 +1040,7 @@ async function interactions({open,requests,tmp}) {
   assert.match(await text(page,'dialog code'),/workspace NewExample/);
   const saved=await save(page,page.getByRole('button',{name:'Save file'}),tmp);
   assert.equal(readFileSync(saved,'utf8'),edited);
-  for(const program of ['home.shr','example.shr','fixed.shr','incident.shr','melody.shr','notify.shr']){
+  for(const program of ['lab.shr','example.shr','fixed.shr','incident.shr','melody.shr','notify.shr']){
     await page.locator('select').selectOption(program);
     await click(page,'Edit');
     assert.match(await text(page,'.check-status'),/compiled/);
@@ -1031,7 +1151,7 @@ async function checkoutLab({open,requests,tmp}) {
   await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{
     value:{writeText(value){window.copied=value}}
   }));
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   const loaded=requests.length;
   await page.locator('.nav').getByRole('link',{name:'Checkout',exact:true}).click();
@@ -1116,7 +1236,7 @@ const cubePoint=async(page,u,v)=>{
 
 async function playMusic({open,requests,tmp}) {
   const page=await open(1180,{reducedMotion:'reduce'});
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   const loaded=requests.length;
   const cube=page.locator('.sculpture');
@@ -1130,7 +1250,7 @@ async function playMusic({open,requests,tmp}) {
   assert.deepEqual(first,[{block:369,pitch:67}]);
   assert.match(await text(page,'.music-guide'),/put its block back/);
   await click(page,'Share tune');
-  assert.equal(await page.getByLabel('melody link',{exact:true}).inputValue(),origin+'/#music/369');
+  assert.equal(await page.getByLabel('melody link',{exact:true}).inputValue(),origin+'/lab/#music/369');
   await dismiss(page);
   await page.waitForFunction(before=>document.querySelector('.sculpture canvas').toDataURL()!==before,initial);
   await page.locator('.music-slot').first().click();
@@ -1160,7 +1280,7 @@ async function playMusic({open,requests,tmp}) {
   await accessibility(page);
   await click(page,'How the cube works');
   const link=await page.getByLabel('melody link',{exact:true}).inputValue();
-  assert.equal(link,origin+'/#music/'+[changed[0].block,changed[2].block].join('.'));
+  assert.equal(link,origin+'/lab/#music/'+[changed[0].block,changed[2].block].join('.'));
   const path=await save(page,page.getByRole('button',{name:'Save melody'}),tmp);
   const actual=agent('melody','--from',path);
   assert.deepEqual(actual.facts.Note,await score(page));
@@ -1189,7 +1309,7 @@ async function playMusic({open,requests,tmp}) {
   assert.deepEqual(await score(other),actual.facts.Note);
   assert.equal(await other.locator('.music-slot.sounding').count(),0,'Opening a link is silent');
   for(const bad of ['0','730','1.1','1.2.3.4.5.6.7.8.9','001','..','one']) {
-    await other.goto(origin+'/#music/'+bad);
+    await other.goto(origin+'/lab/#music/'+bad);
     assert.deepEqual(await score(other),actual.facts.Note);
   }
   await click(other,'Put all blocks back');
@@ -1238,7 +1358,7 @@ async function synthAndDrag({open}) {
       return target;
     };
   });
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   await page.locator('.sculpture.has-frame').waitFor();
   const [x,y]=await cubePoint(page,252,244);
@@ -1312,7 +1432,7 @@ async function synthAndDrag({open}) {
 
 async function portable({open,requests,tmp}) {
   const page=await open(1180);
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   const original=await save(page,page.locator('#portable > a'),tmp);
   assert.ok(readFileSync(original).equals(readFileSync(files.get('/portable/'))));
@@ -1371,7 +1491,7 @@ async function portable({open,requests,tmp}) {
 
 async function drag({open}) {
   const page=await open(1100);
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   await click(page,'Agent replay');
   const {x,y,width,height}=await page.locator('.sculpture').boundingBox();
@@ -1397,7 +1517,7 @@ async function drag({open}) {
 async function unavailable({open}) {
   const page=await open(390);
   await page.addInitScript(()=>Object.defineProperty(globalThis,'WebAssembly',{value:undefined}));
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await page.locator('html[data-lab=unavailable]').waitFor();
   await layout(page);
   assert.equal(await page.locator('.enhanced').count(),0);
@@ -1412,7 +1532,7 @@ async function unavailable({open}) {
 
 async function touch({open}) {
   const page=await open(390,{hasTouch:true,isMobile:true,deviceScaleFactor:2});
-  await page.goto(origin+'/');
+  await page.goto(origin+'/lab/');
   await ready(page);
   await page.locator('.sculpture.has-frame').waitFor();
   await page.touchscreen.tap(...await cubePoint(page,252,244));
@@ -1605,6 +1725,7 @@ async function otherSites({open,tmp,requests}) {
 
 
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
+  launch(engine,'recover Junior, rewind, review and check a copy in the browser',recoverJunior);
   launch(engine,'shipping comparison, all six labels, two quote choices and approval history',shipping);
   launch(engine,'resume each SQLite draft in the browser and verify all eight histories',resume);
   launch(engine,'practice room works offline, forks, checks the changed price and restores into native SQLite',practice);

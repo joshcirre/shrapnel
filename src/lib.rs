@@ -2,6 +2,8 @@ pub mod language;
 pub mod play;
 #[cfg(any(feature = "native", feature = "playback"))]
 pub mod playback;
+#[cfg(any(feature = "native", feature = "playback"))]
+pub mod recovery;
 #[cfg(feature = "sessions")]
 pub mod room;
 pub mod runtime;
@@ -13,15 +15,19 @@ mod wasm;
 /// Portable runs and journal events share the SHA-256 of their exact JSON
 /// encoding. Keep leading zeroes and lowercase hex on every host.
 fn digest(value: &impl serde::Serialize) -> anyhow::Result<String> {
+    Ok(sha256(&serde_json::to_vec(value)?))
+}
+
+fn sha256(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = Sha256::digest(serde_json::to_vec(value)?);
+    let bytes = Sha256::digest(data);
     let mut hex = String::with_capacity(64);
     for byte in bytes {
         hex.push(HEX[usize::from(byte >> 4)] as char);
         hex.push(HEX[usize::from(byte & 15)] as char);
     }
-    Ok(hex)
+    hex
 }
 
 #[test]

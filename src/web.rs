@@ -73,7 +73,7 @@ fn api(req: &mut Request, store: &mut Store, model_stdio: bool) -> Result<Value>
         }
         RequestBody::Drive { id, step } => {
             ensure!(model_stdio, "No model host connected");
-            let result = crate::drive::run(store, id, 8, Some(step));
+            let result = crate::drive::run(store, id, 8, Some(step), None);
             // Release the adapter even if the model returned invalid JSON.
             println!("{}", json!({"kind":"stop","id":id}));
             result?;

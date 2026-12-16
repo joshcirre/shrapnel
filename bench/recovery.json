@@ -1,0 +1,90 @@
+{
+  "host": {
+    "cpu": "Apple M5 Max",
+    "arch": "arm64",
+    "os": "darwin",
+    "kernel": "25.6.0",
+    "node": "v26.14.0",
+    "cli": "shrapnel 0.1.0"
+  },
+  "checkpoint": {
+    "sha256": "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2",
+    "bytes": 9286,
+    "blocks": 11,
+    "lost": 1,
+    "reused": 2,
+    "model_calls": 0
+  },
+  "verified_copies": 55,
+  "live": {
+    "model": "Qwen3 4B Instruct 2507 Q4_K_M",
+    "llama_build": "12977",
+    "calls_per_run": 2,
+    "same_edit": {
+      "new-model-process": 10,
+      "loaded-model": 10
+    }
+  },
+  "timings": {
+    "recover": {
+      "runs": 55,
+      "median_ms": 11.937,
+      "p95_ms": 27.831
+    },
+    "open-sqlite": {
+      "runs": 55,
+      "median_ms": 9.804,
+      "p95_ms": 19.505
+    },
+    "replay": {
+      "runs": 55,
+      "median_ms": 9.987,
+      "p95_ms": 15.987
+    },
+    "save-run": {
+      "runs": 55,
+      "median_ms": 21.443,
+      "p95_ms": 36.745
+    },
+    "export-files": {
+      "runs": 110,
+      "median_ms": 10.615,
+      "p95_ms": 26.335
+    },
+    "node-before": {
+      "runs": 55,
+      "median_ms": 75.911,
+      "p95_ms": 95.609
+    },
+    "resume": {
+      "runs": 55,
+      "median_ms": 11.176,
+      "p95_ms": 33.68
+    },
+    "node-after": {
+      "runs": 55,
+      "median_ms": 74.98,
+      "p95_ms": 103.351
+    },
+    "capture": {
+      "runs": 55,
+      "median_ms": 11.381,
+      "p95_ms": 23.554
+    },
+    "junior-inspect": {
+      "runs": 1000,
+      "median_ms": 0.103,
+      "p95_ms": 0.193
+    },
+    "new-model-process": {
+      "runs": 10,
+      "median_ms": 3836.989,
+      "p95_ms": 4114.471
+    },
+    "loaded-model": {
+      "runs": 10,
+      "median_ms": 2262.581,
+      "p95_ms": 2639.872
+    }
+  }
+}

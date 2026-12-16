@@ -271,6 +271,18 @@ impl Parser<'_> {
             self.expect(")")?;
             return Ok((Expr::Grouped(Box::new(n)), Kind::Text));
         }
+        if key == "replace_once" && !cx.program.functions.contains_key(&key) && self.eat("(") {
+            let source = self.expr(cx, &Kind::Text)?;
+            self.expect(",")?;
+            let before = self.expr(cx, &Kind::Text)?;
+            self.expect(",")?;
+            let after = self.expr(cx, &Kind::Text)?;
+            self.expect(")")?;
+            return Ok((
+                Expr::ReplaceOnce(Box::new(source), Box::new(before), Box::new(after)),
+                Kind::Text,
+            ));
+        }
         if key == "join" && self.eat("(") {
             let items = self.expr(cx, &Kind::Vector(Box::new(Kind::Text)))?;
             self.expect(",")?;

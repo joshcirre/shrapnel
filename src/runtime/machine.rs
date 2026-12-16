@@ -255,6 +255,29 @@ impl<'a> Machine<'a> {
                 }
                 result.into()
             }
+            Expr::ReplaceOnce(source, before, after) => {
+                let source = self.eval(source, vars)?;
+                let before = self.eval(before, vars)?;
+                let after = self.eval(after, vars)?;
+                let text = source.as_str().context("Expected Text")?;
+                let from = before.as_str().context("Expected Text")?;
+                let to = after.as_str().context("Expected Text")?;
+                ensure!(
+                    !from.is_empty(),
+                    "replace_once needs nonempty text to match"
+                );
+                let at = text.find(from).context("replace_once found no match")?;
+                // rfind also catches overlapping matches, e.g. "aa" in "aaa".
+                ensure!(
+                    text.rfind(from) == Some(at),
+                    "replace_once found multiple matches"
+                );
+                ensure!(
+                    text.len() - from.len() + to.len() <= 1_048_576,
+                    "Text limit exceeded"
+                );
+                text.replacen(from, to, 1).into()
+            }
             Expr::Join(list, separator) => {
                 let items = self.eval(list, vars)?;
                 let separator = self.eval(separator, vars)?;

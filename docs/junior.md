@@ -1,5 +1,7 @@
 # A local Junior in Shrapnel
 
+For the interrupted coding agent, [recover the saved review](recovery.md) or give [the repair workflow](../apps/repair.shr) a source file, its tests and the failing assertion. It runs the model locally and asks for a human decision before changing a copy. The guide below covers the separate incident investigation workflow.
+
 The [investigation workflow](../apps/junior.shr) runs a small incident assistant. Ask a question about checkout or CSV exports. A local model chooses what to inspect. Shrapnel reads the selected records, compares durations, asks the model what evidence is missing and assembles a reviewable reply. After approval, the program updates the issue and records a chat preview.
 
 The default [fixtures](../apps/junior.seed.json) are fictional. You can also [investigate a local Sentry trace](#investigate-a-local-sentry-trace). The inference, workflow execution, SQLite journal and replay are real. No Slack workspace, Sentry organization, GitHub repository or hosted model is connected. This is an experiment in the architecture of Junior. It does not use the production Junior persona, plugins or credentials.

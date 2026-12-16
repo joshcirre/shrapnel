@@ -89,7 +89,7 @@ function openCheckpoint() {
     'Anyone with the link can replay this example on their device. It contains only the public sample and your choice. Approval always resets.');
   const body=el('div','checkpoint-body',note);
   if(!LAB.wasm) {
-    const address=new URL('/',location.origin);
+    const address=new URL(location.pathname,location.origin);
     address.hash=LAB.replay.section+'/'+id;
     const download=button('Download this checkpoint','action',()=>saveCheckpoint(id,download),icon('down'),'Download this checkpoint');
     body.append(copyField('checkpoint link',address.href),download);

@@ -6,6 +6,7 @@ mod page;
 mod project;
 mod site;
 mod tester;
+mod transfer;
 mod trial;
 mod web;
 mod worker;
@@ -61,6 +62,36 @@ enum Command {
     Page(page::Options),
     /// Compile a browser declaration into a static site and a single offline file
     Site(site::Options),
+    /// Start a private workspace with explicit text files in its files table
+    Capture {
+        #[arg(long)]
+        root: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Relative paths in ID order, beginning at 1
+        #[arg(required = true)]
+        files: Vec<String>,
+    },
+    /// Export a suspended run or an earlier point before approval
+    SaveRun {
+        id: i64,
+        /// Stop after these initial model replies, even for a finished run
+        #[arg(long)]
+        through: Option<usize>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify a portable checkpoint offline. Optionally resume in a fresh SQLite file.
+    Recover(transfer::Recover),
+    /// Write a snapshot of the files table to a new directory without executing it
+    ExportFiles {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        at: Option<i64>,
+        #[arg(long, default_value = "main")]
+        branch: String,
+    },
     /// Inspect a recorded workflow from its seed, without opening a database
     Playback {
         recording: PathBuf,
@@ -215,6 +246,9 @@ enum Command {
     /// Send only model waits to a JSON-lines host. Stop at approval, manual input or the turn limit.
     Drive {
         id: i64,
+        /// Save a portable copy at each model request and the next review
+        #[arg(long)]
+        checkpoints: Option<PathBuf>,
         #[arg(long, default_value_t=8, value_parser=clap::value_parser!(u8).range(1..=32))]
         limit: u8,
     },
@@ -254,6 +288,13 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    if let Command::Recover(options) = cli.command {
+        ensure!(
+            cli.app.is_none() && cli.db.is_none() && cli.allow.is_none(),
+            "Use recover CHECKPOINT with no app, database or grant overrides"
+        );
+        return transfer::recover(options);
+    }
     if let Command::New { directory } = cli.command {
         ensure!(
             cli.app.is_none() && cli.db.is_none() && cli.allow.is_none(),
@@ -383,6 +424,13 @@ fn run(cli: Cli) -> Result<Value> {
     } else {
         shrapnel::language::read_seed(&app_path)?
     };
+    if let Command::Capture { root, out, files } = cli.command {
+        ensure!(
+            !embedded && cli.db.is_none() && cli.allow.is_none(),
+            "Use --app PROGRAM.shr capture --root DIR --out NEW.sqlite FILE..."
+        );
+        return transfer::capture(p, &seed, &root, &out, files);
+    }
     let seed = p.seed(&seed).with_context(|| file.display().to_string())?;
     let mut grants = p.grants();
     if let Some(allow) = cli.allow {
@@ -516,6 +564,8 @@ fn run(cli: Cli) -> Result<Value> {
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
+        | Command::Capture { .. }
+        | Command::Recover(_)
         | Command::Page(_)
         | Command::Site(_)
         | Command::Playback { .. }
@@ -535,6 +585,8 @@ fn run(cli: Cli) -> Result<Value> {
             model_stdio,
         } => web::serve(store, port, container, model_stdio),
         Command::Checkpoint { branch } => store.checkpoint(&branch),
+        Command::SaveRun { id, out, through } => transfer::save(&store, id, through, &out),
+        Command::ExportFiles { out, branch, at } => transfer::export(&store, &branch, at, &out),
         Command::History { branch } => store.history(&branch),
         Command::State { branch } => store.state(&branch),
         Command::Fork { name, at } => store.fork(&name, at),
@@ -564,7 +616,11 @@ fn run(cli: Cli) -> Result<Value> {
         },
         Command::Why { id } => store.why(id),
         Command::Runs { id } => store.runs(id),
-        Command::Drive { id, limit } => drive::run(&mut store, id, limit, None),
+        Command::Drive {
+            id,
+            limit,
+            checkpoints,
+        } => drive::run(&mut store, id, limit, None, checkpoints.as_deref()),
         Command::Resume { id, step, reply } => store.resume(
             id,
             step,

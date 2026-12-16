@@ -74,18 +74,44 @@ set -- --project /demos/box-office/=apps/box-office.shr \
   --project /demos/triage/=apps/triage.shr \
   --project /demos/rollout/=apps/rollout.shr
 ./shr --app website/home.shr site --out "$work/host-site" \
+  --checkpoint examples/on-call/review.shrun --checks examples/on-call --lab website/lab.shr \
   --practice /compare/try/=website/shipping.shr \
   --practice-recordings /compare/try/=website/shipping.recordings.json "$@" >/dev/null
 cp target/wasm32-unknown-unknown/web/shrapnel.wasm "$work/player.wasm"
 cp target/room-runtime/wasm32-unknown-unknown/web/shrapnel.wasm "$work/session.wasm"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
+  -v "$PWD/website:/source:ro" -v "$PWD/examples/on-call:/fixture:ro" -v "$work:/work" "$image" \
   --app /source/home.shr site --out /work/container-site \
+  --checkpoint /fixture/review.shrun --checks /fixture --lab /source/lab.shr \
   --practice /compare/try/=/source/shipping.shr --session-wasm /work/session.wasm \
   --practice-recordings /compare/try/=/source/shipping.recordings.json \
   --wasm /work/host-site/assets/playback.wasm --player-wasm /work/player.wasm "$@" >/dev/null
 diff -qr "$work/host-site" "$work/container-site"
 echo "Linux and the native CLI emitted identical sites and demos from the same inputs."
+
+# This directory starts with just the damaged, public checkpoint. No source
+# checkout, original journal, model or network is mounted in the new machine.
+mkdir "$work/recovery"
+cp "$work/host-site/example.shrun" "$work/recovery/lost.shrun"
+recover_in_linux() {
+  docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
+    --tmpfs /desk/apps:ro -v "$work/recovery:/copy" "$image" "$@"
+}
+recover_in_linux recover /copy/lost.shrun --out /copy/repair.sqlite \
+  --expect-digest b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2 \
+  | grep '"reused": 2'
+recover_in_linux --app /copy/repair.sqlite export-files --out /copy/before
+recover_in_linux --app /copy/repair.sqlite resume 1 --step 3 true | grep '"status": "completed"'
+recover_in_linux --app /copy/repair.sqlite export-files --out /copy/after
+recover_in_linux --app /copy/repair.sqlite save-run 1 --through 2 --out /copy/rebuilt.shrun
+cmp examples/on-call/review.shrun "$work/recovery/rebuilt.shrun"
+cmp examples/on-call/alerts.mjs "$work/recovery/before/alerts.mjs"
+cmp examples/on-call/expected/alerts.mjs "$work/recovery/after/alerts.mjs"
+for name in before after; do
+  cmp examples/on-call/check.mjs "$work/recovery/$name/check.mjs"
+done
+./shr --app "$work/recovery/repair.sqlite" replay 1 | grep '"verified": true'
+echo "Linux recovered Junior before approval. The saved review and both exports match byte for byte."
 
 # A plain container also builds from its embedded Wasm as the default unprivileged user.
 docker run --rm --network=none -v "$PWD/examples/browser:/source:ro" "$image" \

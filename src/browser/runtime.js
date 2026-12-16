@@ -44,6 +44,10 @@ async function loadInterpreter() {
     app(3,{source:LAB.files[file],seed});
     return (request={},agent=false)=>app(agent?5:4,request);
   };
+  if(LAB.recovery) {
+    const restore=instance();
+    return {recover:(checkpoint,through)=>restore(7,{checkpoint,digest:LAB.recovery.digest,through})};
+  }
   const spec=LAB.replay;
   if(!spec) return {check,player};
   const recording=JSON.parse(LAB.files[spec.recording]);

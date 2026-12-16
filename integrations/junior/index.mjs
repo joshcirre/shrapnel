@@ -3,6 +3,21 @@
 import {defineJuniorPlugin, pluginToolOutputSchema, PluginToolInputError, zodTool} from '@sentry/junior-plugin-api';
 import {z} from 'zod';
 import {RoomError,roomTools,formTypes} from './room.mjs';
+import {recoveryTool} from './recovery.mjs';
+
+export function shrapnelRecoveryPlugin(options) {
+  const definition=recoveryTool(z,options);
+  const inspect=zodTool({
+    ...definition,
+    outputSchema:pluginToolOutputSchema.extend(definition.outputSchema.shape),
+    privateTraceResult:({through,available})=>({through,available})
+  });
+  return defineJuniorPlugin({
+    manifest:{name:'shrapnel-recovery',displayName:'Shrapnel recovery',
+      description:'Inspect one saved repair without calling a model or changing files.'},
+    hooks:{tools:()=>({inspect})}
+  });
+}
 
 function loadPlayer(html) {
   function read(id) {

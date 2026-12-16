@@ -1,11 +1,23 @@
-@font-face { font-family:Geist;src:url("/assets/geist.woff2");font-weight:100 900 }
-*{box-sizing:border-box;margin:0}
-body{max-width:none;line-height:normal;background:#f9f9f6;color:#1b1c1a;padding:74px 68px;font-family:Geist,sans-serif}
-header{display:flex;align-items:center;gap:12px;font-size:34px;font-weight:680;letter-spacing:-.055em}
-h1{font-size:82px;font-weight:610;line-height:1.005;letter-spacing:-.07em;white-space:pre-line;margin:91px 0 0 -4px}
-p{font-size:25px;font-weight:430;color:#52544d;letter-spacing:-.028em;margin:30px 0 0}
-.footer{position:absolute;left:70px;bottom:77px;font:17px monospace;letter-spacing:-.02em;
-  display:flex;align-items:center;gap:14px;color:#555750}
-footer::before{content:"";width:34px;height:17px;background:repeating-linear-gradient(-55deg,#f75a12 0 3px,transparent 3px 7px)}
-header img{width:47px}
-main>.image{position:absolute;right:12px;top:80px;width:579px}
+/* The public screen, typeset for a fixed 1200 × 630 link preview. */
+html {scrollbar-gutter:auto}
+body {position:relative;width:1200px;min-height:630px;padding:76px 0 0 74px}
+.header>img {width:350px}
+.header .nav,.checkpoint>.text,.stack,.footer {display:none}
+.checkpoint>.title {
+  width:526px;
+  margin:85px 0 0 -3px;
+  font:580 57px/1.08 Geist,Arial,sans-serif;
+  letter-spacing:-.055em;
+  text-wrap:balance;
+}
+#incident {
+  position:absolute;
+  display:block;
+  top:124px;
+  left:592px;
+  width:564px;
+  border:0;
+  padding:0;
+  margin:0;
+}
+.paper{max-width:none;transform:rotate(-4deg)}

@@ -12,6 +12,42 @@ fn build(dir: &TempDir, program: &str, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn https_links_are_explicit_and_never_expand_local_asset_syntax() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = r#"workspace Links { screen "Links" { link "Code" external "https://github.com/joshcirre/shrapnel" } }"#;
+    let output = build(&dir, good, &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(dir.path().join("public/index.html")).unwrap();
+    assert!(html.contains(r#"href="https://github.com/joshcirre/shrapnel""#));
+    assert!(shrapnel::language::compile(&good.replace("external", "to")).is_err());
+    for url in [
+        "http://github.com",
+        "javascript:alert(1)",
+        "https://u:p@github.com",
+        "https://a..b",
+        "https://x.test/a/../b",
+        "https://x.test/%00",
+        "https://x.test/?q=x",
+        "https://x.test/a b",
+        "https://x.test/a#foo",
+        "//outside.test",
+        "/local/",
+    ] {
+        assert!(
+            shrapnel::language::compile(
+                &good.replace("https://github.com/joshcirre/shrapnel", url)
+            )
+            .is_err(),
+            "{url}"
+        );
+    }
+}
+
+#[test]
 fn pages_export_only_the_web_projection_with_escaped_content() {
     let dir = tempfile::tempdir().unwrap();
     let program = r#"workspace Hello {

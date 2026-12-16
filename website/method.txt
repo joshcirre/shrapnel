@@ -90,11 +90,11 @@ out of these files and links.
 The source panel can check a single Shrapnel file in an isolated compiler
 instance. It never executes or publishes your edits. Save your own file to
 keep them. The demo only runs the published examples and the one-line
-change declared in home.shr.
+change declared in lab.shr.
 
 How this page is built
 
-Open home.shr and look for the browser block. It declares the order
+Open lab.shr and look for the browser block. It declares the order
 comparison, agent tasks, checkpoint components, editor, timing options
 and musical timeline. The site compiler generates a JavaScript bridge for
 events, canvas, audio, timing and downloads. Shrapnel programs supply the
@@ -103,6 +103,6 @@ programs and checks the workflow and approvals.
 
 Build the page from the Shrapnel repository with this command.
 
-./shr --app website/home.shr site
+./shr --app website/lab.shr site
 
 Open target/browser-site/portable/index.html to try the result offline.

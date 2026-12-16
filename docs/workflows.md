@@ -2,6 +2,8 @@
 
 Start with [Dispatch](../apps/dispatch.shr). Every CLI command in this walkthrough runs in a fresh process. The SQLite file retains the program, branches, checkpoints, pending questions and answers.
 
+To move only a suspended workflow to a new host, see [Recover Junior](recovery.md). `save-run` records the program, the run's original table snapshot and the model answers before review. `recover` verifies the recording and can create a new workspace with one waiting run. Use `drive 1 --checkpoints DIR` to save each wait in a new private directory. Keep these unencrypted files separate from public artifacts.
+
 ## A workflow you can interrupt
 
 From the project root, create an isolated directory and start the workflow. The commands assume a new file.

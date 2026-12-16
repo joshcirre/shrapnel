@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {PluginToolInputError} from '@sentry/junior-plugin-api';
-import {fireDrillPlugin,shrapnelRoomPlugin} from './index.mjs';
+import {fireDrillPlugin,shrapnelRoomPlugin,shrapnelRecoveryPlugin} from './index.mjs';
 import {start,members,send} from '../../tests/host.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
@@ -13,6 +13,31 @@ const plugin = fireDrillPlugin({html});
 const tool = plugin.hooks.tools().play;
 const invoke = data => tool.execute(tool.prepareArguments(data));
 const play = (picks,runJson) => invoke({exercise:'Checkout',picks,runJson});
+
+test('Junior can inspect a pinned repair without the source table, tools or approval power',async()=>{
+  const options={
+    wasm:readFileSync(root+'target/landing/assets/playback.wasm'),
+    checkpoint:readFileSync(root+'target/landing/example.shrun'),
+    digest:'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2'
+  };
+  const tools=shrapnelRecoveryPlugin(options).hooks.tools();
+  assert.deepEqual(Object.keys(tools),['inspect']);
+  const call=args=>tools.inspect.execute(tools.inspect.prepareArguments(args));
+  const failure=await call({through:0});
+  assert.equal(failure.next,'Model.diagnose');
+  assert.equal(failure.repairedBlock,3);
+  assert.equal(failure.cause,undefined);
+  assert.equal((await call({through:1})).proposed,undefined);
+  const decision=await call({});
+  assert.equal(decision.next,'Review.approve');
+  assert.equal(decision.proposed.after,'return errors >= 5;');
+  assert.doesNotMatch(JSON.stringify(decision),/export function|check\.mjs|instruction|grants/);
+  assert.deepEqual(tools.inspect.privateTraceResult(decision),{through:2,available:2});
+  for(const args of [{through:3},{approve:true},{path:'/tmp/other'}]) {
+    assert.throws(()=>tools.inspect.prepareArguments(args));
+  }
+  assert.throws(()=>shrapnelRecoveryPlugin({...options,digest:'a'.repeat(64)}),/verified/);
+});
 
 test('Junior can run every supplied example in the same artifact as a person',async () => {
   const apps = JSON.parse(html.split('id="manifest">')[1].split('</script>')[0]).apps;

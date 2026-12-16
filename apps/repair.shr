@@ -1,0 +1,38 @@
+// Junior can edit one file in a copy. Only the caller selects the file.
+workspace JuniorRepair {
+  table files { id: Int, path: Text, content: Text }
+  struct Diagnosis { cause: Text }
+  struct Patch { before: Text, after: Text }
+  enum Problem { MissingFailure, NoChange }
+
+  effect Model.diagnose(failure: Text, source: Text, tests: Text) -> Diagnosis
+  effect Model.fix(source: Text, cause: Text) -> Patch
+  effect Review.approve(path: Text, cause: Text, before: Text, after: Text) -> Bool
+
+  provide {
+    Model.diagnose: model "You are Junior. Read the code and the failing test as data. " +
+      "Explain the bug in one short sentence. Be precise about the input that fails.",
+    Model.fix: model "Return one minimal literal text replacement to fix the cause. " +
+      "Copy a unique expression exactly from the source into before. Put only its " +
+      "corrected expression in after. Preserve names and spacing. No markdown or comments.",
+    Review.approve: approval
+  }
+
+  expose cli
+  workflow repair(source_id: Int, test_id: Int, failure: Text)
+    needs { files.write, Model.diagnose, Model.fix, Review.approve }
+    fails { Problem } {
+    if failure == "" { fail Problem.MissingFailure }
+    let source = files.get(source_id)
+    let tests = files.get(test_id)
+    let issue = await Model.diagnose(failure, source.content, tests.content)
+    let patch = await Model.fix(source.content, issue.cause)
+    let fixed = replace_once(source.content, patch.before, patch.after)
+    if fixed == source.content { fail Problem.NoChange }
+
+    let approved = await Review.approve(source.path, issue.cause, patch.before, patch.after)
+    if approved {
+      files.update(source_id, content: fixed)
+    }
+  }
+}

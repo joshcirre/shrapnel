@@ -185,7 +185,7 @@ impl Program {
             .collect();
         json!({"type":"object","properties":properties,"required":properties.keys().collect::<Vec<_>>(),"additionalProperties":false})
     }
-    fn validate(&self, fields: &Fields, data: &Row) -> Result<()> {
+    pub(crate) fn validate(&self, fields: &Fields, data: &Row) -> Result<()> {
         for (key, ty) in fields {
             let v = data.get(key).with_context(|| format!("Missing {key}"))?;
             ensure!(ty.accepts(self, v), "Expected {key} to be {ty:?}");

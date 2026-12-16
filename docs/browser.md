@@ -39,6 +39,30 @@ Open `portable/index.html` inside the output directory. Click **Edit the example
 
 The section name links the editor to its fallback `panel`. With scripts disabled, visitors can still read the source. With the bridge running, they can edit and check it locally. The `sources` line makes a file public, adds it to the source viewer, and embeds it in the offline copy. Both `.shr` and `.ts` files are served with an additional `.txt` suffix. TypeScript is read-only reference text.
 
+## Publish one interrupted workflow
+
+The [recovery screen](../website/home.shr) uses a dedicated browser control. The named section contains a stack with a badge, heading, text, action label and caption plus a sibling panel with the static example. Each stack inside the panel describes a saved step starting with zero replies. The optional notice describes the successful test result.
+
+~~~text
+recovery "incident" agent "Junior"
+  digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2"
+  omit 3
+~~~
+
+Use a dedicated screen for recovery. The digest is the SHA-256 of the original payload. The zero-based index names the data block to omit. The site build requires an explicitly supplied public checkpoint. A different digest, invalid block or recording that does not stop at approval fails the build.
+
+~~~sh
+./shr --app website/home.shr site --out target/recovery-site \
+  --checkpoint examples/on-call/review.shrun --checks examples/on-call \
+  --lab website/lab.shr
+~~~
+
+The example uses 11 blocks. The build supports 2–64 blocks and 1–16 model replies before approval. It publishes the damaged file at `/example.shrun` and recovered agent source at `/agent.shr.txt`. Removing a block **does not hide any data**. Only use public fixtures. See the [checkpoint format and limits](recovery.md#what-survives).
+
+`--checks` enables a specific two-file JavaScript test. The compiler verifies the original, expected and test bytes against the recovered states. The reviewed test module must export `check()` returning rows of `{errors, expected, actual}`. Only these static modules run online. The browser never executes arbitrary checkpoint text. Without the modules the last step is the saved review.
+
+`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The full [website build](../website/build.sh) adds the project gallery and practice room.
+
 ## Publish playable projects alongside a site
 
 Use `--project` once per public program. Each mapping gives a directory URL and the path to a Shrapnel screen. Repeat a URL to put several screens in the same player. The first screen opens by default.
@@ -118,7 +142,7 @@ The native compiler evaluates the views for the declared outcomes. It checks eac
 
 ## Test a code change with the same AI answers
 
-An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.pages.dev/#benchmark) runs both versions on the original answers and compares the drafts.
+An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.pages.dev/lab/#benchmark) runs both versions on the original answers and compares the drafts.
 
 To reproduce it locally, run these commands from the repo root. They change a copy of the [routing code](../website/incident.shr) and leave the recording intact.
 
@@ -131,7 +155,7 @@ sed 's/return "#identity"/return "#checkout"/' website/incident.shr > target/wro
 
 The first comparison returns `matches: false`. The original channel is in `original.args.channel` and the new channel in `wait.args.channel`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse three answers and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
 
-To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [home.shr](../website/home.shr).
+To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](../website/lab.shr).
 
 ```text
 component Channel(team: Text, channel: Text, matched: Bool) {
@@ -210,7 +234,7 @@ The browser maps pointer or keyboard input to blocks, draws the cube and plays t
 
 ## Add only the controls you need
 
-The [homepage source](../website/home.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
+The [lab source](../website/lab.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
 
 - `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
 - Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.

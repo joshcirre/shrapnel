@@ -126,8 +126,12 @@ fn render(
                     let path = site_path(node["src"].as_str().context("Missing site path")?)?;
                     write!(out, r#"<img {class} src="{path}" alt="{text}">"#)?;
                 } else {
-                    let mut path =
-                        site_link(node["href"].as_str().context("Missing link target")?)?;
+                    let target = node["href"].as_str().context("Missing link target")?;
+                    let mut path = if target.starts_with("https://") {
+                        shrapnel::language::external_link(target)?
+                    } else {
+                        site_link(target)?
+                    };
                     if let Some(name) = path.strip_prefix('#') {
                         sections.links.insert(name.to_owned());
                         path = format!("#{}", sections.anchor(name));

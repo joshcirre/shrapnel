@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:http';
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
 import {once} from 'node:events';
 import {mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
@@ -14,6 +15,35 @@ import {projectTrace} from '../examples/junior-trace.mjs';
 const exec = promisify(execFile);
 const bin = resolve('target/debug/shrapnel');
 const covered = {needs_deployment:false,needs_ownership:false,needs_timing:false};
+
+test('a killed driver leaves a separate checkpoint and resumes only the unanswered request',
+  {timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'shrapnel-loss-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const saved=join(dir,'saved'), lost=join(dir,'lost.sqlite'), fresh=join(dir,'new.sqlite');
+  const shr=async(...args)=>JSON.parse((await exec(bin,args)).stdout);
+  await shr('--app','apps/repair.shr','capture','--root','examples/on-call','--out',lost,'alerts.mjs','check.mjs');
+  await shr('--app',lost,'call','repair',JSON.stringify({source_id:1,test_id:2,failure:'did not page at five'}));
+  const driver=spawn(bin,['--app',lost,'drive','1','--checkpoints',saved]);
+  t.after(()=>driver.kill());
+  const lines=createInterface({input:driver.stdout})[Symbol.asyncIterator]();
+  assert.equal(JSON.parse((await lines.next()).value).request.effect,'Model.diagnose');
+  driver.stdin.write(JSON.stringify({id:1,step:1,value:{cause:'boundary'}})+'\n');
+  const next=JSON.parse((await lines.next()).value).request;
+  assert.equal(next.effect,'Model.fix');
+  const closed=once(driver,'close');
+  driver.kill('SIGKILL');
+  await closed;
+  await rm(lost);
+  assert.equal((await shr('recover',join(saved,'step-001.shrun'))).reused,0);
+  const recovered=await shr('recover',join(saved,'step-002.shrun'),'--out',fresh);
+  assert.equal(recovered.reused,1);
+  assert.deepEqual(recovered.wait,next);
+  const result=await shr('--app',fresh,'resume','1','--step','2',JSON.stringify({before:'errors > 5',after:'errors >= 5'}));
+  assert.equal(result.wait.provider,'approval');
+  assert.equal(result.wait.args.cause,'boundary');
+  assert.equal((await shr('--app',fresh,'checkpoint')).checkpoint,1);
+});
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(),'junior-test-'));
@@ -51,6 +81,22 @@ async function fixture(t) {
   const shr = async (...args) => JSON.parse((await exec(bin,['--app',db,...args])).stdout);
   return {ask,shr,replies,requests,db,dir};
 }
+
+test('Junior proposes a repair to another project and keeps the originals untouched',async t=>{
+  const {ask,dir,replies,requests}=await fixture(t);
+  replies.push({cause:'exclusive boundary'},{before:'errors > 5',after:'errors >= 5'});
+  const to=join(dir,'saved.shrun'), saves=join(dir,'steps');
+  const result=await ask('repair','alerts.mjs','check.mjs','5 errors: expected true, received false',
+    '--root','examples/on-call','--save',to,'--checkpoints',saves);
+  assert.equal(requests.length,2);
+  assert.equal(result.wait.effect,'Review.approve');
+  assert.equal(result.wait.args.path,'alerts.mjs');
+  assert.equal(result.saved.out,to);
+  assert.deepEqual(await readFile(to),await readFile(join(saves,'step-003.shrun')));
+  assert.match(await readFile('examples/on-call/alerts.mjs','utf8'),/errors > 5/);
+  await assert.rejects(ask('repair','alerts.mjs','check.mjs','again','--root','examples/on-call'));
+  assert.equal(requests.length,2);
+});
 
 test('a model chooses a lookup, reads its result, and reaches a separate approval gate',async t => {
   const {ask,shr,replies,requests} = await fixture(t);

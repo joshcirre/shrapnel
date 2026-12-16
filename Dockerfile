@@ -5,6 +5,7 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY tests tests
 COPY examples/browser examples/browser
+COPY examples/on-call examples/on-call
 COPY apps apps
 RUN cargo test --locked
 RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \

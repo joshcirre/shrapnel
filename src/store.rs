@@ -105,6 +105,25 @@ fn replay(p: &Program, grants: &Names, live: &State, id: i64, proposal: &Entry) 
 }
 
 impl Store {
+    /// Seed a new, private database. Never replace a previous workspace.
+    pub fn create(path: &Path, program: Program, seed: State, grants: Names) -> Result<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(path)
+            .context("Choose a new private SQLite file")?;
+        Self::open(path, program, seed, grants)
+    }
+
+    pub fn snapshot(&self, branch: &str, at: Option<i64>) -> Result<(i64, State)> {
+        head(&self.db, branch, at)
+    }
+
     pub fn source(path: &Path) -> Result<String> {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.query_row("SELECT source FROM app WHERE id=1", [], |r| r.get(0))

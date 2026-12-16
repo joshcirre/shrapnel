@@ -15,12 +15,21 @@ pub struct Browser {
     pub comparison: Option<Comparison>,
     pub prompt: Option<Prompt>,
     pub replay: Option<Replay>,
+    pub recovery: Option<Recovery>,
     pub editor: Option<Editor>,
     pub benchmark: Option<Benchmark>,
     pub timeline: Option<Timeline>,
     pub sound: bool,
     pub history: bool,
     pub shortcuts: Vec<(String, String)>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Recovery {
+    pub section: String,
+    pub agent: String,
+    pub digest: String,
+    pub omit: usize,
 }
 
 #[derive(Debug)]
@@ -533,13 +542,42 @@ impl Parser<'_> {
                     browser.history = true;
                 }
                 "shortcut" => browser.shortcuts.push((self.quoted()?, self.quoted()?)),
-                "editor" | "replay" | "benchmark" | "timeline" | "compare" | "prompt" => {
+                "editor" | "replay" | "recovery" | "benchmark" | "timeline" | "compare"
+                | "prompt" => {
                     let section = section_id(&self.quoted()?)?;
                     ensure!(
                         sections.insert(section.clone()),
                         "Duplicate browser section {section}"
                     );
                     match item {
+                        "recovery" => {
+                            self.expect("agent")?;
+                            let agent = self.quoted()?;
+                            self.expect("digest")?;
+                            let digest = self.quoted()?;
+                            ensure!(
+                                digest.len() == 64
+                                    && digest
+                                        .bytes()
+                                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                                "Expected the lowercase SHA-256 of the public checkpoint"
+                            );
+                            self.expect("omit")?;
+                            let omit = self
+                                .take()?
+                                .parse()
+                                .context("Expected a zero-based block index")?;
+                            once(
+                                &mut browser.recovery,
+                                Recovery {
+                                    section,
+                                    agent,
+                                    digest,
+                                    omit,
+                                },
+                                item,
+                            )?;
+                        }
                         "compare" => {
                             once(&mut browser.comparison, self.comparison(section)?, item)?
                         }
@@ -617,12 +655,22 @@ impl Parser<'_> {
             .as_ref()
             .and_then(|t| t.instrument.as_ref());
         ensure!(
-            browser.editor.is_some()
+            browser.recovery.is_some()
+                || browser.editor.is_some()
                 || browser.replay.is_some()
                 || browser.comparison.is_some()
                 || instrument.is_some(),
             "Add an editor, comparison, instrument or replay, or use page for static HTML"
         );
+        if browser.recovery.is_some() {
+            ensure!(
+                sections.len() == 1
+                    && !browser.history
+                    && !browser.sound
+                    && browser.shortcuts.is_empty(),
+                "A recovery screen has its own controls"
+            );
+        }
         ensure!(
             instrument.is_none() || browser.sound,
             "Enable sound for a block instrument"

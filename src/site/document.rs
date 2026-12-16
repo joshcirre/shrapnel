@@ -50,6 +50,7 @@ pub(super) fn offline_body(mut html: String, spec: &Browser, output: &Output) ->
         .replay
         .as_ref()
         .map(|x| &x.section)
+        .or_else(|| spec.recovery.as_ref().map(|x| &x.section))
         .or_else(|| spec.comparison.as_ref().map(|x| &x.section))
         .or_else(|| spec.timeline.as_ref().map(|x| &x.section))
         .or_else(|| spec.editor.as_ref().map(|x| &x.section))
@@ -103,6 +104,14 @@ pub(super) fn offline_style(css: &str, spec: &Browser, output: &Output) -> Resul
     Ok(style)
 }
 
+pub(super) fn styles(spec: &Browser) -> &'static str {
+    if spec.recovery.is_some() {
+        "assets/recovery.css"
+    } else {
+        "assets/site.css"
+    }
+}
+
 pub(super) struct Page<'a> {
     pub workspace: &'a str,
     pub title: &'a str,
@@ -145,7 +154,7 @@ impl Page<'_> {
             let css = self
                 .assets
                 .0
-                .get("assets/site.css")
+                .get(styles(self.spec))
                 .context("Missing site stylesheet")?;
             let css = std::str::from_utf8(css)?;
             if let Some(font) = self.spec.assets.iter().find(|name| {
@@ -160,9 +169,15 @@ impl Page<'_> {
                     escape(font)
                 )?;
             }
+            let style = styles(self.spec);
+            let bridge = if self.spec.recovery.is_some() {
+                "recovery.js"
+            } else {
+                "lab.js"
+            };
             write!(
                 head,
-                r#"<style>{BASE}</style><link rel="stylesheet" href="/assets/site.css"><script type="module" src="/assets/lab.js"></script>"#
+                r#"<style>{BASE}</style><link rel="stylesheet" href="/{style}"><script type="module" src="/assets/{bridge}"></script>"#
             )?;
             if let Some((url, alt)) = &self.spec.preview {
                 write!(

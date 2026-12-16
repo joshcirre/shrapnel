@@ -39,6 +39,36 @@ fn check(root: &TempDir, file: &str, code: &str) -> Result<Value, String> {
 }
 
 #[test]
+fn recovery_needs_a_pinned_checkpoint_and_usable_fallback() {
+    let root = tempdir().unwrap();
+    let source = r#"workspace Recover {
+      screen "Test" {
+        section "incident" {
+          stack { badge "Test" heading "Incident" text "Cause" label "Try it" caption "Saved" }
+          panel { text "Summary" }
+        }
+      }
+      browser {
+        sources "case.shr"
+        recovery "incident" agent "Junior"
+          digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2" omit 3
+      }
+    }"#;
+    let inspect = |code: &str| check(&root, "case.shr", code);
+    assert_eq!(inspect(source).unwrap()["browser"]["recovery"]["omit"], 3);
+    for (old, new) in [
+        (r#"caption "Saved""#, ""),
+        ("stack {", "row {"),
+        ("panel {", "row {"),
+        ("b41a222e", "xxx"),
+        ("omit 3", "omit 3 history"),
+        (r#"agent "Junior""#, ""),
+    ] {
+        assert!(inspect(&source.replace(old, new)).is_err(), "{old}");
+    }
+}
+
+#[test]
 fn hosted_and_portable_projections_are_distinct_and_pure() {
     let program = compile(
         r#"workspace Target {

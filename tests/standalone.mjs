@@ -19,6 +19,12 @@ test('a single executable builds and serves a new app outside its checkout',asyn
   try {
     assert.ok(!(await readFile(binary)).includes(root));
     assert.equal(run(['--app','@embedded','test','--json'],work).failed,0);
+    const review = run(['recover','--demo','--out','review.sqlite'],work);
+    assert.equal(review.reused,2);
+    assert.equal(review.repaired_block,3);
+    assert.equal(review.wait.effect,'Review.approve');
+    assert.equal(run(['--app','review.sqlite','replay','1'],work).verified,true);
+    assert.equal(run(['recover','--demo','--through','0'],work).wait.effect,'Model.diagnose');
     assert.equal(run(['new','agent-inbox'],work).workspace,'AgentInbox');
     // Add a sibling module. Both target runtimes need the expanded source.
     const code = await readFile(join(cwd,'app.shr'),'utf8');

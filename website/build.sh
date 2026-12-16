@@ -6,6 +6,9 @@ mkdir -p target
 stage=$(mktemp -d target/landing.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 set -- --app website/home.shr site --out "$stage" \
+  --checkpoint examples/on-call/review.shrun \
+  --checks examples/on-call \
+  --lab website/lab.shr \
   --practice /compare/try/=website/shipping.shr \
   --practice-recordings /compare/try/=website/shipping.recordings.json \
   --project /demos/fire-drill/=apps/fire-drill/checkout.shr \

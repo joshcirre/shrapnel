@@ -30,6 +30,14 @@ struct Setup {
     recording: Recording,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restore {
+    checkpoint: crate::recovery::Checkpoint,
+    digest: String,
+    through: Option<usize>,
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn shrapnel_playback_v1() -> u32 {
     1
@@ -82,6 +90,14 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
             let player = slot.as_ref().context("Load a recording first")?;
             let source: String = serde_json::from_slice(bytes)?;
             player.compare_review(&compile(&source)?)
+        }
+        // A separate machine, with no access to either live slot.
+        7 => {
+            let restore: Restore = serde_json::from_slice(bytes)?;
+            restore
+                .checkpoint
+                .recover(Some(&restore.digest), restore.through)?
+                .preview()
         }
         _ => bail!("Unknown playback operation"),
     })
