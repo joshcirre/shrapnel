@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {binaries, environment, median} from './build.mjs';
 
-const baseline = 'f2f9f934e4215a6670190dd97e74eb6dd60e6d99';
+const baseline = process.argv[2] || 'f2f9f934e4215a6670190dd97e74eb6dd60e6d99';
 const rounds = 5;
 const darwin = process.platform === 'darwin';
 assert.ok(darwin || process.platform === 'linux','Requires BSD or GNU /usr/bin/time.');
