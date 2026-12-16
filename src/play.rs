@@ -7,7 +7,6 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const FORMAT: u32 = 1;
@@ -163,11 +162,11 @@ impl Player {
             app.workspace
         );
         // Pin semantics, including seeds and access, rather than formatting or file paths.
-        let digest = Sha256::digest(serde_json::to_vec(&(FORMAT, &app, &seed, &grants))?);
+        let fingerprint = crate::digest(&(FORMAT, &app, &seed, &grants))?;
         Ok(Self {
             app,
             seed,
-            fingerprint: format!("{digest:x}"),
+            fingerprint,
             grants,
         })
     }

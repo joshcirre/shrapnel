@@ -2,6 +2,7 @@
 //! accept bearer credentials provisioned out of band. Neither API messages
 //! nor the shared database carry keys or select a role.
 use super::*;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 #[derive(Deserialize)]

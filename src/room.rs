@@ -17,6 +17,7 @@ pub mod trial;
 mod views;
 
 use crate::{
+    digest,
     language::{Names, Program},
     play::FieldError,
     runtime::{Choice, Decision, Entry, Execution, Projection, Row, State},
@@ -25,7 +26,6 @@ pub use access::Access;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_REQUEST: usize = 16 * 1024;
@@ -160,10 +160,6 @@ fn valid_name(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
-}
-
-fn digest(data: &impl Serialize) -> Result<String> {
-    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(data)?)))
 }
 
 /// An internal journal record. Clients may submit requests, never events.

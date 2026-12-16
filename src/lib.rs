@@ -9,3 +9,35 @@ pub mod runtime;
 pub mod store;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+
+/// Portable runs and journal events share the SHA-256 of their exact JSON
+/// encoding. Keep leading zeroes and lowercase hex on every host.
+fn digest(value: &impl serde::Serialize) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let bytes = Sha256::digest(serde_json::to_vec(value)?);
+    let mut hex = String::with_capacity(64);
+    for byte in bytes {
+        hex.push(HEX[usize::from(byte >> 4)] as char);
+        hex.push(HEX[usize::from(byte & 15)] as char);
+    }
+    Ok(hex)
+}
+
+#[test]
+fn journal_digest_preserves_utf8_order_and_leading_zeroes() {
+    #[derive(serde::Serialize)]
+    struct Step {
+        step: u8,
+        args: (&'static str, u8),
+    }
+    let event = Step {
+        step: 1,
+        args: ("Café", 42),
+    };
+    // SHA-256 of the compact UTF-8 bytes, in declaration order.
+    assert_eq!(
+        digest(&event).unwrap(),
+        "0d0c6c508134331689ba1f90b9d867f5b559bece956a89b8fd50c400fc3420dc"
+    );
+}
