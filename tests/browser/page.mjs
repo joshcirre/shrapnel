@@ -46,14 +46,17 @@ test('only public screens, synthetic sample data and named assets are staged',as
     '/', '/404.html', '/agent.txt', '/assets/arrow.svg', '/assets/code.svg', '/assets/drill.svg', '/assets/geist-license.txt',
     '/assets/geist.woff2', '/assets/lab.js', '/assets/mark.svg', '/assets/playback.wasm',
     '/assets/preview.png', '/assets/rollout.svg', '/assets/seats.svg', '/assets/shrapnel.svg', '/assets/site.css', '/assets/triage.svg',
+    '/compare.seed.json', '/compare.shr.txt', '/compare/', '/compare/try/',
     '/demos.shr.txt', '/demos/', '/demos/box-office/', '/demos/fire-drill/', '/demos/rollout/', '/demos/triage/',
     '/example.seed.json', '/example.shr.txt',
     '/example/', '/fixed.seed.json', '/fixed.shr.txt', '/home.shr.txt','/incident.run.json','/incident.seed.json','/incident.shr.txt',
-    '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/'
+    '/melody.shr.txt','/method.txt','/notify.shr.txt','/portable/',
+    '/shipping.run.json','/shipping.seed.json','/shipping.shr.txt','/shipping.ts.txt'
   ]);
-  for (const name of ['home','demos','example','fixed','incident','melody','notify']) {
+  for (const name of ['home','compare','demos','example','fixed','incident','melody','notify','shipping']) {
     assert.equal(read('/'+name+'.shr.txt'),readFileSync(join(root,'website',name+'.shr'),'utf8'));
   }
+  assert.equal(read('/shipping.ts.txt'),readFileSync(join(root,'website/shipping.ts'),'utf8'));
   assert.equal(downloadHeaders['Content-Disposition'],attachment);
   assert.match(read('/'),/property="og:image" content="https:\/\/shrapnel-lang\.pages\.dev\/assets\/preview\.png"/);
   const card=readFileSync(files.get('/assets/preview.png'));
@@ -68,10 +71,20 @@ test('only public screens, synthetic sample data and named assets are staged',as
     assert.equal(result.headers.get('content-security-policy'),headers['Content-Security-Policy'],url);
     if (url==='/portable/') assert.equal(result.headers.get('content-disposition'),attachment);
     if (url==='/assets/playback.wasm') assert.match(result.headers.get('content-type'),/^application\/wasm/);
+    if (url==='/shipping.ts.txt') assert.match(result.headers.get('content-type'),/^text\/plain/);
     assert.ok(Buffer.from(await result.arrayBuffer()).equals(readFileSync(file)),'Content differs at '+url);
   }
   const missing = await fetch(origin+'/missing-page',{signal:AbortSignal.timeout(10000)});
   assert.equal(missing.status,404);
+});
+
+test('the shipping comparison matches both SQLite implementations after reopening',()=>{
+  // Run the fixtures read-only. An intentional change requires recording again.
+  execFileSync(process.execPath,['examples/shipping.mjs'],{cwd:root,
+    env:{...process.env,SHRAPNEL_BIN:process.env.SHR_BIN||join(root,'target/debug/shrapnel')}});
+  for (const file of ['compare.seed.json','shipping.run.json','shipping.seed.json']) {
+    assert.equal(read('/'+file),readFileSync(join(root,'website',file),'utf8'));
+  }
 });
 
 function interpreter() {
@@ -260,6 +273,224 @@ test('each published Shrapnel program and seed runs independently of the reposit
   const out=execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),['test',tmp,'--json'],{cwd:tmp});
   assert.equal(JSON.parse(out).failed,0);
 });
+
+async function shipping({open,engine}) {
+  const seed=JSON.parse(read('/compare.seed.json'));
+  const page=await open(1280,{reducedMotion:'reduce'});
+  const main=page.getByRole('main');
+  const link=(name)=>main.getByRole('link',{name,exact:true});
+  const label=()=>main.locator('.panel .heading').allTextContents();
+  const values=()=>main.locator('.split > .stack:first-child .fact strong').allTextContents();
+  const cases=origin+'/compare/#cases';
+  await page.goto(origin+'/');
+  await ready(page);
+  await page.getByRole('link',{name:'Try the shipping label'}).click();
+  await check(page,'Would you ship this?');
+  assert.deepEqual(await label(),['Ada Lee','14 Maple St']);
+  await accessibility(page);
+  for(const width of [320,360,390,425,642,780,781,854,995,1024,1280]) {
+    await page.setViewportSize({width,height:850});
+    await layout(page);
+    const clipped=await main.locator('.grid, .row, .code, .fact, .button').evaluateAll(items=>
+      items.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.textContent.slice(0,35)));
+    assert.deepEqual(clipped,[],'Clipped comparison at '+width+'px');
+  }
+  await link('Approve the old label').press('Enter');
+  await check(page,'The old label is on hold.');
+  assert.deepEqual(await values(),['Wrong label','Held','Held','Held','Held']);
+  await accessibility(page);
+  const first=page.url();
+  await link('See the fresh draft').click();
+  await check(page,'Check the new label.');
+  assert.deepEqual(await label(),['Ada Lee','41 Maple St']);
+  await page.goBack();
+  assert.equal(page.url(),first);
+  assert.deepEqual(await label(),['Ada Lee','14 Maple St']);
+  await page.goForward();
+  await link('Approve this draft').click();
+  await check(page,'One label approved.');
+  assert.deepEqual(await label(),['Ada Lee','41 Maple St']);
+  await link('Add delivery').click();
+  await page.waitForURL('**/compare/#delivery');
+  await main.getByRole('link',{name:/Approve just the label/}).click();
+  await check(page,'The price can change.');
+  assert.deepEqual(await values(),Array(5).fill('Approved'));
+  await link('Include delivery').click();
+  await check(page,'The $9 quote is out of date.');
+  assert.deepEqual(await values(),['Old price','Old price','Held','Held','Held']);
+  assert.deepEqual(await main.locator('.notice .fact strong').allTextContents(),['$9','$29']);
+  await page.reload();
+  await check(page,'The $9 quote is out of date.');
+  await accessibility(page);
+  await link('See the code').click();
+  await page.waitForURL('**/compare/#code');
+  await check(page,'Would you ship this?');
+  assert.equal(await link('Read shipping.ts').getAttribute('href'),'/shipping.ts.txt');
+  assert.equal(await link('Read shipping.shr').getAttribute('href'),'/shipping.shr.txt');
+  if(engine==='chromium') {
+    const normalized=s=>s.replace(/\s+/g,'');
+    const excerpts=await main.locator('#code .code').allTextContents();
+    for(const [i,file] of ['/shipping.ts.txt','/shipping.shr.txt','/shipping.ts.txt'].entries()) {
+      assert.ok(normalized(read(file)).includes(normalized(excerpts[i])),file+' excerpt drifted');
+    }
+  }
+  await page.setViewportSize({width:390,height:850});
+  await link('See all eight tests').click();
+  for(const row of seed.cases) {
+    await page.waitForURL(cases);
+    const expected=[row.order,row.text,row.request,row.versions,row.shrapnel];
+    const option=link(row.title);
+    assert.deepEqual(await option.locator('..').locator('.fact strong').allTextContents(),expected);
+    await option.click();
+    assert.deepEqual(await values(),expected);
+    await layout(page);
+    if(row.repriced) {
+      await link('All eight tests').click();
+    } else if(row.shrapnel==='Approved') {
+      assert.equal(await link('See the fresh draft').count(),0);
+      await link('Try another edit').click();
+    } else {
+      await link('See the fresh draft').click();
+      assert.deepEqual(await label(),[row.name,row.street]);
+      await link('Approve this draft').click();
+      await check(page,'One label approved.');
+      assert.ok((await main.innerText()).includes(row.events+' saved steps'));
+      await link('All eight tests').click();
+    }
+  }
+  const small=await open(320,{javaScriptEnabled:false});
+  await small.goto(origin+'/compare/#delivery');
+  await small.getByRole('link',{name:/Approve label and delivery/}).click();
+  await check(small,'The $9 quote is out of date.');
+  await small.getByRole('link',{name:'Try just the label'}).click();
+  await check(small,'The price can change.');
+  await small.getByRole('link',{name:'Rewind one step'}).click();
+  await check(small,'The $9 quote is out of date.');
+  await small.getByRole('link',{name:'All eight tests'}).click();
+  await small.waitForURL(cases);
+  await check(small,'Would you ship this?');
+}
+
+async function practice({open,tmp,engine,requests}) {
+  const site=origin+'/compare/try/';
+  const page=await open(1280);
+  await page.goto(origin+'/compare/');
+  await page.getByRole('link',{name:'Run the app',exact:true}).click();
+  await page.waitForURL(site);
+  const started=async view=>{
+    await view.getByText('8 tests passed',{exact:true}).waitFor();
+    await view.getByRole('heading',{name:'Shipping label',exact:true}).waitFor();
+    await layout(view);
+  };
+  await started(page);
+  await accessibility(page);
+  assert.equal(await page.locator('#back').getAttribute('href'),'/compare/');
+  const ship=async(view,street)=>{
+    await view.getByRole('button',{name:'Run demo agent',exact:true}).first().click();
+    const review=view.locator('.review');
+    const approve=review.getByRole('button',{name:'Approve',exact:true});
+    await review.getByText('Ready for review').waitFor();
+    assert.match(await text(view,'.review'),/Ada Lee · 14 Maple St/);
+    await view.getByLabel('New street',{exact:true}).fill(street);
+    await click(view,'Correct delivery address');
+    await review.getByText('Approval blocked').waitFor();
+    assert.equal(await approve.isDisabled(),true);
+    assert.ok((await text(view,'#screen')).includes(street));
+    assert.ok(!(await text(view,'.review')).includes(street));
+    if(view===page)await accessibility(view);
+    await click(view,'Request fresh draft');
+    await review.getByText('Ready for review').waitFor();
+    assert.ok((await text(view,'.review')).includes(street));
+    await approve.click();
+    await view.getByRole('heading',{name:'Label approved',exact:true}).waitFor();
+    assert.ok((await text(view,'#screen')).includes(street));
+    await layout(view);
+  };
+  const before=requests.length;
+  await page.context().setOffline(true);
+  await ship(page,'25 Birch Rd');
+  await page.locator('.log').filter({hasText:'Draft submitted'}).click();
+  await click(page,'Fork here');
+  await click(page,'Create room');
+  await page.getByText('Review an agent draft').waitFor();
+  assert.equal(await page.getByLabel('Room',{exact:true}).inputValue(),'take-1');
+  assert.ok((await text(page,'#screen')).includes('14 Maple St'));
+  await page.locator('.choice').filter({hasText:'Include delivery'}).click();
+  await page.getByText('Delivery included',{exact:true}).waitFor();
+  await click(page,'Run demo agent');
+  await page.locator('.review').getByText('Ready for review').waitFor();
+  assert.ok((await text(page,'.review')).includes('$9 delivery'));
+  await page.getByLabel('New quote',{exact:true}).fill('33');
+  await click(page,'Change delivery quote');
+  await page.getByText('Approval blocked').waitFor();
+  await click(page,'Request fresh draft');
+  await page.getByText('Ready for review').waitFor();
+  assert.ok((await text(page,'.review')).includes('$33 delivery'));
+  await click(page,'Approve');
+  await page.getByRole('heading',{name:'Label approved'}).waitFor();
+  await page.getByLabel('Room',{exact:true}).selectOption('main');
+  await page.locator('#screen').getByText('25 Birch Rd').first().waitFor();
+  await click(page,'Verify replay');
+  await page.getByRole('heading',{name:'Replay verified'}).waitFor();
+  assert.match(await text(page,'dialog'),/10 events replayed across 2 rooms/);
+  const recording=await save(page,page.getByRole('button',{name:'Download recording'}),tmp);
+  const file=JSON.parse(readFileSync(recording,'utf8'));
+  const app=await save(page,page.getByRole('button',{name:'Save app.shr'}),tmp);
+  const data=await save(page,page.getByRole('button',{name:'Save app.seed.json'}),tmp);
+  assert.equal(readFileSync(app,'utf8'),read('/shipping.shr.txt'));
+  assert.deepEqual(JSON.parse(readFileSync(data,'utf8')),JSON.parse(read('/shipping.seed.json')));
+  const bin=process.env.SHR_BIN||join(root,'target/debug/shrapnel');
+  const restored=JSON.parse(execFileSync(bin,['--app',app,'restore','--from',recording,
+    '--out',join(tmp,'shipping.sqlite')],{cwd:tmp}));
+  assert.equal(restored.journal.digest,file.digest);
+  assert.equal(restored.journal.events,10);
+  assert.equal(requests.length,before);
+  await page.context().setOffline(false);
+  await page.reload();
+  await started(page);
+  assert.ok(!(await text(page,'#screen')).includes('25 Birch Rd'));
+  await page.context().setOffline(true);
+  const picker=page.locator('#recording-file');
+  const load=async input=>picker.setInputFiles({
+    name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(input))
+  });
+  await load({...file,steps:file.steps.slice(1)});
+  await page.locator('#error').getByText(/Incomplete recording/).waitFor();
+  await load({...file,fingerprint:'0'.repeat(64)});
+  await page.locator('#error').getByText(/original program/).waitFor();
+  const edited=structuredClone(file);
+  edited.steps.at(-1).digest='0'.repeat(64);
+  await load(edited);
+  await page.locator('#error').getByText(/Cannot restore event 10/).waitFor();
+  assert.equal(await page.locator('#rail .step').innerText(),'Step 00');
+  await picker.setInputFiles(recording);
+  await page.locator('#screen').getByText('25 Birch Rd').first().waitFor();
+  assert.ok(await page.locator('#open-run').isHidden());
+  await picker.setInputFiles(recording);
+  await page.locator('#error').getByText(/without losing your work/).waitFor();
+  await click(page,'Verify replay');
+  await page.getByRole('heading',{name:'Replay verified'}).waitFor();
+  await page.locator('.verification summary').click();
+  assert.equal(await page.locator('.proof code').last().textContent(),file.digest);
+  await click(page,'Close');
+  await page.getByLabel('Room',{exact:true}).selectOption('take-1');
+  assert.match(await text(page,'#screen'),/\$33/);
+  if(engine==='chromium') {
+    await click(page,'View Shrapnel');
+    await click(page,'Scenarios');
+    assert.match(await text(page,'dialog'),/A courier booking depends on its quote/);
+    await click(page,'Close');
+  }
+  const portable=await open(360);
+  await portable.context().setOffline(true);
+  const saved=join(tmp,'shipping-desk.html');
+  writeFileSync(saved,read('/compare/try/'));
+  const offline=requests.length;
+  await portable.goto(pathToFileURL(saved).href);
+  await started(portable);
+  await ship(portable,'18 Spruce St');
+  assert.equal(requests.length,offline);
+}
 
 async function gallery({open,engine}) {
   const page=await open(1280);
@@ -538,6 +769,10 @@ async function interactions({open,requests,tmp}) {
   await accessibility(page);
   await click(page,'Restore input');
   assert.equal(await page.locator('.tamper-note').isVisible(),false);
+  await page.getByLabel('Source file',{exact:true}).selectOption('shipping.ts');
+  assert.equal(await page.getByRole('button',{name:'Edit',exact:true}).count(),0);
+  const reference=await save(page,page.getByRole('button',{name:'Save file'}),tmp);
+  assert.equal(readFileSync(reference,'utf8'),read('/shipping.ts.txt'));
   await page.locator('select').selectOption('incident.shr');
   const copy=await save(page,page.getByRole('button',{name:'Save file'}),tmp);
   assert.equal(readFileSync(copy,'utf8'),read('/incident.shr.txt'));
@@ -661,7 +896,7 @@ async function checkoutLab({open,requests,tmp}) {
   await page.goto(origin+'/');
   await ready(page);
   const loaded=requests.length;
-  await page.getByRole('link',{name:'Try a $48 mistake'}).click();
+  await page.locator('.nav').getByRole('link',{name:'Checkout',exact:true}).click();
   await page.waitForURL('**/#checkout');
   const totals=()=>page.locator('.comparison-total').allTextContents();
   assert.deepEqual(await totals(),['$96','—']);
@@ -1225,6 +1460,8 @@ async function otherSites({open,tmp,requests}) {
 
 
 for(const engine of (process.env.BROWSERS||'chromium,firefox,webkit').split(',')) {
+  launch(engine,'shipping comparison, all six labels, two quote choices and approval history',shipping);
+  launch(engine,'practice room works offline, forks, checks the changed price and restores into native SQLite',practice);
   launch(engine,'demo gallery, three incidents, seat map, typed forms and release comparison',gallery);
   launch(engine,'demo run travels between the browser, a native agent and a disconnected copy',tickets);
   launch(engine,'the documented instrument and checkout work as independent sites',independentWidgets);

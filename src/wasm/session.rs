@@ -1,5 +1,6 @@
 //! Private host ABI. Only op 2 receives HTTP input. Program installation,
-//! journal restoration and verification are driven by the Worker itself.
+//! journal restoration and verification are driven by the host. The Worker
+//! uses ops 0–3. A public practice room also opens local recordings (4–5).
 use crate::room::{Access, App, Event, Image, Journal, Reply, Request, Role};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -85,6 +86,14 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
             }
             2 => Ok(session.request(serde_json::from_slice(bytes)?)),
             3 => Ok(session.journal.report(&session.app)),
+            4 => {
+                if !session.journal.is_empty() {
+                    bail!("Open a new tab to load a recording without losing your work.");
+                }
+                session.journal = Journal::from_recording(&session.app, bytes, None)?;
+                Ok(session.journal.report(&session.app))
+            }
+            5 => session.journal.verify(&session.app),
             _ => bail!("Unknown session operation"),
         }
     })

@@ -1,0 +1,721 @@
+{
+  "format": "shipping-comparison/1",
+  "inputs": {
+    "shipping.shr": "a11d18f749e4a4bd7f949b20986b617b468b4f1e4c719accc229e657629abfe2",
+    "shipping.ts": "09c4c79fbb8143e44587bb64728060cbbae00cd7a53c456b7a90471cb9ce5356",
+    "shipping.seed.json": "2adef574c70548aaf32a66afd77720c4c5f3aba19b32bf0e5d6c35018fe1fc10"
+  },
+  "original": {
+    "order": 42,
+    "name": "Ada Lee",
+    "street": "14 Maple St"
+  },
+  "results": [
+    {
+      "name": "Delivery address",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "move",
+          "id": 9,
+          "street": "41 Maple St"
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "41 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "text": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "41 Maple St"
+          },
+          "events": 4
+        },
+        "versions": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "41 Maple St"
+          },
+          "events": 4
+        },
+        "request": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "41 Maple St"
+          },
+          "events": 4
+        },
+        "shrapnel": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "41 Maple St"
+          },
+          "events": 4,
+          "reason": "addresses #9 changed since the proposal. Review the latest record.",
+          "digest": "1bb07623bb8bd6777489578d352c6f4f2c995c7fe8501ec96eab697de83850b4"
+        }
+      }
+    },
+    {
+      "name": "Recipient",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "rename",
+          "name": "Ada Chen"
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Chen",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "text": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Chen",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "versions": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Chen",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "request": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Chen",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "shrapnel": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Chen",
+            "street": "14 Maple St"
+          },
+          "events": 4,
+          "reason": "customers #7 changed since the proposal. Review the latest record.",
+          "digest": "f156f7b426203f0c1e2f323fd6aaf91bb5d8d2a5ae01ee4e97f98c7a3ca8f54f"
+        }
+      }
+    },
+    {
+      "name": "Another address",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "move",
+          "id": 10,
+          "street": "25 Birch Rd"
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "versions": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "request": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "shrapnel": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3,
+          "reason": null,
+          "digest": "5537cea98dafd22b03d4a3536cf9f54566f93e575e31a2a64ff6efc8b486a242"
+        }
+      }
+    },
+    {
+      "name": "Nickname only",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "nickname",
+          "value": "House"
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "versions": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "request": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "shrapnel": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 4,
+          "reason": "addresses #9 changed since the proposal. Review the latest record.",
+          "digest": "1a452c9baeb907e24cc9d6fd9dd6a009df71a25c4a3397a20a0e6ec36ea450ac"
+        }
+      }
+    },
+    {
+      "name": "Change it back",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "move",
+          "id": 9,
+          "street": "41 Maple St"
+        },
+        {
+          "kind": "move",
+          "id": 9,
+          "street": "14 Maple St"
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "versions": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 5
+        },
+        "request": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 4
+        },
+        "shrapnel": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 5,
+          "reason": "addresses #9 changed since the proposal. Review the latest record.",
+          "digest": "f6eb8c8f9614c288054977cce6aae1fb729d80e70b596bb7d0ea48dcab5cdb90"
+        }
+      }
+    },
+    {
+      "name": "No edits",
+      "delivery": false,
+      "edits": [],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 2
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 2
+        },
+        "versions": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 2
+        },
+        "request": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 2
+        },
+        "shrapnel": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 2,
+          "reason": null,
+          "digest": "c2c620afad4a115777ffbac7775a5e70341fa47894417b51f9e0e8bfa0009dad"
+        }
+      }
+    },
+    {
+      "name": "Price · label only",
+      "delivery": false,
+      "edits": [
+        {
+          "kind": "reprice",
+          "dollars": 29
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St"
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "versions": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "request": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3
+        },
+        "shrapnel": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St"
+          },
+          "events": 3,
+          "reason": null,
+          "digest": "ce5758b37a70047e6afd2ce9686a148e5b6d8ea9bcc9a1c6c03f14352c5dc969"
+        }
+      }
+    },
+    {
+      "name": "Price · with delivery",
+      "delivery": true,
+      "edits": [
+        {
+          "kind": "reprice",
+          "dollars": 29
+        }
+      ],
+      "initial": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St",
+        "dollars": 9
+      },
+      "correct": {
+        "order": 42,
+        "name": "Ada Lee",
+        "street": "14 Maple St",
+        "dollars": 29
+      },
+      "outputs": {
+        "order": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 9
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 9
+          },
+          "events": 4
+        },
+        "text": {
+          "first": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 9
+          },
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 9
+          },
+          "events": 4
+        },
+        "versions": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 29
+          },
+          "events": 5
+        },
+        "request": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 29
+          },
+          "events": 5
+        },
+        "shrapnel": {
+          "first": null,
+          "final": {
+            "order": 42,
+            "name": "Ada Lee",
+            "street": "14 Maple St",
+            "dollars": 29
+          },
+          "events": 5,
+          "reason": "quotes #42 changed since the proposal. Review the latest record.",
+          "digest": "f9072bc80ac5b988b6b2bcac625871243c11f0422de09ee775f26c417f07283c"
+        }
+      }
+    }
+  ],
+  "counts": [
+    {
+      "id": 1,
+      "policy": "order",
+      "wrong": 3,
+      "held": 0,
+      "extra": 0,
+      "approved": 5
+    },
+    {
+      "id": 2,
+      "policy": "text",
+      "wrong": 1,
+      "held": 2,
+      "extra": 0,
+      "approved": 5
+    },
+    {
+      "id": 3,
+      "policy": "request",
+      "wrong": 0,
+      "held": 3,
+      "extra": 0,
+      "approved": 5
+    },
+    {
+      "id": 4,
+      "policy": "versions",
+      "wrong": 0,
+      "held": 3,
+      "extra": 2,
+      "approved": 3
+    },
+    {
+      "id": 5,
+      "policy": "shrapnel",
+      "wrong": 0,
+      "held": 3,
+      "extra": 2,
+      "approved": 3
+    }
+  ]
+}

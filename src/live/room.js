@@ -76,11 +76,13 @@ function paint(view, edited = new Map()) {
   const focusId = focus.getAttribute('aria-label');
   const previous = frame;
   frame = view;
-  const url = new URL(location.pathname,location.origin);
-  if (frame.room !== 'main') url.searchParams.set('room',frame.room);
-  if (!frame.current) url.searchParams.set('at',frame.at);
-  if (demo && credential !== 'Demo lead') url.searchParams.set('as',credential.slice(5));
-  history.replaceState(null,'',url);
+  if (!localSession) {
+    const url = new URL(location.pathname,location.origin);
+    if (frame.room !== 'main') url.searchParams.set('room',frame.room);
+    if (!frame.current) url.searchParams.set('at',frame.at);
+    if (demo && credential !== 'Demo lead') url.searchParams.set('as',credential.slice(5));
+    history.replaceState(null,'',url);
+  }
   byId('error').replaceChildren();
   byId('refresh').replaceChildren();
   byId('workspace').hidden = false;
@@ -94,8 +96,10 @@ function paint(view, edited = new Map()) {
   inbox();
   historyPanel();
   status(view.current ? 'Live' : 'History');
-  byId('storage').replaceChildren(icon('save'),demo ? 'Local demo · Saved on this computer' : 'Shared room · Saved on the host');
+  byId('storage').replaceChildren(icon('save'),localSession ? 'Practice room · Refresh to reset' :
+    demo ? 'Local demo · Saved on this computer' : 'Shared room · Saved on the host');
   byId('verify').hidden = frame.actor.role !== 'reviewer';
+  if (localSession) byId('open-run').hidden = frame.revision !== 0 || frame.rooms.length > 1 || credential !== 'Demo lead';
   if (edited.size) toast(dirty ? 'Review the new evidence before submitting your edits.' : 'The original form is no longer available.');
   if (focusId && !focus.isConnected) {
     const next = Array.from(document.querySelectorAll('select')).find(s => s.getAttribute('aria-label') === focusId);
@@ -108,11 +112,13 @@ function paint(view, edited = new Map()) {
 }
 async function source() {
   const {room,at,workspace} = frame;
-  const [response,agent] = await Promise.all([
-    fetch('/source',{redirect:'error'}),api({op:'view',room,at,brief:true},'Demo agent')
-  ]);
-  if (!response.ok) throw new Error('Program source is unavailable.');
-  const text = await response.text();
+  const agent = await api({op:'view',room,at,brief:true},'Demo agent');
+  let text = localSession?.source;
+  if (!localSession) {
+    const response = await fetch('/source',{redirect:'error'});
+    if (!response.ok) throw new Error('Program source is unavailable.');
+    text = await response.text();
+  }
   const tabs = ['Program','Screen','Agent'];
   if (/^\s*scenario\s+"/m.test(text)) tabs.splice(1,0,'Scenarios');
   const help = el('p','caption','The agent sees the evidence at step ' + at + '. Scenarios run when this program loads.');
@@ -154,8 +160,9 @@ async function join(auth) {
   credential = auth;
   busy = true;
   try {
-    const at = location.has('at') ? Number(location.get('at')) : undefined;
-    try { await reload(location.get('room') || 'main',at,true); }
+    const at = localSession ? frame?.at : location.has('at') ? Number(location.get('at')) : undefined;
+    const room = localSession ? frame?.room : location.get('room');
+    try { await reload(room || 'main',at,true); }
     catch (error) {
       if (!['unknown_room','unknown_checkpoint','invalid_choice','bad_request'].includes(error.code)) throw error;
       await reload('main',undefined,true);
@@ -193,6 +200,31 @@ async function start() {
     catch (error) { signOut(error.message); }
   });
   document.addEventListener('keydown',shortcut);
+  if (localSession) {
+    demo = true;
+    byId('source').hidden = false;
+    status('Checking examples');
+    await localSession.start();
+    const count = localSession.scenarios.length;
+    if (count) byId('checks').textContent = count + (count === 1 ? ' test passed' : ' tests passed');
+    const picker = byId('recording-file');
+    byId('open-run').addEventListener('click',() => picker.click());
+    picker.addEventListener('change',() => attempt(async () => {
+      const file = picker.files[0];
+      picker.value = '';
+      if (!file || !mayLeave()) return;
+      busy = true;
+      try {
+        const report = await localSession.restore(file);
+        await reload('main',undefined,true);
+        toast('Recording opened · ' + report.events + (report.events === 1 ? ' event' : ' events'));
+      } finally {
+        busy = false;
+      }
+    }));
+    await join('Demo lead');
+    return;
+  }
   const response = await fetch('/config',{cache:'no-store',redirect:'error'});
   if (!response.ok) throw new Error('Cannot open this room. Reload to reconnect.');
   demo = (await response.json()).demo === true;

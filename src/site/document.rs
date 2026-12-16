@@ -8,16 +8,18 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use shrapnel::language::browser::Browser;
 use std::fmt::Write;
 
-pub(super) fn headers(name: &str, projects: bool) -> String {
-    let (script, style, image) = if projects {
-        (
-            format!(" {}", digest(pack::SCRIPT)),
-            format!(" {}", digest(pack::STYLE)),
-            " data:",
-        )
-    } else {
-        (String::new(), String::new(), "")
-    };
+pub(super) fn headers(name: &str, projects: bool, practice: bool) -> String {
+    let (mut script, mut style) = (String::new(), String::new());
+    let image = if projects || practice { " data:" } else { "" };
+    for (enabled, js, css) in [
+        (projects, pack::SCRIPT, pack::STYLE),
+        (practice, crate::live::PRACTICE, super::practice::STYLE),
+    ] {
+        if enabled {
+            script.push_str(&format!(" {}", digest(js)));
+            style.push_str(&format!(" {}", digest(css)));
+        }
+    }
     let hash = digest(BASE);
     format!(
         "/*\n  Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'{script}; img-src 'self'{image}; font-src 'self'; style-src 'self' {hash}{style}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n  X-Frame-Options: DENY\n  Cache-Control: public, max-age=0, must-revalidate\n\n/portable/*\n  Content-Disposition: attachment; filename=\"{name}.html\"\n"

@@ -31,6 +31,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub const MAX_REQUEST: usize = 16 * 1024;
 pub const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_LOG_BYTES: usize = 8 * 1024 * 1024;
+// Leave space for the compact envelope, delimiters and trailing newline.
+pub(crate) const MAX_RECORDING_BYTES: usize = MAX_LOG_BYTES + 64 * 1024;
 const MAX_EVENTS: usize = 4096;
 const MAX_ROOMS: usize = 32;
 const MAX_REVIEWS: usize = 16;

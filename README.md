@@ -1,6 +1,10 @@
 # Shrapnel
 
-Shrapnel is a small application language for decisions you can revisit. Define the data, actions and screen once. A person can start in a browser, an agent can continue in a terminal, and either can rewind to a checkpoint to try something else. The interpreter is written in Rust and runs natively or as WebAssembly.
+Shrapnel is a language for apps where people and agents take turns. An agent can draft a change, a person can review it and either can try a different path on a copy. The interpreter is written in Rust and runs natively or as WebAssembly.
+
+**[Would you ship this?](https://shrapnel-lang.pages.dev/compare/)** An agent made a label for 14 Maple St. The customer corrected it to 41 Maple St before you approved. Shrapnel remembers which records the draft used and checks them at approval.
+
+We ran the same order through four TypeScript checks and a Shrapnel proposal. Comparing the whole request in TypeScript caught all three outdated drafts with the fewest reviews. Shrapnel and TypeScript with record versions also asked for review twice when the result still matched. Shrapnel tracks those records automatically. [See the code and all eight cases](docs/shipping.md) or [try your own edits in the browser](https://shrapnel-lang.pages.dev/compare/try/).
 
 [Try the demos](https://shrapnel-lang.pages.dev/demos/) · [Try a $48 mistake](https://shrapnel-lang.pages.dev/#checkout) · [Replay an agent](https://shrapnel-lang.pages.dev/#replay) · [Play the cube](https://shrapnel-lang.pages.dev/) · [Give your coding agent a project](https://shrapnel-lang.pages.dev/#build) · [Build the site](website/README.md)
 
@@ -336,6 +340,7 @@ node --test tests/standalone.mjs
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --no-default-features --features playback --lib --target wasm32-unknown-unknown -- -D warnings
 ./shr test website
+node examples/shipping.mjs
 ./website/build.sh
 node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/bench.mjs
 npm ci --prefix integrations/junior

@@ -15,7 +15,7 @@ let feedback;
 let unconfirmed;
 
 function status(text) {
-  byId('connection').textContent = text;
+  byId('connection').textContent = localSession && text === 'Live' ? 'In this tab' : text;
   byId('connection').className = text === 'Live' ? 'connected' : '';
 }
 function announce(text) {
@@ -41,6 +41,7 @@ async function attempt(operation) {
   try { await operation(); } catch (error) { showError(error); }
 }
 async function api(data, auth = credential) {
+  if (localSession) return localSession.request(data,auth);
   let res, body;
   try {
     res = await fetch('/api', {
@@ -145,7 +146,10 @@ async function commit(request, auth) {
     if (dialog.open) dialog.close();
     await reload(receipt.room, undefined, true);
     announce(receipt.event.actor.id + ' · ' + verb(receipt.event) + ' · Step ' + receipt.revision);
-    if (matchMedia('(max-width: 800px)').matches) {
+    if (localSession && frame.reviews.some(review => review.status === 'stale')) {
+      byId('reviews').focus({preventScroll:true});
+      byId('reviews').scrollIntoView({block:'nearest'});
+    } else if (matchMedia('(max-width: 800px)').matches) {
       const destination = ['proposed','revised'].includes(receipt.event.kind) ? 'reviews' : 'intro';
       byId(destination).scrollIntoView({block:'start'});
     }

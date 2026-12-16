@@ -1,0 +1,347 @@
+// The comparison runs both programs in examples/shipping.mjs. This screen
+// turns the results into linked pages. It needs no client script or server.
+workspace LabelCheck {
+  table cases {
+    id: Int, title: Text, name: Text, street: Text
+    repriced: Bool, delivery: Bool, cost: Int
+    order: Text, text: Text, versions: Text, request: Text, shrapnel: Text
+    reason: Text, events: Int
+  }
+  table counts { id: Int, policy: Text, wrong: Int, held: Int, extra: Int, approved: Int }
+  table session { id: Int, selected: Int, stage: Int }
+
+  expose web, cli, agent
+  action approve_old() needs session.write {
+    session.update(1, selected: 1, stage: 1)
+  }
+
+  expose web, cli, agent
+  action review(id: Int) needs cases.read, session.write {
+    let record = cases.get(id)
+    if record.repriced { session.update(1, selected: record.id, stage: 4) }
+    else { session.update(1, selected: record.id, stage: 1) }
+  }
+
+  expose web, cli, agent
+  action revise() needs session.write, cases.read {
+    let view = session.get(1)
+    require view.stage == 1 else "Try approving the first draft."
+    let record = cases.get(view.selected)
+    require record.shrapnel != "Approved" else "This label is already approved."
+    session.update(1, stage: 2)
+  }
+
+  expose web, cli, agent
+  action approve_label() needs session.write {
+    let view = session.get(1)
+    require view.stage == 2 else "Review the new label first."
+    session.update(1, stage: 3)
+  }
+
+  expose web, cli, agent
+  action check_quote(id: Int) needs session.write, cases.read {
+    let run = cases.get(id)
+    require run.repriced else "Use a courier test."
+    let view = session.get(1)
+    require view.stage == 0 or view.stage == 4 else "Start a new comparison."
+    if view.stage == 0 { session.update(1, stage: 4, selected: run.id) }
+    else { session.update(1, stage: 5, selected: run.id) }
+  }
+
+  component Parcel(name: Text, street: Text, status: Text, checked: Bool, held: Bool) {
+    panel {
+      row {
+        label "Parcel"
+        label "Order 0042"
+      }
+      rule
+      label "Ship to"
+      heading name
+      heading street
+      rule
+      caption "SHP   0042   07   009"
+      if checked { badge status tone good }
+      else if held { badge status tone danger }
+      else { badge status }
+    }
+  }
+
+  component Change(id: Int) {
+    if id == 1 { text "The order was still open. Shrapnel checked the address the agent used and caught Ada’s correction from 14 to 41 Maple St." }
+    else if id == 2 { text "Ada changed her last name from Lee to Chen. Shrapnel checked the customer record because the agent used it for the label." }
+    else if id == 3 { text "Ada edited her office address. This label uses her home address. All four checks let it through." }
+    else if id == 4 { text "Ada renamed “Home” to “House”. The nickname never appears on the label, but the address record changed." }
+    else if id == 5 { text "Ada changed 14 to 41, then back to 14. The label reads the same. The address has two edits on file." }
+    else { text "Nobody edited the order, the address or the recipient. All four checks let the label through." }
+  }
+
+  component Result(check: Text, outcome: Text) {
+    if outcome == "Wrong label" or outcome == "Old price" { fact check outcome tone danger }
+    else if outcome == "Extra review" { fact check outcome tone warning }
+    else if outcome == "Held" { fact check outcome tone accent }
+    else { fact check outcome tone good }
+  }
+
+  component TryIt(stage: Int, id: Int) needs cases.read {
+    let run = cases.get(id)
+    let approved = stage == 3 or (stage == 1 and run.shrapnel == "Approved")
+    split {
+      stack {
+        if stage == 0 {
+          badge "TypeScript and Shrapnel"
+          title "Would you\nship this?"
+          text "An agent made a label for 14 Maple St. Before you could approve it, Ada corrected her address to 41 Maple St."
+          text "Can the old label still get through?"
+          row {
+            button "Approve the old label" -> approve_old()
+            link "See all eight tests" to "#cases"
+          }
+          caption "Recorded runs of both apps. Nothing gets printed."
+        } else if stage == 1 {
+          badge run.title
+          if run.shrapnel == "Held" { title "The old label is\non hold." }
+          else if run.shrapnel == "Extra review" { title "Same label.\nAnother review." }
+          else { title "The label goes through." }
+          Change(id)
+          stack {
+            Result("TypeScript · order only", run.order)
+            Result("TypeScript · label text", run.text)
+            Result("TypeScript · full request", run.request)
+            Result("TypeScript · record versions", run.versions)
+            Result("Shrapnel · built in", run.shrapnel)
+          }
+          if approved {
+            caption "Shrapnel saved {run.events} steps, including the approval."
+          }
+          row {
+            if not approved { button "See the fresh draft" -> revise() }
+            link "Try another edit" to "/compare/#cases"
+          }
+        } else if stage == 2 {
+          badge "Shrapnel · second draft"
+          title "Check the new label."
+          if run.shrapnel == "Extra review" {
+            text "The record changed, but the printed name and street stayed the same. A check on printed text alone would save you this step."
+          } else {
+            text "The agent read Ada’s details again. This draft uses {run.name} at {run.street}. The old approval doesn’t carry over."
+          }
+          row {
+            button "Approve this draft" -> approve_label()
+            link "Try another edit" to "/compare/#cases"
+          }
+        } else {
+          badge "Shrapnel · approved" tone good
+          title "One label approved."
+          text "The first draft stays in the history. Only the new one is approved for {run.name} at {run.street}."
+          stack {
+            fact "Agent drafts" "Ada Lee · 14 Maple St"
+            fact "Ada edits" run.title
+            fact "Agent redrafts" "{run.name} · {run.street}"
+            fact "You approve" "1 label" tone good
+          }
+          caption "The log has {run.events} saved steps. The rejected click added none."
+          row {
+            link "Add delivery" to "/compare/#delivery" tone accent
+            link "See the code" to "/compare/#code"
+          }
+        }
+      }
+      if approved {
+        Parcel(run.name, run.street, "Approved", true, false)
+      } else if stage == 2 {
+        Parcel(run.name, run.street, "New draft", false, false)
+      } else if stage == 1 {
+        Parcel("Ada Lee", "14 Maple St", "On hold", false, true)
+      } else {
+        Parcel("Ada Lee", "14 Maple St", "First draft", false, false)
+      }
+    }
+  }
+
+  component Booking(stage: Int, id: Int) needs cases.read {
+    let run = cases.get(id)
+    split {
+      stack {
+        if run.delivery {
+          badge "Label and delivery"
+          title "The $9 quote\nis out of date."
+          text "The label still matches. A check on printed text approved the old $9 booking. Comparing the whole request in TypeScript caught it. Shrapnel caught it because the draft used the quote."
+        } else {
+          badge "Label only"
+          title "The price can change."
+          text "All five checks let this label through. The price was on the screen, but the agent never used it. You’re only approving the label."
+        }
+        stack {
+          Result("TypeScript · order only", run.order)
+          Result("TypeScript · label text", run.text)
+          Result("TypeScript · full request", run.request)
+          Result("TypeScript · record versions", run.versions)
+          Result("Shrapnel · built in", run.shrapnel)
+        }
+        if run.delivery {
+          caption "The reviewer approved a new draft for ${run.cost}. No booking was made."
+        }
+        row {
+          if stage == 4 {
+            if run.delivery { button "Try just the label" -> check_quote(7) }
+            else { button "Include delivery" -> check_quote(8) }
+          } else {
+            link "Run it again" to "/compare/#delivery" tone accent
+          }
+          link "See the code" to "/compare/#code"
+        }
+      }
+      stack tone accent {
+        if run.delivery { Parcel("Ada Lee", "14 Maple St", "On hold", false, true) }
+        else { Parcel("Ada Lee", "14 Maple St", "Approved", true, false) }
+        notice {
+          label "Courier quote"
+          fact "At draft" "$9"
+          fact "At approval" "$29"
+        }
+      }
+    }
+  }
+
+  component Delivery() {
+    section "delivery" {
+      label "01 / A new feature"
+      heading "Now the app can book delivery."
+      text "The courier changes its price from $9 to $29 while the draft waits. The label looks exactly the same. Should the app stop you?"
+      grid {
+        button "Approve just the label" detail "The courier’s price is on screen. You handle delivery yourself." -> check_quote(7)
+        button "Approve label and delivery" detail "The agent also uses the $9 quote to book a courier." -> check_quote(8)
+      }
+    }
+  }
+
+  component Tests() needs cases.read, counts.read {
+    section "cases" {
+      label "02 / Eight tests"
+      heading "What should count as a change?"
+      text "We ran the same order eight ways. Select a change to see what happened. The four TS columns show checks we wrote in TypeScript."
+      grid {
+        row {
+          label "What changed"
+          label "TS · Order"
+          label "TS · Text"
+          label "TS · Request"
+          label "TS · Versions"
+          label "Shrapnel"
+        }
+        for run in cases {
+          row {
+            button run.title -> review(run.id)
+            Result("TS · Order", run.order)
+            Result("TS · Text", run.text)
+            Result("TS · Request", run.request)
+            Result("TS · Versions", run.versions)
+            Result("Shrapnel", run.shrapnel)
+          }
+        }
+      }
+      caption "Held means the draft was out of date. Extra review means a record changed but the request still matched."
+      grid {
+        let textCheck = counts.get(2)
+        let request = counts.get(3)
+        let shrapnel = counts.get(5)
+        stack {
+          heading "Check the label"
+          text "Checking just the printed name and street caught {textCheck.held} mistakes. It missed the $9 quote because the price wasn’t printed."
+        }
+        stack {
+          heading "Check the whole request"
+          text "Rebuilding the full request in TypeScript caught all {request.held} mistakes. No one had to review a draft that still matched."
+        }
+        stack {
+          heading "Check the records"
+          text "TypeScript with version checks and Shrapnel both caught the mistakes. Both asked for {shrapnel.extra} extra reviews."
+        }
+      }
+    }
+  }
+
+  component Code() {
+    section "code" {
+      label "03 / The code"
+      heading "Who keeps track of what the agent used?"
+      text "Both apps can stop an outdated approval. Here’s what changes when the agent can book delivery, too."
+      grid {
+        stack {
+          badge "TypeScript + SQLite"
+          heading "Update the list of checks."
+          text "Save the quote’s version alongside the address and customer versions. Update it on edits and compare all three at approval."
+          code raw "return next.address === draft.address\n  && next.customer === draft.customer\n  && next.quote === draft.quote;"
+          link "Read shipping.ts" to "/shipping.ts.txt"
+        }
+        stack {
+          badge "Shrapnel + SQLite"
+          heading "Use the quote in the draft."
+          text "When the agent reads a quote, Shrapnel saves its version and checks it at approval. A label-only draft skips that check."
+          code raw "if order.delivery {\n  let quote = quotes.get(id)\n  orders.update(id, cost: quote.dollars)\n  emit Courier.book(id, quote.dollars)\n}"
+          link "Read shipping.shr" to "/shipping.shr.txt"
+        }
+      }
+      notice {
+        heading "When is a simpler check enough?"
+        text "If you only care what gets sent, compare the full request in TypeScript. That caught all three outdated drafts here with no extra reviews."
+        code raw "if (check === 'request') return JSON.stringify(next.request) === JSON.stringify(draft.request);"
+        text "If you need a new approval whenever a record the agent used has changed, Shrapnel tracks that for you. You can also hand someone the history so they can replay the decision."
+      }
+    }
+
+    section "method" {
+      label "04 / Try your own edit"
+      heading "Try a different address on a copy."
+      text "Run the demo agent and change the street before you approve. Select an earlier draft in the history and choose “Fork here”. The original stays intact."
+      row { link "Open the shipping desk" to "/compare/try/" tone accent }
+      caption "Choose “Verify replay” and download the recording. In a fresh tab, choose “Open recording” to get both paths back. Use made-up details since the file includes what you type."
+    }
+    section "repeat" {
+      label "05 / Reproduce it"
+      heading "Run both apps with SQLite."
+      text "Start with the same data. Save a draft to SQLite, reopen it, apply the edit and try the old approval. If the app stops it, make a fresh draft and approve that. Check the name, street and price against the expected result."
+      text "The runner tries four TypeScript checks and Shrapnel in eight chosen cases. A script plays the agent. Each app handles one change at a time. Printing and booking are previews."
+      code raw "git clone https://github.com/joshcirre/shrapnel\ncd shrapnel\nnode examples/shipping.mjs"
+      caption "Use Node 26 and Rust with Cargo. The runner checks the saved results and reports any difference."
+      row {
+        link "Starting data" to "/shipping.seed.json"
+        link "Full results" to "/shipping.run.json"
+        link "Page source" to "/compare.shr.txt"
+      }
+    }
+  }
+
+  screen "Would you ship this? · Shrapnel" needs session.read, cases.read, counts.read {
+    let view = session.get(1)
+    nav {
+      link "Shrapnel" to "/"
+      link "Run the app" to "/compare/try/"
+      link "Compare the code" to "/compare/#code"
+    }
+    section "parcel" {
+      if view.stage >= 4 { Booking(view.stage, view.selected) }
+      else { TryIt(view.stage, view.selected) }
+    }
+    if view.stage == 0 {
+      Delivery()
+      Tests()
+      Code()
+    } else {
+      section "why" {
+        heading "What do you get with Shrapnel?"
+        text "Shrapnel records which facts the agent used to make the draft. When you approve, it checks those records again. In TypeScript you can write those checks yourself, or compare the final request."
+        row {
+          link "Try your own edit" to "/compare/try/" tone accent
+          if view.stage < 4 { link "Try a price change" to "/compare/#delivery" }
+          link "Compare the code" to "/compare/#code"
+          link "All eight tests" to "/compare/#cases"
+        }
+      }
+    }
+    footer {
+      link "Shrapnel" to "/"
+      link "More demos" to "/demos/"
+    }
+  }
+}

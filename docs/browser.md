@@ -37,7 +37,7 @@ Or try the [included example](../examples/browser/editor.shr) from a checkout wi
 
 Open `portable/index.html` inside the output directory. Click **Edit the example**, change `title "Try Shrapnel"` to `title missing` and press **Check code**. The compiler points to the unknown value. **Reset** restores the source. The editor checks one file in a fresh WebAssembly instance. It never executes edits or replaces the live site. Save your file and build again to publish a change.
 
-The section name links the editor to its fallback `panel`. With scripts disabled, visitors can still read the source. With the bridge running, they can edit and check it locally. The `sources` line makes a file public, adds it to the source viewer, and embeds it in the offline copy. A `.shr` file is served with an additional `.txt` suffix.
+The section name links the editor to its fallback `panel`. With scripts disabled, visitors can still read the source. With the bridge running, they can edit and check it locally. The `sources` line makes a file public, adds it to the source viewer, and embeds it in the offline copy. Both `.shr` and `.ts` files are served with an additional `.txt` suffix. TypeScript is read-only reference text.
 
 ## Publish playable projects alongside a site
 
@@ -55,6 +55,21 @@ Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/inci
 Each project page contains its expanded source, adjacent seed, checked examples, renderer and Wasm interpreter. Only include data you intend to publish. The build runs examples and scenarios before writing the output. The primary site's `portable/index.html` stays independent of the players. To take one with you, open **Share run → Save a playable copy** in that player.
 
 The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](../website/demos.shr) for its layout and [build.sh](../website/build.sh) for the list of programs. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
+
+## Publish a practice room
+
+Use `--practice` for a screen with proposals, reviews and a session history. A visitor can try the agent and reviewer roles in a single tab. The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) is one example.
+
+```sh
+./shr --app examples/browser/editor.shr site --out target/practice \
+  --practice /shipping/=website/shipping.shr
+```
+
+Open `target/practice/shipping/index.html` in a browser, even with networking off. The page includes the session runtime used by the Worker. It compiles the program and runs its scenarios before opening an empty journal. Under **Verify replay** you can download the decisions. **Open recording** on a fresh page checks each step against the bundled program and seed. Refreshing clears the tab's journal.
+
+Each route takes one explicit, public, single-file `.shr` program and its optional adjacent `.seed.json`. Use fictional data. The browser contains the full source, seed and role definitions. Anyone can try every role. A recording includes participant IDs and any values entered. For separate users, durable storage and access control use [a hosted room](hosting.md).
+
+Use `--session-wasm` to supply the sessions runtime explicitly. The [standalone executable](hosting.md#a-single-executable-for-local-use-and-packaging) includes it. The compiler accepts no SQLite or Worker bundle as a practice room source.
 
 ## A replay with a different ending
 

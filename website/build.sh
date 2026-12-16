@@ -6,6 +6,7 @@ mkdir -p target
 stage=$(mktemp -d target/landing.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 set -- --app website/home.shr site --out "$stage" \
+  --practice /compare/try/=website/shipping.shr \
   --project /demos/fire-drill/=apps/fire-drill/checkout.shr \
   --project /demos/fire-drill/=apps/fire-drill/handoff.shr \
   --project /demos/fire-drill/=apps/fire-drill/impact.shr \
@@ -17,6 +18,9 @@ if [ -n "${SHR_PLAYBACK_WASM:-}" ]; then
 fi
 if [ -n "${SHR_PLAYER_WASM:-}" ]; then
   set -- "$@" --player-wasm "$SHR_PLAYER_WASM"
+fi
+if [ -n "${SHR_SESSION_WASM:-}" ]; then
+  set -- "$@" --session-wasm "$SHR_SESSION_WASM"
 fi
 "${SHR_BIN:-./shr}" "$@"
 rm -rf target/landing

@@ -1,0 +1,52 @@
+.practice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 18px;
+  color: var(--muted); font-size: 14px; margin-bottom: 22px;
+}
+.practice a { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; color: var(--ink); font-weight: 530; text-underline-offset: 4px }
+.practice a::before { content: "←"; font-size: 18px }
+.practice #checks { margin-left: auto; color: var(--green); font-weight: 570 }
+.practice #checks:empty { display: none }
+.practice #open-run { min-height: 44px; padding: 0 14px }
+.recording .actions { margin-block: 12px; flex-wrap: wrap }
+.recording .actions button { min-height: 44px; padding-inline: 12px }
+.practice a:focus-visible { outline: 3px solid var(--rust); outline-offset: 4px }
+@media (max-width: 700px) {
+  .practice { gap: 4px 12px; margin-bottom: 16px; font-size: 13px }
+  .practice span:first-of-type { order: 1 }
+  .practice #checks { order: 2 }
+  .practice #open-run { margin-left: auto }
+}
+
+/* Keep the draft next to the editable facts while a visitor makes changes. */
+main { padding-top: 14px }
+#workspace .practice { margin-bottom: 10px }
+#screen .panel { padding: clamp(18px, 2.1vw, 26px); gap: 10px }
+#screen .panel .fact { padding-bottom: 8px }
+#screen .panel .metric { padding: 9px 13px; flex-direction: row; gap: 16px; align-items: center; justify-content: space-between }
+#screen .panel .metric .value { font-size: 20px }
+#screen .panel.interactive {
+  --panel-ink: var(--ink); --panel-detail: var(--muted); --panel-label: var(--rust);
+  background: var(--paper); border-color: var(--edge); box-shadow: var(--shadow);
+}
+#screen .interactive > .heading { font-size: 20px }
+#screen .interactive > .label { color: var(--rust) }
+#screen .interactive > .choice { background: #353732; border-color: #282a24 }
+#screen .entry textarea { height: 56px }
+#screen .entry .solid { background: #262724; color: white }
+#screen .entry .solid:hover { background: #40433c }
+#screen .entry input:focus-visible, #screen .entry textarea:focus-visible, #screen .interactive button:focus-visible { outline-color: var(--rust) }
+#screen .interactive .entry-error { color: var(--red) }
+#screen .entry + .entry { border-top: 1px solid var(--edge); padding-top: 16px; margin-top: 4px }
+#reviews .review > .text { font-size: 17px; color: var(--ink); overflow-wrap: anywhere }
+#reviews .notice .text { overflow-wrap: anywhere }
+#reviews .notice.danger { --red: #a22418; color: var(--red) }
+#workspace .flat, #workspace .log { min-height: 44px }
+@media (min-width: 801px) {
+  #layout > aside { position: sticky; top: 14px; align-self: start }
+  #layout > aside:has(.preview[open]), #layout > aside:has(.log:nth-child(n+5)) { position: static }
+}
+@media (max-width: 800px) {
+  #workspace .practice { margin-bottom: 16px }
+  .participant select { font-size: 16px }
+  #reviews:focus-visible { outline: 2px solid var(--rust); outline-offset: 4px }
+}

@@ -18,6 +18,8 @@ skip_value=no
 custom_wasm=no
 projects=no
 custom_player=no
+practice=no
+custom_session=no
 for argument in "$@"; do
   if [ "$skip_value" = yes ]; then
     skip_value=no
@@ -28,6 +30,8 @@ for argument in "$@"; do
     --wasm) custom_wasm=yes; skip_value=yes ;;
     --wasm=*) custom_wasm=yes ;;
     --project|--project=*) projects=yes ;;
+    --practice|--practice=*) practice=yes ;;
+    --session-wasm|--session-wasm=*) custom_session=yes ;;
     --player-wasm|--player-wasm=*) custom_player=yes ;;
     --app|--db|--allow) skip_value=yes ;;
     -*) ;;
@@ -35,9 +39,10 @@ for argument in "$@"; do
   esac
 done
 if [ "$custom_wasm" = yes ]; then
-  if [ "$subcommand" = site ] && [ "$projects" = yes ] && [ "$custom_player" = no ]; then
-    subcommand=pack
-  else
+  if [ "$subcommand" != site ] || {
+    { [ "$projects" != yes ] || [ "$custom_player" = yes ]; } &&
+    { [ "$practice" != yes ] || [ "$custom_session" = yes ]; }
+  }; then
     subcommand=skip
   fi
 fi
@@ -67,9 +72,14 @@ if [ "$subcommand" = pack ] || [ "$subcommand" = worker ] || [ "$subcommand" = s
   elif [ "$subcommand" = worker ]; then
     build_shrapnel_web sessions target/room-runtime
   elif [ "$subcommand" = site ]; then
-    build_shrapnel_web playback target/site-runtime
+    if [ "$custom_wasm" = no ]; then
+      build_shrapnel_web playback target/site-runtime
+    fi
     if [ "$projects" = yes ] && [ "$custom_player" = no ]; then
       build_shrapnel_web '' target
+    fi
+    if [ "$practice" = yes ] && [ "$custom_session" = no ]; then
+      build_shrapnel_web sessions target/room-runtime
     fi
   else
     build_shrapnel_web '' target

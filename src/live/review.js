@@ -100,7 +100,7 @@ function reviewPanel(review) {
   const card = el('section','panel review' + (stale ? ' stale' : ''),
     el('div','row',el('span','label','Draft #' + review.id + ' · ' + review.author.id),
       el('span','badge ' + (stale ? 'danger' : 'good'),stale ? 'Stale' : 'Ready for review')),
-    el('h2','',review.previews.map(e => e.effect).join(' · ') || review.label));
+    el('h2','',localSession ? review.label : review.previews.map(e => e.effect).join(' · ') || review.label));
   if (review.detail) card.append(el('p','text',review.detail));
   if (stale) card.append(el('div','notice danger',el('strong','','Approval blocked'),el('p','text',review.reason)));
   const fields = el('dl','fields');

@@ -42,86 +42,91 @@ impl Journal {
     }
 }
 
-#[cfg(feature = "native")]
-mod native {
-    use super::*;
-    use std::{fs::File, io::Read, path::Path};
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    seq: usize,
+    actor: Actor,
+    request: Mutation,
+    digest: String,
+}
 
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Input {
-        seq: usize,
-        actor: Actor,
-        request: Mutation,
-        digest: String,
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recording {
+    format: String,
+    fingerprint: String,
+    events: usize,
+    digest: String,
+    steps: Vec<Input>,
+}
 
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Recording {
-        format: String,
-        fingerprint: String,
-        events: usize,
-        digest: String,
-        steps: Vec<Input>,
-    }
-
-    impl storage::Database {
-        /// The supplied image is local and trusted. Replay the entire input
-        /// before even creating a new file. Never append to a running room.
-        pub fn restore_recording(
-            from: &Path,
-            out: &Path,
-            image: Image,
-            expected_digest: Option<&str>,
-        ) -> Result<Value> {
-            // Browser-generated JSON is compact. Reserve space for the
-            // envelope, delimiters and a trailing newline.
-            let limit = MAX_LOG_BYTES + 64 * 1024;
-            let mut bytes = vec![];
-            File::open(from)?
-                .take(limit as u64 + 1)
-                .read_to_end(&mut bytes)?;
+impl Journal {
+    /// Replay typed inputs against the trusted program, never executable state
+    /// supplied by the recording. Publish the result only after the last check.
+    pub(crate) fn from_recording(
+        app: &App,
+        bytes: &[u8],
+        expected_digest: Option<&str>,
+    ) -> Result<Self> {
+        ensure!(
+            bytes.len() <= MAX_RECORDING_BYTES,
+            "Recording exceeds the session size limit."
+        );
+        let data: Recording =
+            serde_json::from_slice(bytes).context("Expected a Shrapnel recording.")?;
+        ensure!(data.format == RECORDING, "Unknown recording format.");
+        ensure!(
+            (1..=MAX_EVENTS).contains(&data.events) && data.steps.len() == data.events,
+            "Incomplete recording."
+        );
+        if let Some(digest) = expected_digest {
             ensure!(
-                bytes.len() <= limit,
-                "Recording exceeds the session size limit."
+                digest == data.digest,
+                "Recording does not match the expected digest."
             );
-            let data: Recording =
-                serde_json::from_slice(&bytes).context("Expected a Shrapnel recording.")?;
-            ensure!(data.format == RECORDING, "Unknown recording format.");
-            ensure!(
-                (1..=MAX_EVENTS).contains(&data.events) && data.steps.len() == data.events,
-                "Incomplete recording."
-            );
-            if let Some(digest) = expected_digest {
-                ensure!(
-                    digest == data.digest,
-                    "Recording does not match the expected digest."
-                );
-            }
-            let app = image.compile()?;
-            ensure!(
-                data.fingerprint == app.fingerprint,
-                "Recording needs its original program, seed and grants. Use --app to select them."
-            );
-            let mut journal = Journal::new(&app);
-            for step in data.steps {
-                journal
-                    .replay_input(
-                        &app,
-                        step.seq,
-                        &step.actor,
-                        &step.request,
-                        &step.digest,
-                        None,
-                    )
-                    .with_context(|| format!("Cannot restore event {}", step.seq))?;
-            }
-            ensure!(
-                journal.last_hash(&app) == &data.digest,
-                "Recording digest mismatch."
-            );
-            Self::snapshot(out, image, &journal)
         }
+        ensure!(
+            data.fingerprint == app.fingerprint,
+            "Recording needs its original program, seed and grants. Use --app to select them."
+        );
+        let mut journal = Journal::new(app);
+        for step in data.steps {
+            journal
+                .replay_input(
+                    app,
+                    step.seq,
+                    &step.actor,
+                    &step.request,
+                    &step.digest,
+                    None,
+                )
+                .with_context(|| format!("Cannot restore event {}", step.seq))?;
+        }
+        ensure!(
+            journal.last_hash(app) == &data.digest,
+            "Recording digest mismatch."
+        );
+        Ok(journal)
+    }
+}
+
+#[cfg(feature = "native")]
+impl storage::Database {
+    /// Never append to a running room or create a file before full replay.
+    pub fn restore_recording(
+        from: &std::path::Path,
+        out: &std::path::Path,
+        image: Image,
+        expected_digest: Option<&str>,
+    ) -> Result<Value> {
+        use std::{fs::File, io::Read};
+        let mut bytes = vec![];
+        File::open(from)?
+            .take(MAX_RECORDING_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        let app = image.compile()?;
+        let journal = Journal::from_recording(&app, &bytes, expected_digest)?;
+        Self::snapshot(out, image, &journal)
     }
 }

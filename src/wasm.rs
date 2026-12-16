@@ -14,7 +14,11 @@ thread_local! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn input(length: u32) -> *mut u8 {
-    if length > 4 * 1024 * 1024 {
+    #[cfg(feature = "sessions")]
+    let limit = crate::room::MAX_RECORDING_BYTES;
+    #[cfg(not(feature = "sessions"))]
+    let limit = 4 * 1024 * 1024;
+    if length as usize > limit {
         return std::ptr::null_mut();
     }
     BUFFER.with_borrow_mut(|buf| {

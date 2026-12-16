@@ -42,7 +42,7 @@ workspace Shrapnel {
   screen "Shrapnel · Build software you can rewind" {
     nav {
       link "Shrapnel" to "/"
-      link "How it works" to "#checkout"
+      link "Checkout" to "#checkout"
       audience online { link "Demos" to "/demos/" }
       link "Agents" to "#replay"
       link "Language" to "#language"
@@ -53,11 +53,17 @@ workspace Shrapnel {
     section "intro" {
       split {
         stack {
-          badge "A programming language for people and AI"
+          badge "A language for apps with AI agents"
           title "Build software\nyou can rewind."
-          text "A Shrapnel app saves the steps that led to a mistake. You or your AI agent can try a fix on a copy and see what changes."
+          audience online {
+            text "An agent drafts a shipping label. The customer changes their address. Shrapnel blocks the old draft and saves what happened. See how the same order works in TypeScript."
+          }
+          audience offline {
+            text "An agent retries a payment and charges a customer twice. Go back to the timeout, try a fix on a copy and compare the results."
+          }
           row {
-            link "Try a $48 mistake" to "#checkout" tone accent
+            audience online { link "Try the shipping label" to "/compare/" tone accent }
+            audience offline { link "Try a $48 mistake" to "#checkout" tone accent }
             link "Build with AI" to "#build"
           }
         }
@@ -137,9 +143,9 @@ workspace Shrapnel {
     section "benchmark" {
       stack {
         label "05 / Benchmark"
-        heading "Run it 100 times. Ask the AI zero times."
+        heading "Replay the same three answers."
         text "Time the investigation on your device. Shrapnel checks all three saved replies on every run. Change the question and the replay stops."
-        text "In a longer test on an Apple M5 Max, the updated interpreter took 54.5% less time per replay in Chromium."
+        text "We also timed two versions of Shrapnel in Chromium on an Apple M5 Max. The newer one took 54.5% less time per replay."
         fact "Before" "11.8 µs"
         fact "After" "5.4 µs"
         link "How we measured" to "/method.txt"
@@ -178,21 +184,24 @@ workspace Shrapnel {
   }
 
   browser {
-    description "Build software you can rewind. Try a different decision on a copy of your app, compare both outcomes and give an AI agent the same choices."
+    description "Shrapnel is a language for apps with AI agents. Try approving an outdated shipping label, compare the checks in TypeScript and Shrapnel and replay a saved decision."
     icon "assets/mark.svg"
     preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Build software you can rewind. An orange cube comes apart one block at a time."
-    styles "assets/site.css", "assets/lab.css", "assets/demos.css"
+    styles "assets/site.css", "assets/lab.css", "assets/demos.css", "assets/compare.css"
     assets "assets/shrapnel.svg", "assets/arrow.svg", "assets/code.svg",
            "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png",
            "assets/drill.svg", "assets/seats.svg", "assets/triage.svg", "assets/rollout.svg"
     page "/demos/" from "demos.shr" description "Play four Shrapnel apps. Rewind a decision, compare runs and share a playable copy."
+    page "/compare/" from "compare.shr" description "Would you ship a label after the customer changed their address? Try the same order in TypeScript and Shrapnel, inspect the code and rerun all eight tests."
     page "/example/" from "example.shr" description "Try two decisions at the same checkout checkpoint and compare the results."
     page "/404.html" from "missing.shr" description "Page not found."
 
     // Only explicitly public files appear in the reader and offline copy.
     sources "home.shr", "incident.shr", "notify.shr", "incident.seed.json",
             "incident.run.json", "method.txt", "example.shr", "example.seed.json", "melody.shr",
-            "fixed.shr", "fixed.seed.json", "agent.txt", "demos.shr"
+            "fixed.shr", "fixed.seed.json", "agent.txt", "demos.shr",
+            "compare.shr", "compare.seed.json", "shipping.shr", "shipping.ts",
+            "shipping.seed.json", "shipping.run.json"
 
     compare "checkout" from "example.shr" {
       original "Retry duplicates the charge"

@@ -1,0 +1,13 @@
+{
+  "orders": [
+    {"id": 42, "customer": 7, "address": 9, "delivery": false, "ready": false, "name": "", "street": "", "cost": 0}
+  ],
+  "addresses": [
+    {"id": 9, "street": "14 Maple St", "nickname": "Home"},
+    {"id": 10, "street": "8 Willow Ln", "nickname": "Office"}
+  ],
+  "quotes": [{"id": 42, "dollars": 9}],
+  "customers": [
+    {"id": 7, "name": "Ada Lee"}
+  ]
+}

@@ -131,6 +131,13 @@ fn invalid_paths_forms_and_unbounded_trees_do_not_produce_files() {
         "/%2e",
         "/a/./b",
         "/x#y",
+        "/x/#",
+        "/x/#step-2",
+        "/x/#bad#name",
+        "/x/#../file",
+        "/x//y/#page",
+        "//host/#section",
+        "https://example.com/#section",
         "javascript:run",
         "data:foo",
         "/\"bad",
@@ -210,6 +217,7 @@ fn page_links_stay_on_the_selected_branch_and_each_target_is_checked() {
       screen "Two steps" needs visits.read {
         let visit = visits.get(1)
         link "Details" to "#details"
+        link "All examples" to "/example/#details"
         if visit.n == 0 { button "Continue" -> go() }
         section "details" { metric "Visits" visit.n }
       }
@@ -227,6 +235,7 @@ fn page_links_stay_on_the_selected_branch_and_each_target_is_checked() {
     );
     let file = dir.path().join("public/index.html");
     let html = fs::read_to_string(&file).unwrap();
+    assert_eq!(html.matches("href=\"/example/#details\"").count(), 2);
     for name in ["details", "step-1--details"] {
         assert_eq!(html.matches(&format!("id=\"{name}\"")).count(), 1);
         assert_eq!(html.matches(&format!("href=\"#{name}\"")).count(), 1);

@@ -5,6 +5,7 @@ mod bridge;
 mod document;
 mod files;
 mod interactive;
+mod practice;
 mod projects;
 
 use anyhow::{Context, Result, ensure};
@@ -31,10 +32,16 @@ pub struct Options {
     /// Override the WebAssembly interpreter for playable projects
     #[arg(long, requires = "projects")]
     player_wasm: Option<PathBuf>,
+    /// Publish a public in-memory review session and its seed. Never takes a database.
+    #[arg(long = "practice", value_name = "/path/=app.shr")]
+    practices: Vec<String>,
+    /// Override the WebAssembly session runtime in practice rooms
+    #[arg(long, requires = "practices")]
+    session_wasm: Option<PathBuf>,
 }
 
 fn source_path(name: &str) -> String {
-    if name.ends_with(".shr") {
+    if name.ends_with(".shr") || name.ends_with(".ts") {
         format!("{name}.txt")
     } else {
         name.into()
@@ -270,6 +277,11 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         options.player_wasm.as_deref(),
         spec.icon.as_deref(),
     )?;
+    let practices = practice::publish(
+        &mut output,
+        &options.practices,
+        options.session_wasm.as_deref(),
+    )?;
     let module = bridge::emit(spec)?;
     let page = document::Page {
         workspace: &program.workspace,
@@ -283,7 +295,8 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let report = json!({
         "directory":options.out, "workspace":program.workspace,
         "html_bytes":html.len(), "bridge_bytes":module.len(), "runtime_bytes":wasm.len(),
-        "portable_bytes":portable.len(), "sources":spec.sources, "projects":projects
+        "portable_bytes":portable.len(), "sources":spec.sources, "projects":projects,
+        "practice":practices
     });
     output.add("assets/lab.js", module)?;
     output.add("assets/playback.wasm", wasm.as_ref())?;
@@ -294,6 +307,7 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         document::headers(
             &program.workspace.to_ascii_lowercase(),
             !options.projects.is_empty(),
+            !options.practices.is_empty(),
         ),
     )?;
     output.publish(&options.out)?;

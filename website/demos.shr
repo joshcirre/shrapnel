@@ -9,6 +9,7 @@ workspace Demos {
       badge "Built in Shrapnel"
       title "Try it two ways."
       text "Pick an app, make a decision, then rewind and try another. Compare both runs or share a playable copy."
+      row { link "Compare Shrapnel and TypeScript on one order" to "/compare/" }
     }
 
     grid {

@@ -10,17 +10,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn publish(
-    output: &mut Output,
-    entries: &[String],
-    player_wasm: Option<&Path>,
-    icon: Option<&str>,
-) -> Result<Value> {
+pub(super) fn groups<'a>(
+    entries: &'a [String],
+    flag: &str,
+) -> Result<BTreeMap<&'a str, Vec<PathBuf>>> {
     let mut groups = BTreeMap::<&str, Vec<PathBuf>>::new();
     for entry in entries {
         let (route, path) = entry
             .split_once('=')
-            .context("Use --project /path/=app.shr")?;
+            .with_context(|| format!("Use {flag} /path/=app.shr"))?;
         site_path(route)?;
         let path = PathBuf::from(path);
         ensure!(
@@ -38,6 +36,29 @@ pub(super) fn publish(
         check_seed(&path)?;
         groups.entry(route).or_default().push(path);
     }
+    Ok(groups)
+}
+
+pub(super) fn parent(output: &Output, route: &str) -> String {
+    let (parent, _) = route.trim_end_matches('/').rsplit_once('/').unwrap();
+    if !parent.is_empty()
+        && output
+            .0
+            .contains_key(&format!("{}/index.html", &parent[1..]))
+    {
+        format!("{parent}/")
+    } else {
+        "/".to_owned()
+    }
+}
+
+pub(super) fn publish(
+    output: &mut Output,
+    entries: &[String],
+    player_wasm: Option<&Path>,
+    icon: Option<&str>,
+) -> Result<Value> {
+    let groups = groups(entries, "--project")?;
     let mut projects = BTreeMap::new();
     if !groups.is_empty() {
         let wasm = assets::player(player_wasm)?;
@@ -46,16 +67,7 @@ pub(super) fn publish(
         let icon = icon.map(|name| document::uri(name, output)).transpose()?;
         for (route, files) in groups {
             // Link to an existing parent screen, falling back to the site root.
-            let (parent, _) = route.trim_end_matches('/').rsplit_once('/').unwrap();
-            let gallery = if !parent.is_empty()
-                && output
-                    .0
-                    .contains_key(&format!("{}/index.html", &parent[1..]))
-            {
-                format!("{parent}/")
-            } else {
-                "/".to_owned()
-            };
+            let gallery = parent(output, route);
             let bundle = pack::render(files, "Shrapnel", &wasm, Some(&gallery), icon.as_deref())
                 .with_context(|| format!("Building project {route}"))?;
             projects.insert(route, bundle.workspaces);

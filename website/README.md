@@ -2,6 +2,18 @@
 
 [Home](https://shrapnel-lang.pages.dev/) and [the checkout example](https://shrapnel-lang.pages.dev/example/) are Shrapnel screens. A visitor can replay a double charge, retest a fix or play a tune and give the saved decisions to an agent. The checkout decision tree works even with scripts off. Cloudflare Pages serves static files. No account, inference service, browser storage or API key is needed.
 
+## Compare the same app in two languages
+
+The [walkthrough](https://shrapnel-lang.pages.dev/compare/) is a [Shrapnel screen](compare.shr) with a finite set of recorded decisions. Choose **Approve the old label**, then **See the fresh draft**. Try a courier price change with and without delivery. These choices work with scripts disabled.
+
+The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) runs [shipping.shr](shipping.shr) in memory with the session interpreter. Each tab starts fresh. Change an address, fork the history and use **Verify replay** to save a recording that the native CLI can restore. No data is submitted to a live room.
+
+```sh
+node examples/shipping.mjs
+```
+
+That command runs the [TypeScript app](shipping.ts) and the Shrapnel session API on SQLite from the repo root. The [method and results](../docs/shipping.md) explain why a full request check can save a review and when to track the records themselves.
+
 ## Try the demo projects
 
 The [gallery](https://shrapnel-lang.pages.dev/demos/) is a [Shrapnel screen](demos.shr) that works with scripts off. Each player runs its Shrapnel program locally in WebAssembly. **Share run** saves a playable HTML file, a checkpoint link or the decisions as JSON. **View Shrapnel** shows the choices an agent sees and downloads the program and sample data. Keep the two files together.
@@ -50,13 +62,13 @@ From the repository root with Rustup and a C toolchain, run the following comman
 ./website/build.sh
 ```
 
-Open `target/landing/portable/index.html` to try the homepage lab without a server. Each `target/landing/demos/<name>/index.html` is also self-contained. The [build script](build.sh) passes [explicit project mappings](../docs/browser.md#publish-playable-projects-alongside-a-site) to `site` and replaces `target/landing/` only after compilation succeeds. Set `SHR_BIN`, `SHR_PLAYBACK_WASM` and `SHR_PLAYER_WASM` to use existing binaries. The [standalone CLI](../docs/hosting.md) carries both Wasm runtimes.
+Open `target/landing/portable/index.html` to try the homepage lab without a server. Each `target/landing/demos/<name>/index.html` and `target/landing/compare/try/index.html` is self-contained. The [build script](build.sh) passes [explicit project mappings](../docs/browser.md#publish-playable-projects-alongside-a-site) to `site` and replaces `target/landing/` only after compilation succeeds. Set `SHR_BIN`, `SHR_PLAYBACK_WASM`, `SHR_PLAYER_WASM` and `SHR_SESSION_WASM` to use existing binaries. The [standalone CLI](../docs/hosting.md) carries all three Wasm runtimes.
 
 ### What lives in Shrapnel
 
 The [home screen](home.shr) defines the layout, controls and public files. The [instrument](melody.shr) maps block IDs to pitches, enforces the rules and defines the example tune. The [incident workflow](incident.shr) owns the model requests, routing, review gate and draft. [notify.shr](notify.shr) is the editable example. The [checkout screen](example.shr) and [fictional order](example.seed.json) also define the separate decision tree.
 
-The application has no handwritten JavaScript. Shrapnel's [site compiler](../src/site/mod.rs) chooses [shared browser controls](../src/browser) and emits a JavaScript module. The module handles events, drawing, measurements, downloads and communication with the Rust interpreter in WebAssembly. The same module runs in the hosted and offline builds. See [browser controls](../docs/browser.md) for a small example and the current limits.
+The site author writes screens and behavior in Shrapnel. The [site compiler](../src/site/mod.rs) chooses [shared browser controls](../src/browser) and emits a JavaScript module. The module handles events, drawing, measurements, downloads and communication with the Rust interpreter in WebAssembly. The practice room bundles its own [generated client](../src/live.rs) and session runtime. The TypeScript comparison is served as read-only text. See [browser controls](../docs/browser.md) for a small example and the current limits.
 
 On the hosted page, the browser can start fetching the interpreter alongside the module. The preload and fetch must use the same mode and credentials to share the download. Serve the site on its own public origin and send `application/wasm` to enable streaming compilation. The bridge also handles a generic binary response. The offline file embeds both the module and the interpreter.
 
@@ -97,7 +109,7 @@ screen "About" {
 ```
 
 - The optional `--stylesheet` and `--icon` flags take root-relative paths. `--description` sets the HTML summary. Pages omit scripts by default. Use `--module /assets/site.js` to load one trusted ES module you supply. Copy linked assets to the corresponding public paths yourself.
-- A fragment such as `#code` targets a named `section` in the same checkpoint. Each branch gets independent IDs. Missing and duplicate targets fail the page build. A `raw` text literal leaves braces intact while still escaping HTML.
+- A fragment such as `#code` targets a named `section` in the same checkpoint. Each branch gets independent IDs. Missing and duplicate local targets fail the page build. A path like `/compare/#code` targets the initial screen on a specified page. Cross-page links require a path ending in a slash or `.html` and a valid section name. Check the destination when testing the site. A `raw` text literal leaves braces intact while still escaping HTML.
 - Use a quoted site path for `link` and `image`. Only ASCII letters, digits, dots, underscores, slashes and hyphens are accepted. External origins, dot segments and computed paths are rejected. Use `alt ""` for a purely decorative image. The offline player shows labels without fetching assets.
 - The compiler limits each page to 64 checkpoints and 4 MiB of HTML. Forms, bars and open-ended play need [the portable player](../docs/screens.md). The static renderer never opens a workflow journal or executes a remote operation.
 

@@ -20,7 +20,7 @@ function navigation() {
     back?.append(icon('back'));
   }
 
-  const paths=new Map(LAB.sources.map(name=>['/'+name+(name.endsWith('.shr')?'.txt':''),name]));
+  const paths=new Map(LAB.sources.map(name=>['/'+name+(/\.(shr|ts)$/.test(name)?'.txt':''),name]));
   for(const a of $$('a[href^="/"],a[data-source]')) {
     const name=a.dataset.source || paths.get(a.getAttribute('href'));
     if(!name || !Object.hasOwn(LAB.files,name)) continue;

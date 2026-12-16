@@ -44,7 +44,14 @@ pub fn section_id(name: &str) -> Result<String> {
 }
 
 pub fn site_link(path: &str) -> Result<String> {
-    if let Some(name) = path.strip_prefix('#') {
+    if let Some((page, name)) = path.split_once('#') {
+        if !page.is_empty() {
+            site_path(page)?;
+            ensure!(
+                !page.contains("//") && (page.ends_with('/') || page.ends_with(".html")),
+                "Link to a section on a page such as /example/#details"
+            );
+        }
         section_id(name)?;
         Ok(path.to_owned())
     } else {

@@ -70,6 +70,32 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     assert.equal(JSON.parse(hosted.match(/id="manifest">([^<]+)<\/script>/)[1]).gallery,'/');
     assert.match(hosted,/module defaults/);
     assert.doesNotMatch(hosted,/unsafe-inline/);
+    const practice=['--app','editor.shr','site','--out','desk','--practice'];
+    const trap='</script><script>throw Error("Unexpected script")</script>';
+    const source=(await readFile(join(root,'website','shipping.shr'),'utf8'))+'\n// '+trap+'\n';
+    await writeFile(join(cwd,'labels.shr'),source);
+    await copyFile(join(root,'website','shipping.seed.json'),join(cwd,'labels.seed.json'));
+    const resultPage=run([...practice,'/try/=labels.shr']);
+    assert.deepEqual(resultPage.practice,{'/try/':'Shipping'});
+    const practicePage=await readFile(join(cwd,'desk','try','index.html'),'utf8');
+    assert.ok(!practicePage.includes(trap));
+    assert.doesNotMatch(practicePage,/unsafe-inline|<script[^>]* src=|href="\/style\.css"/);
+    const practiceData=JSON.parse(practicePage.match(/id="room-data">([^<]+)<\/script>/)[1]);
+    assert.equal(practiceData.image.source,source);
+    assert.equal(practiceData.scenarios.length,8);
+    assert.deepEqual(Object.keys(practiceData.image).sort(),['grants','seed','source']);
+    const roomRuntime=Buffer.from(practicePage.match(/id="room-wasm">([^<]+)<\/script>/)[1],'base64');
+    assert.ok(roomRuntime.equals(runtime));
+    for (const args of [
+      ['/try/=private.sqlite'],['/try/=@embedded'],['/try/=app.shr'],
+      ['/try/=labels.shr','--practice','/try/=labels.shr'],
+      ['/try/=labels.shr','--project','/try/=app.shr'],
+      ['/assets/demo/=labels.shr'],['/../demo/=labels.shr']
+    ]) {
+      const failure=spawnSync(binary,[...practice,...args],{cwd,env,encoding:'utf8'});
+      assert.ok(failure.status>0,JSON.stringify(args));
+    }
+    assert.equal(await readFile(join(cwd,'desk','try','index.html'),'utf8'),practicePage);
     for (const mapping of ['app.shr','/=app.shr','//other/=app.shr','/../out/=app.shr',
       '/assets/x/=app.shr','/portable/child/=app.shr','/not-a-directory=app.shr',
       '/demo/=private.sqlite','/demo/=@embedded','/index.html/x/=app.shr']) {
@@ -104,6 +130,8 @@ test('a single executable builds and serves a new app outside its checkout',asyn
       ['--app','editor.shr','site','--wasm','offline.wasm'],
       [...project,'/inbox/=app.shr','--player-wasm','public/assets/playback.wasm'],
       [...project,'/inbox/=app.shr','--player-wasm','worker/shrapnel.wasm'],
+      [...practice,'/try/=labels.shr','--session-wasm','offline.wasm'],
+      [...practice,'/try/=labels.shr','--session-wasm','public/assets/playback.wasm'],
       ['--app','editor.shr','site','--wasm','worker/shrapnel.wasm']
     ]) {
       const result = spawnSync(binary,args,{cwd,env,encoding:'utf8'});

@@ -490,7 +490,7 @@ impl Parser<'_> {
                 )?,
                 "sources" => self.public_list(
                     &mut browser.sources,
-                    &[".shr", ".run.json", ".seed.json", ".txt"],
+                    &[".shr", ".ts", ".run.json", ".seed.json", ".txt"],
                 )?,
                 "page" => {
                     let route = self.site_path()?;

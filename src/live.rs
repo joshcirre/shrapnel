@@ -17,19 +17,27 @@ use tiny_http_dh::{Header, Method, Request, Response, Server};
 
 pub const HTML: &str = include_str!("live/index.html");
 pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
-pub const SCRIPT: &str = concat!(
-    "'use strict';\n(() => {\n",
-    include_str!("player/render.js"),
-    "\n",
-    include_str!("live/connection.js"),
-    "\n",
-    include_str!("live/review.js"),
-    "\n",
-    include_str!("live/recording.js"),
-    "\n",
-    include_str!("live/room.js"),
-    "\n})();"
-);
+macro_rules! client {
+    ($host:expr) => {
+        concat!(
+            "'use strict';\n(() => {\n",
+            $host,
+            "\n",
+            include_str!("player/render.js"),
+            "\n",
+            include_str!("live/connection.js"),
+            "\n",
+            include_str!("live/review.js"),
+            "\n",
+            include_str!("live/recording.js"),
+            "\n",
+            include_str!("live/room.js"),
+            "\n})();"
+        )
+    };
+}
+pub const SCRIPT: &str = client!("const localSession = null;");
+pub const PRACTICE: &str = client!(include_str!("live/memory.js"));
 pub const STYLE: &str = concat!(
     include_str!("player/style.css"),
     "\n",

@@ -22,6 +22,15 @@ async function fetchRecording(report, onProgress, active) {
   return JSON.stringify({format,fingerprint,events,digest,steps}) + '\n';
 }
 
+function saveText(name,contents,type) {
+  const link = el('a');
+  link.download = name;
+  const url = URL.createObjectURL(new Blob([contents], {type}));
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),30000);
+}
+
 function recordingPanel(report) {
   const note = el('p','caption',
     'Includes participant IDs and submitted values from all rooms. Keep this file private. Restore it with the original app and seed.');
@@ -38,14 +47,17 @@ function recordingPanel(report) {
         messages.textContent = 'Preparing ' + count + ' of ' + report.events + ' events…';
       },active);
       if (!active()) return;
-      const link = el('a');
-      link.download = name;
-      const url = URL.createObjectURL(new Blob([data], {type:'application/json'}));
-      link.href = url;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url),30000);
-      messages.replaceChildren('Run from the original project with this file.',
-        el('code','code','shrapnel restore --from ' + name + ' --out replay.sqlite'));
+      saveText(name,data,'application/json');
+      if (localSession) {
+        messages.replaceChildren('Open this recording in a fresh tab of the same app. For the CLI, save both files alongside the recording.',
+          el('div','actions',
+            button('line',()=>saveText('app.shr',localSession.source,'text/plain'),'Save app.shr'),
+            button('line',()=>saveText('app.seed.json',localSession.seed,'application/json'),'Save app.seed.json')),
+          el('code','code','shrapnel --app app.shr restore --from ' + name + ' --out replay.sqlite'));
+      } else {
+        messages.replaceChildren('Run from the original project with this file.',
+          el('code','code','shrapnel restore --from ' + name + ' --out replay.sqlite'));
+      }
       messages.scrollIntoView({block:'nearest'});
     } catch (error) {
       if (active()) messages.textContent = error.message;

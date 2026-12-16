@@ -1,0 +1,206 @@
+workspace Shipping {
+  table orders {
+    id: Int, customer: Int, address: Int
+    delivery: Bool, ready: Bool, name: Text, street: Text, cost: Int
+  }
+  table addresses { id: Int, street: Text, nickname: Text }
+  table customers { id: Int, name: Text }
+  table quotes { id: Int, dollars: Int }
+
+  effect Printer.label(order: Int, name: Text, street: Text)
+  effect Courier.book(order: Int, dollars: Int)
+  provide { Printer.label: preview, Courier.book: preview }
+
+  expose agent
+  proposal prepare(id: Int) needs orders.write, addresses.read, customers.read,
+      quotes.read, Printer.label, Courier.book {
+    let order = orders.get(id)
+    require not order.ready else "This label has already been approved."
+    let address = addresses.get(order.address)
+    let customer = customers.get(order.customer)
+    orders.update(id, ready: true, name: customer.name, street: address.street)
+    emit Printer.label(id, customer.name, address.street)
+    if order.delivery {
+      let quote = quotes.get(id)
+      orders.update(id, cost: quote.dollars)
+      emit Courier.book(id, quote.dollars)
+    }
+  }
+
+  expose web
+  action include_delivery() needs orders.write {
+    orders.update(42, delivery: true)
+  }
+
+  expose web
+  action reprice(dollars: Int) needs quotes.write {
+    require dollars > 0 else "Use a positive shipping quote."
+    quotes.update(42, dollars: dollars)
+  }
+
+  expose web
+  action move(id: Int, street: Text) needs addresses.write {
+    require street != "" else "Enter a street address."
+    addresses.update(id, street: street)
+  }
+
+  expose web
+  action rename(name: Text) needs customers.write {
+    require name != "" else "Enter a recipient."
+    customers.update(7, name: name)
+  }
+
+  expose web
+  action nickname(value: Text) needs addresses.write {
+    addresses.update(9, nickname: value)
+  }
+
+  screen "Shipping desk" needs orders.read, addresses.read, customers.read, quotes.read {
+    let order = orders.get(42)
+    let customer = customers.get(order.customer)
+    let address = addresses.get(order.address)
+    let quote = quotes.get(42)
+    header {
+      label "Order #42"
+      if order.ready {
+        title "Label approved"
+        text "Nothing was printed or booked. Choose an earlier step in the history to try a different decision."
+      } else {
+        title "Shipping label"
+        if order.delivery {
+          text "Run the demo agent, then change the delivery price. See if you can still approve the old quote."
+        } else {
+          text "Run the demo agent, then change the street before you approve. Use a made-up address. Nothing gets printed."
+        }
+      }
+    }
+    stack {
+      panel {
+        if order.ready { heading "Approved details" }
+        else { heading "Current details" }
+        fact "Recipient" customer.name
+        fact "Street" address.street
+        fact "Nickname" address.nickname
+        if order.delivery { fact "Delivery included" "${quote.dollars}" }
+        else { fact "Optional delivery" "${quote.dollars}" }
+        if order.ready {
+          metric "Labels approved" 1
+          fact "Label name" order.name
+          fact "Label street" order.street
+          if order.delivery { metric "Delivery approved ($)" order.cost }
+        } else {
+          metric "Labels approved" 0
+        }
+      }
+      if not order.ready {
+        audience agent {
+          panel {
+            if order.delivery {
+              button "Label and delivery" detail "{customer.name} · {address.street} · ${quote.dollars} delivery" -> prepare(order.id)
+            } else {
+              button "Label only" detail "{customer.name} · {address.street}" -> prepare(order.id)
+            }
+          }
+        }
+        audience web {
+          panel {
+            heading "Edit the address"
+            form "Correct delivery address" -> move {
+              bind id = order.address
+              field street "New street" default "41 Maple St"
+            }
+          }
+          panel {
+            heading "Courier"
+            if not order.delivery {
+              button "Include delivery" -> include_delivery()
+            }
+            form "Change delivery quote" -> reprice {
+              field dollars "New quote" default 29
+            }
+          }
+          panel {
+            heading "Other edits"
+            form "Correct recipient" -> rename {
+              field name "New name" default "Ada Chen"
+            }
+            form "Rename this address" -> nickname {
+              field value "New nickname" default "House"
+            }
+            form "Edit a different address" -> move {
+              bind id = 10
+              field street "Other street" default "25 Birch Rd"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  scenario "A customer corrects the street" {
+    agent prepare(id: 42)
+    expect preview Printer.label(order: 42, name: "Ada Lee", street: "14 Maple St")
+    human move(id: 9, street: "41 Maple St")
+    expect stale
+    expect "Labels approved" == 0
+    agent prepare(id: 42)
+    expect preview Printer.label(order: 42, name: "Ada Lee", street: "41 Maple St")
+    approve
+    expect "Labels approved" == 1
+    expect clear
+  }
+
+  scenario "The customer edits another address" {
+    agent prepare(id: 42)
+    human move(id: 10, street: "25 Birch Rd")
+    expect pending
+    approve
+    expect "Labels approved" == 1
+  }
+
+  scenario "The recipient changes" {
+    agent prepare(id: 42)
+    human rename(name: "Ada Chen")
+    expect stale
+  }
+
+  scenario "An unprinted nickname changes" {
+    agent prepare(id: 42)
+    human nickname(value: "House")
+    expect stale
+  }
+
+  scenario "The street changes back" {
+    agent prepare(id: 42)
+    human move(id: 9, street: "41 Maple St")
+    human move(id: 9, street: "14 Maple St")
+    expect stale
+  }
+
+  scenario "Nothing changes" {
+    agent prepare(id: 42)
+    approve
+    expect "Labels approved" == 1
+  }
+
+  scenario "A quote on screen does not affect a label-only approval" {
+    agent prepare(id: 42)
+    human reprice(dollars: 29)
+    expect pending
+    approve
+    expect "Labels approved" == 1
+  }
+
+  scenario "A courier booking depends on its quote" {
+    human include_delivery()
+    agent prepare(id: 42)
+    expect preview Courier.book(order: 42, dollars: 9)
+    human reprice(dollars: 29)
+    expect stale
+    expect "Labels approved" == 0
+    agent prepare(id: 42)
+    expect preview Courier.book(order: 42, dollars: 29)
+    approve
+    expect "Delivery approved ($)" == 29
+  }
+}
