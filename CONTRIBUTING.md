@@ -26,7 +26,7 @@ Run `./frag dist` to build `target/dist/frag` with SQLite and all three web runt
 | Work with Junior | [Local models](docs/junior.md), [failed checks](docs/checks.md), [incident review](docs/incident.md), [Junior plugin](integrations/junior/), [MCP](integrations/mcp/) |
 | Contribute to the runtime | [Parser](src/language.rs), [interpreter](src/runtime.rs), [replay](src/play.rs), [site compiler](src/site/), [benchmarks](docs/interpreter.md), [release guide](docs/release.md) |
 
-This repository contains the language, Frag, integrations, [small examples](examples/frag/) and [regression fixtures](tests/fixtures/). The private [shrapnel-site repository](https://github.com/joshcirre/shrapnel-site) owns the public website, showcase programs, desktop experiment and Pages deployment. Generated players stay out of Git.
+This repository contains the language, Frag, integrations, [small examples](examples/frag/) and [regression fixtures](tests/fixtures/). The [public site](https://shrapnel-lang.pages.dev/) and [showcase programs](https://shrapnel-lang.pages.dev/demos/) are maintained in a separate private repository alongside the desktop experiment and Pages deployment. Generated players stay out of Git.
 
 ## Verify
 

@@ -2,9 +2,9 @@
 
 A screen is a function of workspace state. It reads rows and describes what a person can see or do. Actions perform the changes. The same interpreter evaluates the screen for a browser and a text agent.
 
-For a public screen with a finite tree of button outcomes, the [page compiler](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#compile-your-own-page) emits HTML that works with scripts disabled. See the [checkout example](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.shr).
+For a public screen with a finite tree of button outcomes, the [page compiler](syntax.md#a-page-with-a-greeting) emits HTML that works with scripts disabled. See the [checkout example](https://shrapnel-lang.pages.dev/example/).
 
-For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [interactive lab](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
+For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [interactive lab](https://shrapnel-lang.pages.dev/lab/). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
 
 In a page, `link "Replay" to "#replay"` targets `section "replay" { ... }` in the same checkpoint. Each name starts with an ASCII letter and may also contain digits, underscores or hyphens. The compiler reserves the `step-` prefix for navigation between checkpoints. Page export checks every reachable branch for missing targets and duplicate names. Use `code raw "fn example() { ... }"` to show literal braces. The renderer escapes that text as usual.
 

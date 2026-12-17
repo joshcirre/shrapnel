@@ -154,8 +154,8 @@ before=$PATH
 . "$HOME/.profile"
 test "$PATH" = "$before"
 
-# Rehearse the private release without credentials or network. Check both
-# asset names and the exact tag, including the command copied from the README.
+# Rehearse the optional GitHub CLI install without credentials or network.
+# Check both asset names and the exact tag.
 export FRAG_TEST_KIT="$kit" FRAG_TEST_TAG="v$version" FRAG_TEST_ARCHIVE="$name"
 mkdir tools
 cat > tools/gh <<'GH'

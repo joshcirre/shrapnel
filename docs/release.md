@@ -1,6 +1,6 @@
 # Stage a Shrapnel alpha
 
-[Install the private alpha](alpha.md) or [recover Junior in a browser](https://shrapnel-lang.pages.dev/). This page describes the maintainer workflow. The scripts build from a Git commit. Staging never tags a commit, publishes a release or pushes an image.
+[Install the alpha](alpha.md) or [recover Junior in a browser](https://shrapnel-lang.pages.dev/). This page describes the maintainer workflow. The scripts build from a Git commit. Staging never tags a commit, publishes a release or pushes an image.
 
 ## Release inputs
 
@@ -38,17 +38,17 @@ python3 -B release/kit.py verify "$kit"
 ./tests/install.sh "$kit"
 ~~~
 
-The installer test runs in a temporary home. Repeat it on each OS and CPU. It covers installation into a path with spaces, a wrong version, tampered input, a conflicting binary, a failed upgrade, version switching, rollback and uninstall. The upgrade fixtures simulate older and broken versions. The current release archive is real. A local stand-in for `gh` exercises the online installer, including denied access, a damaged archive, repeat installs and startup files. The kit is flat so checksums still match after `gh release download`.
+The installer test runs in a temporary home. Repeat it on each OS and CPU. It covers installation into a path with spaces, a wrong version, tampered input, a conflicting binary, a failed upgrade, version switching, rollback and uninstall. The upgrade fixtures simulate older and broken versions. The current release archive is real. A local stand-in for `gh` exercises the optional `get.sh` installer, including denied access, a damaged archive, repeat installs and startup files. The kit is flat so checksums still match after `gh release download`.
 
 - `manifest.json` records the revision, recording formats, features, exact binary and archive SHA-256 values.
-- `install.sh` pins all three archive hashes. The default source is the local kit. Only explicit `--download` fetches an archive through the signed-in GitHub CLI.
+- `install.sh` pins all three archive hashes. The default source is the local kit. Its optional `--download` mode uses GitHub CLI. The public launcher supplies a local archive with `--from`.
 - `get.sh` wraps that same installer in a child shell with `--download` and activates Frag in the calling Bash or Zsh session.
-- `shrapnel.rb` is ready for review in a future [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap). Its URLs are dormant until publication.
+- `shrapnel.rb` is ready for review in a future [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap). Its URLs point to the assets for the specified GitHub release.
 - `SHA256SUMS` covers the archives, both installer scripts, manifest, license, walkthrough and formula. Trust the installer or verify a signature from a separate source before use.
 
 The [manual Actions workflow](../.github/workflows/alpha.yml) builds on three native runners, combines their artifacts and rehearses installation on each. It has read-only repository permissions. A manual dispatch stores unsigned artifacts in GitHub Actions for three days. Skip dispatch for local-only staging.
 
-After publishing and verifying an approved private prerelease, update the tag and `install.sh` SHA-256 in the [site launcher](https://github.com/joshcirre/shrapnel-site/blob/main/scripts/download.sh). Follow the [site deployment steps](https://github.com/joshcirre/shrapnel-site#publish), then test the README command in a clean home. Keep the release assets on private GitHub.
+After publishing an approved prerelease, download and verify the assets without credentials. Update the tag and `install.sh` SHA-256 in `scripts/download.sh` in the private site repository. Deploy the [launcher](https://shrapnel-lang.org/download) and test the README command in a clean home without GitHub CLI. Keep the release assets on GitHub Releases.
 
 ## Run without a checkout
 
@@ -93,4 +93,4 @@ The detached signature covers `SHA256SUMS` under the `shrapnel-release` namespac
 
 Before announcing a release, confirm repository access, independently verify the artifacts on clean native hosts and review dependency notices. Publish a GitHub prerelease only after explicit approval. Include the commit, support matrix, known limits, archive hashes, signature and verification instructions. Check [release integrity](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity), then retest the exact downloads and the tap before sharing install commands. Never ask testers to bypass Gatekeeper.
 
-For the first private trial, give five engineers the [walkthrough](../release/TRY.md). See whether four can recover the investigation and save a different plan within five minutes without assistance. Requiring a credential, repeating a recorded model call or silently carrying an approval counts as a failure.
+For a usability trial, give five engineers the [walkthrough](../release/TRY.md). See whether four can recover the investigation and save a different plan within five minutes without assistance. Requiring a credential, repeating a recorded model call or silently carrying an approval counts as a failure.

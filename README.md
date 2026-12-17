@@ -14,7 +14,7 @@ In a project, read `AGENTS.md` and run `frag test --json` after edits.
 
 Shrapnel is a language for resumable agents. **Frag** runs `.shr` programs and restores `.shrun` checkpoints.
 
-Sign in to [GitHub CLI](https://cli.github.com/) with private alpha access.
+The unsigned alpha runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+).
 
 ```sh
 curl -fsSL https://shrapnel-lang.org/download | sh

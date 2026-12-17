@@ -2,7 +2,7 @@
 
 Use `app Name` at the top of a `.shr` file. Declare names before using them. A colon opens an indented body. Use spaces, line up siblings and dedent to finish the block. Blank lines and `//` comments are fine. Keep braces around record fields. Calls, records and model instructions joined with `+` can span lines.
 
-[Install Frag](alpha.md#install-with-github-cli) once. Run commands that reference `examples/` from the repository root. See [Contributing](../CONTRIBUTING.md) to test changes to the compiler.
+[Install Frag](alpha.md#install-frag) once. Run commands that reference `examples/` from the repository root. See [Contributing](../CONTRIBUTING.md) to test changes to the compiler.
 
 ## A page with a greeting
 

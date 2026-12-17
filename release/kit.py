@@ -1,4 +1,4 @@
-"""Build a private, offline alpha kit. Nothing here tags, signs or publishes."""
+"""Build an offline alpha kit. Nothing here tags, signs or publishes."""
 
 import argparse
 import gzip

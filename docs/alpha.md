@@ -2,27 +2,27 @@
 
 Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior check](checks.md) offline, change the proposed next step and reopen the result elsewhere.
 
-## Install with GitHub CLI
+## Install Frag
 
-Sign in with `gh auth login` using an account with access to the [private prerelease](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2). Install the current alpha with one command.
+The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
 
 ~~~sh
 curl -fsSL https://shrapnel-lang.org/download | sh
 ~~~
 
-The [public launcher](https://shrapnel-lang.org/download) uses `gh` to fetch the private installer and checks its SHA-256. The installer downloads only your platform’s archive, verifies its SHA-256 and runs an offline self-test. GitHub handles authentication directly. You don’t need a checkout, Rust or administrator privileges.
+The [launcher](https://shrapnel-lang.org/download) fetches the installer from GitHub Releases, checks its SHA-256 and downloads only your platform’s archive. The installer verifies the archive and runs an offline self-test. You don’t need a GitHub account, GitHub CLI, Rust or administrator privileges.
 
 Run `frag boom` from any directory. If the installer added `~/.local/bin` to PATH, open a new terminal first or run `export PATH="$HOME/.local/bin:$PATH"` in the current one.
 
 ## Install a pinned release
 
-To install exactly `v0.1.0-alpha.2` and activate Frag immediately in Bash or Zsh, use the private release directly.
+For `v0.1.0-alpha.2`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Its SHA-256 should be `dd939403a1c4b45d4a013bf097d1eb614b9b2b3cf6668debea630b2310235d52`.
 
 ~~~sh
-source /dev/stdin <<<"$(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)"
+sh ./install.sh --version 0.1.0-alpha.2
 ~~~
 
-To inspect the installer before running it, download `get.sh` with `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh`, review it, then run `source ./get.sh`. If you have an existing `frag` or `shrapnel` from another tool, use a separate prefix with the local installer below.
+If you have an existing `frag` or `shrapnel` from another tool, use a separate `--prefix` as described below.
 
 ## How Frag gets on PATH
 
@@ -32,9 +32,15 @@ For agents that start each command in a new shell without loading startup files,
 
 ## Install from the local kit
 
-This private alpha is unsigned. On a connected machine, use `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -D kit` to get the full kit. It includes the offline installer and all three archives. You can transfer the files to a machine without GitHub access through a trusted channel.
+For an offline install, transfer the [pinned installer](#install-a-pinned-release) and one archive through a trusted channel.
 
-From the kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
+| Archive | Where to use it |
+| --- | --- |
+| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
+| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
+| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
+
+For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2) or use `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
 
 ~~~sh
 sh ./install.sh --version 0.1.0-alpha.2
@@ -53,12 +59,6 @@ frag recover compare.shrun --through 2
 The installer checks the selected archive against a SHA-256 value inside the installer before extracting it. It runs an offline self-test before switching versions. The checksum list alone cannot authenticate the publisher. If macOS blocks an unsigned download, use a trusted source build or wait for a notarized release.
 
 The kit also provides `shrapnel` for older scripts. Use an absolute `--prefix` with every installer command to choose a private directory. Use `--from /path/to/kit` to point at packages in a different folder. To skip installation, unpack the matching archive and run `./frag demo` inside it.
-
-| Archive suffix | Where to use it |
-| --- | --- |
-| `macos-arm64` | Apple Silicon Mac, running an arm64 shell |
-| `linux-arm64` | 64-bit ARM Linux with glibc 2.34 or newer |
-| `linux-x86_64` | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
 
 The alpha targets the tested Mac setup and Debian 12 Linux. No native Windows, Intel Mac or musl build is included. The shell installer needs a POSIX shell, tar with gzip, standard file utilities, and sha256sum or shasum. The standalone CLI includes SQLite and the three web runtimes. Rust, Node, Docker and model weights are optional for other workflows.
 
@@ -79,11 +79,9 @@ frag dev
 
 Open the loopback address. Switch to the demo agent, propose a ticket assignment and review it as a person. Press Ctrl+C to stop. In the same directory, `frag pack --out inbox.html` writes an offline player with its own copy of the source and example data. Keep secrets out of the seed.
 
-The [Mac experiment](https://github.com/joshcirre/shrapnel-site/blob/main/demos/desktop/README.md) puts a Shrapnel screen in a desktop window. It is a separate source example.
-
 ## Switch versions
 
-Keep a trusted copy of each recording and the matching CLI. From a kit directory, use `install.sh`. If you installed through GitHub CLI, download just the management script with `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p install.sh`. Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
+Keep a trusted copy of each recording and the matching CLI. Use `install.sh` from your kit or [download and verify the pinned installer](#install-a-pinned-release). Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
 
 ~~~sh
 sh ./install.sh --use 0.1.0-alpha.2

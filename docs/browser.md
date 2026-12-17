@@ -61,7 +61,7 @@ The example uses 11 data shards. The build supports 2–64 data shards and 1–1
 
 `--checks` enables a specific two-file JavaScript test. The compiler verifies the original, expected and test bytes against the recovered states. The reviewed test module must export `check()` returning rows of `{errors, expected, actual}`. Only these static modules run online. The browser never executes arbitrary checkpoint text. Without the modules the last step is the saved review.
 
-`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The full [website build](https://github.com/joshcirre/shrapnel-site/blob/main/build.sh) adds the project gallery and practice room.
+`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The [Shrapnel site](https://shrapnel-lang.pages.dev/) adds the project gallery and practice room.
 
 ## Publish playable projects alongside a site
 
@@ -78,7 +78,7 @@ Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/inci
 
 Each project page contains its expanded source, adjacent seed, checked examples, renderer and Wasm interpreter. Only include data you intend to publish. The build runs examples and scenarios before writing the output. The primary site's `portable/index.html` stays independent of the players. To take one with you, open **Share run → Save a playable copy** in that player.
 
-The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/demos.shr) for its layout and [build.sh](https://github.com/joshcirre/shrapnel-site/blob/main/build.sh) for the list of programs. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
+The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](https://shrapnel-lang.pages.dev/demos.shr.txt) for its layout. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
 
 ## Publish a practice room
 
@@ -155,7 +155,7 @@ sed 's/Review.swatch(choice.color)/Review.swatch(Color.Cobalt)/' examples/browse
 
 The first comparison returns `matches: false`. The original color is in `original.args.color` and the new one in `wait.args.color`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse the recorded answer and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
 
-To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr).
+To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](https://shrapnel-lang.pages.dev/lab.shr.txt).
 
 ```text
 component Channel(team: Text, channel: Text, matched: Bool) {
@@ -178,7 +178,7 @@ The edit must match exactly once and produce a different review. Shrapnel checks
 
 ## Compare decisions and test a fix
 
-The [site repository](https://github.com/joshcirre/shrapnel-site/blob/main/docs/widgets.md) contains the two widget examples below and tests them as independent pages. The [checkout](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.shr) and its [revision](https://github.com/joshcirre/shrapnel-site/blob/main/site/fixed.shr) each have matching seed files with the same [starting order](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.seed.json). Put these files and [agent.txt](https://github.com/joshcirre/shrapnel-site/blob/main/site/agent.txt) next to your page. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
+Save [example.shr](https://shrapnel-lang.pages.dev/example.shr.txt) and its revision [fixed.shr](https://shrapnel-lang.pages.dev/fixed.shr.txt) next to your page, dropping the `.txt` suffix. Save [example.seed.json](https://shrapnel-lang.pages.dev/example.seed.json), [fixed.seed.json](https://shrapnel-lang.pages.dev/fixed.seed.json) and [agent.txt](https://shrapnel-lang.pages.dev/agent.txt) beside them. Both versions start with the same order. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
 
 ```text
 sources "example.shr", "example.seed.json", "fixed.shr", "fixed.seed.json", "agent.txt"
@@ -207,7 +207,7 @@ prompt "project" {
 
 ## Build a playable cube without a recording
 
-Save this page as `keys.shr` beside [melody.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/melody.shr) and [assets/shrapnel.svg](https://github.com/joshcirre/shrapnel-site/blob/main/site/assets/shrapnel.svg). Run `./frag --app keys.shr site --out target/keys`. This example uses the default styles.
+Save this page as `keys.shr`. Save [melody.shr](https://shrapnel-lang.pages.dev/melody.shr.txt) beside it and [shrapnel.svg](https://shrapnel-lang.pages.dev/assets/shrapnel.svg) in an `assets` subdirectory. Run `frag --app keys.shr site --out target/keys`. This example uses the default styles.
 
 ```text
 workspace MusicBox {
@@ -234,11 +234,11 @@ The browser maps pointer or keyboard input to blocks, draws the cube and plays t
 
 ## Add only the controls you need
 
-The [lab source](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
+The [lab source](https://shrapnel-lang.pages.dev/lab.shr.txt) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
 
 - `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
 - Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.
-- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](https://github.com/joshcirre/shrapnel-site/blob/main/site/method.txt).
+- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](https://shrapnel-lang.pages.dev/method.txt).
 - `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. A timeline needs either a replay or an instrument. If you declare both, visitors can switch modes. A benchmark always needs a replay.
 - `sound` adds a mute control. An instrument starts with sound enabled, other pages start muted. Audio waits for a user gesture. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
 - `audience online { ... }` shows content on the hosted web screen and `audience offline { ... }` selects the self-contained download. `audience web` appears in both. Use `grouped(4810)` to display `4,810`.
@@ -251,8 +251,8 @@ Use a fresh output directory or one produced by the same site. A build refuses u
 
 **Everything you publish is public.** Only list files you intend to share. The compiler reads literal paths relative to the application, rejects symlinks in the public file list and limits listed source text to less than 2 MiB combined. The screen can also reveal values from its seed. Use trusted programs, assets and synthetic fixtures. Never put secrets, private prompts or real customer data into a site.
 
-- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#check-and-publish).
+- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](deploy.md#static-hosting).
 - **Offline** — share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
-- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#compile-your-own-page) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
+- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](syntax.md#a-page-with-a-greeting) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
 
 The [generator](../src/site/bridge.rs) selects [shared JavaScript controls](../src/browser) for browser events, the DOM, canvas, audio, timing, clipboard and file downloads. Application data travels in a separate inert HTML template. A new kind of browser control requires a framework implementation. The declaration has no way to inject arbitrary scripts. A standalone `frag` binary carries the generator, controls and interpreter. You need neither Node nor a package manager to build a site.

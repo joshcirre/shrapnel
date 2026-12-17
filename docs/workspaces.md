@@ -6,7 +6,7 @@ Run these examples from the language checkout. The SQLite host stores the progra
 ./frag --app apps/desk.shr dev
 ```
 
-[Desk](../apps/desk.shr) is a support inbox. [Dispatch](../apps/dispatch.shr) imports [a routing module](../apps/routing.shr) and can pause for a team recommendation. See the [workflow guide](workflows.md) for typed providers and replay. The [site repository](https://github.com/joshcirre/shrapnel-site) has the preconfigured `./demo` and `./rehearse` launchers.
+[Desk](../apps/desk.shr) is a support inbox. [Dispatch](../apps/dispatch.shr) imports [a routing module](../apps/routing.shr) and can pause for a team recommendation. See the [workflow guide](workflows.md) for typed providers and replay. Run `./frag --app apps/dispatch.shr dev` to open Dispatch.
 
 ## Application syntax
 

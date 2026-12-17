@@ -2,7 +2,7 @@
 
 Use `pack` to share one or more Shrapnel programs in an offline HTML file. A player carries the expanded source, synthetic seed data, checked example runs, browser renderer and the WebAssembly interpreter. It makes no requests for application code, fonts or data.
 
-For a screen with [browser controls](browser.md), use `site`. It produces a hosted directory and a standalone `portable/index.html`. For durable multiplayer and human approval, see [Host a shared room](hosting.md). The [public gallery](https://shrapnel-lang.pages.dev/demos/) and [Pages build](https://github.com/joshcirre/shrapnel-site) live separately.
+For a screen with [browser controls](browser.md), use `site`. It produces a hosted directory and a standalone `portable/index.html`. For durable multiplayer and human approval, see [Host a shared room](hosting.md). The [public gallery](https://shrapnel-lang.pages.dev/demos/) has examples of standalone players.
 
 ## From a checkout
 
@@ -22,7 +22,7 @@ For another program, run `./frag --app path/to/app.shr pack --out target/app.htm
 
 ## Static hosting
 
-Publish only the generated directory. For this example, use `target/fire-drill` as the document root. Rebuild it whenever the Shrapnel program, seed, compiler or renderer changes. The [Fire Drill deployment configuration](https://github.com/joshcirre/shrapnel-site/blob/main/demos/fire-drill/wrangler.jsonc) belongs to the separate showcase repository.
+Publish only the generated directory. For this example, use `target/fire-drill` as the document root. Rebuild it whenever the Shrapnel program, seed, compiler or renderer changes.
 
 To preview the export on a local web server, mount the output read-only.
 
