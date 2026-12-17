@@ -14,7 +14,7 @@ impl Parser<'_> {
             "Text" => Ok(Kind::Text),
             "Vec" => {
                 self.expect("<")?;
-                let element = self.kind(p)?;
+                let element = self.nested(|parser| parser.kind(p))?;
                 self.expect(">")?;
                 Ok(Kind::Vector(Box::new(element)))
             }

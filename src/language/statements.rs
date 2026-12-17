@@ -7,7 +7,7 @@ impl Parser<'_> {
         let no = if !self.eat("else") {
             vec![]
         } else if self.eat("if") {
-            vec![self.conditional(cx)?]
+            vec![self.nested(|parser| parser.conditional(cx))?]
         } else {
             self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?
         };
@@ -15,6 +15,15 @@ impl Parser<'_> {
     }
 
     pub(super) fn block(
+        &mut self,
+        p: &Program,
+        c: &Contract,
+        scope: Cow<'_, Scope>,
+    ) -> Result<Vec<Step>> {
+        self.nested(|parser| parser.statements(p, c, scope))
+    }
+
+    fn statements(
         &mut self,
         p: &Program,
         c: &Contract,

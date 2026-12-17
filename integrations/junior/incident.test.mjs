@@ -280,6 +280,8 @@ test('a comparison with swapped targets, changed actions or live effects is reje
     'no stored change': (r) => (r.candidate.records = []),
     'unrelated write': (r) => r.candidate.records.push({table: 'orders', id: 12, version: 1, before: {id: 12}, after: {id: 12, state: 'Paid'}}),
     'missing records': (r) => delete r.candidate.records,
+    'missing pending writes': (r) => delete r.candidate.pending_records,
+    'order changed before review': (r) => (r.candidate.pending_records = r.candidate.records),
     'unchanged record': (r) => r.candidate.records.push({ table: 'Order', id: 7, version: 1, before: { a: 1 }, after: { a: 1 } }),
     'malformed record': (r) => r.candidate.records.push({ table: '', id: 'x' }),
     'missing side': (r) => delete r.candidate,
@@ -319,6 +321,26 @@ test('a compiled candidate cannot hide a second charge or a changed amount behin
     assert.equal(result.matches, false);
     await denied(service({ ...grant, candidate, candidateDigest: sha256(candidate) }).run(), 'mismatch');
   }
+});
+
+test('excessive nesting produces a diagnostic and the next comparison still works', async () => {
+  const grant = assignment();
+  const condition = '('.repeat(64) + 'true' + ')'.repeat(64);
+  const candidate = original.replace(fault, condition);
+  assert.throws(() => host.compare(grant, candidate), /nesting/);
+  assert.equal(host.compare(grant, patched).candidate.wait.args.decision, 'Reconcile');
+  const { run } = service(n => n === 1 ? { ...grant, candidate, candidateDigest: sha256(candidate) } : grant);
+  await denied(run(), 'mismatch');
+  assert.equal((await run()).candidate.chargeCents, 0);
+});
+
+test('a write before approval is visible even when it leaves the final projection unchanged', async () => {
+  const grant = assignment();
+  const candidate = patched.replace('let approved = await', 'orders.update(id, state: "Paid")\n    let approved = await');
+  const early = host.compare(grant, candidate);
+  assert.equal(early.candidate.pending_records[0].after.state, 'Paid');
+  assert.deepEqual(early.candidate.records, host.compare(grant, patched).candidate.records);
+  await denied(service({ ...grant, candidate, candidateDigest: sha256(candidate) }).run(), 'mismatch');
 });
 
 test('operation 9 agrees with a separate start, resume and inspection for each version', () => {

@@ -3,7 +3,7 @@ import type {
   PluginToolExecuteOptions,
   ToolRegistrationHookContext,
 } from '@sentry/junior-plugin-api';
-import type { shrapnelHost } from './host.mjs';
+import type { Comparison, Saved, shrapnelHost } from './host.mjs';
 
 /** Returned by the installation's trusted callback, never by tool input or a Sentry event. */
 export type IncidentAssignment = {
@@ -55,6 +55,13 @@ export type IncidentComparison = {
 export class IncidentUnavailable extends Error {
   reason: 'incident_unavailable' | 'not_authorized' | 'invalid_assignment' | 'stale_candidate' | 'mismatch';
 }
+
+/** Internal host verification for already authorized or locally generated inputs. */
+export function compareCheckout(
+  host: Pick<ReturnType<typeof shrapnelHost>, 'inspect' | 'compare'>,
+  assignment: Saved & Pick<IncidentAssignment, 'candidate' | 'candidateDigest' | 'sourceDigest'>,
+  signal?: AbortSignal
+): {result: Comparison; projection: Pick<IncidentComparison, 'original' | 'candidate' | 'reused'>};
 
 export function incidentService(options: {
   host: Pick<ReturnType<typeof shrapnelHost>, 'inspect' | 'compare'>;

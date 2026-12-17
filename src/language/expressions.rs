@@ -39,6 +39,10 @@ impl<'a> ContextTypes<'a> {
         if let Some(ty) = self.scope.get(key) {
             return Ok(ty.clone());
         }
+        ensure!(
+            key.split('.').take(MAX_NESTING + 1).count() <= MAX_NESTING,
+            "Field path exceeds {MAX_NESTING} levels"
+        );
         let (parent, field) = key
             .rsplit_once('.')
             .with_context(|| format!("Unknown value {key}"))?;
@@ -131,7 +135,12 @@ impl Parser<'_> {
         Ok(v)
     }
     pub(super) fn infer(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
+        self.nested(|parser| parser.expression(cx, min))
+    }
+    fn expression(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
         let (mut left, mut kind) = self.atom(cx)?;
+        // A flat chain also constructs a nested tree on its left side.
+        let mut operators = 0;
         loop {
             let strength = match self.peek() {
                 "or" => 1,
@@ -144,6 +153,11 @@ impl Parser<'_> {
             if strength < min {
                 break;
             }
+            operators += 1;
+            ensure!(
+                operators <= MAX_NESTING,
+                "Operator chain exceeds {MAX_NESTING} operators. Use a local binding."
+            );
             let op = self.take()?;
             let (right, other) = self.infer(cx, strength + 1)?;
             ensure!(kind == other, "Cannot combine {kind:?} and {other:?}");
@@ -167,7 +181,7 @@ impl Parser<'_> {
     }
     fn atom(&mut self, cx: &ContextTypes) -> Result<(Expr, Kind)> {
         if self.eat("not") {
-            let (value, kind) = self.atom(cx)?;
+            let (value, kind) = self.nested(|parser| parser.atom(cx))?;
             ensure!(kind == Kind::Bool, "not needs a Boolean");
             return Ok((Expr::Not(Box::new(value)), Kind::Bool));
         }
@@ -202,6 +216,7 @@ impl Parser<'_> {
             return Ok((Expr::Value(value.into()), Kind::Text));
         }
         if self.peek().starts_with('"') {
+            let start = self.pos;
             let value: String = serde_json::from_str(self.take()?)?;
             if !value.contains('{') {
                 // Keep the existing AST and fingerprint for plain text.
@@ -211,7 +226,7 @@ impl Parser<'_> {
             let mut parts = vec![];
             while let Some((prefix, tail)) = text.split_once('{') {
                 let (key, rest) = tail.split_once('}').context("Unclosed interpolation")?;
-                cx.resolve(key)?;
+                cx.resolve(key).inspect_err(|_| self.pos = start)?;
                 parts.push(Expr::Value(prefix.into()));
                 parts.push(Expr::Ref(key.into()));
                 text = rest;
@@ -231,6 +246,7 @@ impl Parser<'_> {
             ensure!(Kind::Int.accepts(cx.program, &n), "Integer out of range");
             return Ok((Expr::Value(n), Kind::Int));
         }
+        let start = self.pos;
         let key = self.dotted()?;
         if let Some((table, op @ ("count" | "sum"))) = key.split_once('.')
             && cx.program.tables.contains_key(table)
@@ -354,7 +370,7 @@ impl Parser<'_> {
                 }
             }
         }
-        let ty = cx.resolve(&key)?;
+        let ty = cx.resolve(&key).inspect_err(|_| self.pos = start)?;
         Ok((Expr::Ref(key), ty))
     }
 }

@@ -42,7 +42,7 @@ The tool rejects the call with a fixed message and a `reason` of `not_authorized
 - The candidate doesn't hash to `candidateDigest`, or it's the original program.
 - The runtime can't verify the checkpoint against `digest`, or the saved run is not the trusted original's `Checkout.retry` stopped at `Review.retry` after a single `Ledger.lookup` for the same order and amount. The checkout must contain one timed-out order.
 - The candidate doesn't compile or asks a different question.
-- The comparison changes the order, amount, status, action, provider or approval type. It also fails if it adds a model instruction, a new wait, a non-preview or foreign effect, a charge for another order or amount, or any row change outside the expected transition. A charge must create exactly one preview. A hold or reconciliation must create none.
+- The comparison changes the order, amount, status, action, provider or approval type. It also fails if it adds a model instruction, a new wait, a non-preview or foreign effect, a charge for another order or amount, or any row change outside the expected transition. The checkout must defer every row write until review. A charge must create exactly one preview. A hold or reconciliation must create none.
 
 Host and callback error text is never forwarded because it may contain source or customer data.
 

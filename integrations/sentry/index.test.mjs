@@ -123,7 +123,11 @@ describe('captureLocalException', () => {
 
   test('isolates concurrent captures', async () => {
     const runs = Array.from({ length: 24 }, id);
-    const results = await Promise.all(runs.map((runId) => capture(runId)));
+    const before = process.listenerCount('beforeExit');
+    const pending = runs.map((runId) => capture(runId));
+    assert.equal(process.listenerCount('beforeExit'), before, 'no outstanding process listeners during the burst');
+    const results = await Promise.all(pending);
+    assert.equal(process.listenerCount('beforeExit'), before);
     const eventIds = new Set();
     results.forEach(({ projection, envelope }, index) => {
       assert.equal(projection.tags['shrapnel.run'], runs[index]);

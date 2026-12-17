@@ -239,7 +239,12 @@ struct Parser<'a> {
     words: Vec<(usize, &'a str, usize)>,
     pos: usize,
     module: String,
+    nesting: usize,
 }
+
+// Recursive descent must fail with a source location before exhausting the
+// native or Wasm stack. Count syntax, never braces in comments or strings.
+const MAX_NESTING: usize = 48;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Location {
@@ -343,6 +348,7 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
         words,
         pos: 0,
         module: String::new(),
+        nesting: 0,
     };
     let mut program = parser
         .program()
@@ -370,6 +376,17 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
 }
 
 impl<'source> Parser<'source> {
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        ensure!(
+            self.nesting < MAX_NESTING,
+            "Syntax nesting exceeds {MAX_NESTING} levels. Split this into smaller expressions or functions."
+        );
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
+    }
+
     fn position(&self) -> Location {
         let (line, _, column) = self.words[self.pos];
         Location {

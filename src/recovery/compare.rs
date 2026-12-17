@@ -76,13 +76,15 @@ struct Side {
     source_digest: String,
     wait: Wait,
     effects: Vec<Effect>,
+    pending_records: Vec<Observation>,
     records: Vec<Observation>,
 }
 
 impl Side {
     fn json(&self) -> Value {
         json!({"source_digest":self.source_digest, "wait":self.wait,
-            "effects":self.effects, "records":self.records})
+            "effects":self.effects, "pending_records":self.pending_records,
+            "records":self.records})
     }
 }
 
@@ -143,6 +145,7 @@ impl Image {
             source_digest: crate::sha256(source.as_bytes()),
             wait,
             effects: entry.effects,
+            pending_records: changed(paused.entry.records),
             records: changed(entry.records),
         })
     }
@@ -183,6 +186,7 @@ impl Checkpoint {
         let candidate = image.project(&candidate_program, &grants, candidate, paused)?;
         let matches = original.wait == candidate.wait
             && original.effects == candidate.effects
+            && original.pending_records == candidate.pending_records
             && original.records == candidate.records;
         Ok(json!({
             "verified":true, "committed":false, "digest":self.digest,

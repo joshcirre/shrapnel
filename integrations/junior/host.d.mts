@@ -29,6 +29,9 @@ export type Side = {
   source_digest: string;
   wait: unknown;
   effects: Effect[];
+  /** Writes present at the review, before projecting the approval. */
+  pending_records: Observation[];
+  /** All writes relative to the saved state, with approval projected. */
   records: Observation[];
 };
 export type Comparison = {

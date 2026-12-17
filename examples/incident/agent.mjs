@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {shrapnelIncidentPlugin} from '../../integrations/junior/incident.mjs';
+import {compareCheckout, shrapnelIncidentPlugin} from '../../integrations/junior/incident.mjs';
 import {shrapnelHost} from '../../integrations/junior/host.mjs';
 import {defaultModel, drive, root} from '../local-model.mjs';
 import {
@@ -109,8 +109,12 @@ export async function investigate(dir,incident,{live=false,model=defaultModel}={
     // Compare the complete review, order changes and effects. Also check
     // rejected edits and controls, before showing the results to the model.
     for (const [name,{file,digest}] of Object.entries(cases)) {
-      const other = host.compare({checkpoint:JSON.parse(read(file)),digest},candidate);
-      check(equal(other,comparisons[name]), 'The native and Wasm comparisons disagree.');
+      const other = compareCheckout(host,{
+        checkpoint:JSON.parse(read(file)), digest, sourceDigest:incident.manifest.sourceDigest,
+        candidate, candidateDigest:checks.candidateDigest,
+      });
+      check(equal(other.result,comparisons[name]) && equal(other.projection.candidate,checks[name]),
+        'The native and Wasm comparisons disagree.');
     }
     run = reply(wait,checks);
     const failure = run.wait?.effect === 'Model.revise' ? run.wait.args.failure : null;

@@ -3,11 +3,14 @@
 export function shrapnelHost(wasm) {
   const module = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
   if (WebAssembly.Module.imports(module).length) throw new Error('Unexpected host imports.');
-  const api = new WebAssembly.Instance(module).exports;
-  if (api.shrapnel_host_v1?.() !== 1) throw new Error('Build the host with ./shr host-runtime.');
+  const shared = new WebAssembly.Instance(module).exports;
+  if (shared.shrapnel_host_v1?.() !== 1) throw new Error('Build the host with ./shr host-runtime.');
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   function call(op, input) {
+    // A candidate is less trusted than the installed workflow. Isolate its
+    // compiler and memory so even a Wasm trap cannot poison the next call.
+    const api = op === 9 ? new WebAssembly.Instance(module).exports : shared;
     const data = encoder.encode(JSON.stringify(input));
     const offset = api.input(data.length);
     if (!offset) throw new Error('Host request is too large.');

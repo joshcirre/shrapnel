@@ -270,36 +270,39 @@ export async function captureLocalException(error, runId, options = {}) {
   // client.init() is deliberately not called: it installs process-wide async
   // context strategies and integrations.
 
+  let eventId;
+  let flushed;
   try {
     const scope = new Scope();
     scope.setClient(client);
     linkCheckpoint(scope, runId);
     const stand = new Error(ERROR_TEXT);
     stand.name = ERROR_TYPE;
-    const eventId = scope.captureException(stand, { mechanism: { type: 'shrapnel', handled: true } });
-    if (!(await client.flush(FLUSH_TIMEOUT_MS))) {
-      throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture timed out');
-    }
-
-    const events = envelopes.flatMap((envelope) =>
-      envelope.items.filter((item) => item.header.type === 'event').map((item) => ({ envelope, event: item.payload })),
-    );
-    if (events.length !== 1) throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture produced no single event');
-    const { envelope, event } = events[0];
-    if (
-      event.event_id !== eventId ||
-      envelope.header.event_id !== eventId ||
-      !isHex32(eventId) ||
-      event.level !== 'error' ||
-      event.exception?.values?.[0]?.type !== ERROR_TYPE ||
-      event.tags?.[RUN_TAG] !== runId ||
-      Object.keys(event.tags).length !== 1
-    ) {
-      throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture produced an unexpected event');
-    }
-    if (onEnvelope) onEnvelope(envelope.text);
-    return Object.freeze({ event_id: eventId, level: 'error', tags: Object.freeze({ [RUN_TAG]: runId }) });
+    eventId = scope.captureException(stand, { mechanism: { type: 'shrapnel', handled: true } });
   } finally {
-    await client.close(0);
+    // NodeClient.close starts by detaching its exit listener and then flushes
+    // the event. A separate await client.flush() would stack one process
+    // listener per concurrent capture until the entire batch had drained.
+    flushed = await client.close(FLUSH_TIMEOUT_MS);
   }
+  if (!flushed) throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture timed out');
+
+  const events = envelopes.flatMap((envelope) =>
+    envelope.items.filter((item) => item.header.type === 'event').map((item) => ({ envelope, event: item.payload })),
+  );
+  if (events.length !== 1) throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture produced no single event');
+  const { envelope, event } = events[0];
+  if (
+    event.event_id !== eventId ||
+    envelope.header.event_id !== eventId ||
+    !isHex32(eventId) ||
+    event.level !== 'error' ||
+    event.exception?.values?.[0]?.type !== ERROR_TYPE ||
+    event.tags?.[RUN_TAG] !== runId ||
+    Object.keys(event.tags).length !== 1
+  ) {
+    throw fail('SHRAPNEL_SENTRY_CAPTURE', 'local capture produced an unexpected event');
+  }
+  if (onEnvelope) onEnvelope(envelope.text);
+  return Object.freeze({ event_id: eventId, level: 'error', tags: Object.freeze({ [RUN_TAG]: runId }) });
 }

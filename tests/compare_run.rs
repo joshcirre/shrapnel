@@ -189,6 +189,32 @@ fn a_write_of_the_same_value_still_advances_the_order_revision() {
 }
 
 #[test]
+fn pending_changes_are_visible_even_if_the_final_order_is_identical() {
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = checkpoint(tmp.path(), ORIGINAL, "Captured", None);
+    let early = ORIGINAL.replace(
+        "    let ok = await",
+        "    orders.update(id, state: \"early\")\n    let ok = await",
+    );
+    let result = compare(&saved, &early).unwrap();
+    assert_eq!(result["matches"], false);
+    assert_eq!(result["original"]["pending_records"], json!([]));
+    assert_eq!(
+        result["candidate"]["pending_records"][0]["after"]["state"],
+        "early"
+    );
+    assert_eq!(
+        result["original"]["records"],
+        result["candidate"]["records"]
+    );
+    assert_eq!(
+        result["original"]["effects"],
+        result["candidate"]["effects"]
+    );
+    assert_eq!(result["original"]["wait"], result["candidate"]["wait"]);
+}
+
+#[test]
 fn candidates_cannot_change_requests_contracts_authority_or_the_review() {
     let tmp = tempfile::tempdir().unwrap();
     let saved = checkpoint(tmp.path(), ORIGINAL, "Captured", None);

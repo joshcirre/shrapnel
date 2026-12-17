@@ -209,6 +209,9 @@ function readSide(result, digest, observed, row) {
   if (!isDeepStrictEqual(result.effects, decision === 'Charge' ? [charge] : [])) {
     deny('The comparison proposed an action outside the checkout protocol.', 'mismatch');
   }
+  if (!isDeepStrictEqual(result.pending_records, [])) {
+    deny('Checkout must not prepare an order change before review.', 'mismatch');
+  }
   checkRecords(result.records, row, decision);
   return { ...observed, decision, chargeCents: decision === 'Charge' ? cents : 0 };
 }
@@ -241,6 +244,27 @@ function readComparison(result, assignment, observed, inspected) {
   return { original, candidate, reused: result.reused };
 }
 
+// Internal host helper. Apply the very same checkout checks to a local
+// control run and to an authorized incident. Only the projection may
+// reach Junior. The full comparison is used for native/Wasm parity.
+export function compareCheckout(host, assignment, signal) {
+  const saved = { checkpoint: assignment.checkpoint, digest: assignment.digest };
+  let inspected, result;
+  try {
+    inspected = host.inspect(saved);
+  } catch {
+    deny('The saved run failed verification.', 'mismatch');
+  }
+  const observed = readOriginal(inspected, assignment);
+  signal?.throwIfAborted();
+  try {
+    result = host.compare(saved, assignment.candidate);
+  } catch {
+    deny('The candidate could not be compared with the saved run.', 'mismatch');
+  }
+  return { result, projection: readComparison(result, assignment, observed, inspected) };
+}
+
 /**
  * Service used by the plugin. `host` must provide inspect and compare with the
  * shrapnelHost semantics. Tests may supply an equivalent host.
@@ -261,30 +285,14 @@ export function incidentService({ host, authorize }) {
     }
     signal?.throwIfAborted();
     const assignment = readAssignment(grant);
-    const saved = { checkpoint: assignment.checkpoint, digest: assignment.digest };
-    let inspected, result;
-    try {
-      inspected = host.inspect(saved);
-    } catch {
-      deny('The saved run failed verification.', 'mismatch');
-    }
-    const observed = readOriginal(inspected, assignment);
-    signal?.throwIfAborted();
-    try {
-      result = host.compare(saved, assignment.candidate);
-    } catch {
-      deny('The candidate could not be compared with the saved run.', 'mismatch');
-    }
-    const { original, candidate, reused } = readComparison(result, assignment, observed, inspected);
+    const { projection } = compareCheckout(host, assignment, signal);
     return incidentOutput.parse({
       eventId: assignment.eventId,
       runId: assignment.runId,
       digest: assignment.digest,
       candidateDigest: assignment.candidateDigest,
-      reused,
+      ...projection,
       committed: false,
-      original,
-      candidate,
     });
   }
   return { compare };
