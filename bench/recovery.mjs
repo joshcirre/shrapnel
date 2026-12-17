@@ -53,7 +53,7 @@ for(let i=0;i<count;i++) {
 }
 if(inspections) {
   const {shrapnelRecoveryPlugin}=await import('../integrations/junior/index.mjs');
-  const wasm=readFileSync(join(root,'target/landing/assets/playback.wasm'));
+  const wasm=readFileSync(join(root,'target/site-runtime/wasm32-unknown-unknown/web/shrapnel.wasm'));
   const checkpoint=damage();
   const {inspect}=shrapnelRecoveryPlugin({wasm,checkpoint,digest:example.digest}).hooks.tools();
   const query=()=>inspect.execute(inspect.prepareArguments({through:2}));

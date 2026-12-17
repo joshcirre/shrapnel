@@ -82,20 +82,20 @@ test('native → SQLite-backed Durable Object → native, with restarts and matc
     // Use the same authenticated download as a hosted Worker. No special
     // access to the emulator's private storage or platform account.
     const copy = join(dir,'portable.sqlite');
-    const restoredInput = JSON.parse(execFileSync(bin,['--app','apps/fire-drill/live.shr','restore',
+    const restoredInput = JSON.parse(execFileSync(bin,['--app','tests/fixtures/fire-drill/live.shr','restore',
       '--from',input,'--out',copy,'--expect-digest',verified.digest],{cwd:root}));
     assert.deepEqual(restoredInput.journal,verified);
     const report = JSON.parse(execFileSync(bin,['--app',copy,'verify-session'],{cwd:root}));
     assert.deepEqual(report,verified);
     const resumed = await start(t,{keys,db:copy,restart:true});
-    const comparison = JSON.parse(execFileSync(bin,['--app','apps/fire-drill/live.shr','compare','--from',copy],{cwd:root}));
+    const comparison = JSON.parse(execFileSync(bin,['--app','tests/fixtures/fire-drill/live.shr','compare','--from',copy],{cwd:root}));
     assert.equal(comparison.matches,true);
     assert.deepEqual(comparison.recording,verified);
     try { await scenario.resumed(resumed.url,verified); }
     finally { await resumed.close(); }
 
     // Re-deploying a different program into the same DO must fail closed.
-    build('apps/rollout.shr',dir);
+    build('tests/fixtures/rollout.shr',dir);
     const wrong = await dev(dir);
     try {
       const refused = await send(wrong.url,'Bearer '+keys[0].key,{op:'view'});

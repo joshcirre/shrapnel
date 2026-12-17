@@ -45,11 +45,11 @@ Run IDs and checkpoint IDs are separate. Here the fork creates checkpoint 2. Fin
 
 ### Play a public sample from its seed
 
-For a workflow that begins at its public seed, `playback` accepts a JSON recording with the original `call`, the `answers` array and the pending `wait` for human review. The [sample](../website/incident.run.json) contains three model requests, each paired with its typed response. The command checks the complete recording against the supplied Shrapnel program and seed before it returns a checkpoint.
+For a workflow that begins at its public seed, `playback` accepts a JSON recording with the original `call`, the `answers` array and the pending `wait` for human review. The [sample](../examples/browser/picker.run.json) contains a model request paired with its typed response. The command checks the complete recording against the supplied Shrapnel program and seed before it returns a checkpoint.
 
 ```sh
-./frag --app website/incident.shr playback website/incident.run.json --through 1
-./frag --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+./frag --app examples/browser/picker.shr playback examples/browser/picker.run.json --through 1
+./frag --app examples/browser/picker.shr playback examples/browser/picker.run.json --through 0 --answer '{"color":"Cobalt"}'
 ```
 
 `--through N` reuses the first N model responses and bound reads in order and stops at the next request. Without the flag it reuses all of them. `--answer` supplies a single replacement JSON value for the next model request. A mismatch in the prompt, arguments, provider, read binding, schema or step stops playback. The result shows the number reused, whether a reply was replaced, pending work and preview effects. The CLI cannot approve or deliver anything. It leaves both the source files and any durable runs untouched.
@@ -172,7 +172,7 @@ The optional `dev --model-stdio` switch makes the loopback desk use the same req
 Reproduce the PR example in a fresh workspace.
 
 ```sh
-run_release() { ./frag --app apps/release.shr --db "$dir/Release.sqlite" "$@"; }
+run_release() { ./frag --app tests/fixtures/release.shr --db "$dir/Release.sqlite" "$@"; }
 run_release fork checks
 run_release call pass_checks '{"id":82,"commit":"a206c17"}' --branch checks
 run_release agent checks ready '{"id":81}'

@@ -8,9 +8,10 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
+import {playerFile} from '../web-fixtures.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
-const url = process.env.PLAYER_URL || pathToFileURL(join(root, 'site/index.html')).href;
+const url = process.env.PLAYER_URL || pathToFileURL(playerFile()).href;
 const isLocalFile = url.startsWith('file:');
 const browsers = {chromium, firefox, webkit};
 
@@ -99,7 +100,7 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
 
     const agentRun = join(tmp,'agent.json');
     const native = JSON.parse(execFileSync(join(root,'target/debug/frag'),[
-      '--app',join(root,'apps/fire-drill/checkout.shr'),'play','--agent',
+      '--app',join(root,'tests/fixtures/fire-drill/checkout.shr'),'play','--agent',
       '--from',data,'settle={"method":"Reconcile"}','deliver={"which":"Unchanged"}','--save',agentRun
     ]));
     assert.equal(native.metrics['Duplicate charges'],0);
@@ -206,12 +207,12 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
 test('a standalone queue renders enum and boolean controls offline and reopens the exact choices',async t => {
   const tmp = await mkdtemp(join(tmpdir(),'shrapnel-typed-'));
   t.after(() => rm(tmp,{force:true,recursive:true}));
-  const raw = await readFile(join(root,'site/index.html'),'utf8');
+  const raw = await readFile(playerFile(),'utf8');
   const wasm = join(tmp,'offline.wasm');
   const path = join(tmp,'triage.html');
   const bytes = Buffer.from(raw.split('id="runtime">')[1].split('</script>')[0],'base64');
   await writeFile(wasm,bytes);
-  execFileSync(join(root,'target/debug/frag'),['--app','apps/triage.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
+  execFileSync(join(root,'target/debug/frag'),['--app','src/templates/inbox.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:375,height:860}});

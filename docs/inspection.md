@@ -5,11 +5,11 @@ Run these examples from the Shrapnel checkout. With an installed kit, replace `.
 ## Run the affected tests
 
 ```sh
-./frag test apps/fire-drill --affected
-./frag test apps/fire-drill --affected --json
+./frag test tests/fixtures/fire-drill --affected
+./frag test tests/fixtures/fire-drill --affected --json
 ```
 
-The first run checks every workspace in that selection. The second skips unchanged successes. Edit the shared [drill module](../apps/fire-drill/drill.shr) and run the same command again. Checkout, Handoff and Impact import it. Live can stay skipped. An edit to `impact.seed.json` alone selects Impact.
+The first run checks every workspace in that selection. The second skips unchanged successes. Edit the shared [drill module](../tests/fixtures/fire-drill/drill.shr) and run the same command again. Checkout, Handoff and Impact import it. Live can stay skipped. An edit to `impact.seed.json` alone selects Impact.
 
 - Each fingerprint covers the workspace path, source with imports expanded, seed, optional `.test.json` recording, grant selection and runner build. A new file runs on discovery. A failed or unreadable suite gets another attempt on the next run.
 - The local `.shrapnel/affected-v1-*.json` files contain hashes. Each set of requested roots has its own baseline. A missing or unreadable baseline triggers a full run for those roots. Removing these cache files is safe.
@@ -20,7 +20,7 @@ The first run checks every workspace in that selection. The second skips unchang
 
 ```sh
 ./frag blast issues
-./frag blast inbox apps/triage.shr --json
+./frag blast inbox src/templates/inbox.shr --json
 ```
 
 `blast TABLE` finds declarations that could insert or update a row. It prints the workspace, name and source line. For `issues` the checkout has three writers, `Dispatch.route`, `Dispatch.resolve` and `Junior.investigate`. No code runs and no seed or database is needed. Add `--json` for the same report as `query --writes TABLE --json`, including the exact location of each write. Invalid workspaces produce a failing exit code even when other results are available.

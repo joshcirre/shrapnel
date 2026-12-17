@@ -47,7 +47,7 @@ frag dev
 
 Open the loopback address. Switch to the demo agent, propose a ticket assignment and review it as a person. Press Ctrl+C to stop. In the same directory, `frag pack --out inbox.html` writes an offline player with its own copy of the source and example data. Keep secrets out of the seed.
 
-The [Mac experiment](../examples/desktop/README.md) puts a Shrapnel screen in a desktop window. It is a separate source example.
+The [Mac experiment](https://github.com/joshcirre/shrapnel-site/blob/main/demos/desktop/README.md) puts a Shrapnel screen in a desktop window. It is a separate source example.
 
 ## Switch versions
 

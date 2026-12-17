@@ -1,5 +1,5 @@
 // Compare the actual distributable against the native agent interface.
-// Requires only Node and a completed ./fire-drill build.
+import {playerFile} from './web-fixtures.mjs';
 import {test} from 'node:test';
 import {readFileSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -7,8 +7,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 
-const file = process.env.PLAYER || 'site/index.html';
-const page = readFileSync(file, 'utf8');
+const page = readFileSync(playerFile(), 'utf8');
 const extract = id => page.split('id="' + id + '">')[1].split('</script>')[0];
 const manifest = JSON.parse(extract('manifest'));
 const bytes = Buffer.from(extract('runtime'),'base64');
@@ -58,7 +57,7 @@ test('the example printed in the screen guide builds and replays outside Fire Dr
 for (const app of manifest.apps) {
   test(app.workspace + ' · browser and native agent agree at every checkpoint', () => {
     const first = call(0, {source:app.source, seed:app.seed});
-    const script = 'apps/fire-drill/'+app.workspace.toLowerCase()+'.shr';
+    const script = 'tests/fixtures/fire-drill/'+app.workspace.toLowerCase()+'.shr';
     let endings = 0;
     function visit(frame) {
       assert.equal(frame.error,undefined);
@@ -108,9 +107,9 @@ for (const app of manifest.apps) {
 }
 
 test('typed forms and selected evidence survive a WebAssembly round trip', () => {
-  const app = 'apps/triage.shr';
+  const app = 'src/templates/inbox.shr';
   const code = readFileSync(app,'utf8');
-  const seed = readFileSync('apps/triage.seed.json','utf8');
+  const seed = readFileSync('src/templates/inbox.seed.json','utf8');
   const human = call(0,{source:code,seed});
   const agent = call(2,{});
   assert.equal(human.facts,undefined);

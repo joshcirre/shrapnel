@@ -1,11 +1,11 @@
 # Shared rooms
 
-A room lets several participants inspect the same evidence and review proposals against a single journal. One server holds the trusted program, the seed and the grants. A browser, a terminal and a model harness can all take part. [Fire Drill](../apps/fire-drill/live.shr) is a runnable example.
+A room lets several participants inspect the same evidence and review proposals against a single journal. One server holds the trusted program, the seed and the grants. A browser, a terminal and a model harness can all take part. [Fire Drill](../tests/fixtures/fire-drill/live.shr) is a runnable example.
 
 ## Try it with two windows
 
 ```sh
-./fire-drill live
+./frag --app tests/fixtures/fire-drill/live.shr serve --demo
 ```
 
 Open [the reviewer](http://127.0.0.1:7316/) and [the simulated responder](http://127.0.0.1:7316/?as=agent). Try the following.
@@ -81,7 +81,7 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 | `expect clear` | The review queue is empty. |
 | `expect "Updates sent" == 1` | The metric on the reviewer's screen has that value. |
 
-Run `./frag test apps/fire-drill/live.shr` for the five live cases. Use `./frag test apps/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./frag test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
+Run `./frag test tests/fixtures/fire-drill/live.shr` for the five live cases. Use `./frag test tests/fixtures/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./frag test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
 To check the actual follow-up time and wording, use the values the responder proposed. `draft` is in scope inside `expect preview` for the pending action. All arguments are checked against the effect signature. A missing or duplicate preview of that effect fails the test. Other named effects are independent.
 
@@ -89,7 +89,7 @@ To check the actual follow-up time and wording, use the values the responder pro
 expect preview Support.post(customers: 3, minutes: draft.minutes, message: draft.message)
 ```
 
-Use [`./fire-drill trial`](trials.md) to have an external agent answer the same scenario, including interruptions by the human. The runner can save a verified session and grade the declared outcomes. Use [`record` and `compare`](compare.md) to test a code change against a prior session.
+Use [`./frag --app tests/fixtures/fire-drill/live.shr trial`](trials.md) to have an external agent answer the same scenario, including interruptions by the human. The runner can save a verified session and grade the declared outcomes. Use [`record` and `compare`](compare.md) to test a code change against a prior session.
 
 ### What invalidates a draft
 
@@ -162,7 +162,7 @@ By default the local demo uses `.shrapnel/Response.demo.sqlite`. Stop its host b
 ./frag --app .shrapnel/Response.demo.sqlite serve --demo
 ```
 
-Use `./fire-drill live --db .shrapnel/another.sqlite --port 7317` for a clean session. The host refuses an existing database if the executable program, seed or grants differ. Save the compatible Shrapnel build with the file. There is no automatic migration across interpreter changes.
+Use `./frag --app tests/fixtures/fire-drill/live.shr serve --demo --db .shrapnel/another.sqlite --port 7317` for a clean session. The host refuses an existing database if the executable program, seed or grants differ. Save the compatible Shrapnel build with the file. There is no automatic migration across interpreter changes.
 
 ## Boundaries
 

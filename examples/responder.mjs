@@ -23,8 +23,8 @@ function decide({observation}) {
 
 async function trial() {
   const program = process.env.SHRAPNEL_BIN;
-  const prefix = program ? ['--app','apps/fire-drill/live.shr'] : [];
-  const child = spawn(program || './fire-drill',[...prefix,'trial',...args],{
+  const prefix = ['--app','tests/fixtures/fire-drill/live.shr'];
+  const child = spawn(program || './frag',[...prefix,'trial',...args],{
     cwd:root,stdio:['pipe','pipe','inherit']
   });
   const ended = once(child,'close');

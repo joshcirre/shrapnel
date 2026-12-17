@@ -53,7 +53,7 @@ If you just need the source, use version control. If the original journal is int
 
 ## Reopen the public example
 
-Download [the damaged file](https://shrapnel-lang.pages.dev/example.shrun) as `example.shrun` or use `./website/build.sh` to create it locally under `target/landing/`. The pinned digest below covers the reconstructed payload. It differs from the checksum of the outer JSON file.
+Download [the damaged file](https://shrapnel-lang.pages.dev/example.shrun) as `example.shrun` or [build the recovery fixture](browser.md#publish-one-interrupted-workflow) and copy `target/recovery-site/example.shrun` here. The pinned digest below covers the reconstructed payload. It differs from the checksum of the outer JSON file.
 
 ~~~sh
 digest=b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2
@@ -172,10 +172,10 @@ Each row measures one operation. A surviving SQLite journal is the simplest way 
 node bench/recovery.mjs --runs 55
 ~~~
 
-For the optional tool and model measurements, build the site, install the Junior plugin dependencies and set up the local model first. The benchmark never downloads a model.
+For the optional tool and model measurements, build the standalone CLI and playback runtime, install the Junior plugin dependencies and set up the local model first. The benchmark never downloads a model.
 
 ~~~sh
-./website/build.sh
+./frag dist
 npm ci --prefix integrations/junior
 node bench/recovery.mjs --runs 55 --tool 1000 --live 10
 ~~~

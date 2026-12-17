@@ -344,7 +344,7 @@ fn a_proposing_agent_finishes_on_its_fork_then_main_rechecks_the_journal() {
 
 #[test]
 fn plan_distinguishes_a_prerequisite_from_a_conflict() {
-    let l = Lab::new("apps/release.shr");
+    let l = Lab::new("tests/fixtures/release.shr");
     l.ok(&["fork", "trial"]);
     l.ok(&[
         "call",

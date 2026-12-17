@@ -244,7 +244,7 @@ test('keyed observer has no write controls, key or hidden evidence in the docume
 });
 
 test('two identically labelled forms retain only edits for the same record', async t => {
-  const {url} = await start(t,{app:'apps/triage.shr'});
+  const {url} = await start(t,{app:'src/templates/inbox.shr'});
   const launch = await open(t);
   const agent = await launch(url+'?as=agent',375);
   const lead = await launch(url,1220);

@@ -160,7 +160,13 @@ fn module_locations_handlers_and_errors_are_reported_without_losing_other_result
     );
     let actors = query(
         repo,
-        &["apps/triage.shr", "--kind", "scenario", "--calls", "route"],
+        &[
+            "src/templates/inbox.shr",
+            "--kind",
+            "scenario",
+            "--calls",
+            "route",
+        ],
         true,
     );
     assert_eq!(actors["count"], 2);

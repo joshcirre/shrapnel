@@ -1,5 +1,5 @@
-// Node 24+, cargo build --locked and ./frag host-runtime. No model, network,
-// live adapter credentials or shared databases are required.
+// Install the Junior and Sentry dependencies and build Frag first. The test
+// uses local fixtures and needs no live credentials or shared database.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {

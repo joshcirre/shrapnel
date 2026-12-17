@@ -112,10 +112,10 @@ pub fn new(dir: &Path, template: Template) -> Result<Value> {
     }
     let (source, seed, guide, steps, tip) = match template {
         Template::Inbox => (
-            include_str!("../apps/triage.shr")
+            include_str!("templates/inbox.shr")
                 .replacen("app Triage", &format!("app {name}"), 1)
                 .replacen("page \"Triage\"", &format!("page \"{name}\""), 1),
-            include_str!("../apps/triage.seed.json"),
+            include_str!("templates/inbox.seed.json"),
             include_str!("templates/inbox.md"),
             ["frag test", "frag dev"],
             "Switch to the demo agent, choose a team and propose a ticket assignment.",

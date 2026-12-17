@@ -47,7 +47,7 @@ The [browser harness](../bench/browser.mjs) loads the same site manifest and gen
 | Play eight notes through the agent interface | 48.5% | 42.7% | 37.0% | 25.0% |
 | Check the order program in a fresh instance | 16.3% | -9.7% | 18.7% | 16.0% |
 
-The default `web` profile changed from `opt-level = "s"` to `2`. The site interpreter grew from 664,280 to 761,785 bytes, or from 207,117 to 263,038 bytes with Node's default DEFLATE settings. The extra 55,921 compressed bytes buy faster repeat execution. For a smaller artifact use `CARGO_PROFILE_WEB_OPT_LEVEL=s ./website/build.sh`. The last column isolates the interpreter changes with that setting on both versions. Actual transfer size depends on the host.
+The default `web` profile changed from `opt-level = "s"` to `2`. The site interpreter grew from 664,280 to 761,785 bytes, or from 207,117 to 263,038 bytes with Node's default DEFLATE settings. The extra 55,921 compressed bytes buy faster repeat execution. For a smaller artifact use `CARGO_PROFILE_WEB_OPT_LEVEL=s ./frag dist`. The last column isolates the interpreter changes with that setting on both versions. Actual transfer size depends on the host.
 
 The fresh WebKit editor check took 484 µs before and 531 µs after. A [second run](../bench/runtime/webkit-check.json) targeting 96 ms batches measured 602 → 617 µs. Fresh checks include WebAssembly instance setup. The editor gives each check its own isolated instance. These results do not establish a speedup for that path.
 
@@ -67,14 +67,14 @@ Each workload has to meet the target individually. The default requires a 10% dr
 
 ## Reproduce this comparison
 
-The comparison scripts archive the baseline in a temporary directory, compile both versions with the same toolchain and use the same inputs. Run in a Git clone with both commits available. Use `3763b45` for the original experiment or run from your current checkout to measure newer changes. Install Rust with the `wasm32-unknown-unknown` target, a C toolchain, Node and tar. The journal test uses BSD or GNU `/usr/bin/time`.
+The comparison scripts archive the baseline in a temporary directory, compile both versions with the same toolchain and use the same inputs. Run in a Git clone with both commits available. Use `3763b45` for the original experiment or run from your current checkout to measure newer changes. Install Rust with the `wasm32-unknown-unknown` target, a C toolchain, Node and tar. The [fixed browser inputs](../bench/fixtures/browser.json) hold only the replay, checkout and instrument cases used for timing. The journal test uses BSD or GNU `/usr/bin/time`.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
 base=43006006ed3042935c184eb717ec7a8c3bb0d47f
 npm ci --prefix tests/browser
 npm run browsers --prefix tests/browser
-./website/build.sh
+mkdir -p target
 node bench/compare.mjs "$base" > target/native.json
 node bench/history.mjs "$base" > target/journal.json
 export MIN_BATCH_MS=24
@@ -83,7 +83,6 @@ BROWSER=webkit node bench/browser.mjs "$base" > target/webkit.json
 BROWSER=firefox node bench/browser.mjs "$base" > target/firefox.json
 BROWSER=webkit MIN_BATCH_MS=96 ONLY_CASE=check node bench/browser.mjs "$base" > target/webkit-check.json
 CARGO_PROFILE_WEB_OPT_LEVEL=s node bench/browser.mjs "$base" > target/matched.json
-./website/build.sh
 ```
 
 Run on a quiet machine. Each comparison alternates which version runs first over five rounds. The interpreter tests choose batch sizes during warmup, targeting at least 8 ms natively and 24 ms in browsers. The tables use the median of five round medians, each taken over 31 batch means. The JSON preserves each round median in nanoseconds per operation. The journal comparison reports the median of five fresh processes per version, with elapsed time in microseconds and peak resident memory in bytes. A 10% reduction requires `after_ns <= 0.9 × before_ns` for that case. Check each workload independently.

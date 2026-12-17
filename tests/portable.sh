@@ -44,50 +44,48 @@ grep '"reason":"approval"' "$work/requests.jsonl"
 ./frag --app "$work/junior.sqlite" replay 1 | grep '"reused": 4'
 echo "The host verified all four recorded answers without inference."
 
-# Only source, public seed and a CLI are required for the static page target.
-./frag --app website/example.shr page --out "$work/native.html"
+# Compile a finite decision tree with the same sources on both hosts.
+./frag --app tests/fixtures/fire-drill/handoff.shr page --out "$work/native.html"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  -v "$PWD/website:/source:ro" -v "$work:/work" "$image" \
-  --app /source/example.shr page --out /work/linux.html
+  -v "$PWD/tests/fixtures/fire-drill:/source:ro" -v "$work:/work" "$image" \
+  --app /source/handoff.shr page --out /work/linux.html
 cmp "$work/native.html" "$work/linux.html"
-echo "Native and Linux checkout pages are byte-identical."
+echo "Native and Linux decision trees are byte-identical."
 
-# A checkpoint shared by the site has the same interpretation away from
-# the browser. The Linux process gets the public files and no writable disk.
-for team in Identity Checkout; do
-  answer=$(printf '{"team":"%s"}' "$team")
-  ./frag --app website/incident.shr playback website/incident.run.json \
-    --through 2 --answer "$answer" > "$work/native.json"
-  docker run --rm --network=none --read-only -v "$PWD/website:/source:ro" "$image" \
-    --app /source/incident.shr playback /source/incident.run.json \
-    --through 2 --answer "$answer" > "$work/linux.json"
+# Replay both a matching answer and a different one without a writable disk.
+for color in Mint Cobalt; do
+  answer=$(printf '{"color":"%s"}' "$color")
+  ./frag --app examples/browser/picker.shr playback examples/browser/picker.run.json \
+    --through 0 --answer "$answer" > "$work/native.json"
+  docker run --rm --network=none --read-only -v "$PWD/examples/browser:/source:ro" "$image" \
+    --app /source/picker.shr playback /source/picker.run.json \
+    --through 0 --answer "$answer" > "$work/linux.json"
   cmp "$work/native.json" "$work/linux.json"
 done
-echo "Both draft destinations replayed identically in network-disabled Linux."
+echo "Both swatches replayed identically in network-disabled Linux."
 
-# The same website source builds with the standalone site compiler in Linux.
-# Give both hosts the same Wasm bytes to isolate packaging from compiler flags.
-set -- --project /demos/box-office/=apps/box-office.shr \
-  --project /demos/fire-drill/=apps/fire-drill/checkout.shr \
-  --project /demos/fire-drill/=apps/fire-drill/handoff.shr \
-  --project /demos/fire-drill/=apps/fire-drill/impact.shr \
-  --project /demos/triage/=apps/triage.shr \
-  --project /demos/rollout/=apps/rollout.shr
-./frag --app website/home.shr site --out "$work/host-site" \
-  --checkpoint examples/on-call/review.shrun --checks examples/on-call --lab website/lab.shr \
-  --practice /compare/try/=website/shipping.shr \
-  --practice-recordings /compare/try/=website/shipping.recordings.json "$@" >/dev/null
+# Exercise all three browser runtimes with local fixtures. Mount only the
+# required inputs and reuse the same Wasm to isolate packaging differences.
+set -- --app tests/fixtures/recovery.shr site \
+  --checkpoint examples/on-call/review.shrun --checks examples/on-call \
+  --lab examples/browser/palette.shr \
+  --practice /try/=examples/frag/outbox.shr \
+  --practice-recordings /try/=tests/fixtures/outbox.recordings.json \
+  --project /cases/=tests/fixtures/fire-drill/checkout.shr \
+  --project /cases/=tests/fixtures/fire-drill/handoff.shr \
+  --project /cases/=tests/fixtures/fire-drill/impact.shr \
+  --project /inbox/=src/templates/inbox.shr
+./frag "$@" --out "$work/host-site" >/dev/null
 cp target/wasm32-unknown-unknown/web/shrapnel.wasm "$work/player.wasm"
 cp target/room-runtime/wasm32-unknown-unknown/web/shrapnel.wasm "$work/session.wasm"
 docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-  -v "$PWD/website:/source:ro" -v "$PWD/apps:/desk/apps:ro" -v "$PWD/examples/on-call:/fixture:ro" -v "$work:/work" "$image" \
-  --app /source/home.shr site --out /work/container-site \
-  --checkpoint /fixture/review.shrun --checks /fixture --lab /source/lab.shr \
-  --practice /compare/try/=/source/shipping.shr --session-wasm /work/session.wasm \
-  --practice-recordings /compare/try/=/source/shipping.recordings.json \
-  --wasm /work/host-site/assets/playback.wasm --player-wasm /work/player.wasm "$@" >/dev/null
+  -v "$PWD/tests/fixtures:/desk/tests/fixtures:ro" -v "$PWD/src/templates:/desk/src/templates:ro" \
+  -v "$PWD/examples/browser:/desk/examples/browser:ro" -v "$PWD/examples/frag:/desk/examples/frag:ro" \
+  -v "$PWD/examples/on-call:/desk/examples/on-call:ro" -v "$work:/work" "$image" \
+  "$@" --out /work/container-site --session-wasm /work/session.wasm \
+  --wasm /work/host-site/assets/playback.wasm --player-wasm /work/player.wasm >/dev/null
 diff -qr "$work/host-site" "$work/container-site"
-echo "Linux and the native CLI emitted identical sites and demos from the same inputs."
+echo "Linux and the native CLI emitted identical browser bundles."
 
 # This directory starts with just the damaged, public checkpoint. No source
 # checkout, original journal, model or network is mounted in the new machine.
@@ -156,16 +154,16 @@ docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/t
 docker run --rm --read-only --network=none --tmpfs /desk/apps:ro --tmpfs /desk/target:ro \
   --user "$(id -u):$(id -g)" -v "$work:/work" "$image" --app @embedded \
   record "A late batch invalidates the original draft" --out /work/record.sqlite
-./frag --app apps/fire-drill/live.shr compare --from "$work/record.sqlite" | grep '"matched_events": 4'
+./frag --app tests/fixtures/fire-drill/live.shr compare --from "$work/record.sqlite" | grep '"matched_events": 4'
 echo "The native candidate matched all four decisions recorded in Linux."
 
 # A browser-compatible checkpoint needs no database. Give an isolated native
 # agent only the original choice and compare the resulting run on the host.
-checkout=apps/fire-drill/checkout.shr
+checkout=tests/fixtures/fire-drill/checkout.shr
 ./frag --app "$checkout" play 2 --save "$work/turn.json" >/dev/null
 docker_player() {
   docker run --rm --network=none --read-only --user "$(id -u):$(id -g)" \
-    -v "$PWD/apps:/desk/apps:ro" -v "$work:/work" "$image" --app "$checkout" "$@"
+    -v "$PWD/tests/fixtures:/desk/tests/fixtures:ro" -v "$work:/work" "$image" --app "$checkout" "$@"
 }
 docker_player play --agent --from /work/turn.json 2 2 --save /work/agent.json >/dev/null
 ./frag --app "$checkout" play --from "$work/agent.json" | grep '"Payment requests": 1'
@@ -173,8 +171,8 @@ docker_player play --agent --from /work/turn.json 2 2 --save /work/agent.json >/
 echo "Linux finished the payment review. The original host reconstructed its ledger."
 
 # The image carries the portable interpreter too. No compiler or network is needed.
-docker_player pack --title "Fire Drill" --with apps/fire-drill/handoff.shr \
-  --with apps/fire-drill/impact.shr --out /work/index.html
+docker_player pack --title "Fire Drill" --with tests/fixtures/fire-drill/handoff.shr \
+  --with tests/fixtures/fire-drill/impact.shr --out /work/index.html
 PLAYER="$work/index.html" node --test tests/player.mjs
 
 # A second copy is served by the networked, keyed room adapter on loopback.

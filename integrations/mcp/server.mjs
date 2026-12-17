@@ -12,7 +12,7 @@ function recovery() {
   if(flag!=='--recover'||!path||!digest||process.argv.length!==5) {
     throw new Error('Usage: --recover CHECKPOINT EXPECTED_SHA256');
   }
-  const wasm=process.env.SHR_PLAYBACK_WASM || new URL('../../target/landing/assets/playback.wasm',import.meta.url);
+  const wasm=process.env.SHR_PLAYBACK_WASM || new URL('../../target/site-runtime/wasm32-unknown-unknown/web/shrapnel.wasm',import.meta.url);
   return {inspect:recoveryTool(z,{wasm:readFileSync(wasm),checkpoint:readFileSync(path),digest})};
 }
 

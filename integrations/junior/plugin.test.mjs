@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {join} from 'node:path';
+import {playerFile,recoverySite} from '../../tests/web-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -8,7 +10,7 @@ import {fireDrillPlugin,shrapnelRoomPlugin,shrapnelRecoveryPlugin} from './index
 import {start,members,send} from '../../tests/host.mjs';
 
 const root = fileURLToPath(new URL('../../',import.meta.url));
-const html = readFileSync(root+'site/index.html','utf8');
+const html = readFileSync(playerFile(),'utf8');
 const plugin = fireDrillPlugin({html});
 const tool = plugin.hooks.tools().play;
 const invoke = data => tool.execute(tool.prepareArguments(data));
@@ -16,8 +18,8 @@ const play = (picks,runJson) => invoke({exercise:'Checkout',picks,runJson});
 
 test('Junior can inspect a pinned repair without the source table, tools or approval power',async()=>{
   const options={
-    wasm:readFileSync(root+'target/landing/assets/playback.wasm'),
-    checkpoint:readFileSync(root+'target/landing/example.shrun'),
+    wasm:readFileSync(join(recoverySite(),'assets/playback.wasm')),
+    checkpoint:readFileSync(join(recoverySite(),'example.shrun')),
     digest:'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2'
   };
   const tools=shrapnelRecoveryPlugin(options).hooks.tools();
@@ -47,7 +49,7 @@ test('Junior can run every supplied example in the same artifact as a person',as
       const picks = [];
       let frame = await invoke({exercise});
       for (const decision of run.steps) {
-        const path = root+'apps/fire-drill/'+exercise.toLowerCase()+'.shr';
+        const path = root+'tests/fixtures/fire-drill/'+exercise.toLowerCase()+'.shr';
         const cli = JSON.parse(execFileSync(root+'target/debug/frag',
           ['--app',path,'play','--agent',...picks.map(String)]));
         const next = cli.choices.findIndex(c=>c.decision.action === decision.action &&
@@ -145,7 +147,7 @@ test('agent origin and credentials are selected outside tool input',() => {
 });
 
 test('Junior sees typed evidence and can submit a genuine false boolean',async t => {
-  const {url} = await start(t,{app:'apps/triage.shr'});
+  const {url} = await start(t,{app:'src/templates/inbox.shr'});
   const {observe,propose} = shrapnelRoomPlugin({url,demo:true}).hooks.tools();
   const call = (tool,args = {}) => tool.execute(tool.prepareArguments(args));
   const data = await call(observe);

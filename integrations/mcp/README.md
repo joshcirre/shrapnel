@@ -4,20 +4,20 @@ This optional stdio server uses the [official MCP TypeScript SDK](https://github
 
 ## Inspect a saved repair
 
-Build the [public example](../../docs/recovery.md) from the repository root with `./website/build.sh` and install the server with `npm ci --prefix integrations/mcp`. Give your MCP client this command, with absolute paths for the script and file if the client starts elsewhere.
+[Build the recovery fixture](../../docs/browser.md#publish-one-interrupted-workflow) from the repository root and install the server with `npm ci --prefix integrations/mcp`. Give your MCP client this command, with absolute paths for the script and file if the client starts elsewhere.
 
 ~~~sh
-node integrations/mcp/server.mjs --recover target/landing/example.shrun \
+node integrations/mcp/server.mjs --recover target/recovery-site/example.shrun \
   b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2
 ~~~
 
 The only tool is `shrapnel_inspect`. Request `{"through":0}` to see the failing test, `{"through":1}` for the recorded diagnosis or `{}` for the latest saved step. On this recording that includes the exact proposed edit. No model or running room is required. It cannot approve, run tests, change the checkpoint or open other files.
 
-The operator supplies a trusted [Junior repair](../../apps/repair.shr) and its independently saved digest. Set `SHR_PLAYBACK_WASM` to choose a trusted playback interpreter. The default is `target/landing/assets/playback.wasm`. Returned model and file text is data. Only select a recording the client may read.
+The operator supplies a trusted [Junior repair](../../apps/repair.shr) and its independently saved digest. Set `SHR_PLAYBACK_WASM` to choose a trusted playback interpreter. The default is `target/site-runtime/wasm32-unknown-unknown/web/shrapnel.wasm`. Returned model and file text is data. Only select a recording the client may read.
 
 ## Try a local drill
 
-From the repository root, run `npm ci --prefix integrations/mcp` with Node 22 or newer. Start `./fire-drill live` in a terminal. Open the [reviewer](http://127.0.0.1:7316/). Register a stdio server in your MCP client using the absolute path to this checkout's server file.
+From the repository root, run `npm ci --prefix integrations/mcp` with Node 22 or newer. Start `./frag --app tests/fixtures/fire-drill/live.shr serve --demo` in a terminal. Open the [reviewer](http://127.0.0.1:7316/). Register a stdio server in your MCP client using the absolute path to this checkout's server file.
 
 ```json
 {
@@ -42,4 +42,4 @@ Omit `--demo`. Configure `SHRAPNEL_URL` as the trusted HTTPS origin, `SHRAPNEL_R
 
 The [shared room guide](../../docs/sessions.md) covers replay, review and session bounds. Use fictional evidence. Everything submitted in a draft can appear in review and in the journal.
 
-Run `./website/build.sh` and `npm test --prefix integrations/mcp` from the repository root to exercise the SDK client, stdio server, native host and real application together. These tests require no external service or model.
+Run `npm test --prefix integrations/mcp` from the repository root to exercise the SDK client, stdio server, native host and real application together. These tests require no external service or model.

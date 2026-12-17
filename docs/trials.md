@@ -1,13 +1,13 @@
 # Give the agent the next turn
 
-The [live drill](../apps/fire-drill/live.shr) contains an ordinary regression test. It describes an agent draft, new evidence from a human, a revised draft and a human approval. `test` follows the written decisions. `trial` replaces the agent turns with answers from your process. The same human actions and assertions run in both modes.
+The [live drill](../tests/fixtures/fire-drill/live.shr) contains an ordinary regression test. It describes an agent draft, new evidence from a human, a revised draft and a human approval. `test` follows the written decisions. `trial` replaces the agent turns with answers from your process. The same human actions and assertions run in both modes.
 
 ## See the difference locally
 
 Run from the repository root with Rustup, a C toolchain and Node. Use fresh filenames for each comparison.
 
 ```sh
-./fire-drill trial --list
+./frag --app tests/fixtures/fire-drill/live.shr trial --list
 node examples/responder.mjs --save target/recount.sqlite
 node examples/responder.mjs --freeze --save target/frozen.sqlite
 ```
@@ -23,7 +23,7 @@ Open [the failed run](http://127.0.0.1:7317). The original draft remains pending
 
 ## Run alongside a reviewer
 
-Start `./fire-drill live` in a terminal. Open [the review room](http://127.0.0.1:7316/) as Lead. Start at step zero with an empty queue. If the incident is finished, use **Try another path** to create a fresh room from the beginning.
+Start `./frag --app tests/fixtures/fire-drill/live.shr serve --demo` in a terminal. Open [the review room](http://127.0.0.1:7316/) as Lead. Start at step zero with an empty queue. If the incident is finished, use **Try another path** to create a fresh room from the beginning.
 
 In another terminal, run `node examples/responder.mjs --live`. Use `SHRAPNEL_ROOM=take-1 node examples/responder.mjs --live` if you made a room called `take-1`. The script accepts a different loopback origin through `SHRAPNEL_DEMO_URL`. It does not use a model, a membership file or the reference scenario.
 
@@ -40,7 +40,7 @@ The example leaves an existing draft alone. It also stops if someone else replac
 Launch the following command as a child process. Read and write one UTF-8 JSON object per line. Keep diagnostics on stderr. An agent only needs the data from the current `turn`. Keep the source, scenario names, reference actions and file paths in the harness.
 
 ```sh
-./fire-drill trial --scenario "A late batch invalidates the original draft"
+./frag --app tests/fixtures/fire-drill/live.shr trial --scenario "A late batch invalidates the original draft"
 ```
 
 The host sends a `turn` with a one-based `turn` number, `attempt` and `observation`. Each observation has the same shape as a shared agent's [observe response](sessions.md#agent-protocol), with form defaults removed. Use the current `at` and the offered choice number or unique action name. Include every editable field. For example, these are two valid replies to this particular scenario.

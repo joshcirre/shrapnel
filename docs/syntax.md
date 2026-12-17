@@ -121,4 +121,4 @@ Files beginning with `workspace Name {` keep the original brace syntax. Existing
 
 Both use `table`, `struct`, `enum`, `fn`, `if`, `else`, `for`, `component`, `example` and `expect`. Use `import helpers` for a sibling `helpers.shr` containing functions, components and types. A `shard` is a piece of a [saved run](recovery.md), so reusable UI stays a `component`.
 
-See a [working form](../apps/triage.shr), [compiler queries](inspection.md), [browser controls](browser.md) and the [reference for types, permissions and providers](workflows.md#language-reference).
+See a [working form](../src/templates/inbox.shr), [compiler queries](inspection.md), [browser controls](browser.md) and the [reference for types, permissions and providers](workflows.md#language-reference).

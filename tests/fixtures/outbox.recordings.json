@@ -1,0 +1,44 @@
+{
+  "approval": {
+    "digest": "b22fc30bf4bfdb8b3df6691d50f0816e05f4ab8517203f5fbb6a1c04fc392439",
+    "events": 2,
+    "fingerprint": "6cf97c695d1cadbb9d6747242085747fa66073c6497e08e5334f241a84aac314",
+    "format": "shrapnel.recording/1",
+    "steps": [
+      {
+        "actor": {
+          "id": "Agent",
+          "role": "agent"
+        },
+        "digest": "a815732d1827c62846623c19fc603fee5d8cc849b2aba075017ce772428edc1b",
+        "request": {
+          "action": {
+            "choice": 1,
+            "kind": "choose"
+          },
+          "at": 0,
+          "id": "step-0",
+          "room": "main"
+        },
+        "seq": 1
+      },
+      {
+        "actor": {
+          "id": "Reviewer",
+          "role": "reviewer"
+        },
+        "digest": "b22fc30bf4bfdb8b3df6691d50f0816e05f4ab8517203f5fbb6a1c04fc392439",
+        "request": {
+          "action": {
+            "kind": "approve",
+            "proposal": 1
+          },
+          "at": 1,
+          "id": "step-1",
+          "room": "main"
+        },
+        "seq": 2
+      }
+    ]
+  }
+}

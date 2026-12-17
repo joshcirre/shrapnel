@@ -19,7 +19,7 @@ fn shared_modules_select_their_importers_and_failures_are_retried() {
     let root = tmp.path();
     let apps = root.join("apps");
     fs::create_dir(&apps).unwrap();
-    for entry in fs::read_dir("apps/fire-drill").unwrap() {
+    for entry in fs::read_dir("tests/fixtures/fire-drill").unwrap() {
         let entry = entry.unwrap();
         fs::copy(entry.path(), apps.join(entry.file_name())).unwrap();
     }

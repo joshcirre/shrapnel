@@ -59,13 +59,13 @@ fn main() {
         eprintln!("Use cargo run --release --example measure");
         std::process::exit(2);
     }
-    let checkout = compile_file(Path::new("apps/fire-drill/checkout.shr")).unwrap();
+    let checkout = compile_file(Path::new("tests/fixtures/fire-drill/checkout.shr")).unwrap();
     let source = checkout.source.clone();
-    let seed = fs::read_to_string("apps/fire-drill/checkout.seed.json").unwrap();
+    let seed = fs::read_to_string("tests/fixtures/fire-drill/checkout.seed.json").unwrap();
     let checkout = player(checkout, &seed);
     let rollout = player(
-        compile_file(Path::new("apps/rollout.shr")).unwrap(),
-        &fs::read_to_string("apps/rollout.seed.json").unwrap(),
+        compile_file(Path::new("tests/fixtures/rollout.shr")).unwrap(),
+        &fs::read_to_string("tests/fixtures/rollout.seed.json").unwrap(),
     );
     let small = compile(SMALL).unwrap();
     let data = (1..=1000)

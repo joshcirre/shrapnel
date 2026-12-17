@@ -3,10 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test player.mjs live.mjs page.mjs junior.mjs",
+    "test": "node --test player.mjs live.mjs junior.mjs",
     "test:junior": "node --test junior.mjs",
     "test:incident": "node --test incident.mjs",
-    "test:page": "node --test page.mjs",
     "test:live": "node --test live.mjs",
     "browsers": "playwright-core install chromium firefox webkit"
   },

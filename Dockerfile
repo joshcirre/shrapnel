@@ -19,7 +19,7 @@ RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build
 RUN RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/build=/shrapnel" \
     cargo build --locked --profile web --lib --no-default-features --features playback \
       --target wasm32-unknown-unknown --target-dir target/site-runtime
-ARG SHRAPNEL_EMBED=apps/fire-drill/live.shr
+ARG SHRAPNEL_EMBED=tests/fixtures/fire-drill/live.shr
 ARG SHRAPNEL_REVISION
 RUN SHRAPNEL_WEB_TARGET=/build/target SHRAPNEL_EMBED="$SHRAPNEL_EMBED" \
     cargo build --locked --profile dist --features embed --bin frag && \

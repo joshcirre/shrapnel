@@ -1,5 +1,5 @@
-// Compare two Shrapnel interpreters through the exact landing-page bridge.
-// Run ./website/build.sh and install tests/browser first. No server or network.
+// Compare two interpreters using fixed replay, checkout and instrument inputs.
+// Use the same bridge as the browser compiler. No website build is required.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -18,9 +18,7 @@ const rounds=5;
 const minBatchMs=Number(process.env.MIN_BATCH_MS??8);
 const only=process.env.ONLY_CASE||null;
 assert.ok(Number.isInteger(minBatchMs) && minBatchMs>=1 && minBatchMs<=1000);
-const html=readFileSync('target/landing/index.html','utf8');
-const template=html.match(/<template data-shrapnel[^>]*>[\s\S]*?<\/template>/)?.[0];
-assert.ok(template,'Run ./website/build.sh first');
+const inputs=JSON.parse(readFileSync('bench/fixtures/browser.json','utf8'));
 const bridge=readFileSync('src/browser/runtime.js','utf8');
 
 function build(cwd) {
@@ -48,12 +46,10 @@ try {
     for(const side of order) {
       const page=await browser.newPage();
       await page.context().setOffline(true);
-      await page.setContent(template);
       await page.addScriptTag({content:bridge});
       console.error(name,round+1,'/',rounds,side);
-      const samples=await page.evaluate(async ({wasm,minBatchMs,only})=>{
-        window.LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.textContent);
-        LAB.wasm=wasm;
+      const samples=await page.evaluate(async ({inputs,wasm,minBatchMs,only})=>{
+        window.LAB={...inputs,wasm};
         const engine=await loadInterpreter();
         const purchase=engine.player(LAB.comparison.file);
         const music=engine.player(LAB.timeline.instrument.file);
@@ -85,7 +81,7 @@ try {
           measurements[key]={result,times};
         }
         return measurements;
-      },{wasm:deflateSync(modules[side]).toString('base64'),minBatchMs,only});
+      },{inputs,wasm:deflateSync(modules[side]).toString('base64'),minBatchMs,only});
       assert.ok(Object.keys(samples).length,'Unknown ONLY_CASE');
       await page.close();
       for(const [key,{result,times}] of Object.entries(samples)) {

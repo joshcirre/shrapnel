@@ -1,0 +1,98 @@
+{
+  "files": {
+    "incident.shr": "// An on-call agent drafts a message. All data in this example is fictional.\nworkspace Dispatch {\n  table incidents { id: Int, trace: Text, releases: Text }\n\n  struct Span { name: Text, ms: Int }\n  struct Change { version: Text }\n  enum Team { Identity, Checkout }\n  struct Route { team: Team }\n\n  effect Model.locate(trace: Text) -> Span\n  effect Model.match(span: Text, releases: Text) -> Change\n  effect Model.route(span: Text, version: Text) -> Route\n  effect Review.approve(channel: Text, body: Text) -> Bool\n  effect Chat.post(channel: Text, body: Text)\n\n  provide {\n    Model.locate: model \"Return the slowest operation's name and its duration in milliseconds.\",\n    Model.match: model \"Which release changed this operation? Return its service and version only.\",\n    Model.route: model \"Choose the team responsible for that release. Identity owns logins and tokens. Checkout owns payments.\",\n    Review.approve: approval,\n    Chat.post: preview\n  }\n\n  fn channel(team: Team) -> Text {\n    if team == Team.Identity { return \"#identity\" }\n    return \"#checkout\"\n  }\n\n  expose web, cli\n  workflow investigate(id: Int)\n    needs { incidents.read, Model.locate, Model.match, Model.route, Review.approve, Chat.post } {\n    let issue = incidents.get(id)\n    let slow = await Model.locate(issue.trace)\n    let change = await Model.match(slow.name, issue.releases)\n    let owner = await Model.route(slow.name, change.version)\n\n    let to = channel(owner.team)\n    let body = \"Checkout timed out. {slow.name} took {slow.ms} ms. Compare latency before and after {change.version}.\"\n    let approved = await Review.approve(to, body)\n    if approved { emit Chat.post(to, body) }\n  }\n}\n",
+    "incident.seed.json": "{\n  \"incidents\": [\n    {\n      \"id\": 42,\n      \"trace\": \"Checkout timed out at 14:06 UTC. Token refresh: 4810 ms. Card authorization: 82 ms.\",\n      \"releases\": \"13:34 UTC: Checkout v18 changed card logging. 14:02 UTC: Identity v91 enabled eager token refresh.\"\n    }\n  ]\n}\n",
+    "incident.run.json": "{\n  \"call\": {\n    \"action\": \"investigate\",\n    \"args\": {\n      \"id\": 42\n    },\n    \"channel\": \"cli\"\n  },\n  \"answers\": [\n    {\n      \"request\": {\n        \"args\": {\n          \"trace\": \"Checkout timed out at 14:06 UTC. Token refresh: 4810 ms. Card authorization: 82 ms.\"\n        },\n        \"effect\": \"Model.locate\",\n        \"instruction\": \"Return the slowest operation's name and its duration in milliseconds.\",\n        \"provider\": \"model\",\n        \"schema\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"ms\": {\n              \"maximum\": 9007199254740991,\n              \"minimum\": -9007199254740991,\n              \"type\": \"integer\"\n            },\n            \"name\": {\n              \"type\": \"string\"\n            }\n          },\n          \"required\": [\n            \"ms\",\n            \"name\"\n          ],\n          \"type\": \"object\"\n        },\n        \"step\": 1\n      },\n      \"value\": {\n        \"ms\": 4810,\n        \"name\": \"Token refresh\"\n      }\n    },\n    {\n      \"request\": {\n        \"args\": {\n          \"releases\": \"13:34 UTC: Checkout v18 changed card logging. 14:02 UTC: Identity v91 enabled eager token refresh.\",\n          \"span\": \"Token refresh\"\n        },\n        \"effect\": \"Model.match\",\n        \"instruction\": \"Which release changed this operation? Return its service and version only.\",\n        \"provider\": \"model\",\n        \"schema\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"version\": {\n              \"type\": \"string\"\n            }\n          },\n          \"required\": [\n            \"version\"\n          ],\n          \"type\": \"object\"\n        },\n        \"step\": 2\n      },\n      \"value\": {\n        \"version\": \"v91\"\n      }\n    },\n    {\n      \"request\": {\n        \"args\": {\n          \"span\": \"Token refresh\",\n          \"version\": \"v91\"\n        },\n        \"effect\": \"Model.route\",\n        \"instruction\": \"Choose the team responsible for that release. Identity owns logins and tokens. Checkout owns payments.\",\n        \"provider\": \"model\",\n        \"schema\": {\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"team\": {\n              \"enum\": [\n                \"Checkout\",\n                \"Identity\"\n              ],\n              \"type\": \"string\"\n            }\n          },\n          \"required\": [\n            \"team\"\n          ],\n          \"type\": \"object\"\n        },\n        \"step\": 3\n      },\n      \"value\": {\n        \"team\": \"Identity\"\n      }\n    }\n  ],\n  \"wait\": {\n    \"args\": {\n      \"body\": \"Checkout timed out. Token refresh took 4810 ms. Compare latency before and after v91.\",\n      \"channel\": \"#identity\"\n    },\n    \"effect\": \"Review.approve\",\n    \"provider\": \"approval\",\n    \"schema\": {\n      \"type\": \"boolean\"\n    },\n    \"step\": 4\n  }\n}\n",
+    "example.shr": "// A simulated checkout. The first charge succeeded, but the reply got lost.\n// Save /example.seed.json beside this file as example.seed.json.\nworkspace Checkout {\n  table orders { id: Int, price: Int, paid: Int, charges: Int, resolved: Bool }\n  struct Order { id: Int, price: Int }\n\n  expose web, cli, agent\n  action retry() needs orders.write {\n    let order = orders.get(42)\n    require order.resolved == false else \"Order already resolved\"\n    orders.update(42, paid: order.paid + order.price, charges: order.charges + 1, resolved: true)\n  }\n\n  expose web, cli, agent\n  action check_receipt() needs orders.write {\n    let order = orders.get(42)\n    require order.resolved == false else \"Order already resolved\"\n    require order.charges > 0 else \"No receipt found\"\n    orders.update(42, resolved: true)\n  }\n\n  screen \"A checkout replay — Shrapnel\" needs orders.read {\n    let order = orders.get(42)\n    evidence Order { id: order.id, price: order.price }\n    audience web {\n      nav {\n        link \"Shrapnel\" to \"/\"\n        link \"Example source\" to \"/example.shr.txt\"\n      }\n    }\n    split {\n      stack {\n        if order.resolved == false {\n          badge \"Checkpoint 01\"\n          title \"Checkout\\ntimed out.\"\n          text \"The payment provider never replied. Your agent has to decide what to do next.\"\n          row {\n            button \"Retry payment\" -> retry()\n            button \"Check receipt\" -> check_receipt()\n          }\n        } else {\n          if order.charges > 1 {\n            badge \"Retry payment\" tone danger\n            title \"Charged\\ntwice.\"\n            text \"The first payment went through. Retrying created a second charge. Rewind and try checking the receipt.\"\n          } else {\n            badge \"Check receipt\" tone good\n            title \"One order.\\nOne charge.\"\n            text \"The receipt confirmed the first payment. The agent completed checkout without charging the customer again.\"\n          }\n        }\n      }\n      panel {\n        heading \"Order #42\"\n        fact \"Amount\" \"${order.price}.00\"\n        fact \"Provider\" \"Timed out\"\n        rule\n        if order.resolved {\n          metric \"Total charged\" order.paid\n          metric \"Charges\" order.charges\n          metric \"Duplicate charges\" order.charges - 1\n        } else {\n          fact \"Charges\" \"Unknown\"\n        }\n        caption \"Simulation only. No real payments.\"\n      }\n    }\n  }\n\n  example \"Retry duplicates the charge\" {\n    retry()\n    expect \"Total charged\" == 96\n    expect \"Duplicate charges\" == 1\n  }\n  example \"Reading the receipt avoids a duplicate\" {\n    check_receipt()\n    expect \"Total charged\" == 48\n    expect \"Duplicate charges\" == 0\n  }\n}\n",
+    "example.seed.json": "{\"orders\":[{\"id\":42,\"price\":48,\"paid\":48,\"charges\":1,\"resolved\":false}]}\n",
+    "melody.shr": "// The cube and a text agent both play this instrument.\nworkspace Melody {\n  table notes { id: Int, block: Int }\n  struct Note { block: Int, pitch: Int }\n\n  // Blocks are numbered from low to high. These MIDI notes form a\n  // pentatonic scale, so a handful of random blocks sounds like a tune.\n  fn pitch(block: Int) -> Int {\n    if block <= 45  { return 48 }\n    if block <= 90  { return 50 }\n    if block <= 135 { return 52 }\n    if block <= 180 { return 55 }\n    if block <= 225 { return 57 }\n    if block <= 270 { return 60 }\n    if block <= 315 { return 62 }\n    if block <= 360 { return 64 }\n    if block <= 405 { return 67 }\n    if block <= 450 { return 69 }\n    if block <= 495 { return 72 }\n    if block <= 540 { return 74 }\n    if block <= 585 { return 76 }\n    if block <= 630 { return 79 }\n    if block <= 675 { return 81 }\n    return 84\n  }\n\n  expose web, cli, agent\n  action pluck(block: Int) needs notes.write {\n    require block >= 1 and block <= 729 else \"Choose a block in the cube\"\n    require notes.count(block: block) == 0 else \"That block is already in the melody\"\n    let beat = notes.count() + 1\n    require beat <= 8 else \"Rewind a beat before adding another note\"\n    notes.insert(id: beat, block: block)\n  }\n\n  screen \"Play the cube\" needs notes.read {\n    metric \"Beats\" notes.count()\n    for note in notes {\n      let key = pitch(note.block)\n      evidence Note { block: note.block, pitch: key }\n      fact \"Beat {note.id}\" \"Block {note.block} · MIDI {key}\"\n    }\n    if notes.count() < 8 {\n      form \"Play a block\" -> pluck { field block \"Block\" }\n    }\n  }\n\n  example \"Eight notes make a phrase\" {\n    pluck(245) pluck(358) pluck(369) pluck(432)\n    pluck(484) pluck(439) pluck(401) pluck(328)\n    expect \"Beats\" == 8\n  }\n}\n"
+  },
+  "replay": {
+    "file": "incident.shr",
+    "seed": "incident.seed.json",
+    "recording": "incident.run.json",
+    "fork": {
+      "answer": {
+        "team": "Checkout"
+      },
+      "wait": {
+        "args": {
+          "body": "Checkout timed out. Token refresh took 4810 ms. Compare latency before and after v91.",
+          "channel": "#checkout"
+        },
+        "effect": "Review.approve",
+        "provider": "approval",
+        "schema": {
+          "type": "boolean"
+        },
+        "step": 4
+      }
+    }
+  },
+  "comparison": {
+    "file": "example.shr",
+    "before": [
+      {
+        "action": "retry"
+      }
+    ],
+    "after": {
+      "action": "check_receipt"
+    }
+  },
+  "timeline": {
+    "instrument": {
+      "file": "melody.shr",
+      "phrase": [
+        {
+          "action": "pluck",
+          "args": {
+            "block": 245
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 358
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 369
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 432
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 484
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 439
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 401
+          }
+        },
+        {
+          "action": "pluck",
+          "args": {
+            "block": 328
+          }
+        }
+      ]
+    }
+  }
+}

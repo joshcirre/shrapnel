@@ -87,52 +87,52 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     assert.doesNotMatch(hosted,/unsafe-inline/);
     const practice=['--app','editor.shr','site','--out','desk','--practice'];
     const trap='</script><script>throw Error("Unexpected script")</script>';
-    const source=(await readFile(join(root,'website','shipping.shr'),'utf8'))+'\n// '+trap+'\n';
-    await writeFile(join(cwd,'labels.shr'),source);
-    await copyFile(join(root,'website','shipping.seed.json'),join(cwd,'labels.seed.json'));
-    const resultPage=run([...practice,'/try/=labels.shr']);
-    assert.deepEqual(resultPage.practice,{'/try/':'Shipping'});
+    const source=(await readFile(join(root,'examples/frag/outbox.shr'),'utf8'))+'\n// '+trap+'\n';
+    await writeFile(join(cwd,'outbox.shr'),source);
+    await copyFile(join(root,'examples/frag/outbox.seed.json'),join(cwd,'outbox.seed.json'));
+    const resultPage=run([...practice,'/try/=outbox.shr']);
+    assert.deepEqual(resultPage.practice,{'/try/':'Outbox'});
     const practicePage=await readFile(join(cwd,'desk','try','index.html'),'utf8');
     assert.ok(!practicePage.includes(trap));
     assert.doesNotMatch(practicePage,/unsafe-inline|<script[^>]* src=|href="\/style\.css"/);
     const practiceData=JSON.parse(practicePage.match(/id="room-data">([^<]+)<\/script>/)[1]);
     assert.equal(practiceData.image.source,source);
-    assert.equal(practiceData.scenarios.length,8);
+    assert.equal(practiceData.scenarios.length,1);
     assert.deepEqual(practiceData.recordings,{});
     assert.deepEqual(Object.keys(practiceData.image).sort(),['grants','seed','source']);
     const roomRuntime=Buffer.from(practicePage.match(/id="room-wasm">([^<]+)<\/script>/)[1],'base64');
     assert.ok(roomRuntime.equals(runtime));
-    const samples=JSON.parse(await readFile(join(root,'website','shipping.recordings.json'),'utf8'));
-    // Replay uses the compiled program. The extra comment in labels.shr is
+    const samples=JSON.parse(await readFile(join(root,'tests/fixtures/outbox.recordings.json'),'utf8'));
+    // Replay uses the compiled program. The extra comment in outbox.shr is
     // harmless, but changing even an unrelated row in the seed is not.
     await writeFile(join(cwd,'other.shr'),source);
-    const otherSeed=JSON.parse(await readFile(join(cwd,'labels.seed.json'),'utf8'));
-    otherSeed.addresses[1].street='12 Hill St';
+    const otherSeed=JSON.parse(await readFile(join(cwd,'outbox.seed.json'),'utf8'));
+    otherSeed.notes.push({id:2,ready:false});
     await writeFile(join(cwd,'other.seed.json'),JSON.stringify(otherSeed));
     const sampleOptions=['--practice-recordings','/try/=samples.json'];
     await writeFile(join(cwd,'samples.json'),JSON.stringify(samples));
-    const publicRoom=[...practice,'/try/=labels.shr',...sampleOptions];
-    run(['--app','editor.shr','site','--out','with-samples','--practice','/try/=labels.shr',...sampleOptions]);
+    const publicRoom=[...practice,'/try/=outbox.shr',...sampleOptions];
+    run(['--app','editor.shr','site','--out','with-samples','--practice','/try/=outbox.shr',...sampleOptions]);
     const html=await readFile(join(cwd,'with-samples','try','index.html'),'utf8');
     const data=JSON.parse(html.match(/id="room-data">([^<]+)<\/script>/)[1]);
     assert.deepEqual(Object.keys(data.recordings).sort(),Object.keys(samples).sort());
-    assert.deepEqual(JSON.parse(data.recordings.address),samples.address);
+    assert.deepEqual(JSON.parse(data.recordings.approval),samples.approval);
     for (const args of [
       ['/try/=private.sqlite'],['/try/=@embedded'],['/try/=app.shr'],
       ['/try/=other.shr',...sampleOptions],
-      ['/try/=labels.shr',...sampleOptions,...sampleOptions],
-      ['/try/=labels.shr','--practice-recordings','/missing/=samples.json'],
-      ['/try/=labels.shr','--practice-recordings','/try/=private.sqlite'],
-      ['/try/=labels.shr','--practice','/try/=labels.shr'],
-      ['/try/=labels.shr','--project','/try/=app.shr'],
-      ['/assets/demo/=labels.shr'],['/../demo/=labels.shr']
+      ['/try/=outbox.shr',...sampleOptions,...sampleOptions],
+      ['/try/=outbox.shr','--practice-recordings','/missing/=samples.json'],
+      ['/try/=outbox.shr','--practice-recordings','/try/=private.sqlite'],
+      ['/try/=outbox.shr','--practice','/try/=outbox.shr'],
+      ['/try/=outbox.shr','--project','/try/=app.shr'],
+      ['/assets/demo/=outbox.shr'],['/../demo/=outbox.shr']
     ]) {
       const failure=spawnSync(binary,[...practice,...args],{cwd,env,encoding:'utf8'});
       assert.ok(failure.status>0,JSON.stringify(args));
     }
-    for(const invalid of [{}, {'../path':samples.address},
-      {broken:{...samples.address,steps:[]}}, {bad:{...samples.address,digest:'f'.repeat(64)}},
-      {private:{...samples.address,credential:'not a public recording'}}]) {
+    for(const invalid of [{}, {'../path':samples.approval},
+      {broken:{...samples.approval,steps:[]}}, {bad:{...samples.approval,digest:'f'.repeat(64)}},
+      {private:{...samples.approval,credential:'not a public recording'}}]) {
       await writeFile(join(cwd,'samples.json'),JSON.stringify(invalid));
       assert.ok(spawnSync(binary,publicRoom,{cwd,env,encoding:'utf8'}).status>0);
     }
@@ -171,8 +171,8 @@ test('a single executable builds and serves a new app outside its checkout',asyn
       ['--app','editor.shr','site','--wasm','offline.wasm'],
       [...project,'/inbox/=app.shr','--player-wasm','public/assets/playback.wasm'],
       [...project,'/inbox/=app.shr','--player-wasm','worker/shrapnel.wasm'],
-      [...practice,'/try/=labels.shr','--session-wasm','offline.wasm'],
-      [...practice,'/try/=labels.shr','--session-wasm','public/assets/playback.wasm'],
+      [...practice,'/try/=outbox.shr','--session-wasm','offline.wasm'],
+      [...practice,'/try/=outbox.shr','--session-wasm','public/assets/playback.wasm'],
       ['--app','editor.shr','site','--wasm','worker/shrapnel.wasm']
     ]) {
       const result = spawnSync(binary,args,{cwd,env,encoding:'utf8'});

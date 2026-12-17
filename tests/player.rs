@@ -6,8 +6,8 @@ use shrapnel::{
 };
 use std::{fs, path::Path, process::Command};
 
-const CHECKOUT: &str = "apps/fire-drill/checkout.shr";
-const HANDOFF: &str = "apps/fire-drill/handoff.shr";
+const CHECKOUT: &str = "tests/fixtures/fire-drill/checkout.shr";
+const HANDOFF: &str = "tests/fixtures/fire-drill/handoff.shr";
 
 fn player(path: &str) -> Player {
     let path = Path::new(path);
@@ -210,7 +210,7 @@ fn run_import_uses_a_pinned_seed_and_the_actual_buttons_at_each_checkpoint() {
     assert!(p.play(request(too_many), "web").is_err());
     let app = compile_file(Path::new(CHECKOUT)).unwrap();
     let mut state = app
-        .seed(include_str!("../apps/fire-drill/checkout.seed.json"))
+        .seed(include_str!("fixtures/fire-drill/checkout.seed.json"))
         .unwrap();
     state
         .get_mut("provider")
@@ -346,7 +346,7 @@ fn authored_examples_fail_when_the_expected_ledger_changes_or_a_button_disappear
     let path = Path::new(CHECKOUT);
     let checkout = compile_file(path).unwrap();
     let seed = checkout
-        .seed(include_str!("../apps/fire-drill/checkout.seed.json"))
+        .seed(include_str!("fixtures/fire-drill/checkout.seed.json"))
         .unwrap();
     for (before, after, error) in [
         (
@@ -456,7 +456,7 @@ fn boolean_operators_short_circuit_and_have_conventional_precedence() {
     assert_eq!(view.elements[0]["text"], "OK");
 }
 
-const IMPACT: &str = "apps/fire-drill/impact.shr";
+const IMPACT: &str = "tests/fixtures/fire-drill/impact.shr";
 
 #[test]
 fn a_form_and_its_agent_share_validation_and_replay_the_same_checkpoint() {
@@ -547,7 +547,7 @@ fn forms_cannot_drop_or_redefine_arguments_and_must_be_unambiguous() {
     );
     let duplicate = compile(&code).unwrap();
     let seed = duplicate
-        .seed(&fs::read_to_string("apps/fire-drill/impact.seed.json").unwrap())
+        .seed(&fs::read_to_string("tests/fixtures/fire-drill/impact.seed.json").unwrap())
         .unwrap();
     let grants = duplicate.grants();
     let player = Player::new(duplicate, seed, grants).unwrap();

@@ -71,9 +71,10 @@ fn embed() -> anyhow::Result<()> {
     use std::{collections::BTreeSet, env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=SHRAPNEL_EMBED");
     let file = PathBuf::from(
-        env::var_os("SHRAPNEL_EMBED").unwrap_or_else(|| "apps/fire-drill/live.shr".into()),
+        env::var_os("SHRAPNEL_EMBED")
+            .unwrap_or_else(|| "tests/fixtures/fire-drill/live.shr".into()),
     );
-    let kind = if file == std::path::Path::new("apps/fire-drill/live.shr") {
+    let kind = if file == std::path::Path::new("tests/fixtures/fire-drill/live.shr") {
         "fire-drill"
     } else {
         "custom"

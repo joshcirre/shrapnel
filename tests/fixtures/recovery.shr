@@ -1,0 +1,33 @@
+// Minimal recovery page for the compiler, MCP and Junior integration tests.
+app Recovery
+
+component Step(name: Text):
+    stack:
+        badge name
+        heading name
+        text "Inspect the saved state."
+        label "Continue"
+
+page "Recover a workflow":
+    title "Recover a workflow"
+    section "run":
+        stack:
+            badge "Test"
+            heading "Missing shard"
+            text "Rebuild the saved state."
+            label "Recover"
+            caption "One shard is missing."
+        panel:
+            label "alerts.mjs"
+            code raw "return errors > 5"
+            caption "Check the fifth error."
+            Step("Failure")
+            Step("Diagnosis")
+            Step("Fix")
+            notice:
+                heading "Verified"
+                text "All checks passed."
+                label "Reset"
+
+browser:
+    recovery "run" agent "Junior" digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2" omit 3

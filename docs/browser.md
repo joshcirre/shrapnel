@@ -41,10 +41,10 @@ The section name links the editor to its fallback `panel`. With scripts disabled
 
 ## Publish one interrupted workflow
 
-The [recovery screen](../website/home.shr) uses a dedicated browser control. The named section contains a stack with a badge, heading, text, action label and caption plus a sibling panel with the static example. Each stack inside the panel describes a saved step starting with zero replies. The optional notice describes the successful test result.
+The [recovery screen](../tests/fixtures/recovery.shr) uses a dedicated browser control. The named section contains a stack with a badge, heading, text, action label and caption plus a sibling panel with the static example. Each stack inside the panel describes a saved step starting with zero replies. The optional notice describes the successful test result.
 
 ~~~text
-recovery "incident" agent "Junior"
+recovery "run" agent "Junior"
   digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2"
   omit 3
 ~~~
@@ -52,16 +52,16 @@ recovery "incident" agent "Junior"
 Use a dedicated screen for recovery. The digest is the SHA-256 of the original payload. The zero-based index names the data shard to omit. The site build requires an explicitly supplied public checkpoint. A different digest, invalid shard or recording that does not stop at approval fails the build.
 
 ~~~sh
-./frag --app website/home.shr site --out target/recovery-site \
+./frag --app tests/fixtures/recovery.shr site --out target/recovery-site \
   --checkpoint examples/on-call/review.shrun --checks examples/on-call \
-  --lab website/lab.shr
+  --lab examples/browser/palette.shr
 ~~~
 
 The example uses 11 data shards. The build supports 2–64 data shards and 1–16 model replies before approval. It publishes the damaged file at `/example.shrun` and recovered agent source at `/agent.shr.txt`. The remaining shards can reconstruct the missing data. Only use public fixtures. See the [checkpoint format and limits](recovery.md#what-survives).
 
 `--checks` enables a specific two-file JavaScript test. The compiler verifies the original, expected and test bytes against the recovered states. The reviewed test module must export `check()` returning rows of `{errors, expected, actual}`. Only these static modules run online. The browser never executes arbitrary checkpoint text. Without the modules the last step is the saved review.
 
-`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The full [website build](../website/build.sh) adds the project gallery and practice room.
+`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The full [website build](https://github.com/joshcirre/shrapnel-site/blob/main/build.sh) adds the project gallery and practice room.
 
 ## Publish playable projects alongside a site
 
@@ -69,16 +69,16 @@ Use `--project` once per public program. Each mapping gives a directory URL and 
 
 ```sh
 ./frag --app examples/browser/editor.shr site --out target/showcase \
-  --project /tickets/=apps/box-office.shr \
-  --project /incidents/=apps/fire-drill/checkout.shr \
-  --project /incidents/=apps/fire-drill/handoff.shr
+  --project /tickets/=src/templates/inbox.shr \
+  --project /incidents/=tests/fixtures/fire-drill/checkout.shr \
+  --project /incidents/=tests/fixtures/fire-drill/handoff.shr
 ```
 
-Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/incidents/` directly. To link from a gallery, use `link "Pick seats" to "/tickets/"` on a public page. In a screen with an offline version, put that link inside `audience online`. The player links back to a published parent page if one exists, otherwise to the site root.
+Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/incidents/` directly. To link from a gallery, use `link "Assign tickets" to "/tickets/"` on a public page. In a screen with an offline version, put that link inside `audience online`. The player links back to a published parent page if one exists, otherwise to the site root.
 
 Each project page contains its expanded source, adjacent seed, checked examples, renderer and Wasm interpreter. Only include data you intend to publish. The build runs examples and scenarios before writing the output. The primary site's `portable/index.html` stays independent of the players. To take one with you, open **Share run → Save a playable copy** in that player.
 
-The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](../website/demos.shr) for its layout and [build.sh](../website/build.sh) for the list of programs. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
+The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/demos.shr) for its layout and [build.sh](https://github.com/joshcirre/shrapnel-site/blob/main/build.sh) for the list of programs. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
 
 ## Publish a practice room
 
@@ -86,13 +86,13 @@ Use `--practice` for a screen with proposals, reviews and a session history. A v
 
 ```sh
 ./frag --app examples/browser/editor.shr site --out target/practice \
-  --practice /shipping/=website/shipping.shr \
-  --practice-recordings /shipping/=website/shipping.recordings.json
+  --practice /outbox/=examples/frag/outbox.shr \
+  --practice-recordings /outbox/=tests/fixtures/outbox.recordings.json
 ```
 
-Open `target/practice/shipping/index.html` in a browser, even with networking off. The page includes the session runtime used by the Worker. It compiles the program and runs its scenarios before opening an empty journal. Under **Verify replay** you can download the decisions. **Open recording** on a fresh page checks each step against the bundled program and seed. Refreshing clears the tab's journal.
+Open `target/practice/outbox/index.html` in a browser, even with networking off. The page includes the session runtime used by the Worker. It compiles the program and runs its scenarios before opening an empty journal. Under **Verify replay** you can download the decisions. **Open recording** on a fresh page checks each step against the bundled program and seed. Refreshing clears the tab's journal.
 
-The optional `--practice-recordings` argument embeds a JSON object mapping names to [input recordings](../website/shipping.recordings.json). Use one file per practice route. Names follow the same rules as section IDs. The compiler checks every recording by replaying it against the app. Open `index.html#run-address` to continue the saved address test. A plain link to `index.html` starts empty. The fragment only selects a bundled name when the page loads. It cannot supply data or replace a run in progress.
+The optional `--practice-recordings` argument embeds a JSON object mapping names to [input recordings](../tests/fixtures/outbox.recordings.json). Use one file per practice route. Names follow the same rules as section IDs. The compiler checks every recording by replaying it against the app. Open `index.html#run-approval` to replay the saved Outbox approval. A plain link to `index.html` starts empty. The fragment only selects a bundled name when the page loads. It cannot supply data or replace a run in progress.
 
 Each route takes one explicit, public, single-file `.shr` program and its optional adjacent `.seed.json`. Use fictional data. The browser contains the full source, seed and role definitions. Anyone can try every role. A recording includes participant IDs and any values entered. **All bundled recordings are public**, including ones with no links. For separate users, durable storage and access control use [a hosted room](hosting.md).
 
@@ -144,18 +144,18 @@ The native compiler evaluates the views for the declared outcomes. It checks eac
 
 An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.pages.dev/lab/#benchmark) runs both versions on the original answers and compares the drafts.
 
-To reproduce it locally, run these commands from the repo root. They change a copy of the [routing code](../website/incident.shr) and leave the recording intact.
+You can test a similar change in the [palette workflow](../examples/browser/picker.shr). Keep the original model request and change the swatch sent to the reviewer.
 
 ```sh
 mkdir -p target
-sed 's/return "#identity"/return "#checkout"/' website/incident.shr > target/wrong-channel.shr
-./frag --app website/incident.shr playback website/incident.run.json --compare target/wrong-channel.shr
-./frag --app website/incident.shr playback website/incident.run.json --compare website/incident.shr
+sed 's/Review.swatch(choice.color)/Review.swatch(Color.Cobalt)/' examples/browser/picker.shr > target/candidate.shr
+./frag --app examples/browser/picker.shr playback examples/browser/picker.run.json --compare target/candidate.shr
+./frag --app examples/browser/picker.shr playback examples/browser/picker.run.json --compare examples/browser/picker.shr
 ```
 
-The first comparison returns `matches: false`. The original channel is in `original.args.channel` and the new channel in `wait.args.channel`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse three answers and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
+The first comparison returns `matches: false`. The original color is in `original.args.color` and the new one in `wait.args.color`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse the recorded answer and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
 
-To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](../website/lab.shr).
+To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr).
 
 ```text
 component Channel(team: Text, channel: Text, matched: Bool) {
@@ -178,7 +178,7 @@ The edit must match exactly once and produce a different review. Shrapnel checks
 
 ## Compare decisions and test a fix
 
-The [checkout](../website/example.shr) and its [revision](../website/fixed.shr) each have matching seed files with the same [starting order](../website/example.seed.json). Put these files and [agent.txt](../website/agent.txt) next to your page. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
+The [site repository](https://github.com/joshcirre/shrapnel-site/blob/main/docs/widgets.md) contains the two widget examples below and tests them as independent pages. The [checkout](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.shr) and its [revision](https://github.com/joshcirre/shrapnel-site/blob/main/site/fixed.shr) each have matching seed files with the same [starting order](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.seed.json). Put these files and [agent.txt](https://github.com/joshcirre/shrapnel-site/blob/main/site/agent.txt) next to your page. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
 
 ```text
 sources "example.shr", "example.seed.json", "fixed.shr", "fixed.seed.json", "agent.txt"
@@ -207,7 +207,7 @@ prompt "project" {
 
 ## Build a playable cube without a recording
 
-Save this page as `keys.shr` beside [melody.shr](../website/melody.shr) and [assets/shrapnel.svg](../website/assets/shrapnel.svg). Run `./frag --app keys.shr site --out target/keys`. This example uses the default styles.
+Save this page as `keys.shr` beside [melody.shr](https://github.com/joshcirre/shrapnel-site/blob/main/site/melody.shr) and [assets/shrapnel.svg](https://github.com/joshcirre/shrapnel-site/blob/main/site/assets/shrapnel.svg). Run `./frag --app keys.shr site --out target/keys`. This example uses the default styles.
 
 ```text
 workspace MusicBox {
@@ -234,11 +234,11 @@ The browser maps pointer or keyboard input to blocks, draws the cube and plays t
 
 ## Add only the controls you need
 
-The [lab source](../website/lab.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
+The [lab source](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
 
 - `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
 - Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.
-- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](../website/method.txt).
+- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](https://github.com/joshcirre/shrapnel-site/blob/main/site/method.txt).
 - `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. A timeline needs either a replay or an instrument. If you declare both, visitors can switch modes. A benchmark always needs a replay.
 - `sound` adds a mute control. An instrument starts with sound enabled, other pages start muted. Audio waits for a user gesture. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
 - `audience online { ... }` shows content on the hosted web screen and `audience offline { ... }` selects the self-contained download. `audience web` appears in both. Use `grouped(4810)` to display `4,810`.
@@ -251,8 +251,8 @@ Use a fresh output directory or one produced by the same site. A build refuses u
 
 **Everything you publish is public.** Only list files you intend to share. The compiler reads literal paths relative to the application, rejects symlinks in the public file list and limits listed source text to less than 2 MiB combined. The screen can also reveal values from its seed. Use trusted programs, assets and synthetic fixtures. Never put secrets, private prompts or real customer data into a site.
 
-- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](../website/README.md#check-and-publish).
+- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#check-and-publish).
 - **Offline** — share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
-- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](../website/README.md#compile-your-own-page) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
+- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#compile-your-own-page) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
 
 The [generator](../src/site/bridge.rs) selects [shared JavaScript controls](../src/browser) for browser events, the DOM, canvas, audio, timing, clipboard and file downloads. Application data travels in a separate inert HTML template. A new kind of browser control requires a framework implementation. The declaration has no way to inject arbitrary scripts. A standalone `frag` binary carries the generator, controls and interpreter. You need neither Node nor a package manager to build a site.

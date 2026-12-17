@@ -284,13 +284,16 @@ fn portable_workspace_reopens_without_source_or_fixture() {
         .unwrap();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(l.ok(&["checkpoint"])["checkpoint"], 1);
-    l.fails(&["--app", "apps/release.shr", "state"], "Program changed");
+    l.fails(
+        &["--app", "tests/fixtures/release.shr", "state"],
+        "Program changed",
+    );
 }
 
 #[test]
 fn pr_rehearsal_blocks_new_commit_even_after_checks_pass() {
     let l = Lab::new();
-    let app = "apps/release.shr";
+    let app = "tests/fixtures/release.shr";
     l.ok(&["--app", app, "fork", "test"]);
     l.ok(&["--app", app, "agent", "test", "ready", r#"{"id":81}"#]);
     l.ok(&["--app", app, "call", "push", r#"{"id":81,"commit":"new"}"#]);

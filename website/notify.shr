@@ -1,9 +1,0 @@
-workspace Notify {
-  effect Chat.post(body: Text)
-  provide { Chat.post: preview }
-
-  expose cli
-  action notify(body: Text) needs Chat.post {
-    emit Chat.post(body)
-  }
-}

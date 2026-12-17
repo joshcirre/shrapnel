@@ -2,8 +2,8 @@ use serde_json::Value;
 use shrapnel::{language::compile, room::Image};
 use std::{fs, process::Command};
 
-const LIVE: &str = include_str!("../apps/fire-drill/live.shr");
-const INPUT: &str = include_str!("../apps/fire-drill/live.seed.json");
+const LIVE: &str = include_str!("fixtures/fire-drill/live.shr");
+const INPUT: &str = include_str!("fixtures/fire-drill/live.seed.json");
 const BIN: &str = env!("CARGO_BIN_EXE_shrapnel");
 
 fn fingerprint(source: &str) -> String {
@@ -108,7 +108,7 @@ fn runner_collects_independent_failures_with_paths_and_step_locations() {
 #[test]
 fn runner_checks_the_workspace_without_counting_module_files_as_tests() {
     let result = Command::new(BIN)
-        .args(["test", "apps/fire-drill", "--json"])
+        .args(["test", "tests/fixtures/fire-drill", "--json"])
         .output()
         .unwrap();
     assert!(
@@ -120,7 +120,7 @@ fn runner_checks_the_workspace_without_counting_module_files_as_tests() {
     assert_eq!(report["files"], 4);
     assert_eq!(report["passed"], 11);
     let only = Command::new(BIN)
-        .args(["--app", "apps/fire-drill/live.shr", "test"])
+        .args(["--app", "tests/fixtures/fire-drill/live.shr", "test"])
         .output()
         .unwrap();
     assert!(only.status.success());
@@ -154,7 +154,7 @@ fn a_guard_expectation_fails_if_the_decision_was_applied_instead() {
 fn offline_example_failures_point_to_the_actual_call_or_assertion_after_imports() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("impact.shr");
-    let source = include_str!("../apps/fire-drill/impact.shr")
+    let source = include_str!("fixtures/fire-drill/impact.shr")
         .replace("accounts: 500, minutes: 30", "accounts: 500, minutes: 61")
         .replace(
             r#"expect "Count error" == 0"#,
@@ -163,12 +163,12 @@ fn offline_example_failures_point_to_the_actual_call_or_assertion_after_imports(
     fs::write(&file, &source).unwrap();
     fs::write(
         dir.path().join("drill.shr"),
-        include_str!("../apps/fire-drill/drill.shr"),
+        include_str!("fixtures/fire-drill/drill.shr"),
     )
     .unwrap();
     fs::write(
         file.with_extension("seed.json"),
-        include_str!("../apps/fire-drill/impact.seed.json"),
+        include_str!("fixtures/fire-drill/impact.seed.json"),
     )
     .unwrap();
     let output = Command::new(BIN)
@@ -261,7 +261,7 @@ fn record_saves_only_verified_scenario_events_and_refuses_to_replace_any_file() 
         Command::new(BIN)
             .args([
                 "--app",
-                "apps/fire-drill/live.shr",
+                "tests/fixtures/fire-drill/live.shr",
                 "record",
                 scenario,
                 "--out",

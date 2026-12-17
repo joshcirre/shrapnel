@@ -85,7 +85,11 @@ fn human_output_respects_redirects_flags_and_no_emoji() {
 fn blast_shares_the_compiler_query_and_fails_on_partial_results() {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path();
-    fs::write(cwd.join("app.shr"), include_str!("../apps/triage.shr")).unwrap();
+    fs::write(
+        cwd.join("app.shr"),
+        include_str!("../src/templates/inbox.shr"),
+    )
+    .unwrap();
     let result = json(cwd, &["blast", "inbox", "--json", "--emoji"]);
     assert_eq!(result, json(cwd, &["query", "--writes", "inbox", "--json"]));
     assert_eq!(result["count"], 1);

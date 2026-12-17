@@ -52,7 +52,7 @@ pub fn run(
     db: Option<PathBuf>,
     allow: Option<Vec<String>>,
 ) -> Result<bool> {
-    let path = app.context("Select a program with --app or use ./fire-drill trial")?;
+    let path = app.context("Select a program with --app to run a trial.")?;
     ensure!(
         db.is_none()
             && (path.extension().is_some_and(|ext| ext == "shr")

@@ -5,21 +5,21 @@ The live application uses the Rust interpreter on a trusted host. The [offline p
 ## Start locally
 
 ```sh
-./fire-drill live
+./frag --app tests/fixtures/fire-drill/live.shr serve --demo
 ```
 
 Open [the room](http://127.0.0.1:7316/). Local demo participants can freely switch roles. For a private group, generate a new membership file and run the keyed server instead.
 
 ```sh
-./fire-drill keys
-SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" ./fire-drill live
+./frag keys
+SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" ./frag --app tests/fixtures/fire-drill/live.shr serve
 ```
 
 Keep the membership file private. Its three independent random keys belong to `Lead`, `Junior` and `Viewer`. The generator refuses to overwrite existing files. Assign each participant a unique ID and key and share only their own key through a secure channel. The browser sign-in accepts the raw key. It retains it in memory until sign-out or reload. An agent host only needs its own `SHRAPNEL_AGENT_KEY`. Restart the server after editing the membership list.
 
 ### Let a reviewer download a recording
 
-Local demo reviewers can download recordings. Keyed hosts disable downloads by default. For a new group, `./fire-drill keys --with-export` enables them for Lead. For an existing group, add `"can_export":true` to one trusted reviewer's membership entry and update the host configuration. Only a reviewer may hold this permission. The file contains submitted inputs from every room in the deployment. Keep the original program, seed and grants separately. [Restore a verified session on a laptop](compare.md#bring-a-hosted-session-back-to-your-laptop).
+Local demo reviewers can download recordings. Keyed hosts disable downloads by default. For a new group, `./frag keys --with-export` enables them for Lead. For an existing group, add `"can_export":true` to one trusted reviewer's membership entry and update the host configuration. Only a reviewer may hold this permission. The file contains submitted inputs from every room in the deployment. Keep the original program, seed and grants separately. [Restore a verified session on a laptop](compare.md#bring-a-hosted-session-back-to-your-laptop).
 
 ### Start a specific app
 
@@ -27,7 +27,7 @@ The following is the generic command for any compatible screen.
 
 ```sh
 SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" \
-  ./frag --app apps/fire-drill/live.shr --db .shrapnel/team.sqlite serve --port 7316
+  ./frag --app tests/fixtures/fire-drill/live.shr --db .shrapnel/team.sqlite serve --port 7316
 ```
 
 To reopen the same room, use `--app .shrapnel/team.sqlite serve` with the same environment setting. Take a consistent backup before moving it. See [session semantics and limits](sessions.md).
@@ -39,7 +39,7 @@ docker build -t shrapnel:local .
 SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" \
   docker run --rm --read-only -e SHRAPNEL_MEMBERS \
   -p 127.0.0.1:7316:7316 -v shrapnel-live:/desk/.shrapnel \
-  shrapnel:local --app apps/fire-drill/live.shr serve --container
+  shrapnel:local --app @embedded serve --container
 ```
 
 Only the database directory needs write access. Keep its persistent volume across restarts. To resume a copied room, mount the directory containing it, point `--app` at the mounted SQLite file and give the container user write access to that directory. Do not put SQLite on a shared network filesystem. The container listens on port 7316 and accepts keyed requests only. This example publishes to loopback. Terminate TLS before routing remote clients to it.
@@ -47,7 +47,7 @@ Only the database directory needs write access. Keep its persistent volume acros
 ## Cloudflare Worker with a SQLite-backed Durable Object
 
 ```sh
-./fire-drill worker
+./frag --app tests/fixtures/fire-drill/live.shr worker
 (umask 077; printf "SHRAPNEL_MEMBERS='%s'\n" "$(cat .shrapnel/members.json)" > target/live-worker/.dev.vars)
 npx wrangler@4 dev --local --config target/live-worker/wrangler.jsonc --port 7318
 ```
@@ -76,7 +76,7 @@ Use Node 26, Docker and Wrangler 4. The tests start disposable local servers and
 
 ```sh
 cargo build --locked
-./fire-drill worker
+./frag --app tests/fixtures/fire-drill/live.shr worker
 node --test tests/container.mjs
 npm exec --yes --package=wrangler@4 -- node --test tests/worker.mjs
 ```
@@ -94,16 +94,16 @@ target/dist/frag --app examples/browser/editor.shr site --out target/editor
 target/dist/frag --app @embedded serve --demo
 ```
 
-For a different bundled app, run `SHRAPNEL_EMBED=apps/triage.shr ./frag dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `frag new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `site`, `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
+For a different bundled app, run `SHRAPNEL_EMBED=src/templates/inbox.shr ./frag dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `frag new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `site`, `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
 
-The [container](../Dockerfile) includes the same self-contained executable for Linux. To select another trusted app under `apps/`, pass `--build-arg SHRAPNEL_EMBED=apps/triage.shr` to `docker build`. The default container command opens the Desk development host. Use `--app @embedded serve --container` with credentials to start the embedded shared app.
+The [container](../Dockerfile) includes the same self-contained executable for Linux. To embed the inbox starter, pass `--build-arg SHRAPNEL_EMBED=src/templates/inbox.shr` to `docker build`. The default container command opens the Desk development host. Use `--app @embedded serve --container` with credentials to start the embedded shared app.
 
 ### Smaller build for a host that only runs the app
 
 Build one executable with the program, sibling imports, matching seed, browser UI and bundled SQLite. Choose a trusted `.shr` file at build time.
 
 ```sh
-SHRAPNEL_EMBED=apps/fire-drill/live.shr cargo build --release --locked --features embed
+SHRAPNEL_EMBED=tests/fixtures/fire-drill/live.shr cargo build --release --locked --features embed
 target/release/frag --app @embedded check
 target/release/frag --app @embedded serve --demo
 ```
@@ -119,7 +119,7 @@ The optional `cloud` feature includes the embedded app and a Postgres journal. T
 | Build | `cargo build --release --locked --features cloud --bin shrapnel` |
 | Start | `frag --app @embedded serve --cloud` |
 | Startup check | `/health` |
-| `SHRAPNEL_EMBED` at build time | Defaults to `apps/fire-drill/live.shr` |
+| `SHRAPNEL_EMBED` at build time | Defaults to `tests/fixtures/fire-drill/live.shr` |
 | `SHRAPNEL_MEMBERS` at runtime | Private single-line JSON membership list |
 | `SHRAPNEL_SESSION` at runtime | A stable, unique name for this application's journal, e.g. `exercise-01` |
 

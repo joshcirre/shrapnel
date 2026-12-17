@@ -9,8 +9,8 @@ use std::{
     thread,
 };
 
-const LIVE: &str = include_str!("../apps/fire-drill/live.shr");
-const SEED: &str = include_str!("../apps/fire-drill/live.seed.json");
+const LIVE: &str = include_str!("fixtures/fire-drill/live.shr");
+const SEED: &str = include_str!("fixtures/fire-drill/live.seed.json");
 
 fn image() -> Image {
     Image {

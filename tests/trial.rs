@@ -10,7 +10,7 @@ use std::{
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_shrapnel");
-const DRILL: &str = "apps/fire-drill/live.shr";
+const DRILL: &str = "tests/fixtures/fire-drill/live.shr";
 const HANDOFF: &str = "An unrelated handoff leaves the draft valid";
 
 fn invoke(args: &[&str], lines: &[String], pass: bool) -> Vec<Value> {
@@ -223,14 +223,14 @@ fn matching_metrics_can_hide_a_changed_support_effect() {
     );
     let original = std::fs::read(&db).unwrap();
     let candidate = dir.path().join("candidate.shr");
-    let broken = include_str!("../apps/fire-drill/live.shr").replace(
+    let broken = include_str!("fixtures/fire-drill/live.shr").replace(
         "emit Support.post(customers, minutes, message)",
         "if customers == 3 and minutes == 8 { emit Support.post(customers, minutes + 1, message) }
          else { emit Support.post(customers, minutes, message) }",
     );
     std::fs::write(&candidate, broken).unwrap();
     let seed = candidate.with_extension("seed.json");
-    std::fs::write(&seed, include_str!("../apps/fire-drill/live.seed.json")).unwrap();
+    std::fs::write(&seed, include_str!("fixtures/fire-drill/live.seed.json")).unwrap();
     // The written scenarios use a ten-minute interval. This recording uses
     // eight and catches a change that only affects those inputs.
     let check = Command::new(BIN)

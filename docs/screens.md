@@ -2,22 +2,22 @@
 
 A screen is a function of workspace state. It reads rows and describes what a person can see or do. Actions perform the changes. The same interpreter evaluates the screen for a browser and a text agent.
 
-For a public screen with a finite tree of button outcomes, the [page compiler](../website/README.md#compile-your-own-page) emits HTML that works with scripts disabled. See the [checkout example](../website/example.shr).
+For a public screen with a finite tree of button outcomes, the [page compiler](https://github.com/joshcirre/shrapnel-site/blob/main/docs/website.md#compile-your-own-page) emits HTML that works with scripts disabled. See the [checkout example](https://github.com/joshcirre/shrapnel-site/blob/main/site/example.shr).
 
-For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [interactive lab](../website/lab.shr). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
+For a recorded workflow or a live code editor, [declare browser controls](browser.md) and run `site`. The compiler adds the selected controls, a shared browser bridge and an offline download to the screen. See the [interactive lab](https://github.com/joshcirre/shrapnel-site/blob/main/site/lab.shr). Both targets support `nav`, `section`, `footer`, `link`, `image`, text and facts. The rest of this guide covers the interactive player.
 
 In a page, `link "Replay" to "#replay"` targets `section "replay" { ... }` in the same checkpoint. Each name starts with an ASCII letter and may also contain digits, underscores or hyphens. The compiler reserves the `step-` prefix for navigation between checkpoints. Page export checks every reachable branch for missing targets and duplicate names. Use `code raw "fn example() { ... }"` to show literal braces. The renderer escapes that text as usual.
 
 Use `link "Code" external "https://github.com/joshcirre/shrapnel"` for an explicit external link in a page. Only literal HTTPS destinations with a host and a simple path are allowed. Keep assets local. Use `audience online` around navigation that cannot work offline.
 
-Open [the rollout planner](../apps/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
+Open [the rollout planner](../tests/fixtures/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
 
 ```sh
-./frag --app apps/rollout.shr check
-./frag --app apps/rollout.shr pack --serve --port 7319
+./frag --app tests/fixtures/rollout.shr check
+./frag --app tests/fixtures/rollout.shr pack --serve --port 7319
 ```
 
-Open [the planner](http://127.0.0.1:7319). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./frag --app apps/rollout.shr play --brief 2 5`.
+Open [the planner](http://127.0.0.1:7319). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./frag --app tests/fixtures/rollout.shr play --brief 2 5`.
 
 ## A complete tiny program
 
@@ -73,7 +73,7 @@ Put this in `counter.seed.json` beside the program.
 
 ## The screen vocabulary
 
-A workspace can have one `screen` and any number of components. Declare a component before calling it. Write typed parameters in parentheses. Call a component by name, such as `Count(1)`. An imported module can contain components too. [All three drills share headings and outcome counters](../apps/fire-drill/drill.shr).
+A workspace can have one `screen` and any number of components. Declare a component before calling it. Write typed parameters in parentheses. Call a component by name, such as `Count(1)`. An imported module can contain components too. [All three drills share headings and outcome counters](../tests/fixtures/fire-drill/drill.shr).
 
 Use names when several arguments look alike. `post(id: 63, accounts: 2, minutes: 10, message: "Checking exports.")` makes the three numbers unambiguous. Calls to user-defined functions, components, effects and actions can use all named or all positional arguments. With names, every parameter appears once, in any order. Arguments are evaluated in declaration order. Adding names or rearranging named arguments preserves the program fingerprint.
 
@@ -99,7 +99,7 @@ Screens and components may request table reads only. The compiler checks transit
 
 ## Read a table
 
-The [impact report](../apps/fire-drill/impact.shr) asks how many customers saw an export failure. A row represents one account and its event count.
+The [impact report](../tests/fixtures/fire-drill/impact.shr) asks how many customers saw an export failure. A row represents one account and its event count.
 
 ```text
 let events = sources.sum(events)
@@ -138,15 +138,15 @@ Each argument appears exactly once. `bind` evaluates an expression in the curren
 Boolean and enum menus start unanswered unless the program supplies a default. The host checks incoming values against the declared type. Keep revisions, vectors and structs in `bind`.
 
 ```sh
-./frag --app apps/fire-drill/impact.shr play --agent --brief 1
-./frag --app apps/fire-drill/impact.shr play --agent --brief 1 \
+./frag --app tests/fixtures/fire-drill/impact.shr play --agent --brief 1
+./frag --app tests/fixtures/fire-drill/impact.shr play --agent --brief 1 \
   '1={"accounts":2,"minutes":10,"message":"Two accounts affected. Checking recovery."}'
 ```
 
-Each numbered choice can carry a separate submission. In [Triage](../apps/triage.shr) the first form disappears after assignment. The remaining ticket becomes choice 1. Each submission below binds a different record.
+Each numbered choice can carry a separate submission. In [Triage](../src/templates/inbox.shr) the first form disappears after assignment. The remaining ticket becomes choice 1. Each submission below binds a different record.
 
 ```sh
-./frag --app apps/triage.shr play --agent --brief \
+./frag --app src/templates/inbox.shr play --agent --brief \
   '1={"team":"Payments","urgent":false}' \
   '1={"team":"Identity","urgent":true}'
 ```
@@ -165,7 +165,7 @@ The player filters choices by channel and grants at each step. The full developm
 
 `let delivery = mail.get(id)` captures a snapshot. `revision(delivery)` is a `Revision` identifying the write that produced that snapshot. You can store it, compare it for equality, or link to it from a metric. The compiler rejects using a row ID as a revision or doing arithmetic on one. A revision has meaning within its own history. It is neither a timestamp nor proof of permission.
 
-[Checkout](../apps/fire-drill/checkout.shr) saves the mail revision when each draft is created. An intervening send changes one of the two. The review action can check each draft separately.
+[Checkout](../tests/fixtures/fire-drill/checkout.shr) saves the mail revision when each draft is created. An intervening send changes one of the two. The review action can check each draft separately.
 
 ```text
 let current = revision(delivery) == draft.based_on
@@ -182,7 +182,7 @@ An `example` is a typed path followed by expected final metrics. Arguments can u
 
 ## Review the same proposal together
 
-Use `audience agent { ... }` and `audience web { ... }` for role-specific screen fragments. Declare the action with `proposal` to require a second participant's approval. In a shared room a human can change the evidence while the draft is pending. See [the live drill](../apps/fire-drill/live.shr) and [the review protocol](sessions.md). Run it with `./fire-drill live`.
+Use `audience agent { ... }` and `audience web { ... }` for role-specific screen fragments. Declare the action with `proposal` to require a second participant's approval. In a shared room a human can change the evidence while the draft is pending. See [the live drill](../tests/fixtures/fire-drill/live.shr) and [the review protocol](sessions.md). Run it with `./frag --app tests/fixtures/fire-drill/live.shr serve --demo`.
 
 ## What the experiment still needs
 

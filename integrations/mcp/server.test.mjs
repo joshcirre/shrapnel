@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {join} from 'node:path';
+import {recoverySite} from '../../tests/web-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {Client} from '@modelcontextprotocol/client';
@@ -10,7 +12,8 @@ test('MCP recovery exposes only the installed run and no room credentials',async
   const project=fileURLToPath(new URL('../../',import.meta.url));
   const transport=new StdioClientTransport({
     command:process.execPath,
-    args:[project+'integrations/mcp/server.mjs','--recover',project+'target/landing/example.shrun',
+    env:{SHR_PLAYBACK_WASM:join(recoverySite(),'assets/playback.wasm')},
+    args:[project+'integrations/mcp/server.mjs','--recover',join(recoverySite(),'example.shrun'),
       'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2']
   });
   t.after(()=>client.close());
@@ -84,7 +87,7 @@ test('server rejects a reviewer credential even when accidentally installed for 
 });
 
 test('a typed decision preserves false and limits the team to its enum',async t => {
-  const {url} = await start(t,{app:'apps/triage.shr'});
+  const {url} = await start(t,{app:'src/templates/inbox.shr'});
   const tool = await launch(t,url);
   const observe = async () => (await tool('observe')).structuredContent;
   const first = await observe();

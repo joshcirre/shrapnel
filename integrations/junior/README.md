@@ -12,15 +12,15 @@ Run `./junior check --demo --try CompareParent` from the repository root. The [c
 
 ## Inspect a saved repair
 
-Run `./website/build.sh` and `npm ci --prefix integrations/junior`. The site build supplies the same public, damaged checkpoint and Wasm interpreter as [the browser example](https://shrapnel-lang.pages.dev/). From the repository root, run this code in a Node ES module.
+Run `npm ci --prefix integrations/junior` and [build the recovery fixture](../../docs/browser.md#publish-one-interrupted-workflow). This recreates the damaged public checkpoint and the playback interpreter locally. Run the following in a Node ES module at the repository root.
 
 ~~~js
 import {readFileSync} from 'node:fs'
 import {shrapnelRecoveryPlugin} from './integrations/junior/index.mjs'
 
 const plugin = shrapnelRecoveryPlugin({
-  wasm: readFileSync('target/landing/assets/playback.wasm'),
-  checkpoint: readFileSync('target/landing/example.shrun'),
+  wasm: readFileSync('target/recovery-site/assets/playback.wasm'),
+  checkpoint: readFileSync('target/recovery-site/example.shrun'),
   digest: 'b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2'
 })
 const {inspect} = plugin.hooks.tools()
@@ -34,15 +34,13 @@ No inference, shell, outbound request or approval is available through this tool
 
 ## Play a local incident
 
-The optional `fireDrillPlugin` exposes one local simulation tool. It uses the same WebAssembly interpreter as the [human player](../../site/index.html). The installer supplies the trusted file. The model can submit decisions and saved run JSON. It cannot supply a new interpreter, read a path or select a network destination through this tool.
+The optional `fireDrillPlugin` exposes one local simulation tool. It uses the same WebAssembly interpreter as the [human player](https://shrapnel-lang.pages.dev/demos/fire-drill/). The installer supplies the trusted file. The model can submit decisions and saved run JSON. It cannot supply a new interpreter, read a path or select a network destination through this tool.
 
 ## Test it without a model
 
 From the Shrapnel repository root, with Node 26 and Rust available, run the following.
 
 ```sh
-./fire-drill build
-./website/build.sh
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
 ```
@@ -51,7 +49,7 @@ The tests call Junior’s published plugin definitions, input preparation and ou
 
 ## Register it in a Junior app
 
-Follow Junior’s [code plugin guide](https://junior.sentry.dev/extend/build-a-plugin/). Include this directory as a local package alongside compatible versions of `@sentry/junior-plugin-api` and `zod`. Bundle the trusted `site/index.html` with the host app under a known server-side path. Load it when constructing your existing plugin list.
+Follow Junior’s [code plugin guide](https://junior.sentry.dev/extend/build-a-plugin/). Include this directory as a local package alongside compatible versions of `@sentry/junior-plugin-api` and `zod`. [Build the trusted player](../../docs/deploy.md#from-a-checkout) and bundle `target/fire-drill/index.html` with the host app under a known server-side path. Load it when constructing your existing plugin list.
 
 ```js
 import { readFileSync } from "node:fs"
@@ -88,7 +86,7 @@ For a sequence of forms, send `submissions` instead of `fields`. Supply one obje
 
 Use the previous `runJson` and one new pick to continue a run after a form. Submitted text is part of the history. Keep private information out of it.
 
-The tool uses the agent channel. For example, the checkout call with `picks: [2]` returns the same content as `./frag --app apps/fire-drill/checkout.shr play --agent --brief 2`, with the run serialized as `runJson`. The tool records no per-thread progress outside its response. The private trace summary contains the number of decisions and whether the exercise ended.
+The tool uses the agent channel. For example, the checkout call with `picks: [2]` returns the same content as `./frag --app tests/fixtures/fire-drill/checkout.shr play --agent --brief 2`, with the run serialized as `runJson`. The tool records no per-thread progress outside its response. The private trace summary contains the number of decisions and whether the exercise ended.
 
 A fair practice run gives the actor this tool alone. Access to the source tree, answer scripts or seed would reveal later evidence. The included fixtures are intended for teaching. The tests exercise the adapter locally and do not measure Junior’s judgment on real conversations.
 
@@ -109,7 +107,7 @@ export const plugins = defineJuniorPlugins([
 ])
 ```
 
-Give the plugin one agent key. Configure the trusted HTTPS origin and room in the host. For a local `./fire-drill live` demo only, pass `{url:"http://127.0.0.1:7316", demo:true}`. The server's demo participant is shared by everyone who selects that role. Use a distinct agent identity for each independent responder on a keyed host.
+Give the plugin one agent key. Configure the trusted HTTPS origin and room in the host. For a local `./frag --app tests/fixtures/fire-drill/live.shr serve --demo` demo only, pass `{url:"http://127.0.0.1:7316", demo:true}`. The server's demo participant is shared by everyone who selects that role. Use a distinct agent identity for each independent responder on a keyed host.
 
 The plugin supplies `observe`, `preview` and `propose`. Observe first, copy the returned `at` and choice number and fill the named fields. Preview shows the projected metrics and declared effect previews without changing the room. Propose with that same input to request review. Propose again with identical input after a lost response. After `stale_checkpoint`, observe the new evidence before deciding whether to submit another proposal. A human must approve or return the draft. All events are simulated.
 

@@ -1,78 +1,49 @@
-# One file, several hosts
+# Publish a standalone player
 
-For a screen with [browser controls](browser.md), use `site`. The [language homepage on Cloudflare Pages](../website/README.md) uses this target. Publish the combined directory for a hosted site or share just `portable/index.html` to work offline.
+Use `pack` to share one or more Shrapnel programs in an offline HTML file. A player carries the expanded source, synthetic seed data, checked example runs, browser renderer and the WebAssembly interpreter. It makes no requests for application code, fonts or data.
 
-[Play Fire Drill](https://shrapnel-lang.pages.dev/demos/fire-drill/) or open [site/index.html](../site/index.html) directly. The file carries Shrapnel source, imported components, synthetic seeds, checked example runs, the browser renderer and a WebAssembly build of the Rust interpreter. It makes no requests for application code, fonts or data. See [publishing several players together](browser.md#publish-playable-projects-alongside-a-site) for the gallery setup.
-
-For durable multiplayer and human approval, see [Host a shared room](hosting.md). The instructions on this page cover the offline HTML build.
+For a screen with [browser controls](browser.md), use `site`. It produces a hosted directory and a standalone `portable/index.html`. For durable multiplayer and human approval, see [Host a shared room](hosting.md). The [public gallery](https://shrapnel-lang.pages.dev/demos/) and [Pages build](https://github.com/joshcirre/shrapnel-site) live separately.
 
 ## From a checkout
 
-With Rustup and a C toolchain installed, run the launcher from this repository.
+With Rustup and a C toolchain installed, build the three regression exercises together.
 
 ```sh
-./fire-drill --port 7313
-```
-
-Open [Fire Drill](http://127.0.0.1:7313). The first build downloads the pinned Rust toolchain, dependencies and the `wasm32-unknown-unknown` standard library if missing. The development command writes `target/fire-drill/index.html`. Stop the server before rebuilding. You can also open the checked-in HTML file directly without installing anything.
-
-After changing the examples, compiler or renderer, run the following before publishing.
-
-```sh
-./fire-drill build
+./frag --app tests/fixtures/fire-drill/checkout.shr pack --title "Fire Drill" \
+  --with tests/fixtures/fire-drill/handoff.shr \
+  --with tests/fixtures/fire-drill/impact.shr \
+  --out target/fire-drill/index.html
 node --test tests/player.mjs
 ```
 
-This regenerates the checked-in `site/index.html` so a static host can publish the repository with a blank build command. Include that file in the same change as the source. The Node test compares every checkpoint in the package with the native CLI. Node is a verification tool only.
+Open `target/fire-drill/index.html` locally. To test that exact file, use `PLAYER=target/fire-drill/index.html node --test tests/player.mjs` after building the debug CLI. Without `PLAYER`, the test creates a temporary player and compares its checkpoints with native execution.
 
-For another program, use `./frag --app path/to/app.shr pack --out target/app.html`. Add `--with path/to/another.shr` for another workspace in the same file. Each workspace must have a unique name. Optional data lives in a matching `.seed.json` file. Use `--serve --port 7316` to preview on loopback.
+For another program, run `./frag --app path/to/app.shr pack --out target/app.html`. Add `--with path/to/another.shr` for another workspace in the same file. Each workspace must have a unique name. Optional data lives in a matching `.seed.json` file. Add `--serve --port 7313` to preview on loopback.
 
-## Cloudflare Workers
+## Static hosting
 
-[Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/) can serve the HTML directly. [wrangler.jsonc](../wrangler.jsonc) points to `./site`. Run these commands from the repository root with Node and Wrangler 4 available.
+Publish only the generated directory. For this example, use `target/fire-drill` as the document root. Rebuild it whenever the Shrapnel program, seed, compiler or renderer changes. The [Fire Drill deployment configuration](https://github.com/joshcirre/shrapnel-site/blob/main/demos/fire-drill/wrangler.jsonc) belongs to the separate showcase repository.
 
-```sh
-npx wrangler@4 dev --local --port 7314
-```
-
-After stopping the preview, check the deployment plan.
-
-```sh
-npx wrangler@4 deploy --dry-run
-```
-
-For an actual publication, sign into the intended Cloudflare account, set the Worker name to one you own, then use `npx wrangler@4 deploy`. This can replace an existing Worker with that name. See the [static deployment instructions](https://developers.cloudflare.com/workers/static-assets/get-started/). No Worker script, D1 database or binding is needed.
-
-## Laravel Cloud
-
-Create an application from the repository using the [static website deployment guide](https://laravel.com/cloud/docs/deploy-guides/static-sites). Select **Run as a static website** at creation. Choose one setup.
-
-| Application root | Static root | Build command |
-| --- | --- | --- |
-| Repository root | `site` | Leave blank |
-| `site` as the [monorepo application directory](https://laravel.com/cloud/docs/monorepos) | The application root | Leave blank |
-
-The second layout contains just `index.html`. Cloud may detect plain HTML automatically. Serve only that directory. Never select the entire repository as the public directory. Keep cache purging on deploy enabled if you expect users to see a new release immediately.
-
-## Docker and other static hosts
-
-Mount the site read-only on a local web server.
+To preview the export on a local web server, mount the output read-only.
 
 ```sh
 docker run --rm -p 127.0.0.1:7315:80 \
-  -v "$PWD/site:/usr/share/nginx/html:ro" nginx:stable-alpine
+  -v "$PWD/target/fire-drill:/usr/share/nginx/html:ro" nginx:stable-alpine
 ```
 
-For a portable CLI that can play and package cases in a network-disabled container, build the Rust image separately.
+## Linux CLI
+
+Build the language image to play and package cases in a network-disabled container. Mount the fixtures read-only.
 
 ```sh
 docker build -t shrapnel:local .
-docker run --rm --network=none --read-only shrapnel:local \
-  --app apps/fire-drill/checkout.shr play --agent --brief 2 2 2
-tests/portable.sh
+docker run --rm --network=none --read-only \
+  -v "$PWD/tests/fixtures:/desk/tests/fixtures:ro" shrapnel:local \
+  --app tests/fixtures/fire-drill/checkout.shr play --agent --brief 2 2 2
+./tests/portable.sh
 ```
 
-The test moves a checkpoint from the host to Linux, continues it there, replays it on the host, then compares the Linux-built HTML with the native interpreter. It also checks the older SQLite review and workflow paths.
+The portability suite moves a checkpoint from the host to Linux, continues it there, replays it on the host and compares the generated HTML and browser bundles. It also checks SQLite review and workflow paths.
 
 ## What deployment changes
 
