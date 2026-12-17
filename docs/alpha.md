@@ -7,7 +7,7 @@ Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior c
 Sign in with `gh auth login` using an account with access to the [private prerelease](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2). In Bash or Zsh, run this once.
 
 ~~~sh
-source <(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)
+source /dev/stdin <<<"$(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)"
 ~~~
 
 Run `frag boom` from any directory. The installer fetches only your platform's archive, checks its SHA-256 and runs an offline self-test before activating the CLI. No checkout, Rust toolchain or administrator privileges are needed. Repeating the command reinstalls the same version. For updates, use the command from the newer release.

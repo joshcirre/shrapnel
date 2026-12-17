@@ -16,7 +16,7 @@ Shrapnel is a language for resumable agents. **Frag** runs `.shr` programs and r
 Sign in to [GitHub CLI](https://cli.github.com/) with repo access. Run this in Bash or Zsh.
 
 ```sh
-source <(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)
+source /dev/stdin <<<"$(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)"
 ```
 
 ## Try it anywhere

@@ -179,11 +179,13 @@ grep -q 'Could not download' error
 reject_install env DOWNLOAD_FAULT=corrupt sh "$kit/get.sh"
 grep -q 'SHA-256 mismatch' error
 test ! -e "$HOME/.local/bin/frag" && test ! -e "$HOME/.bashrc"
-bash --noprofile --norc -ec '
+# macOS ships Bash 3.2, which can return early on a process substitution.
+# Feed the complete download to source in both supported shells.
+/bin/bash --noprofile --norc -ec '
     before=$PWD
     flags=$-
     mask=$(umask)
-    source <(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)
+    source /dev/stdin <<<"$(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)"
     test "$before" = "$PWD"
     test "$flags" = "$-"
     test "$mask" = "$(umask)"
@@ -195,8 +197,8 @@ bash --noprofile --norc -ec '
     frag test --json | grep -q "\"passed\": 1"
 '
 test ! -e "$HOME/.profile"
-bash --noprofile --norc -ec '. "$HOME/.bash_profile"; test "$BEFORE_FRAG" = kept; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
-bash --noprofile --norc -ec '. "$HOME/.bashrc"; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
+/bin/bash --noprofile --norc -ec '. "$HOME/.bash_profile"; test "$BEFORE_FRAG" = kept; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
+/bin/bash --noprofile --norc -ec '. "$HOME/.bashrc"; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
 sh "$kit/get.sh" >/dev/null
 test "$(grep -c '# Shrapnel$' "$HOME/.bash_profile")" = 1
 test "$(grep -c '# Shrapnel$' "$HOME/.bashrc")" = 1
@@ -204,7 +206,7 @@ if command -v zsh >/dev/null 2>&1; then
     export SHELL=/bin/zsh HOME="$sandbox/zsh home"
     mkdir "$HOME"
     zsh -fec '
-        source <(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)
+        source /dev/stdin <<<"$(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)"
         test "$(command -v frag)" = "$HOME/.local/bin/frag"
         frag boom --json | grep -q "\"verified\": true"
     '
