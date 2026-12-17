@@ -1,0 +1,53 @@
+// Simulated checkout. A lost response does not tell us whether a payment settled.
+workspace Checkout {
+  table orders { id: Int, cents: Int, attempts: Int, state: Text }
+  enum Status { Captured, Unpaid, Unknown }
+  enum Decision { Charge, Reconcile, Hold }
+  enum Problem { WrongReceipt, NotWaiting }
+  struct Receipt { id: Int, cents: Int, status: Status }
+
+  effect Ledger.lookup(id: Int, cents: Int) -> Receipt
+  effect Review.retry(id: Int, cents: Int, status: Status, decision: Decision) -> Bool
+  effect Payments.charge(id: Int, cents: Int)
+  provide {
+    Ledger.lookup: read "ledger.lookup/v1",
+    Review.retry: approval,
+    Payments.charge: preview
+  }
+
+  fn decide(status: Status, attempts: Int) -> Decision {
+    if status == Status.Unknown { return Decision.Hold }
+    if status == Status.Captured and attempts > 1 { return Decision.Reconcile }
+    return Decision.Charge
+  }
+
+  expose cli
+  action timeout(id: Int) needs orders.write {
+    let order = orders.get(id)
+    require order.state == "Pending" else "Order already processed"
+    orders.update(id, attempts: order.attempts + 1, state: "Timed out")
+  }
+
+  expose cli
+  workflow retry(id: Int)
+    needs { orders.write, Ledger.lookup, Review.retry, Payments.charge }
+    fails { Problem } {
+    let order = orders.get(id)
+    if order.state != "Timed out" { fail Problem.NotWaiting }
+    let receipt = await Ledger.lookup(id, order.cents)
+    if receipt.id != id or receipt.cents != order.cents { fail Problem.WrongReceipt }
+
+    let decision = decide(receipt.status, order.attempts)
+    let approved = await Review.retry(id, order.cents, receipt.status, decision)
+    if approved {
+      if decision == Decision.Charge {
+        orders.update(id, attempts: order.attempts + 1, state: "Payment requested")
+        emit Payments.charge(id: id, cents: order.cents)
+      } else if decision == Decision.Reconcile {
+        orders.update(id, state: "Paid")
+      } else {
+        orders.update(id, state: "Check with processor")
+      }
+    }
+  }
+}

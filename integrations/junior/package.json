@@ -4,8 +4,9 @@
   "type": "module",
   "exports": "./index.mjs",
   "scripts": {
-    "test": "node --test plugin.test.mjs check.test.mjs",
-    "test:checks": "node --test check.test.mjs"
+    "test": "node --test plugin.test.mjs check.test.mjs incident.test.mjs",
+    "test:checks": "node --test check.test.mjs",
+    "test:incident": "node --test incident.test.mjs"
   },
   "peerDependencies": {
     "@sentry/junior-plugin-api": "^0.347.0 || ^0.351.0",

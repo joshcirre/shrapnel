@@ -19,14 +19,22 @@ export function shrapnelHost(wasm) {
     return result;
   }
   return {
-    start(source, action, args) {
-      return call(8, { op: 'start', source, action, args });
+    // seed is optional JSON text for the starting tables.
+    start(source, action, args, seed) {
+      return call(8, { op: 'start', source, action, args, ...(seed !== undefined && { seed }) });
     },
     inspect({ checkpoint, digest }, through) {
       return call(7, { checkpoint, digest, through });
     },
     resume({ checkpoint, digest }, request, value, through) {
       return call(8, { op: 'resume', checkpoint, digest, through, request, value });
+    },
+    // Projects the saved review under the original and an explicit candidate
+    // program with the same recorded answers. Nothing is approved or saved.
+    compare({ checkpoint, digest }, source) {
+      const result = call(9, { checkpoint, digest, source });
+      if (result.verified !== true) throw new Error('Unexpected host result.');
+      return result;
     },
   };
 }

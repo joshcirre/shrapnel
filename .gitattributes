@@ -9,5 +9,9 @@ examples/desktop/*.sh text eol=lf
 tests/install.sh text eol=lf
 src/templates/* text eol=lf
 examples/junior-check/review.shrun -text -diff
+examples/incident/*.shr text eol=lf
+examples/incident/review.css text eol=lf
+examples/incident/review.shrun -text -diff
+tests/incident-portable.sh text eol=lf
 examples/on-call/**/*.mjs text eol=lf
 examples/on-call/review.shrun -text -diff

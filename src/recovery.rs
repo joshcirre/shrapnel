@@ -1,10 +1,12 @@
 //! A portable checkpoint of one suspended workflow, including its original
 //! tables. No file I/O, SQLite, inference or remote tools in the verifier.
 mod blocks;
+mod compare;
 mod compatibility;
 #[cfg(any(feature = "native", feature = "host"))]
 pub mod host;
 pub use blocks::{Checkpoint, MAX_INPUT};
+pub use compare::MAX_CANDIDATE;
 pub use compatibility::{ABI, FEATURES, FORMAT, LEGACY};
 
 use crate::{

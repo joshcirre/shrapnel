@@ -5,9 +5,11 @@
 *.shrun
 !examples/on-call/review.shrun
 !examples/junior-check/review.shrun
+!examples/incident/review.shrun
 /.wrangler/
 /tests/browser/node_modules/
 /integrations/junior/node_modules/
+/integrations/sentry/node_modules/
 /integrations/mcp/node_modules/
 .dev.vars
 .dev.vars.*

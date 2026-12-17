@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {RoomError,roomTools,formTypes} from './room.mjs';
 import {recoveryTool} from './recovery.mjs';
 export {shrapnelCheckPlugin, checkService} from './check-plugin.mjs';
+export {shrapnelIncidentPlugin, incidentService} from './incident.mjs';
 
 export function shrapnelRecoveryPlugin(options) {
   const definition=recoveryTool(z,options);

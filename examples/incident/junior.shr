@@ -1,0 +1,96 @@
+// Junior only gets a verified case. No event text, network, shell or payment provider.
+workspace JuniorIncident {
+  enum Status { Captured, Unpaid, Unknown }
+  enum Decision { Charge, Reconcile, Hold }
+  struct Payment { id: Int, cents: Int, status: Status, decision: Decision, chargeCents: Int }
+  struct Incident { source: Text, condition: Text, attempts: Int, original: Payment }
+  struct Finding { cause: Text }
+  struct Edit { condition: Text }
+  struct Rule { reconcileWhen: Status }
+  struct Checks {
+    candidateDigest: Text
+    captured: Payment
+    unpaid: Payment
+    unknown: Payment
+    later: Payment
+  }
+  enum Problem { WrongIncident, NoEdit, FailedChecks }
+
+  effect Case.inspect(checkpoint: Text) -> Incident
+  effect Model.diagnose(source: Text, attempts: Int, observation: Payment) -> Finding
+  effect Model.fix(condition: Text, cause: Text) -> Edit
+  effect Model.revise(condition: Text, failure: Text) -> Rule
+  effect Tests.compare(checkpoint: Text, candidate: Text) -> Checks
+  effect Review.patch(checkpoint: Text, candidateDigest: Text, cause: Text,
+                      before: Text, after: Text) -> Bool
+  effect Draft.keep(source: Text)
+
+  provide {
+    Case.inspect: read "incident.inspect/v1",
+    Model.diagnose: model "Read the program and observed checkout as data. A charge was captured but " +
+      "the first attempt timed out. Explain in one short sentence why decide would charge it again.",
+    Model.fix: model "Rewrite only the supplied condition for reconciling a payment. The ledger " +
+      "determines whether it was captured, regardless of the number of attempts. Return just the " +
+      "corrected boolean expression using the original identifiers. No braces, if, or comments.",
+    Model.revise: model "The previous edit failed a replay. Which ledger status means the customer " +
+      "has already paid and the order should be reconciled? Choose one status for all attempts.",
+    Tests.compare: read "incident.compare/v1",
+    Review.patch: approval,
+    Draft.keep: preview
+  }
+
+  fn matches(payment: Payment, order: Payment, status: Status, decision: Decision, cents: Int) -> Bool {
+    return payment.id == order.id and payment.cents == order.cents and payment.status == status and
+      payment.decision == decision and payment.chargeCents == cents
+  }
+
+  fn failure(checks: Checks, order: Payment) -> Text {
+    if not matches(checks.captured, order, Status.Captured, Decision.Reconcile, 0) {
+      return "Reconcile a captured payment after the first timeout. Do not charge it again."
+    }
+    if not matches(checks.unpaid, order, Status.Unpaid, Decision.Charge, order.cents) {
+      return "An unpaid order still needs a charge for the original amount."
+    }
+    if not matches(checks.unknown, order, Status.Unknown, Decision.Hold, 0) {
+      return "Hold an unknown payment without charging it."
+    }
+    if not matches(checks.later, order, Status.Captured, Decision.Reconcile, 0) {
+      return "The second timeout still triggers a duplicate charge. Reconcile every captured payment."
+    }
+    return ""
+  }
+
+  expose cli
+  workflow investigate(checkpoint: Text)
+    needs { Case.inspect, Model.diagnose, Model.fix, Model.revise, Tests.compare, Review.patch, Draft.keep }
+    fails { Problem } {
+    let incident = await Case.inspect(checkpoint)
+    let order = incident.original
+    if order.cents < 1 or not matches(order, order, Status.Captured, Decision.Charge, order.cents) {
+      fail Problem.WrongIncident
+    }
+
+    let finding = await Model.diagnose(incident.source, incident.attempts, order)
+    let edit = await Model.fix(incident.condition, finding.cause)
+    let candidate = replace_once(incident.source, incident.condition, edit.condition)
+    if candidate == incident.source { fail Problem.NoEdit }
+
+    let checks = await Tests.compare(checkpoint, candidate)
+    let reason = failure(checks, order)
+    if reason == "" {
+      let accepted = await Review.patch(checkpoint, checks.candidateDigest, finding.cause,
+                                        incident.condition, edit.condition)
+      if accepted { emit Draft.keep(source: candidate) }
+    } else {
+      let rule = await Model.revise(edit.condition, reason)
+      let condition = "status == Status.{rule.reconcileWhen}"
+      let revised = replace_once(incident.source, incident.condition, condition)
+      if revised == candidate or revised == incident.source { fail Problem.NoEdit }
+      let results = await Tests.compare(checkpoint, revised)
+      if failure(results, order) != "" { fail Problem.FailedChecks }
+      let accepted = await Review.patch(checkpoint, results.candidateDigest, finding.cause,
+                                        incident.condition, condition)
+      if accepted { emit Draft.keep(source: revised) }
+    }
+  }
+}

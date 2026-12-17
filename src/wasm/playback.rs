@@ -38,6 +38,14 @@ struct Restore {
     through: Option<usize>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compare {
+    checkpoint: crate::recovery::Checkpoint,
+    digest: String,
+    source: String,
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn shrapnel_playback_v1() -> u32 {
     1
@@ -107,6 +115,11 @@ pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Value> {
         }
         #[cfg(feature = "host")]
         8 => serde_json::from_slice::<crate::recovery::host::Request>(bytes)?.execute(),
+        // The same verifier as `recover --compare`, with no access to either slot.
+        9 => {
+            let compare: Compare = serde_json::from_slice(bytes)?;
+            compare.checkpoint.compare(&compare.digest, &compare.source)
+        }
         _ => bail!("Unknown playback operation"),
     })
 }

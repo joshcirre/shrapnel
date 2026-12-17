@@ -2,6 +2,10 @@
 
 This directory installs a Shrapnel tool into an existing Junior host. To run the other direction, with Shrapnel controlling the workflow and a local model choosing evidence, see [Junior in Shrapnel](../../docs/junior.md).
 
+## Test a checkout fix
+
+The [incident plugin](incident.md) compares a saved checkout with a proposed patch. Try the [local Sentry event and offline review](../../docs/incident.md), then run the [worker test](core/incident.test.ts) inside Junior.
+
 ## Investigate a failed check
 
 Run `./junior check --demo --try CompareParent` from the repository root. The [check plugin](checks.md) runs the same Shrapnel workflow inside Junior, using its GitHub credentials, structured model and plugin state. It can also replay a saved review with no GitHub or model request.

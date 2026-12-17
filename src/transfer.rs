@@ -5,7 +5,7 @@ use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
     language::Program,
-    recovery::{Checkpoint, MAX_INPUT},
+    recovery::{Checkpoint, MAX_CANDIDATE, MAX_INPUT},
     store::Store,
 };
 use std::{
@@ -34,6 +34,14 @@ pub struct Recover {
     /// Create a new, private SQLite workspace with run 1 waiting
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Project the pending review in memory with this program and the original.
+    /// Reads the file as one program: no imports, seed or output.
+    #[arg(
+        long,
+        requires_all = ["file", "expect_digest"],
+        conflicts_with_all = ["demo", "through", "preview", "out"]
+    )]
+    compare: Option<PathBuf>,
 }
 
 fn sqlite(path: &Path) -> Result<()> {
@@ -78,6 +86,15 @@ pub fn recover(options: Recover) -> Result<Value> {
         serde_json::from_slice::<Checkpoint>(include_bytes!("../examples/on-call/review.shrun"))?
             .without_block(3)?
     };
+    if let Some(candidate) = &options.compare {
+        let digest = options
+            .expect_digest
+            .as_deref()
+            .context("Pass --expect-digest")?;
+        let source = String::from_utf8(read(candidate, MAX_CANDIDATE)?)
+            .context("Expected a UTF-8 candidate program")?;
+        return checkpoint.compare(digest, &source);
+    }
     let recovered = checkpoint.recover(options.expect_digest.as_deref(), options.through)?;
     if let Some(out) = options.out {
         sqlite(&out)?;

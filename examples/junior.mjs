@@ -6,6 +6,7 @@ import {parseArgs} from 'node:util';
 import {binary, defaultModel, desk, drive, root} from './local-model.mjs';
 
 const help = `Usage:
+  ./junior incident [--out NEW_DIR]          Replay a captured checkout and test Junior's repair
   ./junior check --demo [--try CompareParent]  Reopen a failed GitHub check
   ./junior ask 42 "What changed in the latest release?"
   ./junior repair SOURCE TEST "Failure message" --root DIR --db NEW.sqlite
@@ -41,6 +42,10 @@ function number(input) {
 }
 
 async function main() {
+  if (process.argv[2] === 'incident') {
+    const {incident} = await import('./incident/run.mjs');
+    return incident(process.argv.slice(3));
+  }
   if (process.argv[2] === 'check') {
     const {check} = await import('./junior-check.mjs');
     return check(process.argv.slice(3));

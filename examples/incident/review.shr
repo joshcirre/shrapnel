@@ -1,0 +1,93 @@
+// The report is a static Shrapnel page. It has no payment or approval action.
+workspace IncidentReview {
+  table reports {
+    id: Int, order: Int, paid: Text, retry: Text, proposed: Text
+    before: Text, after: Text, rejected: Text, reason: Text
+    calls: Int, reused: Int, eventId: Text, runId: Text
+    checkout: Text, agent: Text, patch: Text
+  }
+  table checks { id: Int, scenario: Text, decision: Text, amount: Text }
+
+  screen "Checkout replay · Shrapnel" needs { reports.read, checks.read } {
+    let report = reports.get(1)
+    let passed = checks.count()
+    section "summary" {
+      header {
+        row {
+          label "Shrapnel"
+          caption "Order #{report.order}"
+        }
+        badge "Awaiting review"
+      }
+      title "The retry would charge another {report.retry}."
+      text "The customer paid {report.paid}, but checkout timed out. After we deleted the worker’s database, Shrapnel restored the order and receipt so Junior could test a fix."
+      split {
+        panel tone danger {
+          label "Original retry"
+          text "{report.retry} extra"
+          caption "Requests another payment"
+        }
+        panel tone good {
+          label "With Junior’s patch"
+          text "{report.proposed} extra"
+          caption "Marks the order paid"
+        }
+      }
+      caption "Simulated checkout. No payment was sent and no code was changed."
+    }
+
+    section "patch" {
+      row {
+        heading "Trust the receipt on every retry"
+        label "checkout.shr"
+      }
+      stack {
+        code "−  if {report.before}" tone danger
+        code "+  if {report.after}" tone good
+      }
+      if report.rejected != "" {
+        link "Why the first edit failed" to "#first"
+      }
+    }
+    if report.rejected != "" {
+      section "first" {
+        heading "Junior’s first edit failed a replay"
+        code "if {report.rejected}"
+        text report.reason
+        link "Back to the proposed patch" to "#patch"
+      }
+    }
+
+    section "checks" {
+      row {
+        heading "What the patch would do"
+        badge "{passed} passed" tone good
+      }
+      for test in checks {
+        grid {
+          label test.scenario
+          caption test.decision
+          text test.amount
+        }
+      }
+    }
+    footer {
+      if report.calls > 0 {
+        caption "{report.calls} local model calls. Both runtimes agreed."
+      } else {
+        caption "{report.reused} saved model replies. Both runtimes agreed."
+      }
+      link "View replay details" to "#details"
+    }
+    section "details" {
+      heading "Replay details"
+      text "The native CLI and Junior’s WebAssembly tool used the same saved ledger reply. Both predicted the same new charge for each version."
+      fact "Local Sentry event" report.eventId
+      fact "Run" report.runId
+      fact "Checkout SHA-256" report.checkout
+      fact "Junior SHA-256" report.agent
+      fact "Patch SHA-256" report.patch
+      link "Back to order #{report.order}" to "#summary"
+    }
+  }
+}

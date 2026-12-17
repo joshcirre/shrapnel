@@ -7,8 +7,8 @@ junior=${1:?Pass a Git clone of getsentry/junior containing release 0.351.0}
 group=${2:-focused}
 release=6043b19bd9fe46f3ab63079470a0b214ecc270b8
 case "$group" in
-  focused|broad) ;;
-  *) echo "Choose focused or broad." >&2; exit 2 ;;
+  focused|broad|incident) ;;
+  *) echo "Choose focused, broad or incident." >&2; exit 2 ;;
 esac
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24 || { echo "Use Node 24." >&2; exit 2; }
 git -C "$junior" cat-file -e "$release^{commit}"
@@ -33,8 +33,25 @@ function test_junior() (
   cd "$pkg"
   env -i HOME="$work/home" PATH="$PATH" TMPDIR="$work" CI=1 NO_COLOR=1 \
     SHRAPNEL_BIN="$root/target/debug/shrapnel" SHRAPNEL_WASM="$wasm" SHRAPNEL_SOURCE="$root/apps/junior-check.shr" \
+    SHRAPNEL_INCIDENT="$work/incident" SHRAPNEL_CASE_DIGEST="${pin:-}" \
     node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose "$@"
 )
+
+# Run the checkout tool on the unmodified core. Only the isolated test
+# directory gets the plugin, the SDK adapter and the simulated event.
+if [ "$group" = incident ]; then
+  mkdir "$cases/shrapnel/sentry"
+  cp "$kit"/incident.{mjs,d.mts} "$cases/shrapnel/"
+  cp "$root"/integrations/sentry/index.{mjs,d.mts} "$cases/shrapnel/sentry/"
+  ln -s "$root/integrations/sentry/node_modules" "$cases/shrapnel/sentry/node_modules"
+  cp "$kit/core/incident.test.ts" "$cases/shrapnel-incident.test.ts"
+  SHRAPNEL_BIN="$root/target/debug/shrapnel" SHRAPNEL_WASM="$wasm" \
+    "$root/junior" incident --out "$work/incident" --json > "$work/result.json"
+  pin=$(node -p 'require(process.argv[1]).caseDigest' "$work/result.json")
+  (cd "$pkg" && node_modules/.bin/tsc --noEmit)
+  test_junior tests/integration/parity/shrapnel-incident.test.ts
+  exit 0
+fi
 
 # First exercise the plugin on the unmodified core. Then replace two decisions.
 test_junior tests/integration/parity/shrapnel-check.test.ts

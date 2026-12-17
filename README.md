@@ -41,6 +41,18 @@ The [same agent](examples/repair-check.mjs) has also repaired a Python function 
 
 [Recovery walkthrough and measurements](docs/recovery.md) · [Stage the alpha](docs/release.md) · [Junior plugin](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
+## Test a fix on the order that failed
+
+The customer paid $48. Checkout timed out and tried to charge another $48. [Replay the incident](docs/incident.md) after losing the worker’s database. Junior’s first edit fails on a second timeout. Its next edit recognizes the receipt and still charges an unpaid order.
+
+~~~sh
+npm ci --ignore-scripts --prefix integrations/sentry
+npm ci --ignore-scripts --prefix integrations/junior
+./junior incident --out checkout-review
+~~~
+
+Open `checkout-review/review.html` offline. This simulation uses the Sentry SDK in memory and saved local model replies. Neither the payment nor the patch is approved.
+
 ## Other experiments
 
 <details>
