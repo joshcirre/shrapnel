@@ -69,10 +69,16 @@ main>.tools:first-child{float:right;margin-top:0}
 .ruler{flex:1}
 .editor,.edit-source,.copy-value{border:1px solid #e5e5de;border-radius:.55rem;background:#f6f6f2;padding:1rem;font:14px/1.65 ui-monospace,monospace;overflow:auto}
 .edit-source,.inspector{height:45vh;min-height:12rem;width:100%;tab-size:2}
-.line{display:block;white-space:pre}
+.line{display:block;white-space:pre;min-height:1lh}
 .invalid,[data-state=error],.tamper-note,[data-compile=error] .compiler-result{color:#a02b16}
 .invalid{background:#ffdfd8}
-.keyword{color:#6a3399}.type{color:#0e5584}.string{color:#175a27}
+.tok-keyword,.tok-operator{color:#6a3399}
+.tok-type,.tok-field,.tok-property{color:#0e5584}
+.tok-call,.tok-binding{color:#214eb3}
+.tok-string{color:#175a27}
+.tok-literal,.tok-interpolation{color:#993e16}
+.tok-comment{color:#555b56;font-style:italic}
+.tok-arrow{color:#a2370e;font-weight:700}
 .copy-value{flex:1;min-width:0}
 .sheet{width:min(46rem,95%);border:1px solid #dededb;border-radius:1rem;padding:1.25rem;overflow-wrap:anywhere}
 .sheet::backdrop{background:#16181870}

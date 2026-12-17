@@ -56,7 +56,22 @@ pub fn site_link(path: &str) -> Result<String> {
                 "Link to a section on a page such as /example/#details"
             );
         }
-        section_id(name)?;
+        if let Some(file) = name.strip_prefix("edit/") {
+            // A source link names one published program on another page.
+            // The editor looks up that literal in its own manifest.
+            ensure!(
+                !page.is_empty()
+                    && file
+                        .strip_suffix(".shr")
+                        .is_some_and(|stem| !stem.is_empty()
+                            && stem
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))),
+                "Use a published program name such as /lab/#edit/example.shr"
+            );
+        } else {
+            section_id(name)?;
+        }
         Ok(path.to_owned())
     } else {
         site_path(path)

@@ -12,6 +12,7 @@ function el(tag,cls,...children) {
 }
 
 const paths = {
+  crash:'M13.6 2 4 13h7L9.9 22 20 10.5h-7.3Z',
   note:'M9 17V5L21 3v12M9 9L21 7M9 17a3.5 2.8 0 1 1-7 0 3.5 2.8 0 1 1 7 0M21 15a3.5 2.8 0 1 1-7 0 3.5 2.8 0 1 1 7 0',
   undo:'M8 5l-5 5 5 5M3 10h11a6 6 0 0 1 0 12h-1',
   switch:'M4 8h16l-4-4M20 16H4l4 4',
@@ -19,6 +20,7 @@ const paths = {
   stop:'M6 6h12v12H6z',
   play:'M7 4v16L20 12Z',
   back:'M12 5v14L2 12zM22 5v14l-10-7z',
+  agent:'M12 4v3m0-3H9M6 7h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3Zm3 5v3m6-3v3',
   pause:'M6 5h4v14H6zM14 5h4v14h-4z',
   reset:'M4 10a8 8 0 1 1 1 7M4 4v6h6',
   fork:'M6 8v8m0 0c0-6 12-1 12-8M3 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0m12 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 19a3 3 0 1 0 6 0 3 3 0 1 0-6 0',

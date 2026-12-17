@@ -75,7 +75,7 @@ fn find<'a>(items: &'a [Value], key: &str, value: &str) -> Option<&'a Value> {
     None
 }
 
-fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
+fn targets(spec: &Browser, projection: &Projection, data: &mut Value) -> Result<()> {
     let section = |id: &str| {
         find(&projection.elements, "id", id)
             .and_then(|node| node["children"].as_array())
@@ -125,6 +125,42 @@ fn targets(spec: &Browser, projection: &Projection) -> Result<()> {
             nodes.iter().any(|node| node["kind"] == "panel"),
             "Put the recovery panel next to the stack in {id}"
         );
+        if recovery.simulate {
+            let scenes: Vec<_> = nodes
+                .iter()
+                .filter(|node| node["kind"] == "stack")
+                .collect();
+            ensure!(
+                scenes.len() == 3,
+                "A crash simulation needs three stacks for running, crashed and resumed"
+            );
+            for scene in scenes {
+                let children = scene["children"].as_array().context("Missing scene")?;
+                for kind in ["badge", "title", "heading", "text", "label", "caption"] {
+                    ensure!(
+                        children.iter().filter(|node| node["kind"] == kind).count() == 1,
+                        "Use one {kind} in each simulation stack in {id}"
+                    );
+                }
+            }
+            let labels = nodes
+                .iter()
+                .find(|node| node["kind"] == "row")
+                .and_then(|row| row["children"].as_array())
+                .with_context(|| format!("Add a row of step labels to {id}"))?;
+            ensure!(
+                (2..=17).contains(&labels.len()) && labels.iter().all(|n| n["kind"] == "label"),
+                "Add one label per saved reply and one for the next step in {id}"
+            );
+            // Both projections must agree before binding the labels to a recording.
+            let steps = &mut data["recovery"]["saved"];
+            let saved = labels.len() - 1;
+            ensure!(
+                steps.is_null() || steps == &json!(saved),
+                "The simulation step count changed offline"
+            );
+            *steps = json!(saved);
+        }
     }
     if let Some(timeline) = &spec.timeline {
         let nodes = section(&timeline.section)?;
@@ -212,7 +248,7 @@ fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
     let online = program.project(&state, &grants, "web")?;
     let offline = program.offline_screen(&state, &grants)?;
     let files = sources(&root, spec)?;
-    let data = manifest(program, spec, &files)?;
+    let mut data = manifest(program, spec, &files)?;
     let mut output = Output::default();
     for (file, text) in files {
         output.add(&source_path(&file), text)?;
@@ -246,8 +282,8 @@ fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
         output.add(&route, html)?;
     }
 
-    let render = |projection: &Projection| -> Result<String> {
-        targets(spec, projection)?;
+    let mut render = |projection: &Projection| -> Result<String> {
+        targets(spec, projection, &mut data)?;
         ensure!(
             projection.choices.is_empty(),
             "Use page for button paths and the browser declaration for interactive controls"
@@ -321,6 +357,11 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     let wasm = crate::assets::playback(options.wasm.as_deref())?;
     public_runtime(&wasm)?;
     let module = bridge::emit(spec)?;
+    let offline_lab = options
+        .lab
+        .as_deref()
+        .map(|path| recovery::lab(&mut output, &mut data, path, &wasm))
+        .transpose()?;
     let page = document::Page {
         workspace: &program.workspace,
         title: &screen.title,
@@ -329,8 +370,8 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         bindings: &data,
     };
     let html = page.html(&online, None)?;
-    let portable = if let Some(lab) = &options.lab {
-        recovery::lab(&mut output, lab, &wasm)?
+    let portable = if let Some(lab) = offline_lab {
+        lab
     } else {
         page.html(&offline, Some((&module, &wasm, &portable_css)))?
     };
@@ -353,21 +394,13 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         "portable_bytes":portable.len(), "sources":spec.sources, "projects":projects,
         "practice":practices
     });
-    if spec.recovery.is_some() {
-        output.add("assets/recovery.js", module)?;
-    } else {
-        output.add("assets/lab.js", module)?;
-    }
+    output.add(document::module(spec), module)?;
     output.add("assets/playback.wasm", wasm.as_ref())?;
     output.add("index.html", html)?;
     output.add("portable/index.html", portable)?;
     output.add(
         "_headers",
-        document::headers(
-            &program.workspace.to_ascii_lowercase(),
-            !options.projects.is_empty(),
-            !options.practices.is_empty(),
-        ),
+        document::headers(&program.workspace.to_ascii_lowercase(), &options, spec),
     )?;
     output.publish(&options.out)?;
     Ok(report)

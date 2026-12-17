@@ -8,7 +8,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use shrapnel::language::browser::Browser;
 use std::fmt::Write;
 
-pub(super) fn headers(name: &str, projects: bool, practice: bool) -> String {
+pub(super) fn headers(name: &str, options: &super::Options, spec: &Browser) -> String {
+    let projects = !options.projects.is_empty();
+    let practice = !options.practices.is_empty();
     let (mut script, mut style) = (String::new(), String::new());
     let image = if projects || practice { " data:" } else { "" };
     for (enabled, js, css) in [
@@ -21,9 +23,18 @@ pub(super) fn headers(name: &str, projects: bool, practice: bool) -> String {
         }
     }
     let hash = digest(BASE);
-    format!(
+    let mut headers = format!(
         "/*\n  Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'{script}; img-src 'self'{image}; font-src 'self'; style-src 'self' {hash}{style}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n  X-Frame-Options: DENY\n  Cache-Control: public, max-age=0, must-revalidate\n\n/portable/*\n  Content-Disposition: attachment; filename=\"{name}.html\"\n"
-    )
+    );
+    // Static hosts can serve an unknown .shrun extension as inline text.
+    // Keep the review open when the visitor downloads the public example.
+    if let Some(recording) = &spec.recovery {
+        let file = &recording.download;
+        headers.push_str(&format!(
+            "\n/{file}\n  Content-Type: application/octet-stream\n  Content-Disposition: attachment; filename=\"{file}\"\n",
+        ));
+    }
+    headers
 }
 
 pub(super) fn uri(name: &str, files: &Output) -> Result<String> {
@@ -105,10 +116,18 @@ pub(super) fn offline_style(css: &str, spec: &Browser, output: &Output) -> Resul
 }
 
 pub(super) fn styles(spec: &Browser) -> &'static str {
-    if spec.recovery.is_some() {
-        "assets/recovery.css"
-    } else {
-        "assets/site.css"
+    match &spec.recovery {
+        Some(r) if r.simulate => "assets/simulation.css",
+        Some(_) => "assets/recovery.css",
+        None => "assets/site.css",
+    }
+}
+
+pub(super) fn module(spec: &Browser) -> &'static str {
+    match &spec.recovery {
+        Some(r) if r.simulate => "assets/simulation.js",
+        Some(_) => "assets/recovery.js",
+        None => "assets/lab.js",
     }
 }
 
@@ -170,14 +189,10 @@ impl Page<'_> {
                 )?;
             }
             let style = styles(self.spec);
-            let bridge = if self.spec.recovery.is_some() {
-                "recovery.js"
-            } else {
-                "lab.js"
-            };
+            let bridge = module(self.spec);
             write!(
                 head,
-                r#"<style>{BASE}</style><link rel="stylesheet" href="/{style}"><script type="module" src="/assets/{bridge}"></script>"#
+                r#"<style>{BASE}</style><link rel="stylesheet" href="/{style}"><script type="module" src="/{bridge}"></script>"#
             )?;
             if let Some((url, alt)) = &self.spec.preview {
                 write!(

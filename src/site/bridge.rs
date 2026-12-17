@@ -21,15 +21,23 @@ const LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.t
         }};
     }
     include!("ui");
-    if spec.recovery.is_some() {
+    if let Some(recovery) = &spec.recovery {
         include!("runtime");
-        include!("recovery");
+        include!("recovery-common");
+        if recovery.simulate {
+            include!("syntax");
+            include!("reader");
+            include!("simulation");
+        } else {
+            include!("recovery");
+        }
         ensure!(
             !js.to_ascii_lowercase().contains("</script"),
             "Unexpected script delimiter"
         );
         return Ok(js);
     }
+    include!("syntax");
     include!("source");
     include!("runtime");
     if spec.sound {
@@ -97,7 +105,9 @@ const LAB=JSON.parse(document.querySelector('template[data-shrapnel]').content.t
         js.push_str("  workbench.run=mountReplay(runtime,transport,sound,visit);\n");
     }
     if spec.editor.is_some() {
-        js.push_str("  workbench.code=mountCompiler(runtime,sound,visit);\n");
+        js.push_str(
+            "  workbench.code=mountCompiler(runtime,sound,visit);\n  openLinkedSource();\n",
+        );
     }
     if spec.benchmark.is_some() {
         js.push_str("  workbench.bench=mountBenchmark(runtime,sound,visit);\n");

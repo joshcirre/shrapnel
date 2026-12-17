@@ -244,6 +244,27 @@ fn site_sections_support_local_links_and_literal_code_without_authorizing_remote
 }
 
 #[test]
+fn source_links_name_a_single_program_on_another_page() {
+    use shrapnel::language::site_link;
+    let path = "/lab/#edit/a-small_example2.shr";
+    assert_eq!(site_link(path).unwrap(), path);
+    for bad in [
+        "#edit/a.shr",
+        "/lab/#edit/../a.shr",
+        "/lab/#edit//a.shr",
+        "/lab/#edit/a.json",
+        "/lab/#edit/.shr",
+        "/lab/#edit/a%2fb.shr",
+        "/lab/#edit/a.shr?x",
+        "/lab/#edit/a.shr#run",
+        "/lab/#read/a.shr",
+        "//external/#edit/a.shr",
+    ] {
+        assert!(site_link(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn page_links_stay_on_the_selected_branch_and_each_target_is_checked() {
     let dir = tempfile::tempdir().unwrap();
     let program = r##"workspace Example {

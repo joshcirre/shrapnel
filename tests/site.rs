@@ -56,7 +56,23 @@ fn recovery_needs_a_pinned_checkpoint_and_usable_fallback() {
     }"#;
     let inspect = |code: &str| check(&root, "case.shr", code);
     assert_eq!(inspect(source).unwrap()["browser"]["recovery"]["omit"], 3);
+    let download =
+        |name: &str| inspect(&source.replace("omit 3", &format!(r#"omit 3 download "{name}""#)));
+    assert!(download("test-case_1.shrun").is_ok());
+    for name in [
+        "",
+        ".shrun",
+        "../a.shrun",
+        "a/b.shrun",
+        "a b.shrun",
+        "a.shrun.txt",
+        "a%20.shrun",
+    ] {
+        assert!(download(name).is_err(), "{name}");
+    }
+    assert!(download(&format!("{}.shrun", "a".repeat(65))).is_err());
     for (old, new) in [
+        ("omit 3", "omit 3 simulate"),
         (r#"caption "Saved""#, ""),
         ("stack {", "row {"),
         ("panel {", "row {"),

@@ -61,7 +61,25 @@ The example uses 11 data shards. The build supports 2–64 data shards and 1–1
 
 `--checks` enables a specific two-file JavaScript test. The compiler verifies the original, expected and test bytes against the recovered states. The reviewed test module must export `check()` returning rows of `{errors, expected, actual}`. Only these static modules run online. The browser never executes arbitrary checkpoint text. Without the modules the last step is the saved review.
 
-`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The [Shrapnel site](https://shrapnel-lang.pages.dev/) adds the project gallery and practice room.
+`--lab` puts a second browser program at `/lab/` and uses that program for the single-file download. The [Shrapnel site](https://shrapnel-lang.org/) adds the project gallery and practice room.
+
+### Let visitors interrupt the run
+
+The [interactive repair](https://shrapnel-lang.org/#code) uses an optional `simulate` control. See [the full page source](https://shrapnel-lang.org/crash.shr.txt) and [the agent](https://shrapnel-lang.org/repair.shr.txt). This is a site compiler feature added after alpha.2. Published checkpoints can still be inspected with the alpha CLI.
+
+~~~shrapnel
+recovery "run" agent "Agent"
+    digest "2b3b7ddae70d375d64567ded4356b8e7e83df6b9ca39c3c67c9173d287e87310"
+    omit 3 simulate download "repair.shrun"
+~~~
+
+Use three stacks in the recovery section for running, interrupted and resumed. Each stack has one badge, title, heading, text, label and caption. Include a panel for the illustration and a row with one label per saved reply plus the next step. The first action releases the interpreter. Resume starts with empty Wasm memory, verifies the supplied checkpoint and tests the proposed copy when reviewed checks are available. The optional download name is a 1–64 character ASCII stem of letters, digits, underscores or hyphens followed by `.shrun`. Its default is `example.shrun`.
+
+Link to a section called `#code` to switch between the illustration and highlighted calls. In the example, each code stack includes a label and the corresponding call. `#code/crashed` opens the interrupted view. The URL stores only a viewing position. The runtime always verifies the recording.
+
+Source links to files declared in `sources` open the highlighted listing. To offer **Edit**, give the separate lab an editor and publish an identical copy of the same file from both pages. Direct links such as `/lab/#edit/repair.shr` select a source already in the manifest. They cannot import other files. The editor checks changes locally without running a modified program.
+
+A custom theme can style `.tok-keyword`, `.tok-type`, `.tok-binding`, `.tok-arrow`, `.tok-call`, `.tok-property`, `.tok-field`, `.tok-string`, `.tok-interpolation`, `.tok-comment`, `.tok-literal`, `.tok-operator` and `.tok-punctuation`. To add color while typing, set `--shrapnel-highlight: 1` on `.edit-surface` and give `.syntax-mirror` and `.edit-source` identical font metrics, padding, sizing and scrolling. Keep the native textarea visible during text composition and in forced color mode. The [lab styles](https://shrapnel-lang.org/assets/site.css) include an example.
 
 ## Publish playable projects alongside a site
 
@@ -78,11 +96,11 @@ Serve `target/showcase` at the root of a static host. Open `/tickets/` or `/inci
 
 Each project page contains its expanded source, adjacent seed, checked examples, renderer and Wasm interpreter. Only include data you intend to publish. The build runs examples and scenarios before writing the output. The primary site's `portable/index.html` stays independent of the players. To take one with you, open **Share run → Save a playable copy** in that player.
 
-The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](https://shrapnel-lang.pages.dev/demos.shr.txt) for its layout. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
+The [gallery](https://shrapnel-lang.org/demos/) uses [demos.shr](https://shrapnel-lang.org/demos.shr.txt) for its layout. With a development binary, `--wasm` selects the site's playback module and `--player-wasm` selects the player module. The standalone CLI carries both.
 
 ## Publish a practice room
 
-Use `--practice` for a screen with proposals, reviews and a session history. A visitor can try the agent and reviewer roles in a single tab. The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) is one example.
+Use `--practice` for a screen with proposals, reviews and a session history. A visitor can try the agent and reviewer roles in a single tab. The [shipping desk](https://shrapnel-lang.org/compare/try/) is one example.
 
 ```sh
 ./frag --app examples/browser/editor.shr site --out target/practice \
@@ -142,7 +160,7 @@ The native compiler evaluates the views for the declared outcomes. It checks eac
 
 ## Test a code change with the same AI answers
 
-An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.pages.dev/lab/#benchmark) runs both versions on the original answers and compares the drafts.
+An agent picks the Identity team. A bug in your code turns that choice into a draft for `#checkout`. Asking the model again could give you a different answer and hide the bug. The [alert example](https://shrapnel-lang.org/lab/#benchmark) runs both versions on the original answers and compares the drafts.
 
 You can test a similar change in the [palette workflow](../examples/browser/picker.shr). Keep the original model request and change the swatch sent to the reviewer.
 
@@ -155,7 +173,7 @@ sed 's/Review.swatch(choice.color)/Review.swatch(Color.Cobalt)/' examples/browse
 
 The first comparison returns `matches: false`. The original color is in `original.args.color` and the new one in `wait.args.color`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse the recorded answer and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
 
-To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](https://shrapnel-lang.pages.dev/lab.shr.txt).
+To add this control to a page with a replay, define a pure component above `browser` and a `benchmark` block inside it. Here is the pattern used in [lab.shr](https://shrapnel-lang.org/lab.shr.txt).
 
 ```text
 component Channel(team: Text, channel: Text, matched: Bool) {
@@ -178,7 +196,7 @@ The edit must match exactly once and produce a different review. Shrapnel checks
 
 ## Compare decisions and test a fix
 
-Save [example.shr](https://shrapnel-lang.pages.dev/example.shr.txt) and its revision [fixed.shr](https://shrapnel-lang.pages.dev/fixed.shr.txt) next to your page, dropping the `.txt` suffix. Save [example.seed.json](https://shrapnel-lang.pages.dev/example.seed.json), [fixed.seed.json](https://shrapnel-lang.pages.dev/fixed.seed.json) and [agent.txt](https://shrapnel-lang.pages.dev/agent.txt) beside them. Both versions start with the same order. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
+Save [example.shr](https://shrapnel-lang.org/example.shr.txt) and its revision [fixed.shr](https://shrapnel-lang.org/fixed.shr.txt) next to your page, dropping the `.txt` suffix. Save [example.seed.json](https://shrapnel-lang.org/example.seed.json), [fixed.seed.json](https://shrapnel-lang.org/fixed.seed.json) and [agent.txt](https://shrapnel-lang.org/agent.txt) beside them. Both versions start with the same order. Add the following declarations inside `browser`. Give the `order` section a fallback `panel`. Optional `heading`, `label` and `caption` elements name the order, describe the checkpoint and explain the simulation. The `project` section needs a panel with a `code raw` block containing the first task.
 
 ```text
 sources "example.shr", "example.seed.json", "fixed.shr", "fixed.seed.json", "agent.txt"
@@ -207,7 +225,7 @@ prompt "project" {
 
 ## Build a playable cube without a recording
 
-Save this page as `keys.shr`. Save [melody.shr](https://shrapnel-lang.pages.dev/melody.shr.txt) beside it and [shrapnel.svg](https://shrapnel-lang.pages.dev/assets/shrapnel.svg) in an `assets` subdirectory. Run `frag --app keys.shr site --out target/keys`. This example uses the default styles.
+Save this page as `keys.shr`. Save [melody.shr](https://shrapnel-lang.org/melody.shr.txt) beside it and [shrapnel.svg](https://shrapnel-lang.org/assets/shrapnel.svg) in an `assets` subdirectory. Run `frag --app keys.shr site --out target/keys`. This example uses the default styles.
 
 ```text
 workspace MusicBox {
@@ -234,11 +252,11 @@ The browser maps pointer or keyboard input to blocks, draws the cube and plays t
 
 ## Add only the controls you need
 
-The [lab source](https://shrapnel-lang.pages.dev/lab.shr.txt) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
+The [lab source](https://shrapnel-lang.org/lab.shr.txt) combines these features. Each control uses a separate section ID. Omit a control to leave its implementation out of the generated module.
 
 - `editor "code" from "sample.shr" { ... }` can include `success "Ready."` and preset edits such as `change "Remove a permission" replace " needs Chat.post" with "" history "Removed permission"`. Each edit starts from the original file and must have exactly one match. Presets may intentionally fail compilation.
 - Inside `replay`, `change "Change the timing" replace "4810 ms" with "4811 ms" explain "The trace changed."` demonstrates a changed input. The new seed must be valid, and the old recording must fail against it.
-- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](https://shrapnel-lang.pages.dev/method.txt).
+- `benchmark "speed" runs 100, 1000` times the original workflow in batches of ten after ten warmup replays. Use distinct multiples of ten from 10 through 10,000. The measured time includes the host boundary and verification. See the [measurement method](https://shrapnel-lang.org/method.txt).
 - `timeline "intro" voxels rewind "rewind."` turns a section's poster image into a draggable replay timeline. The optional rewind word must end the section title. A timeline needs either a replay or an instrument. If you declare both, visitors can switch modes. A benchmark always needs a replay.
 - `sound` adds a mute control. An instrument starts with sound enabled, other pages start muted. Audio waits for a user gesture. `history` keeps a tab-local visit history. `shortcut "Rewind" "Click the last word in the headline"` describes an existing interaction in the help panel.
 - `audience online { ... }` shows content on the hosted web screen and `audience offline { ... }` selects the self-contained download. `audience web` appears in both. Use `grouped(4810)` to display `4,810`.

@@ -2,7 +2,7 @@
 
 The alert should go off on the fifth error. It waits until the sixth. Junior read the JavaScript and the failing test, diagnosed the bug and proposed a patch. Now the machine running Junior is gone. Can you get the same review back?
 
-**[Try it in the browser](https://shrapnel-lang.pages.dev/)** or [install Frag](alpha.md) and run this offline from any directory.
+**[Try the repair in a browser](https://shrapnel-lang.org/recover/)** or [install Frag](alpha.md) and run this offline from any directory. The website shows the [same task in current syntax](https://shrapnel-lang.org/#code). The bundled example below keeps its original program, agent name and checkpoint digest.
 
 ~~~sh
 frag boom
@@ -52,7 +52,7 @@ If you just need the source, use version control. If the original journal is int
 
 ## Reopen the public example
 
-Download [the damaged file](https://shrapnel-lang.pages.dev/example.shrun) as `example.shrun` or [build the recovery fixture](browser.md#publish-one-interrupted-workflow) and copy `target/recovery-site/example.shrun` here. The pinned digest below covers the reconstructed payload. It differs from the checksum of the outer JSON file.
+Download [the damaged file](https://shrapnel-lang.org/example.shrun) as `example.shrun` or [build the recovery fixture](browser.md#publish-one-interrupted-workflow) and copy `target/recovery-site/example.shrun` here. The pinned digest below covers the reconstructed payload. It differs from the checksum of the outer JSON file.
 
 ~~~sh
 digest=b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2

@@ -1,6 +1,6 @@
 # Stage a Shrapnel alpha
 
-[Install the alpha](alpha.md) or [recover Junior in a browser](https://shrapnel-lang.pages.dev/). This page describes the maintainer workflow. The scripts build from a Git commit. Staging never tags a commit, publishes a release or pushes an image.
+[Install the alpha](alpha.md) or [recover the example agent in a browser](https://shrapnel-lang.org/recover/). This page describes the maintainer workflow. The scripts build from a Git commit. Staging never tags a commit, publishes a release or pushes an image.
 
 ## Release inputs
 

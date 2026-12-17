@@ -45,8 +45,13 @@ async function loadInterpreter() {
     return (request={},agent=false)=>app(agent?5:4,request);
   };
   if(LAB.recovery) {
-    const restore=instance();
-    return {recover:(checkpoint,through)=>restore(7,{checkpoint,digest:LAB.recovery.digest,through})};
+    // Only the compiled module survives a simulated crash. Each session
+    // starts with an empty Wasm memory and takes an explicit checkpoint.
+    const newSession=()=>{
+      const restore=instance();
+      return {recover:(checkpoint,through)=>restore(7,{checkpoint,digest:LAB.recovery.digest,through})};
+    };
+    return LAB.recovery.simulate ? {newSession} : newSession();
   }
   const spec=LAB.replay;
   if(!spec) return {check,player};

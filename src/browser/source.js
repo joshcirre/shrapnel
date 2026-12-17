@@ -1,21 +1,3 @@
-// All source and responses are rendered as text nodes. Nothing in a
-// recording is interpreted as markup or executed as a script.
-function highlight(text,badLine=null) {
-  const keywords=new Set('app pub spark draft fuse signal wire page drill <- -> layer fails fail read import module proposal scenario approve reject pending stale clear human action workspace screen section view provide needs effect emit expose let workflow fn if else enum struct table await return model true false preview approval cli web agent component title label caption text heading image badge panel stack code button link nav split footer row from show browser replay editor timeline benchmark history sources styles assets icon step change fork answer replace with restore shortcut audience offline online example expect require metric fact evidence for in form field compare original alternative prefix explain retest prompt task include voxels instrument beats demo rewind sound'.split(' '));
-  return text.replace(/\n$/,'').split('\n').map((line,i)=>{
-    const item=el('span',badLine===i+1?'line invalid':'line');
-    item.dataset.line=i+1;
-    const tokens=line.match(/"([^"\\]|\\.)*"|\/\/.*|<-|->|[A-Za-z_]\w*|\d+|\s+|./g) || [];
-    for(const word of tokens) {
-      const kind=word.startsWith('//')?'comment':word.startsWith('"')?'string':
-        /^[A-Z]/.test(word)?'type':/^\d/.test(word)?'number':keywords.has(word)?'keyword':'';
-      item.append(kind?el('span',kind,word):word);
-    }
-    if(!tokens.length) item.append(' ');
-    return item;
-  });
-}
-
 function showSheet(name,title,...nodes) {
   const dialog=el('dialog','sheet '+name);
   const close=button('Close','icon-button',()=>dialog.close(),icon('close'));
@@ -40,6 +22,14 @@ function showSheet(name,title,...nodes) {
   dialog.showModal();
   close.focus({preventScroll:true});
   return dialog;
+}
+
+// A deep link selects an already published file. It cannot supply program
+// text, grant capabilities, or load a new URL.
+function openLinkedSource() {
+  const file=LAB.sources.find(name=>name.endsWith('.shr') &&
+    location.hash==='#edit/'+encodeURIComponent(name));
+  if(file)openSource(file,LAB.files[file]);
 }
 
 // Wait until the old dialog has released focus and its labelled heading.
@@ -90,11 +80,39 @@ function openSource(initial,startEditing=null) {
   editor.setAttribute('autocapitalize','off');
   editor.setAttribute('autocomplete','off');
   editor.spellcheck=false;
+  // Keep selection, IME, undo and accessibility in the native textarea. A
+  // site can opt into the matching highlighted layer with its stylesheet.
+  const mirror=el('pre','syntax-mirror');
+  mirror.setAttribute('aria-hidden','true');
+  mirror.hidden=true;
+  const surface=el('div','edit-surface',mirror,editor);
+  const sync=()=>{
+    mirror.scrollTop=editor.scrollTop;
+    mirror.scrollLeft=editor.scrollLeft;
+  };
+  function repaint() {
+    if(mirror.hidden)return;
+    const lines=editor.value.split('\n');
+    const nodes=document.createDocumentFragment();
+    for(const [index,line] of lines.entries()){
+      if(index)nodes.append('\n');
+      nodes.append(...syntaxLine(line));
+    }
+    mirror.replaceChildren(nodes);
+    sync();
+  }
+  editor.addEventListener('scroll',sync,{passive:true});
+  editor.addEventListener('compositionstart',()=>surface.classList.add('composing'));
+  editor.addEventListener('compositionend',()=>{
+    surface.classList.remove('composing');
+    repaint();
+  });
   const status=el('div','check-status');
   status.setAttribute('role','status');
   const reset=button('Reset','text-button',()=>{
     content=editor.value=LAB.files[file];
     drafts.delete(file);
+    repaint();
     check();
     editor.focus();
   },icon('reset'),'Reset');
@@ -129,17 +147,22 @@ function openSource(initial,startEditing=null) {
   function mode(editing) {
     edit.hidden=!runtime || !file.endsWith('.shr');
     paper.hidden=editing;
-    editor.hidden=controls.hidden=!editing;
+    surface.hidden=editor.hidden=controls.hidden=!editing;
     edit.textContent=editing?'View':'Edit';
     if(editing) {
       editor.value=content;
-      editor.scrollTop=0;
+      editor.scrollTop=editor.scrollLeft=0;
+      const color=getComputedStyle(surface).getPropertyValue('--shrapnel-highlight').trim()==='1';
+      mirror.hidden=!color;
+      if(color)editor.wrap='off';
+      repaint();
       check();
       editor.focus({preventScroll:true});
     } else code.replaceChildren(...highlight(content));
   }
   editor.addEventListener('input',()=>{
     content=editor.value;
+    repaint();
     drafts.set(file,content);
     reset.disabled=content===LAB.files[file];
     if(status.dataset.state==='modified') return;
@@ -186,7 +209,7 @@ function openSource(initial,startEditing=null) {
   }
   selector.addEventListener('change',()=>select(selector.value));
   select(initial);
-  showSheet('source','Source files',tab,paper,editor,controls,error,note);
+  showSheet('source','Source files',tab,paper,surface,controls,error,note);
   if(startEditing!==null)mode(true);
 }
 

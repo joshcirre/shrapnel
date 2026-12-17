@@ -1,56 +1,3 @@
-// One checkpoint, no model host. The interpreter is the same verifier as
-// 'recover --preview'. Only separately reviewed, static test modules can run.
-const config=LAB.recovery;
-const incident=currentSection(config.section);
-const html=document.documentElement;
-const isFile=!!LAB.wasm;
-const sections=['local','language'];
-const fragment=location.hash.slice(1);
-if(!isFile && LAB.lab && /^(checkout|build|replay|benchmark|music|portable|intro)(\/|$)/.test(fragment))
-  location.replace('/lab/'+location.hash);
-
-function disclosure(id) {
-  const content=currentSection(id);
-  if(!content)return;
-  const heading=$('h2',content);
-  const dialog=el('dialog','details');
-  const close=button('Close','dismiss',()=>dialog.close(),icon('close'));
-  heading.id=id+'-title';
-  dialog.setAttribute('aria-labelledby',heading.id);
-  document.body.append(dialog);
-  dialog.append(close,content);
-  for(const link of $$('a[href="#'+id+'"]')) {
-    link.setAttribute('aria-haspopup','dialog');
-    link.addEventListener('click',event=>{
-      if(event.ctrlKey||event.shiftKey||event.altKey||event.metaKey)return;
-      event.preventDefault();
-      dialog.showModal();
-    });
-  }
-  for(const block of $$('pre',content)) {
-    const source=block.textContent;
-    const copy=button('Copy command','copy',async()=>{
-      try {
-        await navigator.clipboard.writeText(source);
-        copy.replaceChildren(icon('check'));
-        setTimeout(()=>copy.replaceChildren(icon('copy')),1400);
-      } catch {
-        const selection=window.getSelection();
-        const range=document.createRange();
-        range.selectNodeContents($('code',block));
-        selection.removeAllRanges();selection.addRange(range);
-      }
-    },icon('copy'));
-    if (id==='local')block.append(copy);
-  }
-  dialog.addEventListener('click',event=>{
-    if(event.target!==dialog)return;
-    const {left,right,top,bottom}=dialog.getBoundingClientRect();
-    if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom)dialog.close();
-  });
-  if(fragment===id)dialog.showModal();
-}
-
 // Each cut carries the ID of an actual checkpoint block. The paper is a
 // visual index, with the supplied code sample on its face. The compiler
 // never includes the missing block in this document.
@@ -148,27 +95,6 @@ function makePaper(panel,checkpoint) {
   return {sheet,renderCode};
 }
 
-function compare(checks,patched) {
-  if(!Array.isArray(checks)||checks.length===0||checks.length!==patched.length)
-    throw new Error('The test cases changed.');
-  const rows=checks.map(({errors,actual,expected},i)=>{
-    const after=patched[i];
-    if(after.errors!==errors||after.expected!==expected||typeof expected!=='boolean'||
-      typeof actual!=='boolean'||typeof after.actual!=='boolean') throw new Error('Invalid check.');
-    return {errors,expected,before:actual===expected,after:after.actual===expected};
-  });
-  const table=el('table','cases');
-  table.setAttribute('aria-label','Alert checks on the original and repaired copies');
-  const heading=el('tr','',...['Errors','Expected','Original','Fix'].map(v=>el('th','',v)));
-  table.append(el('thead','',heading));
-  const body=el('tbody');
-  const cell=pass=>el('td',pass?'pass':'fail',pass?'Pass':'Fail');
-  for(const row of rows)body.append(el('tr','',el('th','',String(row.errors)),
-    el('td','',row.expected?'Page':'Quiet'),cell(row.before),cell(row.after)));
-  table.append(body);
-  return {table,fixed:rows.every(row=>row.after) && rows.some(row=>!row.before),total:rows.length};
-}
-
 function mountRecovery() {
   const stack=$(':scope > .stack',incident), panel=$(':scope > .panel',incident);
   const badge=$('.badge',stack),heading=$('h2',stack),text=$('.text',stack);
@@ -185,9 +111,7 @@ function mountRecovery() {
   });
   const paper=makePaper(panel,LAB.checkpoint);
   const runtime=loadInterpreter().then(result=>({result}),error=>({error}));
-  // These paths are fixed by the build, never by a reply or a query string.
-  const tests=LAB.checks && !isFile ? Promise.all(['before','after'].map(version=>
-    import('/checks/'+version+'/'+LAB.checks.test))).catch(()=>null) : null;
+  const tests=reviewedModules();
   const stage=el('label','paper',paper.sheet);
   const details=el('div','outcome');
   const primary=button(null,'primary',advance);
@@ -230,11 +154,7 @@ function mountRecovery() {
     primary.replaceChildren(button,icon(state==='checked'||state==='broken'?'reset':'arrow'));
   }
   function verified(index) {
-    const run=interpreter.recover(LAB.checkpoint,index);
-    if(!run.verified||run.repaired_block!==config.omit||run.reused!==index)
-      throw new Error('Incomplete recovery');
-    if(index===config.steps&&run.wait.provider!=='approval')throw new Error('Missing review');
-    return run;
+    return verifyRecovery(interpreter,index);
   }
   function select(index,run=verified(index)) {
     const last=index===config.steps;
@@ -313,5 +233,5 @@ function mountRecovery() {
 }
 
 html.dataset.lab='loading';
-sections.forEach(disclosure);
+sections.forEach(id=>disclosure(id));
 mountRecovery();

@@ -30,6 +30,10 @@ pub struct Recovery {
     pub agent: String,
     pub digest: String,
     pub omit: usize,
+    /// Drop the demo instance before replaying the pinned checkpoint.
+    pub simulate: bool,
+    /// A public attachment filename, independent of the private input path.
+    pub download: String,
 }
 
 #[derive(Debug)]
@@ -567,6 +571,21 @@ impl Parser<'_> {
                                 .take()?
                                 .parse()
                                 .context("Expected a zero-based block index")?;
+                            let simulate = self.eat("simulate");
+                            let download = if self.eat("download") {
+                                let name = self.quoted()?;
+                                let stem = name.strip_suffix(".shrun").unwrap_or_default();
+                                ensure!(
+                                    (1..=64).contains(&stem.len())
+                                        && stem.bytes().all(
+                                            |b| b.is_ascii_alphanumeric() || b"_-".contains(&b)
+                                        ),
+                                    "Use a simple .shrun download name"
+                                );
+                                name
+                            } else {
+                                "example.shrun".to_owned()
+                            };
                             once(
                                 &mut browser.recovery,
                                 Recovery {
@@ -574,6 +593,8 @@ impl Parser<'_> {
                                     agent,
                                     digest,
                                     omit,
+                                    simulate,
+                                    download,
                                 },
                                 item,
                             )?;

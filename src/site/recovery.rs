@@ -34,6 +34,12 @@ pub(super) fn publish(
     let broken = original.without_block(config.omit)?;
     let restored = broken.recover(Some(&config.digest), None)?;
     let preview = restored.preview()?;
+    if config.simulate {
+        ensure!(
+            data["recovery"]["saved"] == preview["reused"],
+            "The progress labels must match the saved replies plus one next step"
+        );
+    }
     data["recovery"]["steps"] = preview["reused"].clone();
     ensure!(
         preview["wait"]["provider"] == "approval"
@@ -45,9 +51,11 @@ pub(super) fn publish(
     if let Some(dir) = checks {
         data["checks"] = test_files(output, dir, &preview)?;
     }
-    output.add("example.shrun", serde_json::to_vec(&broken)?)?;
-    output.add("agent.shr.txt", restored.source().as_bytes())?;
+    // The direct URL and the browser's offline download must use the same
+    // object ordering. Both serialize the value embedded in the public page.
     data["checkpoint"] = json!(broken);
+    output.add(&config.download, serde_json::to_vec(&data["checkpoint"])?)?;
+    output.add("agent.shr.txt", restored.source().as_bytes())?;
     Ok(())
 }
 
@@ -103,7 +111,12 @@ fn test_files(output: &mut Output, dir: &Path, preview: &Value) -> Result<Value>
     Ok(json!({"test":test, "source":source}))
 }
 
-pub(super) fn lab(output: &mut Output, path: &Path, wasm: &[u8]) -> Result<String> {
+pub(super) fn lab(
+    output: &mut Output,
+    home: &mut Value,
+    path: &Path,
+    wasm: &[u8],
+) -> Result<String> {
     let program = compile_file(path)?;
     let spec = program
         .browser
@@ -114,6 +127,16 @@ pub(super) fn lab(output: &mut Output, path: &Path, wasm: &[u8]) -> Result<Strin
         "The lab must use a separate browser program"
     );
     let site = prepare(path, &program, spec)?;
+    // The offline editor can only open a source explicitly published by
+    // both programs. The output merge below rejects conflicting bytes.
+    if spec.editor.is_some() {
+        home["editable"] = json!(
+            spec.sources
+                .iter()
+                .filter(|file| file.ends_with(".shr") && home["files"].get(*file).is_some())
+                .collect::<Vec<_>>()
+        );
+    }
     let module = bridge::emit(spec)?;
     let page = document::Page {
         workspace: &program.workspace,
