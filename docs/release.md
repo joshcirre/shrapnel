@@ -4,7 +4,7 @@
 
 ## Release inputs
 
-1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile, MCP server version, README install command and user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
+1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile, MCP server version and pinned command in the user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
 2. Run the [repository checks](../CONTRIBUTING.md#verify). Keep the two original format 1 recordings as compatibility fixtures. A release must reopen both and write format 2 with the same payload digest.
 3. Commit the source. The native build helper exports exactly `HEAD` into a temporary directory. It ignores uncommitted edits. The build embeds the full Git revision, platform and interpreter contract. Confirm them with `frag version --json`.
 
@@ -47,6 +47,8 @@ The installer test runs in a temporary home. Repeat it on each OS and CPU. It co
 - `SHA256SUMS` covers the archives, both installer scripts, manifest, license, walkthrough and formula. Trust the installer or verify a signature from a separate source before use.
 
 The [manual Actions workflow](../.github/workflows/alpha.yml) builds on three native runners, combines their artifacts and rehearses installation on each. It has read-only repository permissions. A manual dispatch stores unsigned artifacts in GitHub Actions for three days. Skip dispatch for local-only staging.
+
+After publishing and verifying an approved private prerelease, update the tag and `install.sh` SHA-256 in the [site launcher](https://github.com/joshcirre/shrapnel-site/blob/main/scripts/download.sh). Follow the [site deployment steps](https://github.com/joshcirre/shrapnel-site#publish), then test the README command in a clean home. Keep the release assets on private GitHub.
 
 ## Run without a checkout
 

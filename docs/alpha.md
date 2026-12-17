@@ -4,19 +4,29 @@ Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior c
 
 ## Install with GitHub CLI
 
-Sign in with `gh auth login` using an account with access to the [private prerelease](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2). In Bash or Zsh, run this once.
+Sign in with `gh auth login` using an account with access to the [private prerelease](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2). Install the current alpha with one command.
+
+~~~sh
+curl -fsSL https://shrapnel-lang.org/download | sh
+~~~
+
+The [public launcher](https://shrapnel-lang.org/download) uses `gh` to fetch the private installer and checks its SHA-256. The installer downloads only your platform’s archive, verifies its SHA-256 and runs an offline self-test. GitHub handles authentication directly. You don’t need a checkout, Rust or administrator privileges.
+
+Run `frag boom` from any directory. If the installer added `~/.local/bin` to PATH, open a new terminal first or run `export PATH="$HOME/.local/bin:$PATH"` in the current one.
+
+## Install a pinned release
+
+To install exactly `v0.1.0-alpha.2` and activate Frag immediately in Bash or Zsh, use the private release directly.
 
 ~~~sh
 source /dev/stdin <<<"$(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)"
 ~~~
 
-Run `frag boom` from any directory. The installer fetches only your platform's archive, checks its SHA-256 and runs an offline self-test before activating the CLI. No checkout, Rust toolchain or administrator privileges are needed. Repeating the command reinstalls the same version. For updates, use the command from the newer release.
-
 To inspect the installer before running it, download `get.sh` with `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh`, review it, then run `source ./get.sh`. If you have an existing `frag` or `shrapnel` from another tool, use a separate prefix with the local installer below.
 
 ## How Frag gets on PATH
 
-The command activates `~/.local/bin` in your current shell. If that directory is missing from PATH, the installer adds one guarded line to the startup files for your login shell. Zsh uses `.zshenv`. Bash uses `.bashrc` and the first existing login profile (`.bash_profile`, `.bash_login` or `.profile`), falling back to `.profile`. The line does nothing after you remove Frag. Symlinks are left alone. Set `export FRAG_NO_MODIFY_PATH=1` before installing to skip file changes. Custom prefixes also leave startup files alone.
+If `~/.local/bin` is missing from PATH, the installer adds one guarded line to the startup files for your login shell. Zsh uses `.zshenv`. Bash uses `.bashrc` and the first existing login profile (`.bash_profile`, `.bash_login` or `.profile`), falling back to `.profile`. The line does nothing after you remove Frag. Symlinks are left alone. Set `export FRAG_NO_MODIFY_PATH=1` before installing to skip file changes. Custom prefixes also leave startup files alone.
 
 For agents that start each command in a new shell without loading startup files, add `$HOME/.local/bin` to the runner's PATH once. Run `frag doctor --json` to confirm the installation.
 
