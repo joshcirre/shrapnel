@@ -11,8 +11,46 @@ Install Frag, the Shrapnel CLI @version@ (@revision@)
   sh install.sh --use VERSION | --rollback | --uninstall [--prefix ABSOLUTE_PATH]
 
 Defaults to the archives beside this installer and $HOME/.local.
-Only --download contacts GitHub. Uninstall removes managed versions, never projects.
+Set FRAG_NO_MODIFY_PATH=1 to leave shell startup files untouched.
+Only --download contacts GitHub, using the signed-in GitHub CLI (gh).
+Uninstall removes managed versions, never projects.
 HELP
+}
+
+# Append a literal command once. Never evaluate a user's profile or follow a
+# symlink. The command stops adding the directory when Frag is uninstalled.
+frag_profile() {
+    file=$1
+    line='if [ -x "$HOME/.local/bin/frag" ]; then case ":${PATH-}:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin${PATH:+:$PATH}" ;; esac; fi # Shrapnel'
+    if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+        printf 'Skipped %s (not a regular file).\n' "$file" >&2
+        return
+    fi
+    if [ -f "$file" ] && grep -Fqx "$line" "$file"; then return; fi
+    if printf '\n%s\n' "$line" >> "$file"; then
+        printf 'Added ~/.local/bin to PATH in %s\n' "$file"
+    else
+        printf 'Could not update %s. Add ~/.local/bin to PATH manually.\n' "$file" >&2
+    fi
+}
+
+frag_setup_path() {
+    case ":${PATH-}:" in *":$prefix/bin:"*) return ;; esac
+    if [ "$prefix" != "$HOME/.local" ] || [ "${FRAG_NO_MODIFY_PATH:-0}" = 1 ]; then
+        printf 'Add %s/bin to PATH for future shells.\n' "$prefix"
+        return
+    fi
+    case "${SHELL:-}" in
+        */zsh|zsh) frag_profile "${ZDOTDIR:-$HOME}/.zshenv" ;;
+        */bash|bash)
+            # Never create a login file that would mask an existing one.
+            frag_profile "$HOME/.bashrc"
+            if [ -f "$HOME/.bash_profile" ]; then frag_profile "$HOME/.bash_profile"
+            elif [ -f "$HOME/.bash_login" ]; then frag_profile "$HOME/.bash_login"
+            else frag_profile "$HOME/.profile"; fi ;;
+        */sh|*/dash|*/ksh|sh|dash|ksh|'') frag_profile "$HOME/.profile" ;;
+        *) printf 'Add %s/bin to PATH for future shells.\n' "$prefix" ;;
+    esac
 }
 
 # Never accept paths from a version file or symlink.
@@ -96,6 +134,8 @@ install_shrapnel() {
         if [ "$action" = install ]; then
             [ -n "$source_dir" ] || source_dir=$(dirname "$0")
             [ -f "$source_dir/$name.tar.gz" ] || fail_install "Missing $name.tar.gz. Use --from DIRECTORY."
+        else
+            command -v gh >/dev/null 2>&1 || fail_install "Install GitHub CLI (gh) and sign in first."
         fi
     fi
 
@@ -172,8 +212,8 @@ install_shrapnel() {
             use=$version
             archive="$tmp/package.tar.gz"
             if [ "$action" = download ]; then
-                curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 -o "$archive" \
-                    "https://github.com/joshcirre/shrapnel/releases/download/v$version/$name.tar.gz"
+                gh release download "v$version" -R joshcirre/shrapnel -p "$name.tar.gz" -O "$archive" ||
+                    fail_install "Could not download $name. Check gh auth status and repository access."
             else
                 cat < "$source_dir/$name.tar.gz" > "$archive"
             fi
@@ -208,8 +248,9 @@ install_shrapnel() {
         ln -s shrapnel "$frag"
         : > "$store/.frag-link"
     fi
-    printf 'Shrapnel %s is ready at %s\nTry "%s" demo\n' "$use" "$frag" "$frag"
-    case ":$PATH:" in *":$prefix/bin:"*) ;; *) printf 'Add %s to PATH to use frag by name.\n' "$prefix/bin" ;; esac
+    printf 'Installed Frag %s at %s\n' "$use" "$frag"
+    case "$action" in install|download) frag_setup_path ;; esac
+    echo 'Try frag boom'
 }
 
 install_shrapnel "$@"

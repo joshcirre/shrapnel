@@ -1,16 +1,38 @@
-# Shrapnel 0.1.0-alpha.1
+# Shrapnel 0.1.0-alpha.2
 
-Try [one failed Junior check](checks.md) on your own machine. Change the proposed next step and reopen the result elsewhere. The demonstration reuses saved observations and supplies a new choice locally. It makes no model or GitHub requests.
+Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior check](checks.md) offline, change the proposed next step and reopen the result elsewhere.
+
+## Install with GitHub CLI
+
+Sign in with `gh auth login` using an account with access to the [private prerelease](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2). In Bash or Zsh, run this once.
+
+~~~sh
+source <(gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh -O -)
+~~~
+
+Run `frag boom` from any directory. The installer fetches only your platform's archive, checks its SHA-256 and runs an offline self-test before activating the CLI. No checkout, Rust toolchain or administrator privileges are needed. Repeating the command reinstalls the same version. For updates, use the command from the newer release.
+
+To inspect the installer before running it, download `get.sh` with `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p get.sh`, review it, then run `source ./get.sh`. If you have an existing `frag` or `shrapnel` from another tool, use a separate prefix with the local installer below.
+
+## How Frag gets on PATH
+
+The command activates `~/.local/bin` in your current shell. If that directory is missing from PATH, the installer adds one guarded line to the startup files for your login shell. Zsh uses `.zshenv`. Bash uses `.bashrc` and the first existing login profile (`.bash_profile`, `.bash_login` or `.profile`), falling back to `.profile`. The line does nothing after you remove Frag. Symlinks are left alone. Set `export FRAG_NO_MODIFY_PATH=1` before installing to skip file changes. Custom prefixes also leave startup files alone.
+
+For agents that start each command in a new shell without loading startup files, add `$HOME/.local/bin` to the runner's PATH once. Run `frag doctor --json` to confirm the installation.
 
 ## Install from the local kit
 
-This is a private, unsigned evaluation build. Use a kit you received through a trusted channel. It contains the installer and three archives. The GitHub release, public install URL and Homebrew tap are unpublished.
+This private alpha is unsigned. On a connected machine, use `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -D kit` to get the full kit. It includes the offline installer and all three archives. You can transfer the files to a machine without GitHub access through a trusted channel.
 
 From the kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.1
-export PATH="$HOME/.local/bin:$PATH"
+sh ./install.sh --version 0.1.0-alpha.2
+~~~
+
+Open a new shell if the installer added Frag to PATH, then try the offline checks.
+
+~~~sh
 frag doctor
 frag boom
 frag test --flak
@@ -20,7 +42,7 @@ frag recover compare.shrun --through 2
 
 The installer checks the selected archive against a SHA-256 value inside the installer before extracting it. It runs an offline self-test before switching versions. The checksum list alone cannot authenticate the publisher. If macOS blocks an unsigned download, use a trusted source build or wait for a notarized release.
 
-The installer provides `~/.local/bin/frag` and keeps `shrapnel` working for older scripts. No login files change. You can use an absolute `--prefix` with every installer command to choose a private directory. Use `--from /path/to/kit` to point at packages in a different folder. To skip installation, unpack the matching archive and run `./frag demo` inside it.
+The kit also provides `shrapnel` for older scripts. Use an absolute `--prefix` with every installer command to choose a private directory. Use `--from /path/to/kit` to point at packages in a different folder. To skip installation, unpack the matching archive and run `./frag demo` inside it.
 
 | Archive suffix | Where to use it |
 | --- | --- |
@@ -51,15 +73,15 @@ The [Mac experiment](https://github.com/joshcirre/shrapnel-site/blob/main/demos/
 
 ## Switch versions
 
-Keep the original kit, a trusted copy of each recording and the matching CLI. Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
+Keep a trusted copy of each recording and the matching CLI. From a kit directory, use `install.sh`. If you installed through GitHub CLI, download just the management script with `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -p install.sh`. Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
 
 ~~~sh
-sh ./install.sh --use 0.1.0-alpha.1
+sh ./install.sh --use 0.1.0-alpha.2
 sh ./install.sh --rollback
 sh ./install.sh --uninstall
 ~~~
 
-Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.1/shrapnel`.
+Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.2/shrapnel`.
 
 ## What changed
 

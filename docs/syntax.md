@@ -2,7 +2,7 @@
 
 Use `app Name` at the top of a `.shr` file. Declare names before using them. A colon opens an indented body. Use spaces, line up siblings and dedent to finish the block. Blank lines and `//` comments are fine. Keep braces around record fields. Calls, records and model instructions joined with `+` can span lines.
 
-From a checkout, use `./frag`. With the [standalone CLI](alpha.md), use `frag`. Both run the same compiler.
+[Install Frag](alpha.md#install-with-github-cli) once. Run commands that reference `examples/` from the repository root. See [Contributing](../CONTRIBUTING.md) to test changes to the compiler.
 
 ## A page with a greeting
 
@@ -21,9 +21,9 @@ page "Inbox":
     Greeting("Maya")
 ```
 
-Run `./frag --app postcard.shr page --out postcard.html` and open the HTML file. A `page` describes a screen, a `component` is reusable, and `{name}` inserts a value into text.
+Run `frag --app postcard.shr page --out postcard.html` and open the HTML file. A `page` describes a screen, a `component` is reusable, and `{name}` inserts a value into text.
 
-Try the [counter](../examples/frag/counter.shr) for a working button. Run `./frag --app examples/frag/counter.shr pack --out counter.html` and open the file. Each click calls a `spark` that immediately updates one row. Its `pub(web)` declaration makes the button available only through the web player.
+Try the [counter](../examples/frag/counter.shr) for a working button. Run `frag --app examples/frag/counter.shr pack --out counter.html` and open the file. Each click calls a `spark` that immediately updates one row. Its `pub(web)` declaration makes the button available only through the web player.
 
 ## An agent that waits for you
 
@@ -66,13 +66,13 @@ Play the model yourself. Start with a fresh journal, answer the first request, t
 
 ```sh
 dir=$(mktemp -d)
-./frag --app examples/frag/dispatch.shr --db "$dir/tickets.sqlite" call assign '{"id":1}'
-./frag --app "$dir/tickets.sqlite" resume 1 --step 1 '{"name":"Maya"}'
-./frag --app "$dir/tickets.sqlite" save-run 1 --out "$dir/inbox.shrun"
-./frag recover "$dir/inbox.shrun"
+frag --app examples/frag/dispatch.shr --db "$dir/tickets.sqlite" call assign '{"id":1}'
+frag --app "$dir/tickets.sqlite" resume 1 --step 1 '{"name":"Maya"}'
+frag --app "$dir/tickets.sqlite" save-run 1 --out "$dir/inbox.shrun"
+frag recover "$dir/inbox.shrun"
 ```
 
-The result should show one reused reply and `Review.approve` waiting for a decision about Maya. For a repeatable test, run `./frag test examples/frag`. It replays the [saved reply](../examples/frag/dispatch.test.json) and checks that the same review request appears.
+The result should show one reused reply and `Review.approve` waiting for a decision about Maya. For a repeatable test, run `frag test examples/frag`. It replays the [saved reply](../examples/frag/dispatch.test.json) and checks that the same review request appears.
 
 ## A draft you can test
 
@@ -101,7 +101,7 @@ page "Outbox":
     button "Publish" -> publish(1)
 ```
 
-Run `./frag test examples/frag/outbox.shr` to check the drill. A drill is a scripted test. Its `approve` step runs on a fresh copy of the seed.
+Run `frag test examples/frag/outbox.shr` to check the drill. A drill is a scripted test. Its `approve` step runs on a fresh copy of the seed.
 
 ## Reading older programs
 

@@ -179,8 +179,12 @@ def kit_files(inputs, revision):
     missing = set(TARGETS.values()) - set(manifest["packages"])
     require(not missing, f"Missing native packages: {', '.join(sorted(missing))}")
     tokens.update(version=manifest["version"], revision=revision)
-    for template, dest in [("install.sh.in", "install.sh"), ("shrapnel.rb.in", "Formula/shrapnel.rb")]:
-        text = (HERE / template).read_text()
+    # GitHub release assets occupy a single directory. Keep the download
+    # identical to the verified local kit, including the checksum paths.
+    for dest in ("install.sh", "shrapnel.rb", "get.sh"):
+        text = (HERE / f"{dest}.in").read_text()
+        if dest == "get.sh":
+            text = text.replace("@installer@", assets["install.sh"].decode().rstrip())
         for token, value in tokens.items():
             text = text.replace(f"@{token}@", value)
         require(not re.search(r"@[\w-]+@", text), f"Unresolved placeholder in {dest}")
@@ -200,7 +204,7 @@ def assemble(args):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-            path.chmod(0o755 if name == "install.sh" else 0o644)
+            path.chmod(0o755 if name.endswith(".sh") else 0o644)
         stage.rename(args.out)
     print(f"Staged {args.out} at {args.revision}")
 

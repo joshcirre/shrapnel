@@ -62,7 +62,7 @@ jobs:
           python3 -B release/test_kit.py
           python3 -B release/kit.py assemble target/packages --out target/kit
           python3 -B release/kit.py verify target/kit
-          ruby -c target/kit/Formula/shrapnel.rb
+          ruby -c target/kit/shrapnel.rb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-kit

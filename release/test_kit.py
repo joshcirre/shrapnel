@@ -48,8 +48,10 @@ class Release(unittest.TestCase):
         for platform, entry in manifest["packages"].items():
             self.assertEqual(entry["sha256"], kit.sha((dest / entry["file"]).read_bytes()))
             self.assertIn(platform, entry["file"])
-            for template in ("install.sh", "Formula/shrapnel.rb"):
+            for template in ("install.sh", "get.sh", "shrapnel.rb"):
                 self.assertIn(entry["sha256"], (dest / template).read_text())
+        self.assertIn((dest / "install.sh").read_bytes(), (dest / "get.sh").read_bytes())
+        self.assertTrue(all("/" not in name for name in kit.kit_files(dest, self.revision)))
         with self.assertRaisesRegex(ValueError, "already exists"):
             kit.assemble(self.stage)
         (dest / "install.sh").write_text("corrupt")

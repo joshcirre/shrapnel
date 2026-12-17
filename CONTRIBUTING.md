@@ -1,0 +1,68 @@
+# Contributing to Shrapnel
+
+Use the repository launcher (`./frag`) when changing the compiler. It builds the local source with the [pinned toolchain](rust-toolchain.toml). An installed `frag` runs the version on your PATH. The first browser build needs the `wasm32-unknown-unknown` target, which the launcher installs through Rustup.
+
+## Try a local change
+
+```sh
+./frag test examples/frag
+./frag query apps/dispatch.shr --calls route --json
+./frag --app examples/frag/counter.shr pack --out target/counter.html
+./frag --app examples/browser/editor.shr site --out target/editor
+```
+
+Open `target/counter.html` or `target/editor/portable/index.html` offline. Use [`blast`, `query` and affected tests](docs/inspection.md) to check a change before running it. [Compare a patch with a saved session](docs/compare.md) to find the first decision that changed.
+
+Run `./frag dist` to build `target/dist/frag` with SQLite and all three web runtimes. The standalone executable works outside this repository.
+
+## Find your way around
+
+| If you want to… | Start here |
+| --- | --- |
+| Learn the language | [Syntax](docs/syntax.md), [workflows and providers](docs/workflows.md), [SQLite workspaces](docs/workspaces.md) |
+| Resume an interrupted run | [Recovery and checkpoints](docs/recovery.md), [on-call fixture](examples/on-call/) |
+| Build an interface | [Screens](docs/screens.md), [browser controls](docs/browser.md), [standalone HTML](docs/deploy.md) |
+| Review an agent’s work | [Shared rooms](docs/sessions.md), [agent trials](docs/trials.md), [hosting](docs/hosting.md) |
+| Work with Junior | [Local models](docs/junior.md), [failed checks](docs/checks.md), [incident review](docs/incident.md), [Junior plugin](integrations/junior/), [MCP](integrations/mcp/) |
+| Contribute to the runtime | [Parser](src/language.rs), [interpreter](src/runtime.rs), [replay](src/play.rs), [site compiler](src/site/), [benchmarks](docs/interpreter.md), [release guide](docs/release.md) |
+
+This repository contains the language, Frag, integrations, [small examples](examples/frag/) and [regression fixtures](tests/fixtures/). The private [shrapnel-site repository](https://github.com/joshcirre/shrapnel-site) owns the public website, showcase programs, desktop experiment and Pages deployment. Generated players stay out of Git.
+
+## Verify
+
+Run the core checks from the repository root with Rustup and a C toolchain. The standalone build includes the WebAssembly modules used by the browser and session tests.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+./frag test apps examples/frag tests/fixtures src/templates/inbox.shr
+./frag test --flak
+./frag dist
+python3 -B release/test_kit.py
+```
+
+With Node 26, run the native integration and browser suites. Tests build temporary players and recovery pages from local fixtures. Set `BROWSERS=chromium` to select one engine.
+
+```sh
+npm ci --prefix integrations/junior
+npm ci --prefix integrations/sentry
+npm ci --prefix integrations/mcp
+npm ci --prefix tests/browser
+node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs
+node examples/recover.mjs
+npm test --prefix integrations/junior
+npm test --prefix integrations/sentry
+npm test --prefix integrations/mcp
+npm run browsers --prefix tests/browser
+npm test --prefix tests/browser
+npm run test:incident --prefix tests/browser
+```
+
+For cross-platform checks, build the Linux image and compare its output with the host.
+
+```sh
+docker build -t shrapnel:local .
+./tests/portable.sh
+```

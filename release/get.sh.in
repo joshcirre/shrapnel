@@ -1,0 +1,14 @@
+#!/bin/sh
+# Source in Bash or Zsh. Only PATH changes in the caller. Run the full
+# installer in its own shell so its flags, traps and variables stay private.
+if sh -s -- --download <<'SHRAPNEL_INSTALL'
+@installer@
+SHRAPNEL_INSTALL
+then
+    case ":${PATH-}:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) export PATH="$HOME/.local/bin${PATH:+:$PATH}" ;;
+    esac
+else
+    return 1 2>/dev/null || exit 1
+fi

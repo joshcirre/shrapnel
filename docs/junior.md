@@ -114,7 +114,7 @@ SHRAPNEL_BIN=target/debug/frag node examples/evaluate-junior.mjs
 SHRAPNEL_BIN=target/debug/frag node examples/evaluate-junior.mjs --holdout
 ```
 
-For browser dependencies see [Verify](../README.md#verify). Only the last two commands require weights. They score the exact set of source tables, stopping point, absence of committed effects and replay verification. A mismatch produces a nonzero exit and a JSON report. The score excludes prose quality. Review the suggested next step separately.
+For browser dependencies see [Verify](../CONTRIBUTING.md#verify). Only the last two commands require weights. They score the exact set of source tables, stopping point, absence of committed effects and replay verification. A mismatch produces a nonzero exit and a JSON report. The score excludes prose quality. Review the suggested next step separately.
 
 The pinned local model matched all 22 questions used during prompt development. It matched 11 of 12 additional questions written afterwards. For a question about a linked GitHub issue, it read the runbook before returning `Problem.InsufficientEvidence`. The test expected it to decline before a lookup. It never proposed a reply for that question. The counts held when rerunning both suites after changing the draft format. These examples cover two synthetic incidents and give no production accuracy estimate.
 

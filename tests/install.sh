@@ -4,7 +4,8 @@ set -eu
 kit=$(cd "${1:?Pass the staged kit directory}" && pwd)
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/shrapnel-install.XXXXXXXX")
 trap 'rm -rf "$sandbox"' EXIT
-export HOME="$sandbox/home"
+unset ZDOTDIR FRAG_NO_MODIFY_PATH
+export HOME="$sandbox/home" SHELL=/bin/sh
 mkdir -p "$HOME"
 cd "$sandbox"
 prefix="$HOME/with spaces"
@@ -31,6 +32,7 @@ name=${archive##*/}
 version=${name#shrapnel-v}
 version=${version%-"$platform".tar.gz}
 sh -n "$kit/install.sh"
+sh -n "$kit/get.sh"
 reject_install install_cli --version 0.0.0-alpha.0
 reject_install install_cli --prefix relative
 reject_install install_cli --use ../../something
@@ -137,10 +139,75 @@ test -e "$store/keep" && test -e "$prefix/bin/other"
 test -f example.shrun && test -f investigation/app.shr
 test ! -e "$HOME/.profile"
 # Also cover a fresh default prefix, including complete cleanup.
+FRAG_NO_MODIFY_PATH=1 sh "$kit/install.sh" >/dev/null
+test ! -e "$HOME/.profile"
+sh "$kit/install.sh" >/dev/null
 sh "$kit/install.sh" >/dev/null
 test -x "$HOME/.local/bin/shrapnel"
 test -x "$HOME/.local/bin/frag"
+test "$(grep -c '# Shrapnel$' "$HOME/.profile")" = 1
+(. "$HOME/.profile"; test "$(command -v frag)" = "$HOME/.local/bin/frag"; frag doctor --json | grep -q '"ok":true')
 sh "$kit/install.sh" --uninstall >/dev/null
 test ! -e "$HOME/.local/lib/shrapnel"
 test ! -L "$HOME/.local/bin/frag"
+before=$PATH
+. "$HOME/.profile"
+test "$PATH" = "$before"
+
+# Rehearse the private release without credentials or network. Check both
+# asset names and the exact tag, including the command copied from the README.
+export FRAG_TEST_KIT="$kit" FRAG_TEST_TAG="v$version" FRAG_TEST_ARCHIVE="$name"
+mkdir tools
+cat > tools/gh <<'GH'
+#!/bin/sh
+set -eu
+test "$#" = 9 && test "$1 $2 $3 $4 $5 $6 $8" = "release download $FRAG_TEST_TAG -R joshcirre/shrapnel -p -O" || exit 2
+if [ "$7" = get.sh ] && [ "$9" = - ]; then cat "$FRAG_TEST_KIT/get.sh"; exit; fi
+test "$7" = "$FRAG_TEST_ARCHIVE" && test "$9" != - || exit 2
+case "${DOWNLOAD_FAULT:-}" in
+    denied) exit 1 ;;
+    corrupt) printf 'invalid' > "$9" ;;
+    *) cp "$FRAG_TEST_KIT/$FRAG_TEST_ARCHIVE" "$9" ;;
+esac
+GH
+chmod +x tools/gh
+export PATH="$sandbox/tools:$PATH" HOME="$sandbox/bash home" SHELL=/bin/bash
+mkdir "$HOME"
+printf '%s\n' 'export BEFORE_FRAG=kept' > "$HOME/.bash_profile"
+reject_install env DOWNLOAD_FAULT=denied sh "$kit/get.sh"
+grep -q 'Could not download' error
+reject_install env DOWNLOAD_FAULT=corrupt sh "$kit/get.sh"
+grep -q 'SHA-256 mismatch' error
+test ! -e "$HOME/.local/bin/frag" && test ! -e "$HOME/.bashrc"
+bash --noprofile --norc -ec '
+    before=$PWD
+    flags=$-
+    mask=$(umask)
+    source <(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)
+    test "$before" = "$PWD"
+    test "$flags" = "$-"
+    test "$mask" = "$(umask)"
+    test "$(command -v frag)" = "$HOME/.local/bin/frag"
+    cd "$HOME"
+    frag boom --json | grep -q "\"repaired_block\": 3"
+    frag new my-agent --template agent >/dev/null
+    cd my-agent
+    frag test --json | grep -q "\"passed\": 1"
+'
+test ! -e "$HOME/.profile"
+bash --noprofile --norc -ec '. "$HOME/.bash_profile"; test "$BEFORE_FRAG" = kept; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
+bash --noprofile --norc -ec '. "$HOME/.bashrc"; test "$(command -v frag)" = "$HOME/.local/bin/frag"'
+sh "$kit/get.sh" >/dev/null
+test "$(grep -c '# Shrapnel$' "$HOME/.bash_profile")" = 1
+test "$(grep -c '# Shrapnel$' "$HOME/.bashrc")" = 1
+if command -v zsh >/dev/null 2>&1; then
+    export SHELL=/bin/zsh HOME="$sandbox/zsh home"
+    mkdir "$HOME"
+    zsh -fec '
+        source <(gh release download "$FRAG_TEST_TAG" -R joshcirre/shrapnel -p get.sh -O -)
+        test "$(command -v frag)" = "$HOME/.local/bin/frag"
+        frag boom --json | grep -q "\"verified\": true"
+    '
+    zsh -ec 'test "$(command -v frag)" = "$HOME/.local/bin/frag"; frag doctor --json | grep -q "\"ok\":true"'
+fi
 echo "Verified $platform installation, replay, failed upgrades, rollback and uninstall"

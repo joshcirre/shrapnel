@@ -2,14 +2,13 @@
 
 The alert should go off on the fifth error. It waits until the sixth. Junior read the JavaScript and the failing test, diagnosed the bug and proposed a patch. Now the machine running Junior is gone. Can you get the same review back?
 
-**[Try it in the browser](https://shrapnel-lang.pages.dev/)** or run these commands in a checkout with Rustup, a C toolchain and Node 22.14 or later. After the first build this works offline.
+**[Try it in the browser](https://shrapnel-lang.pages.dev/)** or [install Frag](alpha.md) and run this offline from any directory.
 
 ~~~sh
-./frag boom
-node examples/recover.mjs
+frag boom
 ~~~
 
-The [standalone CLI](alpha.md) includes this recording. `frag boom --json` returns the same verified report as `frag recover --demo`. The Node command runs the example end to end in a temporary directory.
+The recording is built in. `frag boom --json` returns the same verified report as `frag recover --demo`. To test the actual patch on a temporary copy, run `node examples/recover.mjs` from a checkout with Rustup, a C toolchain and Node 22.14 or later.
 
 ~~~text
 Recovered Junior from 10 of 11 data shards and one parity shard.
@@ -25,8 +24,8 @@ After approval    3/3 checks passed on the copy. The original still fails.
 ## Stress-test recovery with Flak
 
 ```sh
-./frag test --flak
-./frag test --flak --json
+frag test --flak
+frag test --flak --json
 ```
 
 Flak works in memory on the bundled [Junior run](../examples/on-call/review.shrun). It verifies the original digest, reverses the shards once, removes each of the 11 data shards in turn and flips one bit in each. Every successful recovery must reproduce the same pending review and recorded replies. It also tries all 55 pairs of missing shards. Only the specific error for multiple losses passes those checks.
@@ -49,7 +48,7 @@ The program declares the arguments and result of each operation. At a `<-` reque
 
 A Rust, Go or Blood program can implement the same protocol. A team using a durable workflow engine may already have much of it. Shrapnel puts the request types, checkpoint boundaries, replay and review rules in the language and runtime. No custom persistence logic appears in [Junior's program](../apps/repair.shr). Parity protects a file. The language is what lets the next process continue the decision inside it.
 
-If you just need the source, use version control. If the original journal is intact, open it with `./frag --app run.sqlite runs 1`. Use a portable checkpoint when another machine needs the same pending work without the original journal, model, repository or other runs.
+If you just need the source, use version control. If the original journal is intact, open it with `frag --app run.sqlite runs 1`. Use a portable checkpoint when another machine needs the same pending work without the original journal, model, repository or other runs.
 
 ## Reopen the public example
 
@@ -57,9 +56,9 @@ Download [the damaged file](https://shrapnel-lang.pages.dev/example.shrun) as `e
 
 ~~~sh
 digest=b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2
-./frag recover example.shrun --expect-digest "$digest" --through 1
-./frag recover example.shrun --expect-digest "$digest" --preview
-./frag recover example.shrun --expect-digest "$digest" --out review.sqlite
+frag recover example.shrun --expect-digest "$digest" --through 1
+frag recover example.shrun --expect-digest "$digest" --preview
+frag recover example.shrun --expect-digest "$digest" --out review.sqlite
 ~~~
 
 | Keep | Junior already has | Next request |
@@ -73,11 +72,11 @@ The whole recording is verified even if you choose an earlier step. `--preview` 
 Inspect the proposal before answering. These commands approve the **public example** on the new copy.
 
 ~~~sh
-./frag --app review.sqlite runs 1
-./frag --app review.sqlite export-files --out before
-./frag --app review.sqlite resume 1 --step 3 true
-./frag --app review.sqlite export-files --out after
-./frag --app review.sqlite replay 1
+frag --app review.sqlite runs 1
+frag --app review.sqlite export-files --out before
+frag --app review.sqlite resume 1 --step 3 true
+frag --app review.sqlite export-files --out after
+frag --app review.sqlite replay 1
 diff -u before/alerts.mjs after/alerts.mjs
 ~~~
 
@@ -86,7 +85,7 @@ diff -u before/alerts.mjs after/alerts.mjs
 If a review has already finished, you can still export what the reviewer saw. This recomputes the program up to its second model answer against the original state. Asking for step 3 would include an approval and is refused.
 
 ~~~sh
-./frag --app review.sqlite save-run 1 --through 2 --out before-review.shrun
+frag --app review.sqlite save-run 1 --through 2 --out before-review.shrun
 ~~~
 
 ## Run Junior on your own files
@@ -107,11 +106,11 @@ Use small UTF-8 files you may send to a local model. The [model setup](junior.md
 To redo only the patch with a local model, restore the first answer. Use the digest of the checkpoint you actually saved.
 
 ~~~sh
-./frag recover review.shrun --through 1 --out retry.sqlite
+frag recover review.shrun --through 1 --out retry.sqlite
 ./junior continue 1 --db retry.sqlite
 ~~~
 
-You can also start with `./frag --app apps/repair.shr capture --root examples/on-call --out run.sqlite alerts.mjs check.mjs` and use the [model protocol](junior.md) directly. `capture` assigns file IDs in argument order, starting at 1. `--app run.sqlite drive 1 --checkpoints saved` saves before handing control to an external adapter.
+You can also start with `frag --app apps/repair.shr capture --root examples/on-call --out run.sqlite alerts.mjs check.mjs` and use the [model protocol](junior.md) directly. `capture` assigns file IDs in argument order, starting at 1. `--app run.sqlite drive 1 --checkpoints saved` saves before handing control to an external adapter.
 
 For an existing agent, offer the read-only [Junior plugin](../integrations/junior/README.md#inspect-a-saved-repair) or [MCP server](../integrations/mcp/README.md#inspect-a-saved-repair). The installer pins one checkpoint. The agent can ask for the failure, the explanation or the proposed edit without gaining access to the original checkout.
 

@@ -6,7 +6,7 @@ import {roomTools,RoomError} from '../junior/room.mjs';
 import {recoveryTool} from '../junior/recovery.mjs';
 import {readFileSync} from 'node:fs';
 
-const server = new McpServer({name:'shrapnel',version:'0.1.0-alpha.1'});
+const server = new McpServer({name:'shrapnel',version:'0.1.0-alpha.2'});
 function recovery() {
   const [flag,path,digest]=process.argv.slice(2);
   if(flag!=='--recover'||!path||!digest||process.argv.length!==5) {

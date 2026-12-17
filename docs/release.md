@@ -4,8 +4,8 @@
 
 ## Release inputs
 
-1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile and user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
-2. Run the [repository checks](../README.md#verify). Keep the two original format 1 recordings as compatibility fixtures. A release must reopen both and write format 2 with the same payload digest.
+1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile, MCP server version, README install command and user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
+2. Run the [repository checks](../CONTRIBUTING.md#verify). Keep the two original format 1 recordings as compatibility fixtures. A release must reopen both and write format 2 with the same payload digest.
 3. Commit the source. The native build helper exports exactly `HEAD` into a temporary directory. It ignores uncommitted edits. The build embeds the full Git revision, platform and interpreter contract. Confirm them with `frag version --json`.
 
 Use Git, Python 3.9+, Rustup, a C toolchain and the pinned Rust version. Linux builders use Docker and Debian 12 to keep the glibc baseline consistent. The CLI distribution embeds the standard Fire Drill workspace, SQLite and the three browser runtimes. Model weights, live credentials, private projects, the website and its fonts stay outside the package.
@@ -31,19 +31,20 @@ Use a fresh directory for every attempt. The assembler rejects missing platforms
 
 ~~~sh
 export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
-kit=target/alpha/v0.1.0-alpha.1
+kit=target/alpha/v0.1.0-alpha.2
 python3 -B release/test_kit.py
 python3 -B release/kit.py assemble target/packages --out "$kit"
 python3 -B release/kit.py verify "$kit"
 ./tests/install.sh "$kit"
 ~~~
 
-The installer test runs in a temporary home. Repeat it on each OS and CPU. It covers installation into a path with spaces, a wrong version, tampered input, a conflicting binary, a failed upgrade, version switching, rollback and uninstall. The upgrade fixtures simulate older and broken versions. The current release archive is real.
+The installer test runs in a temporary home. Repeat it on each OS and CPU. It covers installation into a path with spaces, a wrong version, tampered input, a conflicting binary, a failed upgrade, version switching, rollback and uninstall. The upgrade fixtures simulate older and broken versions. The current release archive is real. A local stand-in for `gh` exercises the online installer, including denied access, a damaged archive, repeat installs and startup files. The kit is flat so checksums still match after `gh release download`.
 
 - `manifest.json` records the revision, recording formats, features, exact binary and archive SHA-256 values.
-- `install.sh` pins all three archive hashes. The default source is the local kit. Only explicit `--download` requests a GitHub asset. It will need a reachable public release.
-- `Formula/shrapnel.rb` is ready for review in a future [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap). Its URLs are dormant until publication.
-- `SHA256SUMS` covers the archives, installer, manifest, license, walkthrough and formula. Trust the installer or verify a signature from a separate source before use.
+- `install.sh` pins all three archive hashes. The default source is the local kit. Only explicit `--download` fetches an archive through the signed-in GitHub CLI.
+- `get.sh` wraps that same installer in a child shell with `--download` and activates Frag in the calling Bash or Zsh session.
+- `shrapnel.rb` is ready for review in a future [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap). Its URLs are dormant until publication.
+- `SHA256SUMS` covers the archives, both installer scripts, manifest, license, walkthrough and formula. Trust the installer or verify a signature from a separate source before use.
 
 The [manual Actions workflow](../.github/workflows/alpha.yml) builds on three native runners, combines their artifacts and rehearses installation on each. It has read-only repository permissions. A manual dispatch stores unsigned artifacts in GitHub Actions for three days. Skip dispatch for local-only staging.
 
@@ -54,7 +55,7 @@ Build local images from verified kit contents with Docker Buildx. No registry pu
 ~~~sh
 python3 -B release/kit.py image "$kit" --platform linux-arm64
 python3 -B release/kit.py image "$kit" --platform linux-x86_64
-export SHRAPNEL_IMAGE=shrapnel:0.1.0-alpha.1-linux-arm64
+export SHRAPNEL_IMAGE=shrapnel:0.1.0-alpha.2-linux-arm64
 docker run --rm --read-only --network none "$SHRAPNEL_IMAGE" demo --json
 ./tests/portable.sh
 ./integrations/junior/verify-portable.sh
