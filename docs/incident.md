@@ -95,10 +95,10 @@ npm run test:incident --prefix integrations/junior
 node --test tests/incident.mjs
 ~~~
 
-To exercise Junior’s unmodified worker, use Node 24, pnpm and a clone containing the pinned `0.351.0` release. The [fixture](../integrations/junior/core/incident.test.ts) uses Junior’s simulated model and Slack providers, interrupts the worker, verifies one reply and separately checks revocation. The script uses a temporary archive of the clone.
+To exercise the unmodified Gluevy Junior worker, use Node 24, pnpm and the [pinned Gluevy clone](../integrations/junior/checks.md#test-against-gluevy-junior). The [fixture](../integrations/junior/core/incident.test.ts) uses Junior’s simulated model and Slack providers, interrupts the worker, verifies one reply and separately checks revocation. The script also checks private dashboard replay on Gluevy’s default engine. Both tests use a temporary archive of the pinned commit.
 
 ~~~sh
-./integrations/junior/verify-core.sh /path/to/junior incident
+./integrations/junior/verify-core.sh "$HOME/Code/gluevy-junior" incident
 ~~~
 
 For the offline screen, install the [browser test dependencies](../tests/browser/package.json) with `npm ci --prefix tests/browser`, run `npm run browsers --prefix tests/browser` if needed, then `npm run test:incident --prefix tests/browser`.

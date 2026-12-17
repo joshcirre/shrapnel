@@ -38,12 +38,12 @@ This is a record of what the worker observed. It cannot reconstruct a checkout, 
 
 ## Investigate another check
 
-Use a GitHub account authorized to read checks in the repository. The local runner uses `gh api` on github.com. Pick a **check run ID** from GitHub Checks. A workflow run ID is a different identifier. Supply the full lowercase 40-character head SHA. The reader rejects a mismatched run or revision.
+Use a GitHub account authorized to read checks in the repository. The local runner uses `gh api` on github.com. Pick a **check run ID** from GitHub Checks. A workflow run ID is a different identifier. Supply the full lowercase 40-character head SHA. The reader rejects a mismatched run or revision. Set `CHECK_RUN_ID` and `HEAD_SHA` to values from the Gluevy fork for this example.
 
 ~~~sh
 work=$(mktemp -d)
-./junior check --github getsentry/junior \
-  --run 153816541998 --sha 2675df13d9b8a2586dc0391230510e4db754eebf \
+./junior check --github gluevy/junior \
+  --run "$CHECK_RUN_ID" --sha "$HEAD_SHA" \
   --db "$work/check.sqlite" --checkpoints "$work/steps" --save "$work/review.shrun"
 ~~~
 

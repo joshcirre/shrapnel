@@ -5,7 +5,7 @@
  import {
    toToolDeclaration,
    validateToolArguments,
-@@ -98,7 +99,7 @@
+@@ -99,7 +100,7 @@
    facts: StepFact[];
    dropped: AssistantMessage[];
  }> {
@@ -14,7 +14,7 @@
    if (pending.calls.length > 0) {
      const { result, facts } = await continueSilentBatch(
        await runToolCalls(pending, input),
-@@ -299,11 +300,16 @@
+@@ -297,12 +298,17 @@
    if (failure) {
      return settled({ outcome: "failed", reply, failure });
    }
@@ -28,13 +28,15 @@
      return settled({ outcome: "continue", messages: [reply] });
    }
 -  if (reply.stopReason === "stop") {
--    if (assistantVisibleText(reply)) {
+-    // A legacy no-reply marker is text, so it still ends the Turn quietly.
+-    if (input.acceptsEmptyStop || assistantVisibleText(reply)) {
 +  if (route === "Text" || route === "Empty") {
-+    if (route === "Text") {
++    // Gluevy can allow a silent Turn even if the model returned no text.
++    if (input.acceptsEmptyStop || route === "Text") {
        const next = input.onTextStop
          ? await input.onTextStop(reply, signal)
          : "complete";
-@@ -328,7 +334,7 @@
+@@ -327,7 +333,7 @@
          }
        : settled({ outcome: "failed", reply, failure });
    }
@@ -43,7 +45,7 @@
      return settled({
        outcome: "failed",
        reply,
-@@ -358,28 +364,6 @@
+@@ -357,28 +363,6 @@
    calls: ToolCall[];
    truncated: boolean;
  };

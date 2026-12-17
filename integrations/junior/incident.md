@@ -53,4 +53,4 @@ npm test --prefix integrations/junior
 npm run test:incident --prefix integrations/junior
 ~~~
 
-The tests run the [actual checkout](../../examples/incident/checkout.shr) with the host runtime. The operation 9 tests compare it against separate starts and resumes of each version. The [engine fixture](core/incident.test.ts) exercises worker recovery and denial after revocation inside Junior 0.351.0. See the [setup and isolated test commands](../../docs/incident.md#verify-the-integration).
+The tests run the [actual checkout](../../examples/incident/checkout.shr) with the host runtime. The operation 9 tests compare it against separate starts and resumes of each version. The [engine fixture](core/incident.test.ts) exercises worker recovery and denial after revocation inside the pinned Gluevy Junior fork. See the [setup and isolated test commands](../../docs/incident.md#verify-the-integration).

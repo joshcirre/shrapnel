@@ -1,5 +1,4 @@
-// Run in the isolated Junior checkout with Node 24.
-// The reference function comes verbatim from Junior 0.351.0 before the edit.
+// Compare with the unmodified selector from the pinned Gluevy Junior checkout.
 import assert from 'node:assert/strict';
 import { pendingFromHistory, afterModel } from './turn-policy.ts';
 import { collectPendingToolCalls } from './reference.ts';

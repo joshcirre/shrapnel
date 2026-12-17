@@ -1,4 +1,4 @@
-// Runs only inside the isolated public Junior 0.351.0 test fixture.
+// Runs only inside the isolated Gluevy Junior fixture.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

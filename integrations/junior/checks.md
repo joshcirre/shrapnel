@@ -1,6 +1,6 @@
 # Run the failed-check workflow inside Junior
 
-Start with the [offline check demo](../../docs/checks.md). The same [Shrapnel program](../../apps/junior-check.shr) runs in the native CLI and in this plugin. The plugin uses the public [Junior 0.351.0 API](https://github.com/getsentry/junior/tree/6043b19bd9fe46f3ab63079470a0b214ecc270b8/packages/junior-plugin-api). It is a read-only pilot. Installing the plugin leaves Junior's core loop in place.
+Start with the [offline check demo](../../docs/checks.md). The same [Shrapnel program](../../apps/junior-check.shr) runs in the native CLI and in this plugin. The plugin uses [Gluevy Junior’s workspace API](https://github.com/gluevy/junior/tree/e45a6fc72b17b38e940672a12d6724ab26cfacc9/packages/junior-plugin-api). It is a read-only pilot. Installing the plugin leaves Junior's core loop in place.
 
 ## Connect the plugin
 
@@ -67,17 +67,21 @@ docker build -t shrapnel:local .
 
 The native CLI and a network-disabled Linux container independently choose `CompareParent` from the public recording. The script compares the two files byte for byte. A local Worker then resumes the two reads exported by Linux, makes the same choice and checks the resulting digest and pending approval. This exercises the interpreter on Workers without deploying a service or using a Cloudflare account.
 
-## Test against the real Junior engine
+## Test against Gluevy Junior
 
-Use Node 24, pnpm, Rustup, a C toolchain and a local clone containing [this public release](https://github.com/getsentry/junior/tree/6043b19bd9fe46f3ab63079470a0b214ecc270b8).
+Use Node 24, pnpm, Rustup, a C toolchain and a local clone of [gluevy/junior at e45a6fc](https://github.com/gluevy/junior/tree/e45a6fc72b17b38e940672a12d6724ab26cfacc9).
 
 ~~~sh
-./integrations/junior/verify-core.sh /path/to/junior
-./integrations/junior/verify-core.sh /path/to/junior broad
+./integrations/junior/verify-core.sh
+./integrations/junior/verify-core.sh "$HOME/Code/gluevy-junior" broad
 ~~~
+
+The [source check](core/export-gluevy.sh) defaults to `$HOME/Code/gluevy-junior`. Pass a different local path as the first argument if needed. It requires a single GitHub origin for `gluevy/junior` and the pinned commit already present locally. It never clones, fetches, switches branches or includes uncommitted work. The fork retains the `@sentry/junior` workspace package names.
+
+The [dashboard test](core/dashboard-replay.test.ts) exercises the fork’s default `main` engine. In a private conversation, a clock read completes and the next model request fails. The test checks that the owner can still review the read after another turn, that a second viewer gets redacted history and that Shrapnel can compare two rules without rerunning the tool. It rejects an unrelated event, duplicate failure markers and incomplete history.
 
 The script extracts the pinned Git object into a private temporary directory, installs locked dependencies and runs Junior's integration fixture with isolated environment variables and simulated external providers. It checks authenticated GitHub reads, loss of a worker, an offline alternate plan, a single simulated Slack reply and a native recovery of the exported checkpoint. The fixture can log an expired queue lease when it deliberately loses the worker.
 
-The second part exercises [JuniorTurn](../../apps/junior-turn.shr). A [test patch](core/step.patch) replaces two decisions in the temporary core. Shrapnel chooses unanswered tool slots and routes model responses. Junior retains the original tool objects, arguments, validation, credentials and delivery. The [comparison](core/compare.mjs) checks 10,023 generated histories against the original release function and 24 model response combinations against the routing rules. The script also type-checks Junior and runs the focused core tests. `broad` expands the integration selection to the core parity cases.
+The second part exercises [JuniorTurn](../../apps/junior-turn.shr). A [test patch](core/step.patch) replaces two decisions in the temporary core. Shrapnel chooses unanswered tool slots and routes model responses. Junior retains the original tool objects, arguments, validation, credentials and delivery. The [comparison](core/compare.mjs) checks 10,023 generated histories against the fork’s original function and 24 model response combinations against the routing rules. The script also type-checks Junior and runs the focused core tests. `broad` expands the integration selection to the core parity cases.
 
 The patch is a test harness. A live rollout still needs a real assignment resolver, retention policy, deployment approval and a way to disable the pilot. Start with the plugin in one authorized test thread. Keep the core patch in the fixture until it earns a separate rollout.
