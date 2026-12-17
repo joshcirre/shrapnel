@@ -9,6 +9,7 @@ mkdir -p "$HOME"
 cd "$sandbox"
 prefix="$HOME/with spaces"
 bin="$prefix/bin/shrapnel"
+frag="$prefix/bin/frag"
 install_cli() { sh "$kit/install.sh" --prefix "$prefix" "$@" > output; }
 reject_install() {
     if "$@" > output 2>error; then echo "Unexpected success: $*" >&2; exit 1; fi
@@ -38,6 +39,14 @@ test ! -e "$prefix"
 
 # Preserve an existing executable and a dangling symlink.
 mkdir -p "$prefix/bin"
+printf 'keep frag\n' > "$frag"
+reject_install install_cli
+test "$(cat "$frag")" = "keep frag"
+rm "$frag"
+ln -s shrapnel "$frag"
+reject_install install_cli
+test "$(readlink "$frag")" = shrapnel
+rm "$frag"
 printf 'keep me\n' > "$bin"
 reject_install install_cli
 test "$(cat "$bin")" = "keep me"
@@ -72,6 +81,8 @@ fixture() {
     sh "$v/install.sh" --prefix "$prefix" > output
 }
 fixture 0.0.0-alpha.0 0
+# An installation predating Frag has only the v1 shrapnel link.
+rm "$frag" "$prefix/lib/shrapnel/.frag-link"
 reject_install install_cli --rollback
 # Installation ignores unrelated pins in the caller's directory.
 printf '99.9.9\n' > .shrapnel-version
@@ -81,6 +92,9 @@ grep -q '"ok":false' pin.json
 rm .shrapnel-version
 install_cli
 "$bin" --version | grep -F "shrapnel $version ("
+"$frag" --version | grep -F "frag $version ("
+"$frag" boom --json | grep -q '"repaired_block": 3'
+"$frag" test --flak --json | grep -q '"passed":78'
 "$bin" doctor --json | grep -q '"ok":true'
 "$bin" demo --json --save example.shrun | grep -q '"status":"awaiting_review"'
 "$bin" recover example.shrun | grep -q '"verified": true'
@@ -92,6 +106,7 @@ grep -q "Offline self-test failed" error
 "$bin" --version | grep -F "shrapnel $version ("
 install_cli --rollback
 "$bin" --version | grep -F '0.0.0-alpha.0 (fixture)'
+"$frag" --version | grep -F '0.0.0-alpha.0 (fixture)'
 install_cli --rollback
 "$bin" --version | grep -F "shrapnel $version ("
 install_cli --use 0.0.0-alpha.0
@@ -101,6 +116,13 @@ store="$prefix/lib/shrapnel"
 mkdir "$store/.lock"
 reject_install install_cli
 rmdir "$store/.lock"
+rm "$frag"
+ln -s ../missing "$frag"
+reject_install install_cli --uninstall
+test "$(readlink "$frag")" = ../missing
+rm "$frag"
+install_cli
+test -x "$frag"
 cp "$store/v$version/TRY.md" original
 printf 'changed\n' >> "$store/v$version/TRY.md"
 reject_install install_cli --uninstall
@@ -109,6 +131,7 @@ cp original "$store/v$version/TRY.md"
 touch "$store/keep" "$prefix/bin/other"
 install_cli --uninstall
 test ! -e "$bin" && test ! -L "$bin"
+test ! -e "$frag" && test ! -L "$frag"
 test ! -d "$store/v$version" && test ! -d "$store/v0.0.0-alpha.0"
 test -e "$store/keep" && test -e "$prefix/bin/other"
 test -f example.shrun && test -f investigation/app.shr
@@ -116,6 +139,8 @@ test ! -e "$HOME/.profile"
 # Also cover a fresh default prefix, including complete cleanup.
 sh "$kit/install.sh" >/dev/null
 test -x "$HOME/.local/bin/shrapnel"
+test -x "$HOME/.local/bin/frag"
 sh "$kit/install.sh" --uninstall >/dev/null
 test ! -e "$HOME/.local/lib/shrapnel"
+test ! -L "$HOME/.local/bin/frag"
 echo "Verified $platform installation, replay, failed upgrades, rollback and uninstall"

@@ -1,8 +1,12 @@
 pub mod browser;
 mod bundle;
+pub use bundle::Bundle;
 use bundle::identifier_token;
 mod declarations;
 mod expressions;
+pub mod index;
+use index::{Index, Operation};
+mod layout;
 mod scenarios;
 mod screens;
 pub use scenarios::ScenarioStep;
@@ -127,6 +131,10 @@ type Scope = BTreeMap<String, Kind>;
 pub struct Program {
     #[serde(skip)]
     pub source: String,
+    // The source travels with a checkpoint. Its spelling is a reader
+    // requirement, never part of the executable program's fingerprint.
+    #[serde(skip)]
+    pub uses_layout: bool,
     pub workspace: String,
     pub tables: BTreeMap<String, Fields>,
     pub effects: BTreeMap<String, Fields>,
@@ -235,8 +243,11 @@ pub enum Expr {
     Sum(String, String),
 }
 
+type Token<'a> = (usize, &'a str, usize);
+
 struct Parser<'a> {
-    words: Vec<(usize, &'a str, usize)>,
+    words: Vec<Token<'a>>,
+    index: Option<&'a mut Index>,
     pos: usize,
     module: String,
     source_kind: SourceKind,
@@ -303,6 +314,15 @@ fn compile_mapped(
     lines: &[(String, usize)],
     source_kind: SourceKind,
 ) -> Result<Program> {
+    parse(source, lines, source_kind, None)
+}
+
+fn parse(
+    source: &str,
+    lines: &[(String, usize)],
+    source_kind: SourceKind,
+    index: Option<&mut Index>,
+) -> Result<Program> {
     let source_lines: Vec<_> = source.lines().collect();
     let locate = |line: usize, byte: usize| {
         let code = source_lines.get(line - 1).copied().unwrap_or_default();
@@ -355,13 +375,19 @@ fn compile_mapped(
             rest = skip_space(&rest[end..]);
         }
     }
-    words.push((
+    let end = (
         source_lines.len().max(1),
         "<end>",
         source_lines.last().copied().unwrap_or_default().len() + 1,
-    ));
+    );
+    let uses_layout = words.first().is_some_and(|word| word.1 == "app");
+    if uses_layout {
+        words = layout::expand(&words, end, &source_lines, &locate)?;
+    }
+    words.push(end);
     let mut parser = Parser {
         words,
+        index,
         pos: 0,
         module: String::new(),
         source_kind,
@@ -387,6 +413,9 @@ fn compile_mapped(
         for (location, _) in steps {
             *location = locate(location.line, location.column);
         }
+    }
+    if let Some(index) = parser.index {
+        index.remap(locate);
     }
     program.source = source.to_owned();
     Ok(program)
@@ -465,9 +494,11 @@ impl<'source> Parser<'source> {
         }
     }
     fn view(&mut self, p: &Program) -> Result<View> {
+        let start = self.pos;
         let name = self.name()?;
         self.expect("from")?;
         let table = self.name()?;
+        self.site(self.pos - 1, Operation::Scan, &table);
         let columns = p
             .tables
             .get(&table)
@@ -486,12 +517,18 @@ impl<'source> Parser<'source> {
             );
         }
         let create = if self.eat("create") {
-            Some(self.name()?)
+            let action = self.name()?;
+            self.site(self.pos - 1, Operation::Offer, &action);
+            Some(action)
         } else {
             None
         };
         self.expect("actions")?;
+        let actions_start = self.pos;
         let actions = self.list(false)?;
+        for (i, action) in actions.iter().enumerate() {
+            self.site(actions_start + i * 2, Operation::Offer, action);
+        }
         for item in actions.iter().chain(&create) {
             let def = p
                 .actions
@@ -556,6 +593,7 @@ impl<'source> Parser<'source> {
             }
         }
         self.expect("}")?;
+        self.declaration(start, "view", &name);
         Ok(View {
             labels,
             defaults,
@@ -574,26 +612,51 @@ impl<'source> Parser<'source> {
 // Imports are a build-time operation. Store the expanded program so replay never
 // reads modules from a different checkout or needs access to the filesystem.
 pub fn compile_file(path: &std::path::Path) -> Result<Program> {
-    #[cfg(feature = "embed")]
-    if path == std::path::Path::new("@embedded") {
-        return compile(include_str!(concat!(env!("OUT_DIR"), "/embedded.shr")));
+    Bundle::read(path)?.compile()
+}
+
+impl Bundle {
+    /// Freeze imports and diagnostic paths together. A test fingerprint and
+    /// a later compilation must see the same bytes, even during an edit.
+    pub fn read(path: &std::path::Path) -> Result<Self> {
+        #[cfg(feature = "embed")]
+        if path == std::path::Path::new("@embedded") {
+            return Ok(Self {
+                source: include_str!(concat!(env!("OUT_DIR"), "/embedded.shr")).into(),
+                lines: vec![],
+            });
+        }
+        bundle::read(path)
     }
-    let file = bundle::read(path)?;
-    compile_mapped(&file.source, &file.lines, SourceKind::Application)
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn compile(&self) -> Result<Program> {
+        compile_mapped(&self.source, &self.lines, SourceKind::Application)
+    }
 }
 
 #[cfg(feature = "native")]
 pub fn read_seed(path: &std::path::Path) -> Result<String> {
+    Ok(optional_seed(path)?.unwrap_or_else(|| "{}".into()))
+}
+
+#[cfg(feature = "native")]
+pub fn optional_seed(path: &std::path::Path) -> Result<Option<String>> {
     if path == std::path::Path::new("@embedded") {
         #[cfg(feature = "embed")]
-        return Ok(include_str!(concat!(env!("OUT_DIR"), "/embedded.seed.json")).into());
+        return Ok(Some(
+            include_str!(concat!(env!("OUT_DIR"), "/embedded.seed.json")).into(),
+        ));
         #[cfg(not(feature = "embed"))]
         bail!("Build with --features embed to include an application.");
     }
     let seed = path.with_extension("seed.json");
     if seed.try_exists()? {
-        Ok(std::fs::read_to_string(seed)?)
+        Ok(Some(std::fs::read_to_string(seed)?))
     } else {
-        Ok("{}".into())
+        Ok(None)
     }
 }

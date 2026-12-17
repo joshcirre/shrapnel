@@ -1,0 +1,124 @@
+# Write Shrapnel. Run Frag.
+
+Use `app Name` at the top of a `.shr` file. Declare names before using them. A colon opens an indented body. Use spaces, line up siblings and dedent to finish the block. Blank lines and `//` comments are fine. Keep braces around record fields. Calls, records and model instructions joined with `+` can span lines.
+
+From a checkout, use `./frag`. With the [standalone CLI](alpha.md), use `frag`. Both run the same compiler.
+
+## A page with a greeting
+
+Save this as `postcard.shr`. Try changing the greeting, or call `Greeting("Jo")` a second time.
+
+```shrapnel
+app Postcard
+
+component Greeting(name: Text):
+    panel:
+        heading "Hello, {name}."
+        text "Your draft is ready."
+
+page "Inbox":
+    title "Review a draft"
+    Greeting("Maya")
+```
+
+Run `./frag --app postcard.shr page --out postcard.html` and open the HTML file. A `page` describes a screen, a `component` is reusable, and `{name}` inserts a value into text.
+
+Try the [counter](../examples/frag/counter.shr) for a working button. Run `./frag --app examples/frag/counter.shr pack --out counter.html` and open the file. Each click calls a `spark` that immediately updates one row. Its `pub(web)` declaration makes the button available only through the web player.
+
+## An agent that waits for you
+
+In [Dispatch](../examples/frag/dispatch.shr), a model suggests a teammate. A person gets the last word.
+
+```shrapnel
+app Dispatch
+
+table tickets { id: Int, title: Text, owner: Text }
+struct Pick { name: Text }
+
+signal Model.suggest(title: Text) -> Pick
+signal Review.approve(name: Text) -> Bool
+
+wire Model.suggest = model "Pick a teammate."
+wire Review.approve = approval
+
+pub(cli) fuse assign(id: Int):
+    needs tickets.write, Model.suggest, Review.approve
+
+    let ticket = tickets.get(id)
+    pick <- Model.suggest(ticket.title)
+    ok <- Review.approve(pick.name)
+
+    if ok:
+        tickets.update(id, owner: pick.name)
+```
+
+Each `signal` declares a request and its reply type. `wire` selects the provider. `pub(cli)` lets the CLI start this fuse. The first lines of its body declare what it can use with `needs` and, optionally, which errors it can raise with `fails { Problem }`.
+
+Use `let` for a local value. Use `<-` inside a fuse for a typed reply. A model, external read or human review can pause the fuse. The journal remembers the exact request and answer across process exits. Review still requires a human decision.
+
+The [seed](../examples/frag/dispatch.seed.json) lives beside the source, with the same filename stem.
+
+```json
+{"tickets":[{"id":1,"title":"The checkout times out","owner":""}]}
+```
+
+Play the model yourself. Start with a fresh journal, answer the first request, then export the pending review.
+
+```sh
+dir=$(mktemp -d)
+./frag --app examples/frag/dispatch.shr --db "$dir/tickets.sqlite" call assign '{"id":1}'
+./frag --app "$dir/tickets.sqlite" resume 1 --step 1 '{"name":"Maya"}'
+./frag --app "$dir/tickets.sqlite" save-run 1 --out "$dir/inbox.shrun"
+./frag recover "$dir/inbox.shrun"
+```
+
+The result should show one reused reply and `Review.approve` waiting for a decision about Maya. For a repeatable test, run `./frag test examples/frag`. It replays the [saved reply](../examples/frag/dispatch.test.json) and checks that the same review request appears.
+
+## A draft you can test
+
+A `draft` proposes a change in a shared session. In the [Outbox drill](../examples/frag/outbox.shr) the agent proposes publishing a note. The count stays at zero until a reviewer approves.
+
+```shrapnel
+app Outbox
+
+table notes { id: Int, ready: Bool }
+
+pub(agent) draft publish(id: Int):
+    needs notes.write
+
+    notes.update(id, ready: true)
+
+drill "A person gets the last word":
+    agent publish(1)
+    expect pending
+    expect "Ready" == 0
+    approve
+    expect "Ready" == 1
+
+page "Outbox":
+    needs notes.read
+    metric "Ready" notes.count(ready: true)
+    button "Publish" -> publish(1)
+```
+
+Run `./frag test examples/frag/outbox.shr` to check the drill. A drill is a scripted test. Its `approve` step runs on a fresh copy of the seed.
+
+## Reading older programs
+
+Files beginning with `workspace Name {` keep the original brace syntax. Existing code and saved runs open without conversion. The two spellings share a compiler, permission system, interpreter and executable identity. A new checkpoint containing indented source advertises `layout/v1` so readers can check compatibility.
+
+| Indented app | Brace syntax | Meaning |
+| --- | --- | --- |
+| `app Inbox` | `workspace Inbox { … }` | One program |
+| `signal` | `effect` | Typed request |
+| `wire Review.ask = approval` | `provide { Review.ask: approval }` | Who answers |
+| `pub(web, cli) spark` | `expose web, cli action` | Immediate operation |
+| `pub(agent) draft` | `expose agent proposal` | Change requiring review |
+| `pub(cli) fuse` | `expose cli workflow` | Operation that can pause |
+| `ok <- Review.ask(name)` | `let ok = await Review.ask(name)` | Request a reply |
+| `page` | `screen` | User interface |
+| `drill` | `scenario` | Test with participants |
+
+Both use `table`, `struct`, `enum`, `fn`, `if`, `else`, `for`, `component`, `example` and `expect`. Use `import helpers` for a sibling `helpers.shr` containing functions, components and types. A `shard` is a piece of a [saved run](recovery.md), so reusable UI stays a `component`.
+
+See a [working form](../apps/triage.shr), [compiler queries](inspection.md), [browser controls](browser.md) and the [reference for types, permissions and providers](workflows.md#language-reference).

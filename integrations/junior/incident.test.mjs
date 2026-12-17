@@ -12,7 +12,7 @@ import { shrapnelHost } from './host.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wasm = readFileSync(
   process.env.SHRAPNEL_WASM ??
-    execFileSync(join(root, 'shr'), ['host-runtime'], { encoding: 'utf8' }).trim()
+    execFileSync(join(root, 'frag'), ['host-runtime'], { encoding: 'utf8' }).trim()
 );
 const original = readFileSync(join(root, 'examples/incident/checkout.shr'), 'utf8');
 const fault = 'status == Status.Captured and attempts > 1';

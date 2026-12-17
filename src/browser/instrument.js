@@ -243,7 +243,7 @@ function mountInstrument({spec,engine,sound,history,stack,sculpture,canvas,reque
         body.append(el('h3','','Share this melody'),copyField('melody link',link.href));
       }
       body.append(el('h3','','Replay with an agent'),
-        copyField('melody command','shrapnel --app '+file+' play --agent --brief --from '+filename,true));
+        copyField('melody command','frag --app '+file+' play --agent --brief --from '+filename,true));
     }
     const sheet=showSheet('machine music-sheet','How the cube works',body);
   }

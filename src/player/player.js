@@ -445,7 +445,7 @@ function source() {
     button('line', () => download(name + '.shr', 'text/plain', app.source), icon('download'), name + '.shr'),
     button('line', () => download(name + '.seed.json', 'application/json', app.seed), icon('download'), name + '.seed.json'));
   const local = el('p', 'caption', 'Save both files in one folder, then run ',
-    el('code', '', 'shrapnel --app ' + name + '.shr play --agent --brief'), ' to see the first choices.');
+    el('code', '', 'frag --app ' + name + '.shr play --agent --brief'), ' to see the first choices.');
   show('Shrapnel · ' + name, [help,...panel,files,local], 'wide');
 }
 

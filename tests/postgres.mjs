@@ -11,7 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {start,root,bin,members,send} from './host.mjs';
 import {transcript} from './parity.mjs';
 
-const binary = process.env.SHRAPNEL_CLOUD_BIN || join(root,'target/cloud/debug/shrapnel');
+const binary = process.env.SHRAPNEL_CLOUD_BIN || join(root,'target/cloud/debug/frag');
 const docker = (args,env=process.env) => execFileSync('docker',args,{encoding:'utf8',env}).trim();
 test('an embedded app resumes on two Postgres replicas and returns a verified portable SQLite snapshot',async t => {
   const keys = members({withExport:true});

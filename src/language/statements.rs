@@ -46,8 +46,16 @@ impl Parser<'_> {
                 );
                 self.expect("=")?;
                 if self.eat("await") {
-                    ensure!(c.workflow, "Only workflows can await");
+                    ensure!(
+                        c.workflow,
+                        p.wording(
+                            "Only workflows can await",
+                            "Only a fuse can request a reply with `<-`"
+                        )
+                    );
+                    let start = self.pos;
                     let effect = self.path()?;
+                    self.site(start, Operation::Await, &effect);
                     let output = p
                         .outputs
                         .get(&effect)
@@ -63,6 +71,7 @@ impl Parser<'_> {
                     let table = self.name()?;
                     self.expect(".")?;
                     self.expect("get")?;
+                    self.site(self.pos - 3, Operation::Get, &table);
                     self.expect("(")?;
                     let id = self.expr(&cx, &Kind::Int)?;
                     self.expect(")")?;
@@ -88,6 +97,7 @@ impl Parser<'_> {
                     && self.words.get(self.pos + 1).is_some_and(|x| x.1 == "{")
                 {
                     let table = self.name()?;
+                    self.site(self.pos - 1, Operation::Scan, &table);
                     let mut nested = ContextTypes {
                         program: p,
                         contract: c,
@@ -129,16 +139,23 @@ impl Parser<'_> {
                 Step::Require(predicate, self.expr(&cx, &Kind::Text)?)
             } else if self.eat("emit") {
                 ensure!(c.returns.is_none(), "Functions cannot emit effects");
+                let start = self.pos;
                 let name = self.path()?;
+                self.site(start, Operation::Emit, &name);
                 let signature = p
                     .effects
                     .get(&name)
                     .with_context(|| format!("Unknown effect {name}"))?;
-                ensure!(!p.outputs.contains_key(&name), "Use await for {name}");
+                ensure!(
+                    !p.outputs.contains_key(&name),
+                    "Use {} for {name}",
+                    p.wording("await", "`<-`")
+                );
                 ensure!(c.needs.contains(&name), "Must declare {name}");
                 Step::Emit(name, self.args(&cx, signature)?)
             } else {
                 ensure!(c.returns.is_none(), "Functions cannot write tables");
+                let start = self.pos;
                 let table = self.name()?;
                 let fields = p
                     .tables
@@ -150,6 +167,15 @@ impl Parser<'_> {
                 );
                 self.expect(".")?;
                 let insert = self.eat("insert");
+                self.site(
+                    start,
+                    if insert {
+                        Operation::Insert
+                    } else {
+                        Operation::Update
+                    },
+                    &table,
+                );
                 if !insert {
                     self.expect("update")?;
                 }

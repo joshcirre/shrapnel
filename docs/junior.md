@@ -2,6 +2,8 @@
 
 To reopen a [failed GitHub check](checks.md), run `./junior check --demo --try CompareParent`. It uses two recorded reads from a public Junior job. The [worker integration](../integrations/junior/checks.md) runs that program inside the Gluevy fork of Junior.
 
+Run `./junior search 'resume_bound(' src tests --ext rs --save review.shrun` to [record a local code search](inspection.md#save-a-repository-search). You can reopen the review without Git or the original checkout.
+
 For the interrupted coding agent, [recover the saved review](recovery.md) or give [the repair workflow](../apps/repair.shr) a source file, its tests and the failing assertion. It runs the model locally and asks for a human decision before changing a copy. The guide below covers the separate incident investigation workflow.
 
 The [investigation workflow](../apps/junior.shr) runs a small incident assistant. Ask a question about checkout or CSV exports. A local model chooses what to inspect. Shrapnel reads the selected records, compares durations, asks the model what evidence is missing and assembles a reviewable reply. After approval, the program updates the issue and records a chat preview.
@@ -32,8 +34,8 @@ mkdir -p .shrapnel
 dir=$(mktemp -d .shrapnel/junior-XXXXXX)
 db="$dir/investigation.sqlite"
 ./junior ask 42 "What was the slowest operation, and which deployment could explain it?" --db "$db"
-./shr --app "$db" runs 1
-./shr --app "$db" replay 1
+./frag --app "$db" runs 1
+./frag --app "$db" replay 1
 ```
 
 Check the result before approving. The fixture contains an identity deployment at 14:02 UTC and a slow checkout at 14:06 UTC. Token refresh took 4,810 ms. Payment authorization took 82 ms. The timing supports a follow-up check. It cannot establish causation.
@@ -41,11 +43,11 @@ Check the result before approving. The fixture contains an identity deployment a
 For a run waiting on `Review.approve` at step 4, the following commands record an approval, verify the result, then make a branch that keeps just the first two responses. Only the draft needs new inference. The original run stays intact.
 
 ```sh
-./shr --app "$db" resume 1 --step 4 true
-./shr --app "$db" replay 1
-./shr --app "$db" fork-run 1 alternate --after 2
+./frag --app "$db" resume 1 --step 4 true
+./frag --app "$db" replay 1
+./frag --app "$db" fork-run 1 alternate --after 2
 ./junior continue 2 --db "$db"
-./shr --app "$db" resume 2 --step 4 false
+./frag --app "$db" resume 2 --step 4 false
 ```
 
 A declined run stops with `Approval.Denied` and publishes no change. A second investigation can invalidate a pending draft if it updates the same issue. The store checks the record versions again before committing. Check the run ID and step in the output when reusing a file.
@@ -57,7 +59,7 @@ Use a local SDK capture you are authorized to inspect. The [importer](../example
 ```sh
 ./junior import-trace spans.json --db .shrapnel/trace.sqlite
 ./junior ask 1 "Which recorded span was slowest, and how long did it take?" --db .shrapnel/trace.sqlite
-./shr --app .shrapnel/trace.sqlite replay 1
+./frag --app .shrapnel/trace.sqlite replay 1
 ./junior dev --listen 7318 --db .shrapnel/trace.sqlite
 ```
 
@@ -77,7 +79,7 @@ npm install --prefix "$demo" --ignore-scripts --no-audit --no-fund @sentry/node@
 node "$demo/capture-sentry.mjs" > "$demo/spans.json"
 ./junior import-trace "$demo/spans.json" --db "$demo/export.sqlite"
 ./junior ask 1 "Which recorded span was slowest, and how long did it take?" --db "$demo/export.sqlite"
-./shr --app "$demo/export.sqlite" replay 1
+./frag --app "$demo/export.sqlite" replay 1
 ```
 
 Run the capture script with `--transaction` to generate the second format. Use a fresh SQLite filename for each import. Check the measurements against the original capture. A second capture measures another run of the workload and its timings will differ.
@@ -108,8 +110,8 @@ cargo test --locked --test drive
 cargo build --locked
 node --test tests/junior.mjs
 npm run test:junior --prefix tests/browser
-SHRAPNEL_BIN=target/debug/shrapnel node examples/evaluate-junior.mjs
-SHRAPNEL_BIN=target/debug/shrapnel node examples/evaluate-junior.mjs --holdout
+SHRAPNEL_BIN=target/debug/frag node examples/evaluate-junior.mjs
+SHRAPNEL_BIN=target/debug/frag node examples/evaluate-junior.mjs --holdout
 ```
 
 For browser dependencies see [Verify](../README.md#verify). Only the last two commands require weights. They score the exact set of source tables, stopping point, absence of committed effects and replay verification. A mismatch produces a nonzero exit and a JSON report. The score excludes prose quality. Review the suggested next step separately.

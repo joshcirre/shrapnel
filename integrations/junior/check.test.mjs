@@ -13,7 +13,7 @@ import { readGitHub, checkTarget } from './github-check.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wasm = readFileSync(
   process.env.SHRAPNEL_WASM ??
-    execFileSync(join(root, 'shr'), ['host-runtime'], { encoding: 'utf8' }).trim()
+    execFileSync(join(root, 'frag'), ['host-runtime'], { encoding: 'utf8' }).trim()
 );
 const source = readFileSync(join(root, 'apps/junior-check.shr'), 'utf8');
 const example = JSON.parse(readFileSync(join(root, 'examples/junior-check/review.shrun')));
@@ -150,7 +150,7 @@ test('a new worker can carry the same review from SQLite to Wasm and back', (t) 
   writeFileSync(join(dir, 'fork.shrun'), JSON.stringify(fork.checkpoint));
   const run = (...args) =>
     JSON.parse(
-      execFileSync(process.env.SHRAPNEL_BIN ?? join(root, 'shr'), args, { cwd: root, encoding: 'utf8' })
+      execFileSync(process.env.SHRAPNEL_BIN ?? join(root, 'frag'), args, { cwd: root, encoding: 'utf8' })
     );
   const out = run(
     'recover',

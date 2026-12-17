@@ -15,7 +15,7 @@ work=$(cd "$work" && pwd -P)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work"/{junior,home,compare}
 bash "$root/integrations/junior/core/export-gluevy.sh" "$junior" | tar -xf - -C "$work/junior"
-wasm=$("$root/shr" host-runtime)
+wasm=$("$root/frag" host-runtime)
 (cd "$root" && cargo build --locked --quiet --target-dir target)
 kit=$root/integrations/junior
 cd "$work/junior"
@@ -31,7 +31,7 @@ cp "$kit/core/dashboard-replay.test.ts" "$cases/shrapnel-dashboard-replay.test.t
 function test_junior() (
   cd "$pkg"
   env -i HOME="$work/home" PATH="$PATH" TMPDIR="$work" CI=1 NO_COLOR=1 \
-    SHRAPNEL_BIN="$root/target/debug/shrapnel" SHRAPNEL_WASM="$wasm" SHRAPNEL_SOURCE="$root/apps/junior-check.shr" \
+    SHRAPNEL_BIN="$root/target/debug/frag" SHRAPNEL_WASM="$wasm" SHRAPNEL_SOURCE="$root/apps/junior-check.shr" \
     SHRAPNEL_TURN_SOURCE="$root/apps/junior-turn.shr" \
     SHRAPNEL_INCIDENT="$work/incident" SHRAPNEL_CASE_DIGEST="${pin:-}" \
     node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose "$@"
@@ -51,7 +51,7 @@ if [ "$group" = incident ]; then
   ln -s "$cases/shrapnel" "$work/desk/integrations/junior"
   ln -s "$cases/shrapnel/sentry" "$work/desk/integrations/sentry"
   env -i HOME="$work/home" PATH="$PATH" TMPDIR="$work" \
-    SHRAPNEL_BIN="$root/target/debug/shrapnel" SHRAPNEL_WASM="$wasm" \
+    SHRAPNEL_BIN="$root/target/debug/frag" SHRAPNEL_WASM="$wasm" \
     node "$work/desk/examples/junior.mjs" incident --out "$work/incident" --json > "$work/result.json"
   pin=$(node -p 'require(process.argv[1]).caseDigest' "$work/result.json")
   (cd "$pkg" && node_modules/.bin/tsc --noEmit)

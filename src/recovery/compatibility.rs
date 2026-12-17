@@ -11,7 +11,8 @@ pub const ABI: u32 = 1;
 const READ: &str = "bound-read/v1";
 const MODEL: &str = "model/v1";
 const WORKFLOW: &str = "workflow/v1";
-pub const FEATURES: &[&str] = &[WORKFLOW, MODEL, READ];
+const LAYOUT: &str = "layout/v1";
+pub const FEATURES: &[&str] = &[WORKFLOW, MODEL, READ, LAYOUT];
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +31,9 @@ impl Requirements {
         }
         if !program.read_bindings.is_empty() {
             requires.push(READ.to_owned());
+        }
+        if program.uses_layout {
+            requires.push(LAYOUT.to_owned());
         }
         let bindings: BTreeSet<_> = program.read_bindings.values().cloned().collect();
         Self {

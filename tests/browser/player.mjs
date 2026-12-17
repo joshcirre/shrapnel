@@ -98,7 +98,7 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
     assert.equal(await received.locator('.choice').count(),4);
 
     const agentRun = join(tmp,'agent.json');
-    const native = JSON.parse(execFileSync(join(root,'target/debug/shrapnel'),[
+    const native = JSON.parse(execFileSync(join(root,'target/debug/frag'),[
       '--app',join(root,'apps/fire-drill/checkout.shr'),'play','--agent',
       '--from',data,'settle={"method":"Reconcile"}','deliver={"which":"Unchanged"}','--save',agentRun
     ]));
@@ -211,7 +211,7 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   const path = join(tmp,'triage.html');
   const bytes = Buffer.from(raw.split('id="runtime">')[1].split('</script>')[0],'base64');
   await writeFile(wasm,bytes);
-  execFileSync(join(root,'target/debug/shrapnel'),['--app','apps/triage.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
+  execFileSync(join(root,'target/debug/frag'),['--app','apps/triage.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:375,height:860}});
@@ -223,6 +223,12 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   const urgent = page.getByLabel('Urgent',{exact:true}).first();
   const assign = page.getByRole('button',{name:'Assign ticket',exact:true}).first();
   assert.equal(await urgent.inputValue(),'false');
+  await page.locator('#source').click();
+  assert.match(await page.locator('.source').textContent(),/^page "Triage":/);
+  await page.getByRole('button',{name:'Program',exact:true}).click();
+  assert.ok((await page.locator('.source .keyword').allTextContents()).includes('spark'));
+  assert.match(await page.locator('dialog[open]').textContent(),/frag --app Triage.shr play/);
+  await page.keyboard.press('Escape');
   await accessible(page);
   await team.selectOption('Payments');
   await assign.click();
@@ -230,7 +236,7 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   assert.equal(await urgent.inputValue(),'true');
   await team.selectOption('Identity');
   await assign.click();
-  await page.getByText('All tickets assigned').waitFor();
+  await page.getByRole('heading',{name:'All tickets assigned',exact:true}).waitFor();
   await page.locator('.mobile-trail').click();
   await page.locator('.menu-item').filter({hasText:'Checkpoint 0'}).click();
   assert.equal(await team.inputValue(),'Payments');

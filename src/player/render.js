@@ -204,12 +204,14 @@ function render(part, frame, onPick, onTrace, previous) {
 
 function sourcePanel(source, tabs, initial, agent) {
   const lines = source.split('\n');
-  const screenLine = Math.max(0, lines.findIndex(s => /^\s*screen\s+"/.test(s)));
+  const screenLine = Math.max(0, lines.findIndex(s => /^\s*(?:screen|page)\s+"/.test(s)));
+  const labels = /^\s*app\s+\w+/m.test(source) ? {Screen:'Page', Scenarios:'Drills'} : {};
+  const label = view => labels[view] || view;
   const code = el('pre','source');
   const actions = el('div','source-tabs');
   code.tabIndex = 0;
   function display(view) {
-    for (const tab of actions.children) tab.setAttribute('aria-pressed',String(tab.textContent === view));
+    for (const tab of actions.children) tab.setAttribute('aria-pressed',String(tab.textContent === label(view)));
     code.replaceChildren();
     if (view === 'Agent') {
       try {
@@ -220,7 +222,7 @@ function sourcePanel(source, tabs, initial, agent) {
     } else {
       const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
       for (const line of slice) {
-        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|\b(?:if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear)\b)/g);
+        const pieces = line.split(/(\/\/.*$|"(?:[^"\\]|\\.)*"|<-|->|\b(?:app|pub|spark|draft|fuse|signal|wire|page|drill|workflow|await|fails|fail|layer|model|read|approval|import|if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear)\b)/g);
         pieces.forEach((part,i) => {
           if (i % 2 === 0) code.append(part);
           else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));
@@ -230,11 +232,11 @@ function sourcePanel(source, tabs, initial, agent) {
     }
     code.scrollTop = 0;
     if (view === 'Examples' || view === 'Scenarios') {
-      const first = [...code.querySelectorAll('.keyword')].find(word => word.textContent === (view === 'Examples' ? 'example' : 'scenario'));
+      const first = [...code.querySelectorAll('.keyword')].find(word => view === 'Examples' ? word.textContent === 'example' : ['scenario','drill'].includes(word.textContent));
       if (first) code.scrollTop = first.getBoundingClientRect().top - code.getBoundingClientRect().top - 14;
     }
   }
-  for (const tab of tabs) actions.append(button('flat', () => display(tab),tab));
+  for (const tab of tabs) actions.append(button('flat', () => display(tab),label(tab)));
   display(initial);
   return [actions,code];
 }

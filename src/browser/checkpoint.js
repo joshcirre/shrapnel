@@ -45,7 +45,7 @@ function bindCheckpoints(visit) {
 function command(id) {
   const {file,recording,fork}=LAB.replay;
   const [name,step]=id.split('/');
-  const base='shrapnel --app '+file+' playback '+recording;
+  const base='frag --app '+file+' playback '+recording;
   if(name!==fork?.id)return base+' --through '+step;
   const answer=JSON.stringify(fork.answer).replaceAll("'", "'\\''");
   return base+' --through '+(transport.total-1)+" --answer '"+answer+"'";

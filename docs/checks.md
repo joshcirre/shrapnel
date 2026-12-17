@@ -60,13 +60,13 @@ Keep the SHA-256 printed for each step in a separate trusted record. Transfer th
 
 For a completed recording, omit `--try` to see the original review. Pass `--model` or `--port` to ask a model for a new plan against the saved observations. Reopening never invokes the GitHub reader. The original stays unchanged. If you only have the SQLite journal, `./junior continue 1 --db FILE.sqlite` can retry the pending model step.
 
-The native CLI can inspect a trusted recording without Node, GitHub or a model. It verifies the full journal before restoring an earlier step. The high-level check command pins the current application source. Use `shr recover` for other compatible historical programs.
+The native CLI can inspect a trusted recording without Node, GitHub or a model. It verifies the full journal before restoring an earlier step. The high-level check command pins the current application source. Use `frag recover` for other compatible historical programs.
 
 ~~~sh
 pin=2c545a36d027ca8dea5f531c514742ef7c80025a782d800ace5da315e1e792c9
-./shr recover examples/junior-check/review.shrun --expect-digest "$pin" --preview
-./shr recover examples/junior-check/review.shrun --expect-digest "$pin" --through 2 --out retry.sqlite
-./shr --app retry.sqlite resume 1 --step 3 '{"experiment":"Isolate"}'
+./frag recover examples/junior-check/review.shrun --expect-digest "$pin" --preview
+./frag recover examples/junior-check/review.shrun --expect-digest "$pin" --through 2 --out retry.sqlite
+./frag --app retry.sqlite resume 1 --step 3 '{"experiment":"Isolate"}'
 ~~~
 
 **Keep private runs private.** A checkpoint contains the program, initial tables, arguments, saved observations and pending request in clear text. Repository names, check names and paths may be sensitive. A digest verifies the bytes against the copy you trust. It cannot authenticate a GitHub response, prove who supplied a plan or grant access. A local operator can supply test responses. Manual responses and approvals stay in their original journal.

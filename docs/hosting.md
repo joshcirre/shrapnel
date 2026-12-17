@@ -27,7 +27,7 @@ The following is the generic command for any compatible screen.
 
 ```sh
 SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" \
-  ./shr --app apps/fire-drill/live.shr --db .shrapnel/team.sqlite serve --port 7316
+  ./frag --app apps/fire-drill/live.shr --db .shrapnel/team.sqlite serve --port 7316
 ```
 
 To reopen the same room, use `--app .shrapnel/team.sqlite serve` with the same environment setting. Take a consistent backup before moving it. See [session semantics and limits](sessions.md).
@@ -61,8 +61,8 @@ The generator produces a **private server bundle** with `worker.mjs`, `shrapnel.
 Stop local writers or make a consistent SQLite backup. Use the desired file in place of a source program.
 
 ```sh
-./shr --app .shrapnel/team.sqlite verify-session
-./shr --app .shrapnel/team.sqlite worker --name team-rehearsal --out target/team-worker
+./frag --app .shrapnel/team.sqlite verify-session
+./frag --app .shrapnel/team.sqlite worker --name team-rehearsal --out target/team-worker
 npx wrangler@4 deploy --dry-run --config target/team-worker/wrangler.jsonc
 ```
 
@@ -85,16 +85,16 @@ The Worker test starts from a pending native draft, adds evidence, exercises dup
 
 ## A single executable for local use and packaging
 
-Use `./shr dist` for a CLI that can create projects, run tests, and generate [interactive sites](browser.md), standalone players and shared rooms. The command installs the Rust Wasm target if necessary and uses the pinned Rust toolchain. The output is `target/dist/shrapnel`. Use `./shr dist --cloud` to include Postgres and TLS as well, at `target/cloud/dist/shrapnel`.
+Use `./frag dist` for a CLI that can create projects, run tests, and generate [interactive sites](browser.md), standalone players and shared rooms. The command installs the Rust Wasm target if necessary and uses the pinned Rust toolchain. The output is `target/dist/frag`. Use `./frag dist --cloud` to include Postgres and TLS as well, at `target/cloud/dist/frag`.
 
 ```sh
-./shr dist
+./frag dist
 node --test tests/standalone.mjs
-target/dist/shrapnel --app examples/browser/editor.shr site --out target/editor
-target/dist/shrapnel --app @embedded serve --demo
+target/dist/frag --app examples/browser/editor.shr site --out target/editor
+target/dist/frag --app @embedded serve --demo
 ```
 
-For a different bundled app, run `SHRAPNEL_EMBED=apps/triage.shr ./shr dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `shrapnel new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `site`, `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
+For a different bundled app, run `SHRAPNEL_EMBED=apps/triage.shr ./frag dist`. This is a build setting. At runtime, `--app @embedded` always selects that program. An explicit `--app path/to/program.shr` selects another program. In a project from `frag new`, commands run from the project directory find `app.shr` and its companion seed by default. The native executable can use `site`, `pack` and `worker` with an empty PATH. Deployment tools such as Wrangler run separately.
 
 The [container](../Dockerfile) includes the same self-contained executable for Linux. To select another trusted app under `apps/`, pass `--build-arg SHRAPNEL_EMBED=apps/triage.shr` to `docker build`. The default container command opens the Desk development host. Use `--app @embedded serve --container` with credentials to start the embedded shared app.
 
@@ -104,8 +104,8 @@ Build one executable with the program, sibling imports, matching seed, browser U
 
 ```sh
 SHRAPNEL_EMBED=apps/fire-drill/live.shr cargo build --release --locked --features embed
-target/release/shrapnel --app @embedded check
-target/release/shrapnel --app @embedded serve --demo
+target/release/frag --app @embedded check
+target/release/frag --app @embedded serve --demo
 ```
 
 Copy the executable to a compatible operating system and architecture. A copied binary starts with its embedded seed. To carry a running session, move the SQLite file too. Credentials stay separate. Anyone who gets the executable can inspect embedded data. For a different platform, build the same application for that platform.
@@ -117,7 +117,7 @@ The optional `cloud` feature includes the embedded app and a Postgres journal. T
 | Setting | Value |
 | --- | --- |
 | Build | `cargo build --release --locked --features cloud --bin shrapnel` |
-| Start | `shrapnel --app @embedded serve --cloud` |
+| Start | `frag --app @embedded serve --cloud` |
 | Startup check | `/health` |
 | `SHRAPNEL_EMBED` at build time | Defaults to `apps/fire-drill/live.shr` |
 | `SHRAPNEL_MEMBERS` at runtime | Private single-line JSON membership list |
@@ -132,15 +132,15 @@ A session name identifies one program and one group. Reusing a name with an inco
 With `DATABASE_URL`, `SHRAPNEL_SESSION` and `SHRAPNEL_MEMBERS` set on a trusted machine, use a fresh namespace and a verified native file to seed Postgres. Stop the original writers before cutover.
 
 ```sh
-target/release/shrapnel --app .shrapnel/team.sqlite serve --postgres
+target/release/frag --app .shrapnel/team.sqlite serve --postgres
 ```
 
 After the import, the embedded application can resume the journal by name. To return to SQLite, run the following where the database credentials are available. The snapshot command refuses to replace an existing file.
 
 ```sh
-target/release/shrapnel snapshot --out .shrapnel/return.sqlite
-target/release/shrapnel --app .shrapnel/return.sqlite verify-session
-target/release/shrapnel --app .shrapnel/return.sqlite serve
+target/release/frag snapshot --out .shrapnel/return.sqlite
+target/release/frag --app .shrapnel/return.sqlite verify-session
+target/release/frag --app .shrapnel/return.sqlite serve
 ```
 
 To test with disposable Postgres 17 and two independent application processes, run the following. The test covers concurrent approval, restart, IPv6, a source-free working directory and migration back to SQLite. It uses Docker on the development machine. It does not provision a Laravel Cloud account.

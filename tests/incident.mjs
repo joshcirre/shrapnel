@@ -1,4 +1,4 @@
-// Node 24+, cargo build --locked and ./shr host-runtime. No model, network,
+// Node 24+, cargo build --locked and ./frag host-runtime. No model, network,
 // live adapter credentials or shared databases are required.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
@@ -19,7 +19,7 @@ import {resolveCheckpoint} from '../integrations/sentry/index.mjs';
 const dir = mkdtempSync(join(tmpdir(),'shrapnel-incident-test-'));
 const capture = join(dir,'original capture');
 const review = join(dir,'pending review');
-const wasm = process.env.SHRAPNEL_WASM || execFileSync(join(root,'shr'),['host-runtime'],{encoding:'utf8'}).trim();
+const wasm = process.env.SHRAPNEL_WASM || execFileSync(join(root,'frag'),['host-runtime'],{encoding:'utf8'}).trim();
 const host = shrapnelHost(readFileSync(wasm));
 const read = (path,file) => readFileSync(join(path,file));
 const json = (path,file) => JSON.parse(read(path,file));

@@ -8,7 +8,7 @@ From the repository root, build a zero-import interpreter and test the plugin wi
 
 ~~~sh
 npm ci --prefix integrations/junior --ignore-scripts
-export SHRAPNEL_WASM=$(./shr host-runtime)
+export SHRAPNEL_WASM=$(./frag host-runtime)
 npm run test:checks --prefix integrations/junior
 ~~~
 

@@ -71,6 +71,7 @@ impl Parser<'_> {
     pub(super) fn example(&mut self, p: &mut Program) -> Result<()> {
         let location = self.position();
         self.expect("example")?;
+        let start = self.pos;
         let name: String =
             serde_json::from_str(self.take()?).context("Give the example a quoted name")?;
         ensure!(!name.trim().is_empty(), "Empty example name");
@@ -105,6 +106,7 @@ impl Parser<'_> {
                     "Place expectations after all decisions"
                 );
                 let action = self.name()?;
+                self.site(self.pos - 1, Operation::Choose, &action);
                 let def = p
                     .actions
                     .get(&action)
@@ -126,6 +128,7 @@ impl Parser<'_> {
             !example.expected.is_empty(),
             "Example {name} needs an expected metric"
         );
+        self.declaration(start, "example", &name);
         ensure!(
             p.examples.insert(name.clone(), example).is_none(),
             "Duplicate example {name}"
@@ -135,6 +138,7 @@ impl Parser<'_> {
 
     pub(super) fn screen_item(&mut self, p: &mut Program) -> Result<()> {
         let component = self.take()? == "component";
+        let start = self.pos;
         let (name, params) = if component {
             let n = self.name()?;
             ensure!(
@@ -145,29 +149,45 @@ impl Parser<'_> {
             ensure!(!p.components.contains_key(&n), "Duplicate component {n}");
             (n, self.fields(p, false)?)
         } else {
-            ensure!(p.screen.is_none(), "Only one screen per workspace");
-            let title: String =
-                serde_json::from_str(self.take()?).context("Give the screen a quoted title")?;
-            ensure!(!title.trim().is_empty(), "Empty screen title");
+            ensure!(
+                p.screen.is_none(),
+                p.wording("Only one screen per workspace", "Only one page per app")
+            );
+            let title: String = serde_json::from_str(self.take()?).context(p.wording(
+                "Give the screen a quoted title",
+                "Give the page a quoted title",
+            ))?;
+            ensure!(
+                !title.trim().is_empty(),
+                "Empty {} title",
+                p.wording("screen", "page")
+            );
             (title, vec![])
         };
         let mut c = self.contract(p)?;
         ensure!(
             c.fails.is_empty(),
-            "Screens and components cannot declare failures"
+            "{} and components cannot declare failures",
+            p.wording("Screens", "Pages")
         );
         for cap in &c.needs {
             ensure!(
                 cap.strip_suffix(".read")
                     .is_some_and(|table| p.tables.contains_key(table)),
-                "Screens and components can only request table reads, got {cap}"
+                "{} and components can only request table reads, got {cap}",
+                p.wording("Screens", "Pages")
             );
         }
         c.rendering = true;
         let body = self
             .block(p, &c, Cow::Owned(params.iter().cloned().collect()))
             .with_context(|| format!("In {name}"))?;
-        ensure!(!body.is_empty(), "Empty screen or component");
+        ensure!(
+            !body.is_empty(),
+            "Empty {} or component",
+            p.wording("screen", "page")
+        );
+        self.declaration(start, if component { "component" } else { "screen" }, &name);
         if component {
             p.components.insert(
                 name,
@@ -205,6 +225,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn display(&mut self, cx: &ContextTypes) -> Result<Display> {
+        let start = self.pos;
         let kind = self.dotted()?;
         Ok(match kind.as_str() {
             "section" => {
@@ -314,6 +335,7 @@ impl Parser<'_> {
                     .transpose()?;
                 self.expect("->")?;
                 let action = self.name()?;
+                self.site(self.pos - 1, Operation::Offer, &action);
                 let def = cx
                     .program
                     .actions
@@ -322,11 +344,15 @@ impl Parser<'_> {
                 ensure!(
                     def.channels.contains("web")
                         || (def.proposal && def.channels.contains("agent")),
-                    "{action} must expose web"
+                    "{action} must {}",
+                    cx.program.wording("expose web", "include web in pub(...)")
                 );
                 ensure!(
                     !def.workflow,
-                    "Buttons and forms currently support actions only. Use a view for a waiting workflow."
+                    cx.program.wording(
+                        "Buttons and forms currently support actions only. Use a view for a waiting workflow.",
+                        "Buttons and forms can trigger a spark or a draft. Use a view for a fuse."
+                    )
                 );
                 // The action is the single source of field types. A form may
                 // pin some arguments, such as the record that owns the edit.
@@ -391,12 +417,14 @@ impl Parser<'_> {
                 };
                 let def = cx.program.components.get(&kind).with_context(|| {
                     format!(
-                        "Unknown element {kind}. A screen can only read data and offer buttons or forms."
+                        "Unknown element {kind}. A {} can only read data and offer buttons or forms.",
+                        cx.program.wording("screen", "page")
                     )
                 })?;
                 if let Some(missing) = def.needs.difference(&cx.contract.needs).next() {
                     bail!("Must declare {missing} for {kind}");
                 }
+                self.site(start, Operation::Render, &kind);
                 Display::Use(
                     kind.clone(),
                     self.args(cx, &def.params)

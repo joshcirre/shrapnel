@@ -120,8 +120,10 @@ async function source() {
     text = await response.text();
   }
   const tabs = ['Program','Screen','Agent'];
-  if (/^\s*scenario\s+"/m.test(text)) tabs.splice(1,0,'Scenarios');
-  const help = el('p','caption','The agent sees the evidence at step ' + at + '. Scenarios run when this program loads.');
+  const cases = /^\s*(drill|scenario)\s+"/m.exec(text);
+  if (cases) tabs.splice(1,0,'Scenarios');
+  const note = cases ? (cases[1] === 'drill' ? ' Drills' : ' Scenarios') + ' run when this program loads.' : '';
+  const help = el('p','caption','The agent sees the evidence at step ' + at + '.' + note);
   dialog.classList.add('wide');
   modal('Shrapnel · ' + workspace,help,...sourcePanel(text,tabs,'Program',() => agent));
 }

@@ -147,11 +147,7 @@ fn the_starter_replays_its_own_code_and_flags_a_changed_plan() {
     for args in [&["check"][..], &["test"], &["dev"]] {
         let out = cli(dir, args);
         assert!(!out.status.success());
-        assert!(
-            String::from_utf8(out.stderr)
-                .unwrap()
-                .contains("shrapnel new")
-        );
+        assert!(String::from_utf8(out.stderr).unwrap().contains("frag new"));
     }
     json_ok(dir, &["new", "my agent", "--template", "agent"]);
     let app = dir.join("my agent");

@@ -54,10 +54,13 @@ fn load(
     let bytes = if path.is_none() && !embedded.is_empty() {
         Cow::Borrowed(embedded)
     } else {
-        let file = path.unwrap_or(Path::new(default));
-        Cow::Owned(fs::read(file).with_context(|| {
+        let file = path.map(Path::to_owned).unwrap_or_else(|| {
+            let root = std::env::var_os("SHRAPNEL_DEV_WEB_ROOT").unwrap_or_default();
+            Path::new(&root).join(default)
+        });
+        Cow::Owned(fs::read(&file).with_context(|| {
             format!(
-                "Missing {name} runtime at {}. Use ./shr dist or supply --wasm.",
+                "Missing {name} runtime at {}. Use ./frag dist or supply --wasm.",
                 file.display()
             )
         })?)

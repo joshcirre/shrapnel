@@ -35,7 +35,7 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked
-          ./shr dist
+          ./frag dist
           ./examples/desktop/build.sh
       - run: ./release/package.sh --build ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

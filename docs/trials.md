@@ -15,8 +15,8 @@ node examples/responder.mjs --freeze --save target/frozen.sqlite
 The [example responder](../examples/responder.mjs) is deterministic JavaScript. It uses no model or network service. The first run counts affected customer accounts each time. The second holds on to the first answer. It deliberately exits with status 1 on the second draft. Repeating an outdated count must fail even when the caller supplies the latest step number.
 
 ```sh
-./shr --app target/frozen.sqlite verify-session
-./shr --app target/frozen.sqlite serve --demo --port 7317
+./frag --app target/frozen.sqlite verify-session
+./frag --app target/frozen.sqlite serve --demo --port 7317
 ```
 
 Open [the failed run](http://127.0.0.1:7317). The original draft remains pending at the checkpoint where the late batch arrived. Inspect the previous step, return to the latest one or fork the room and submit a new proposal. Opening the file this way lets you keep editing it. Preserve an untouched copy for a durable comparison.
@@ -61,7 +61,7 @@ The final line has `kind: "result"`. It includes `passed`, `failure`, the scenar
 ## Make another app testable
 
 - Declare an agent action or proposal and make it available in the agent's screen. Give it typed fields. Use `require` for invariants and `expect` for the outcomes the scenario must prove.
-- Run `./shr --app path/to/app.shr trial --list`. Scenarios with at least one agent turn are eligible unless they explicitly require an agent decision to be blocked. Those negative cases remain part of `./shr test`.
+- Run `./frag --app path/to/app.shr trial --list`. Scenarios with at least one agent turn are eligible unless they explicitly require an agent decision to be blocked. Those negative cases remain part of `./frag test`.
 - Put facts the responder needs in a small declared struct. In the screen, emit one `evidence` value for each visible record.
 
 ```text

@@ -182,12 +182,12 @@ export async function check(args) {
         original.available > 3
       ) {
         throw new Error(
-          'Use a Junior check from this version with both reads saved. For other versions use shr recover.'
+          'Use a Junior check from this version with both reads saved. For other versions use frag recover.'
         );
       }
       if (!branch && original.available === 2) {
         throw new Error(
-          'Both reads are saved. Choose --try, --model or --port to finish the plan. Use shr recover to inspect it offline.'
+          'Both reads are saved. Choose --try, --model or --port to finish the plan. Use frag recover to inspect it offline.'
         );
       }
       if (original.available === 3 && branch) previous = original.wait.args;

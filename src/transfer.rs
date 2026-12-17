@@ -17,9 +17,12 @@ use std::{
 
 #[derive(Args)]
 pub struct Recover {
+    /// Print the full verified report as JSON
+    #[arg(long)]
+    json: bool,
     #[arg(required_unless_present = "demo", conflicts_with = "demo")]
     file: Option<PathBuf>,
-    /// Rebuild Junior's included example with one missing block
+    /// Rebuild Junior's included example with one missing shard
     #[arg(long)]
     demo: bool,
     /// Independently supplied SHA-256 of the saved run
@@ -42,6 +45,12 @@ pub struct Recover {
         conflicts_with_all = ["demo", "through", "preview", "out"]
     )]
     compare: Option<PathBuf>,
+}
+
+impl Recover {
+    pub fn summary(&self) -> bool {
+        !self.json && !self.preview && self.out.is_none() && self.compare.is_none()
+    }
 }
 
 fn sqlite(path: &Path) -> Result<()> {
@@ -83,8 +92,7 @@ pub fn recover(options: Recover) -> Result<Value> {
     let checkpoint: Checkpoint = if let Some(file) = &options.file {
         serde_json::from_slice(&read(file, MAX_INPUT)?)?
     } else {
-        serde_json::from_slice::<Checkpoint>(include_bytes!("../examples/on-call/review.shrun"))?
-            .without_block(3)?
+        crate::flak::crash()?
     };
     if let Some(candidate) = &options.compare {
         let digest = options

@@ -2,9 +2,9 @@
 
 [Recover Junior](https://shrapnel-lang.pages.dev/) shows a single recorded repair. The [agent](../apps/repair.shr) and [page](home.shr) are Shrapnel programs. The app Junior fixes is [JavaScript](../examples/on-call/alerts.mjs). Cloudflare Pages serves static files. No account, model server or API key is needed.
 
-The [build](build.sh) checks a public fixture against the digest in the page, removes a real data block and reverses the remaining pieces. Selecting **Recover Junior** runs the Rust verifier in WebAssembly. Choose **Failure**, **Diagnosis** or **Fix** to replay up to a particular decision. Only matching model answers are reused. **Test the fix** runs the same three checks against two reviewed modules. The compiler matches both modules to the original and proposed bytes before publishing. It never turns recorded text into executable JavaScript.
+The [build](build.sh) checks a public fixture against the digest in the page, removes a data shard and reverses the remaining shards. Selecting **Recover Junior** runs the Rust verifier in WebAssembly. Choose **Failure**, **Diagnosis** or **Fix** to replay up to a particular decision. Only matching model answers are reused. **Test the fix** runs the same three checks against two reviewed modules. The compiler matches both modules to the original and proposed bytes before publishing. It never turns recorded text into executable JavaScript.
 
-[Download that damaged checkpoint](https://shrapnel-lang.pages.dev/example.shrun) and [repeat the experiment on another machine](../docs/recovery.md). The agent and target are public examples. The crash and block loss are demonstrations. Never publish a private capture.
+[Download that damaged checkpoint](https://shrapnel-lang.pages.dev/example.shrun) and [repeat the experiment on another machine](../docs/recovery.md). The agent and target are public examples. The crash and shard loss are demonstrations. Never publish a private capture.
 
 The [lab](https://shrapnel-lang.pages.dev/lab/) keeps the editor, original workflow, musical cube and other experiments together. The [checkout decision tree](https://shrapnel-lang.pages.dev/example/) works with scripts disabled.
 
@@ -38,7 +38,7 @@ Pick a block or drag it into the score. The first gesture enables sound. Tap a n
 **Share tune** gives you a link that contains just the ordered block IDs. Opening the link is silent. **Save melody** downloads the actual Shrapnel run. To read the same pitches in a checkout of this repository, run the following command with your downloaded file.
 
 ```sh
-./shr --app website/melody.shr play --agent --brief --from melody.json
+./frag --app website/melody.shr play --agent --brief --from melody.json
 ```
 
 ## Fix a mistake
@@ -63,9 +63,9 @@ Press **?** for controls and a few surprises. Try the logo, the word *rewind*, o
 From the repository root with Rustup and a C toolchain, run the following commands.
 
 ```sh
-./shr test website
-./shr --app website/home.shr check
-./shr --app website/lab.shr check
+./frag test website
+./frag --app website/home.shr check
+./frag --app website/lab.shr check
 ./website/build.sh
 ```
 
@@ -86,18 +86,18 @@ The files listed under `sources` are public. Never include real transactions, to
 The [saved answers](incident.run.json) come from Qwen3 4B Instruct 2507 Q4_K_M running locally through llama.cpp. The prompt, response schema, arguments, step and typed value for each request are in the recording. The [seed](incident.seed.json) is fictional. Check it or try a different destination with no running model.
 
 ```sh
-./shr --app website/incident.shr playback website/incident.run.json
-./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+./frag --app website/incident.shr playback website/incident.run.json
+./frag --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
-For a command copied from the browser's checkpoint inspector, save the workflow, seed and recording in one folder and run it there with `shrapnel` on your PATH.
+For a command copied from the browser's checkpoint inspector, save the workflow, seed and recording in one folder and run it there with `frag` on your PATH.
 
 To record fresh replies, install `llama-server` and run `./junior fetch-model` once. Then run `node examples/record-workflow.mjs website/incident.shr investigate '{"id":42}'`. It verifies `target/incident.run.json` and compares it to the checked-in file. Public data stays untouched. Inference can vary across versions and devices.
 
 ## Compile your own page
 
 ```sh
-./shr --app website/example.shr page --out target/example.html
+./frag --app website/example.shr page --out target/example.html
 ```
 
 Use `page` for a static screen or a small decision tree. The compiler checks scenarios and example assertions, evaluates each reachable web button path from the seed, and renders one HTML document. Fragment links select a branch. **Rewind one step** returns to its parent. The browser can bookmark a result, navigate forward and back, or open a direct link with scripts disabled.

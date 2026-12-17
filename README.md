@@ -1,41 +1,63 @@
 # Shrapnel
 
+**Write Shrapnel. Run Frag.** 🧨
+
 **[Recover an interrupted agent in your browser](https://shrapnel-lang.pages.dev/)** · [Read the agent](apps/repair.shr) · [Try your own files](docs/recovery.md#run-junior-on-your-own-files)
 
 Shrapnel is a programming language for agents that can resume from a saved step. You write the agent in Shrapnel. The code it fixes can stay in its original language.
 
-**Private alpha · 0.1.0-alpha.1** · [Install the local kit](docs/alpha.md) · [Five-minute walkthrough](release/TRY.md) · [Mac window experiment](examples/desktop/README.md) · [MIT license](LICENSE)
+**Private alpha · 0.1.0-alpha.1** · [Install the local kit](docs/alpha.md) · [Learn the syntax](docs/syntax.md) · [Five-minute walkthrough](release/TRY.md) · [Mac window experiment](examples/desktop/README.md) · [MIT license](LICENSE)
 
-Once installed, run `shrapnel demo --save compare.shrun`. Junior had a plan for a failing GitHub check. Try a different plan with the same evidence, then use `shrapnel recover compare.shrun` to open it on another machine. Both plans wait for your review.
+Write source in `.shr` files. Run it with `frag`. A `.shrun` file carries a suspended run to another machine. From a checkout, use `./frag` with Rustup and a C toolchain. The old `./shr` launcher and `shrapnel` executable still work.
 
-## Try the repair from source
+## Recover a run in seconds
 
 Junior found a bug in a JavaScript app. An alert should fire on the fifth error, but it waits for the sixth. Junior proposed a fix. Imagine losing the machine before you open the review.
 
-Try this from the repository root with Rustup and a C toolchain. After the first build, the example works offline.
-
 ~~~sh
-./shr recover --demo
+./frag boom
 ~~~
-
-Shrapnel rebuilds the missing piece of a saved run, verifies the original requests and reuses both model replies. It stops at `Review.approve`. With Node 22.14 or newer, you can also run the original tests before and after the fix on a temporary copy.
-
-~~~sh
-node examples/recover.mjs
-~~~
-
-The [local Junior example](apps/repair.shr) uses ordinary workflow code.
 
 ~~~text
-let issue = await Model.diagnose(failure, source.content, tests.content)
-let patch = await Model.fix(source.content, issue.cause)
-let fixed = replace_once(source.content, patch.before, patch.after)
-let approved = await Review.approve(source.path, issue.cause, patch.before, patch.after)
+🧨  JuniorRepair · replaying a saved run
+💥  Simulated crash · shard #3 missing
+🧩  Rebuilt shard #3 · digest verified
+↳  2 replies reused · 0 model calls
+⏸️  Review.approve · waiting for you
 ~~~
 
-Each `await` gives the runtime a place to persist a decision and check it on replay. The program supplies the logic and permissions. The Rust interpreter runs natively or as WebAssembly. The local model adapter handles inference. The production Junior service is separate.
+A **shard** is a piece of the saved run. Shrapnel rebuilds the missing shard, verifies the original requests and reuses both model replies. Everything runs offline after the first build. With Node 22.14 or newer, `node examples/recover.mjs` also runs the original tests before and after the fix on a temporary copy.
 
-The [same agent](examples/repair-check.mjs) has also repaired a Python function that read the first item instead of the last and a Rust function that added a unit price and quantity. Each test starts a real local model, removes its temporary journal and checks that the same edit survives recovery.
+~~~sh
+./frag test --flak       # 78 recovery checks on disposable copies of Junior’s run
+./frag blast issues      # Which operations can change the issues table?
+./frag new inbox         # Start a project in a new directory
+(cd inbox && ../frag test --affected)
+~~~
+
+Frag shows emoji in interactive output. Set `NO_EMOJI` or pass `--no-emoji` for plain text. Use `--emoji` to keep them in a captured transcript. Use `--json` for structured reports. Redirected `new`, `check` and `recover` output defaults to JSON.
+
+## Write your first fuse
+
+A **fuse** is a workflow that can pause. In [Dispatch](examples/frag/dispatch.shr), `<-` requests a typed reply from a model or a reviewer. Only the reviewer can authorize the update.
+
+~~~shrapnel
+pub(cli) fuse assign(id: Int):
+    needs tickets.write, Model.suggest, Review.approve
+
+    let ticket = tickets.get(id)
+    pick <- Model.suggest(ticket.title)
+    ok <- Review.approve(pick.name)
+
+    if ok:
+        tickets.update(id, owner: pick.name)
+~~~
+
+Run `./frag test examples/frag` to replay the model’s answer and verify the review. See [the syntax guide](docs/syntax.md) for the complete program, a [spark that increments a counter](examples/frag/counter.shr) and a [draft that waits for approval](examples/frag/outbox.shr).
+
+The [original Junior agent](apps/repair.shr) uses the earlier `workspace` and `let … = await …` spelling. Both syntaxes use the same Rust interpreter, natively or as WebAssembly. The local model adapter handles inference. The production Junior service is separate.
+
+The [same Junior agent](examples/repair-check.mjs) has also repaired a Python function that read the first item instead of the last and a Rust function that added a unit price and quantity. Each test starts a real local model, removes its temporary journal and checks that the same edit survives recovery.
 
 **Developer preview.** Keep a trusted copy of the checkpoint on another machine. It contains the agent program, its starting tables and its recorded requests and answers in plain text. It can only recover data you saved.
 
@@ -77,7 +99,7 @@ In the checkout example, a payment succeeds but its reply gets lost. Retrying ch
 In [Box Office](https://shrapnel-lang.pages.dev/demos/box-office/), pick **C2**. Under **Share run**, choose **Export run data**. Save the file as `seat.json` in this checkout. An agent can now pick the neighboring seat and reserve the pair for $40.
 
 ```sh
-./shr --app apps/box-office.shr play --agent --brief --from seat.json \
+./frag --app apps/box-office.shr play --agent --brief --from seat.json \
   'pick={"id":11}' confirm --save booking.json
 ```
 
@@ -88,8 +110,8 @@ Choose **Open run** and select `booking.json`. Go back to **Start**, pick A1 and
 Qwen read a simulated trace, matched the slowest operation to a release, and chose Identity. Try replacing only that last answer. Both commands work from the repository root without an API key, a running model or a database.
 
 ```sh
-./shr --app website/incident.shr playback website/incident.run.json
-./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+./frag --app website/incident.shr playback website/incident.run.json
+./frag --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
 The second command reports `reused: 2` and waits for a human to approve the new destination. The [browser](https://shrapnel-lang.pages.dev/lab/#replay) runs the same Rust interpreter as WebAssembly. Open the checkpoint in the agent section to get the matching command, or [take the lab offline](https://shrapnel-lang.pages.dev/portable/).
@@ -101,8 +123,8 @@ You can also [test a code change with the original answers](https://shrapnel-lan
 The [lab](website/lab.shr) declares a checkout comparison, coding prompts, an agent replay, a code editor and a test for the routing fix. Even the [musical cube](website/melody.shr) uses ordinary Shrapnel actions, with a saved run you can give an agent. Change the `.shr` file and run `site`. Shrapnel generates HTML, a JavaScript bridge for the selected controls, and a WebAssembly interpreter. There is no application JavaScript to write or Node build step.
 
 ```sh
-./shr --app examples/browser/editor.shr site --out target/editor
-./shr --app examples/browser/palette.shr site --out target/palette
+./frag --app examples/browser/editor.shr site --out target/editor
+./frag --app examples/browser/palette.shr site --out target/palette
 ```
 
 Open `target/editor/portable/index.html` to edit the [page's own source](examples/browser/editor.shr) offline. Or open `target/palette/portable/index.html`, approve the mint swatch and switch to cobalt. The [workflow](examples/browser/picker.shr) asks for fresh approval after the fork.
@@ -172,41 +194,53 @@ scenario "A late batch invalidates the original draft" {
 Run the whole suite, give the Fire Drill results to an agent, or check a single file.
 
 ```sh
-./shr test
-./shr test apps/fire-drill --json
-./shr --app apps/fire-drill/live.shr check
+./frag test
+./frag test apps/fire-drill --json
+./frag --app apps/fire-drill/live.shr check
 ```
 
 Each example or scenario starts from its own seed. `test` collects failures across files and exits nonzero if any fail. The JSON report includes the original filename, line and column for a failed decision or assertion. No database, browser, model or API key is required.
 
 [Shared rooms and agent API](docs/sessions.md) · [Host a room](docs/hosting.md) · [Interpreter benchmarks](docs/interpreter.md) · [HTTP and memory](docs/performance.md) · [Junior](integrations/junior/README.md) · [MCP](integrations/mcp/README.md)
 
+## See what a change touches
+
+```sh
+./frag blast issues
+./frag query apps --kind fuse --effect Review.approve
+./frag test apps --affected
+./frag search 'resume_bound(' src tests examples --ext rs --save target/references.shrun
+./frag recover target/references.shrun --preview
+```
+
+`query` follows Shrapnel declarations and providers. `test --affected` reruns changed workspaces and previous failures after the first full check. `search` records locations from a local Git commit for review on another machine. [Try the commands and replay a bgrep and Blaze search](docs/inspection.md).
+
 ## Test a patch on the original decisions
 
 Save a scenario once. After editing the code, check that the same people and agents would see the same evidence and produce the same changes.
 
 ```sh
-./shr --app apps/fire-drill/live.shr record "A late batch invalidates the original draft" --out target/incident.sqlite
-./shr --app apps/fire-drill/live.shr compare --from target/incident.sqlite
+./frag --app apps/fire-drill/live.shr record "A late batch invalidates the original draft" --out target/incident.sqlite
+./frag --app apps/fire-drill/live.shr compare --from target/incident.sqlite
 ```
 
 `compare` verifies the original recording, then checks the candidate against each checkpoint. It stops at the first difference, including a changed effect argument or a new capability. The file stays untouched. [Try a patch that passes every written scenario but breaks a recorded run](docs/compare.md).
 
 ## Build one executable and start a project
 
-`./shr dist` builds a native CLI with SQLite, Fire Drill, the browser UI and both WebAssembly runtimes inside it. Copy `target/dist/shrapnel` to a compatible machine. Only the build machine needs Rust. From a directory containing just that executable, try the following.
+`./frag dist` builds a native CLI with SQLite, Fire Drill, the browser UI and all three WebAssembly runtimes inside it. Copy `target/dist/frag` to a compatible machine. Only the build machine needs Rust. From a directory containing just that executable, try the following.
 
 ```sh
-./shrapnel new my-inbox
+./frag new my-inbox
 cd my-inbox
-../shrapnel test
-../shrapnel play --agent --brief
-../shrapnel pack --out inbox.html
-../shrapnel worker --out target/worker
-../shrapnel serve --demo
+../frag test
+../frag play --agent --brief
+../frag pack --out inbox.html
+../frag worker --out target/worker
+../frag serve --demo
 ```
 
-Open [the local inbox](http://127.0.0.1:7316). Switch to **Demo agent** and propose an assignment. Switch to **Lead** to see its projected impact. The starter comes from [Triage](apps/triage.shr). Edit `app.shr` and `app.seed.json`. Use a fresh `--db` after changing the program or seed. To try the bundled incident instead, run `../shrapnel --app @embedded serve --demo --port 7317`.
+Open [the local inbox](http://127.0.0.1:7316). Switch to **Demo agent** and propose an assignment. Switch to **Lead** to see its projected impact. The starter comes from [Triage](apps/triage.shr). Edit `app.shr` and `app.seed.json`. Use a fresh `--db` after changing the program or seed. To try the bundled incident instead, run `../frag --app @embedded serve --demo --port 7317`.
 
 The HTML file is self-contained. The Worker directory is a **private server bundle** for a keyed room. For platform-specific steps and a build with Postgres, see [hosting](docs/hosting.md).
 
@@ -217,7 +251,7 @@ The HTML file is self-contained. The Worker directory is a **private server bund
 ```sh
 ./fire-drill trial --list
 node examples/responder.mjs --save target/recount.sqlite
-./shr --app target/recount.sqlite serve --demo --port 7317
+./frag --app target/recount.sqlite serve --demo --port 7317
 ```
 
 Open [the saved run](http://127.0.0.1:7317). Choose the second checkpoint to see what changed. Try `node examples/responder.mjs --freeze` to see a responder fail by repeating the old count. [Write a trial or connect a model](docs/trials.md).
@@ -254,9 +288,9 @@ example "Retry everything" {
 The interpreter checks that each action is offered at that checkpoint. It runs the actions against the seed, then checks the metrics computed from the resulting records. This is also how it verifies a run someone shares with you.
 
 ```sh
-./shr --app apps/fire-drill/checkout.shr check
-./shr --app apps/fire-drill/checkout.shr play --agent --brief 3 1
-./shr --app apps/fire-drill/checkout.shr play --agent --brief 2 2 2
+./frag --app apps/fire-drill/checkout.shr check
+./frag --app apps/fire-drill/checkout.shr play --agent --brief 3 1
+./frag --app apps/fire-drill/checkout.shr play --agent --brief 2 2 2
 ./fire-drill build
 ```
 
@@ -284,7 +318,7 @@ Open [Dispatch](http://127.0.0.1:7312) and select **Runs**. The first suggested 
 2. Approve the payments run. It finishes on the fork. Use **Review** to decide whether to apply it to main.
 3. Try approving the original Identity suggestion on main. The changed issue prevents the stale write. You can fork a run to revisit the earlier decision.
 
-The [program](apps/dispatch.shr) imports [a routing module](apps/routing.shr). Shrapnel bundles both sources, the data and the journal into the SQLite workspace printed at startup. To reopen it after stopping the server, use `./shr --app path/to/Dispatch.sqlite dev`.
+The [program](apps/dispatch.shr) imports [a routing module](apps/routing.shr). Shrapnel bundles both sources, the data and the journal into the SQLite workspace printed at startup. To reopen it after stopping the server, use `./frag --app path/to/Dispatch.sqlite dev`.
 
 Read the [language and workflow guide](docs/workflows.md) for syntax, typed providers, plans and replay.
 
@@ -302,13 +336,13 @@ Open [the local app](http://127.0.0.1:7310). Select **night-shift** in the top b
 2. Check the ready proposal for 43 and click **Apply 1 to main**. Only the selected action runs. The blocked one stays on the fork.
 3. Switch to **main**. Confirm Leo owns 42 and Maya owns 43. Open **History** and inspect the recorded messages. **Fork here** on the first checkpoint opens another copy of the original inbox.
 
-Each `./demo` creates a separate file under `.shrapnel` and prints the path. Stop the server with Control-C. Choose a different port with `./demo --port 7311`. To restore the same workspace, pass its file to `./shr --app path/to/Desk.sqlite dev`.
+Each `./demo` creates a separate file under `.shrapnel` and prints the path. Stop the server with Control-C. Choose a different port with `./demo --port 7311`. To restore the same workspace, pass its file to `./frag --app path/to/Desk.sqlite dev`.
 
 For a clean inbox or the second program, run one of these commands.
 
 ```sh
-./shr dev
-./shr --app apps/release.shr dev --port 7311
+./frag dev
+./frag --app apps/release.shr dev --port 7311
 ```
 
 ## Application syntax
@@ -351,9 +385,9 @@ The view builds a list, a detail panel and typed forms. Each row action receives
 1. Copy `apps/desk.shr` and give its workspace a unique name. Tables come first. Each needs an immutable `id: Int`. Fields can also hold `Text`, `Bool`, structs, enumerations and `Vec<T>` collections. Integers must fit the JavaScript safe range. An optional matching `.seed.json` maps table names to arrays of complete rows. A missing seed starts empty.
 2. Declare typed external effects, then actions. `expose` chooses the allowed callers. `needs` accepts a table’s `.read` or `.write` capability and named effects. Write access includes reads. The compiler checks use of each capability. At invocation the host also checks its grants.
 3. Use `table.get(id)` in a `let`, `table.insert(field: value, ...)` for complete rows, and `table.update(id, field: value, ...)` for partial changes. Use a Boolean, `==` or `!=` in `require`. String templates resolve parameters and captured fields. A double slash starts a comment.
-4. Add a list `view` for the SQLite host or a [screen](docs/screens.md) for the portable player. Run `./shr --app apps/mine.shr check` to compile and validate fixtures. Use `dev` for a view or `pack --serve` for a screen.
+4. Add a list `view` for the SQLite host or a [screen](docs/screens.md) for the portable player. Run `./frag --app apps/mine.shr check` to compile and validate fixtures. Use `dev` for a view or `pack --serve` for a screen.
 
-Functions support typed returns, conditions and loops. Workflows can wait for typed answers and approvals. The built-in host has no ambient network access from Shrapnel code or custom page components. Changes to the program require a new database, for example `./shr --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Whitespace and comments can change without replacing the compiled program.
+Functions support typed returns, conditions and loops. Workflows can wait for typed answers and approvals. The built-in host has no ambient network access from Shrapnel code or custom page components. Changes to the program require a new database, for example `./frag --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Edits that preserve the compiled program, such as adding a comment, can reuse the database.
 
 ## Reproduce the handoff from the CLI
 
@@ -362,7 +396,7 @@ Start with a fresh file. Each invocation opens the file, so these commands also 
 ```sh
 mkdir -p .shrapnel
 folder=$(mktemp -d .shrapnel/walkthrough-XXXXXX)
-desk() { ./shr --db "$folder/Desk.sqlite" "$@"; }
+desk() { ./frag --db "$folder/Desk.sqlite" "$@"; }
 desk check
 desk tools
 desk checkpoint
@@ -383,14 +417,14 @@ The first checkpoint seeds main. Creating the fork writes checkpoint 2. The two 
 
 - Every action records the versions it observed, including reads from other tables and absent keys during inserts. Changing a value and then changing it back still invalidates the old observation.
 - `diff` checks each proposal against current main. `apply` rechecks selected IDs inside one SQLite write transaction in original proposal order. It verifies current grants and recorded versions, runs the action again, and requires the same observations, edits and effects. It never replaces main with a fork snapshot.
-- A batch succeeds together or rolls back. Two reviewers cannot apply the same proposal twice. Select a prerequisite to enable a dependent action in the same batch. The reviewer must explicitly select every proposal. Use `./shr why ID` to inspect the dependency chain.
+- A batch succeeds together or rolls back. Two reviewers cannot apply the same proposal twice. Select a prerequisite to enable a dependent action in the same batch. The reviewer must explicitly select every proposal. Use `./frag why ID` to inspect the dependency chain.
 - The Release example models a new commit and fresh checks with local actions. It never queries or mutates GitHub. A live provider would need its own freshness, authorization and recovery checks.
 
 ## Portability and Docker
 
 For shared rooms, [the deployment guide](docs/hosting.md) covers an embedded native executable, SQLite, Docker, Cloudflare Durable Objects and an optional Postgres build for Rust hosts such as Laravel Cloud.
 
-The SQLite file holds the original source, compiled program identity, full row snapshots, branch history, proposals and recorded effects. To move it, stop writers before copying the file or use SQLite’s backup facility. Open a trusted copy with `./shr --app copy.sqlite dev`. A compatible Shrapnel executable supplies the interpreter and web host. The copy includes all retained data and is independently writable. There is no remote synchronization, selective export, encryption, schema migration or automatic history pruning.
+The SQLite file holds the original source, compiled program identity, full row snapshots, branch history, proposals and recorded effects. To move it, stop writers before copying the file or use SQLite’s backup facility. Open a trusted copy with `./frag --app copy.sqlite dev`. A compatible Shrapnel executable supplies the interpreter and web host. The copy includes all retained data and is independently writable. There is no remote synchronization, selective export, encryption, schema migration or automatic history pruning.
 
 ```sh
 docker build -t shrapnel:local .
@@ -398,7 +432,7 @@ docker run --rm --name shrapnel-desk -p 127.0.0.1:7310:7310 \
   -v shrapnel-data:/desk/.shrapnel shrapnel:local
 ```
 
-From a second terminal, use `docker exec shrapnel-desk shrapnel fork night` and `docker exec shrapnel-desk shrapnel agent night handoff '{"id":42,"next":"Maya"}'`. Refresh the browser to see CLI edits. If 7310 is busy, use `-p 127.0.0.1:7311:7311` and append `dev --container --port 7311` after the image name. Keep the unauthenticated development server local.
+From a second terminal, use `docker exec shrapnel-desk frag fork night` and `docker exec shrapnel-desk frag agent night handoff '{"id":42,"next":"Maya"}'`. Refresh the browser to see CLI edits. If 7310 is busy, use `-p 127.0.0.1:7311:7311` and append `dev --container --port 7311` after the image name. Keep the unauthenticated development server local.
 
 ## Verify
 
@@ -408,18 +442,19 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
-./shr test
-./shr dist
+./frag test apps website examples/frag
+./frag test --flak
+./frag dist
 node --test tests/standalone.mjs
 node examples/recover.mjs
 node bench/recovery.mjs --runs 2
 ./fire-drill build
 cargo clippy --locked --no-default-features --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy --locked --no-default-features --features playback --lib --target wasm32-unknown-unknown -- -D warnings
-./shr test website
+./frag test website
 node examples/shipping.mjs
 ./website/build.sh
-node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/bench.mjs
+node --test tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs
 npm ci --prefix integrations/junior
 npm test --prefix integrations/junior
 npm ci --prefix integrations/mcp

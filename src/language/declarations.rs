@@ -116,6 +116,7 @@ impl Parser<'_> {
 
     fn library_item(&mut self, p: &mut Program) -> Result<()> {
         let keyword = self.take()?;
+        let start = self.pos;
         let base = self.name()?;
         ensure!(
             !matches!(
@@ -154,6 +155,7 @@ impl Parser<'_> {
                     terminates(&body),
                     "Function {name} must return on every path"
                 );
+                self.declaration(start, "fn", &name);
                 p.functions.insert(
                     name,
                     Function {
@@ -259,8 +261,13 @@ impl Parser<'_> {
     }
 
     pub(super) fn program(&mut self) -> Result<Program> {
-        self.expect("workspace")?;
+        let uses_layout = self.eat("app");
+        if !uses_layout {
+            self.expect("workspace")
+                .context("Start with `app Name` or `workspace Name { ... }`")?;
+        }
         let mut p = Program {
+            uses_layout,
             workspace: self.name()?,
             ..Default::default()
         };
@@ -346,11 +353,15 @@ impl Parser<'_> {
                     if proposal {
                         ensure!(
                             !workflow && !channels.iter().any(|c| c == "cli"),
-                            "A proposal requires a shared session. Use expose web, agent or either channel."
+                            p.wording(
+                                "A proposal requires a shared session. Use expose web, agent or either channel.",
+                                "A draft requires a shared session. Use pub(web), pub(agent) or pub(web, agent)."
+                            )
                         );
                     } else if !workflow {
                         self.expect("action")?;
                     }
+                    let start = self.pos;
                     let name = self.name()?;
                     let params = self.fields(&p, false)?;
                     let mut c = self.contract(&p)?;
@@ -359,6 +370,14 @@ impl Parser<'_> {
                         .block(&p, &c, Cow::Owned(params.iter().cloned().collect()))
                         .with_context(|| format!("In action {name}"))?;
                     ensure!(!body.is_empty(), "Empty action");
+                    let kind = if workflow {
+                        "workflow"
+                    } else if proposal {
+                        "proposal"
+                    } else {
+                        "action"
+                    };
+                    self.declaration(start, kind, &name);
                     let action = Action {
                         channels: channels.into_iter().collect(),
                         params,
@@ -388,23 +407,38 @@ impl Parser<'_> {
                 }
                 "scenario" => self.scenario(&mut p)?,
                 "example" => self.example(&mut p)?,
-                _ => bail!("Expected a workspace declaration"),
+                _ => bail!(p.wording(
+                    "Expected a workspace declaration",
+                    "Expected an app declaration"
+                )),
             }
         }
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
         ensure!(
             p.browser.is_none() || p.screen.is_some(),
-            "A browser declaration needs a screen"
+            p.wording(
+                "A browser declaration needs a screen",
+                "A browser declaration needs a page"
+            )
         );
         ensure!(
             (p.examples.is_empty() && p.scenarios.is_empty()) || p.screen.is_some(),
-            "Examples and scenarios need a screen"
+            p.wording(
+                "Examples and scenarios need a screen",
+                "Examples and drills need a page"
+            )
         );
         if p.actions.values().any(|a| a.proposal) {
-            ensure!(p.screen.is_some(), "A proposal needs a screen");
+            ensure!(
+                p.screen.is_some(),
+                p.wording("A proposal needs a screen", "A draft needs a page")
+            );
             ensure!(
                 p.examples.is_empty(),
-                "Use scenario for apps with proposals"
+                p.wording(
+                    "Use scenario for apps with proposals",
+                    "Use a drill to test an app with drafts"
+                )
             );
         }
         Ok(p)

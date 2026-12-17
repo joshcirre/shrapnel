@@ -4,14 +4,14 @@ set -eu
 cd "$(dirname "$0")"
 if [ "${1-}" = worker ]; then
   shift
-  exec ./shr --app apps/fire-drill/live.shr worker "$@"
+  exec ./frag --app apps/fire-drill/live.shr worker "$@"
 fi
-if [ "${1-}" = keys ]; then exec ./shr "$@"; fi
-if [ "${1-}" = trial ]; then exec ./shr --app apps/fire-drill/live.shr "$@"; fi
+if [ "${1-}" = keys ]; then exec ./frag "$@"; fi
+if [ "${1-}" = trial ]; then exec ./frag --app apps/fire-drill/live.shr "$@"; fi
 if [ "${1-}" = live ]; then
   shift
   if [ -z "${SHRAPNEL_MEMBERS:-}" ]; then set -- --demo "$@"; fi
-  exec ./shr --app apps/fire-drill/live.shr serve "$@"
+  exec ./frag --app apps/fire-drill/live.shr serve "$@"
 fi
 if [ "${1-}" = build ]; then
   shift
@@ -19,5 +19,5 @@ if [ "${1-}" = build ]; then
 else
   set -- --out target/fire-drill/index.html --serve "$@"
 fi
-exec ./shr --app apps/fire-drill/checkout.shr pack \
+exec ./frag --app apps/fire-drill/checkout.shr pack \
   --title "Fire Drill" --with apps/fire-drill/handoff.shr --with apps/fire-drill/impact.shr "$@"

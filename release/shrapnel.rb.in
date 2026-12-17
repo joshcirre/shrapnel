@@ -25,13 +25,14 @@ class Shrapnel < Formula
   end
 
   def install
-    bin.install "shrapnel"
+    bin.install "frag"
+    bin.install_symlink "frag" => "shrapnel"
     doc.install "TRY.md", "LICENSE", "THIRD-PARTY.txt", "RUST-LICENSES.html", "build.json"
   end
 
   test do
-    assert_match "shrapnel #{version}", shell_output("#{bin}/shrapnel --version")
-    assert_match "awaiting_review", shell_output("#{bin}/shrapnel demo --json --save plan.shrun")
-    assert_match '"verified": true', shell_output("#{bin}/shrapnel recover plan.shrun")
+    assert_match "frag #{version}", shell_output("#{bin}/frag --version")
+    assert_match "awaiting_review", shell_output("#{bin}/frag demo --json --save plan.shrun")
+    assert_match '"verified": true', shell_output("#{bin}/frag recover plan.shrun")
   end
 end

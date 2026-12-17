@@ -1,0 +1,20 @@
+app Dispatch
+
+table tickets { id: Int, title: Text, owner: Text }
+struct Pick { name: Text }
+
+signal Model.suggest(title: Text) -> Pick
+signal Review.approve(name: Text) -> Bool
+
+wire Model.suggest = model "Pick a teammate."
+wire Review.approve = approval
+
+pub(cli) fuse assign(id: Int):
+    needs tickets.write, Model.suggest, Review.approve
+
+    let ticket = tickets.get(id)
+    pick <- Model.suggest(ticket.title)
+    ok <- Review.approve(pick.name)
+
+    if ok:
+        tickets.update(id, owner: pick.name)

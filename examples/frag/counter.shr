@@ -1,0 +1,20 @@
+app Counter
+
+table totals { id: Int, count: Int }
+
+pub(web) spark add(id: Int):
+    needs totals.write
+
+    let row = totals.get(id)
+    totals.update(id, count: row.count + 1)
+
+component Tally(n: Int):
+    panel:
+        heading "Sparks collected"
+        metric "Sparks" n
+        button "Add one" -> add(1)
+
+page "Counter":
+    needs totals.read
+    let row = totals.get(1)
+    Tally(row.count)

@@ -35,7 +35,7 @@ function checkRecording(recorded,wait,value) {
 
 function loadWasm() {
   const file = process.env.SHRAPNEL_WASM ||
-    execFileSync(join(root,'shr'),['host-runtime'],{encoding:'utf8'}).trim();
+    execFileSync(join(root,'frag'),['host-runtime'],{encoding:'utf8'}).trim();
   return readFileSync(file);
 }
 

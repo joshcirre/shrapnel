@@ -53,10 +53,10 @@ function recordingPanel(report) {
           el('div','actions',
             button('line',()=>saveText('app.shr',localSession.source,'text/plain'),'Save app.shr'),
             button('line',()=>saveText('app.seed.json',localSession.seed,'application/json'),'Save app.seed.json')),
-          el('code','code','shrapnel --app app.shr restore --from ' + name + ' --out replay.sqlite'));
+          el('code','code','frag --app app.shr restore --from ' + name + ' --out replay.sqlite'));
       } else {
         messages.replaceChildren('Run from the original project with this file.',
-          el('code','code','shrapnel restore --from ' + name + ' --out replay.sqlite'));
+          el('code','code','frag restore --from ' + name + ' --out replay.sqlite'));
       }
       messages.scrollIntoView({block:'nearest'});
     } catch (error) {

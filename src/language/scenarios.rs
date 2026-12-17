@@ -26,9 +26,11 @@ pub enum ScenarioStep {
 impl Parser<'_> {
     pub(super) fn scenario(&mut self, p: &mut Program) -> Result<()> {
         self.expect("scenario")?;
-        let title: String =
-            serde_json::from_str(self.take()?).context("Give the scenario a quoted name")?;
-        ensure!(!title.trim().is_empty(), "Empty scenario name");
+        let start = self.pos;
+        let kind = p.wording("scenario", "drill");
+        let title: String = serde_json::from_str(self.take()?)
+            .with_context(|| format!("Give the {kind} a quoted name"))?;
+        ensure!(!title.trim().is_empty(), "Empty {kind} name");
         let contract = Contract::default();
         let cx = ContextTypes {
             program: p,
@@ -44,6 +46,7 @@ impl Parser<'_> {
             let step = match self.identifier()? {
                 role @ ("agent" | "human") => {
                     let action = self.name()?;
+                    self.site(self.pos - 1, Operation::Choose, &action);
                     let def = p
                         .actions
                         .get(&action)
@@ -51,7 +54,7 @@ impl Parser<'_> {
                     let channel = if role == "human" { "web" } else { "agent" };
                     ensure!(
                         def.channels.contains(channel) && !def.workflow,
-                        "{action} is not available to {role} in a scenario"
+                        "{action} is not available to {role} in a {kind}"
                     );
                     let args = self.args(&cx, &def.params)?;
                     let blocked = if self.peek() == "expect" && self.next_is("blocked") {
@@ -140,10 +143,15 @@ impl Parser<'_> {
             }
             steps.push((location, step));
         }
-        ensure!(assertions > 0, "Scenario {title} needs an expectation");
+        ensure!(
+            assertions > 0,
+            "{} {title} needs an expectation",
+            p.wording("Scenario", "Drill")
+        );
+        self.declaration(start, "scenario", &title);
         ensure!(
             p.scenarios.insert(title.clone(), steps).is_none(),
-            "Duplicate scenario {title}"
+            "Duplicate {kind} {title}"
         );
         Ok(())
     }

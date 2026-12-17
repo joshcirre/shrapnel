@@ -27,7 +27,10 @@ pub fn version(as_json: bool) -> Result<bool> {
     if as_json {
         println!("{}", info());
     } else {
-        println!("Shrapnel {LABEL} · {TARGET}");
+        println!(
+            "{}Frag · Shrapnel {LABEL} · {TARGET}",
+            crate::terminal::mark("🧨")
+        );
         println!(
             "Opens {} and {}. Writes {}.",
             recovery::LEGACY,
@@ -72,19 +75,23 @@ pub fn doctor(as_json: bool) -> Result<bool> {
             })
         );
     } else {
-        println!("Shrapnel {LABEL} · {TARGET}");
-        println!("Offline recovery verified.");
+        println!(
+            "{}Frag · Shrapnel {LABEL} · {TARGET}",
+            crate::terminal::mark("🧨")
+        );
+        println!("{}Offline recovery verified.", crate::terminal::mark("🧩"));
         if bundled {
             println!("All three embedded web runtimes verified.");
         } else {
-            println!("Development build. Use ./shr dist to embed web runtimes.");
+            println!("Development build. Use ./frag dist to embed web runtimes.");
         }
         if let Some(pin) = pin {
             if pin_ok {
                 println!("Project version {pin} matches.");
             } else {
                 println!(
-                    "This project requests Shrapnel {pin}. Install that version or review the pin before updating it."
+                    "{}This project requests Shrapnel {pin}. Install that version or review the pin before updating it.",
+                    crate::terminal::mark("💣")
                 );
             }
         } else {

@@ -1,0 +1,377 @@
+{
+  "call": {
+    "action": "investigate",
+    "args": {
+      "literal": "resume_bound(",
+      "symbol": "resume_bound",
+      "target": {
+        "extension": "rs",
+        "limit": 32,
+        "paths": [
+          "examples",
+          "src",
+          "tests"
+        ],
+        "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+      }
+    },
+    "channel": "cli"
+  },
+  "answers": [
+    {
+      "request": {
+        "args": {
+          "literal": "resume_bound(",
+          "target": {
+            "extension": "rs",
+            "limit": 32,
+            "paths": [
+              "examples",
+              "src",
+              "tests"
+            ],
+            "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+          }
+        },
+        "binding": "repo.search/v1",
+        "effect": "Repo.search",
+        "provider": "read",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "hits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "enclosing": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "enclosing",
+                  "line",
+                  "path"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "limited": {
+              "type": "boolean"
+            },
+            "reader": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "hits",
+            "limited",
+            "reader",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "step": 1
+      },
+      "value": {
+        "hits": [
+          {
+            "enclosing": "",
+            "line": 696,
+            "path": "src/main.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 245,
+            "path": "src/store/workflows.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 250,
+            "path": "src/store/workflows.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 79,
+            "path": "tests/compare_run.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 87,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 96,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 100,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 151,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "",
+            "line": 165,
+            "path": "tests/reads.rs"
+          }
+        ],
+        "limited": false,
+        "reader": "bgrep 0.1.7",
+        "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+      }
+    },
+    {
+      "request": {
+        "args": {
+          "symbol": "resume_bound",
+          "target": {
+            "extension": "rs",
+            "limit": 32,
+            "paths": [
+              "examples",
+              "src",
+              "tests"
+            ],
+            "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+          }
+        },
+        "binding": "rust.references/v1",
+        "effect": "Rust.references",
+        "provider": "read",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "hits": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "enclosing": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "enclosing",
+                  "line",
+                  "path"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "limited": {
+              "type": "boolean"
+            },
+            "reader": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "hits",
+            "limited",
+            "reader",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "step": 2
+      },
+      "value": {
+        "hits": [
+          {
+            "enclosing": "run",
+            "line": 696,
+            "path": "src/main.rs"
+          },
+          {
+            "enclosing": "Store::resume",
+            "line": 245,
+            "path": "src/store/workflows.rs"
+          },
+          {
+            "enclosing": "checkpoint",
+            "line": 79,
+            "path": "tests/compare_run.rs"
+          },
+          {
+            "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+            "line": 87,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+            "line": 96,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+            "line": 100,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+            "line": 151,
+            "path": "tests/reads.rs"
+          },
+          {
+            "enclosing": "stateless_workers_and_sqlite_produce_identical_checkpoints_and_independent_reviews",
+            "line": 165,
+            "path": "tests/reads.rs"
+          }
+        ],
+        "limited": false,
+        "reader": "blaze v0.20261203.1",
+        "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+      }
+    }
+  ],
+  "wait": {
+    "args": {
+      "literal": "resume_bound(",
+      "reports": [
+        {
+          "hits": [
+            {
+              "enclosing": "",
+              "line": 696,
+              "path": "src/main.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 245,
+              "path": "src/store/workflows.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 250,
+              "path": "src/store/workflows.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 79,
+              "path": "tests/compare_run.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 87,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 96,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 100,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 151,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "",
+              "line": 165,
+              "path": "tests/reads.rs"
+            }
+          ],
+          "limited": false,
+          "reader": "bgrep 0.1.7",
+          "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+        },
+        {
+          "hits": [
+            {
+              "enclosing": "run",
+              "line": 696,
+              "path": "src/main.rs"
+            },
+            {
+              "enclosing": "Store::resume",
+              "line": 245,
+              "path": "src/store/workflows.rs"
+            },
+            {
+              "enclosing": "checkpoint",
+              "line": 79,
+              "path": "tests/compare_run.rs"
+            },
+            {
+              "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+              "line": 87,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+              "line": 96,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+              "line": 100,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "a_read_is_explicit_typed_and_cannot_be_answered_by_the_model_driver",
+              "line": 151,
+              "path": "tests/reads.rs"
+            },
+            {
+              "enclosing": "stateless_workers_and_sqlite_produce_identical_checkpoints_and_independent_reviews",
+              "line": 165,
+              "path": "tests/reads.rs"
+            }
+          ],
+          "limited": false,
+          "reader": "blaze v0.20261203.1",
+          "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+        }
+      ],
+      "target": {
+        "extension": "rs",
+        "limit": 32,
+        "paths": [
+          "examples",
+          "src",
+          "tests"
+        ],
+        "revision": "6e8aed5e267f37649a18112b91d1fe42e332edec"
+      }
+    },
+    "effect": "Review.inspect",
+    "provider": "approval",
+    "schema": {
+      "type": "boolean"
+    },
+    "step": 3
+  }
+}

@@ -11,7 +11,7 @@ From the project root, create an isolated directory and start the workflow. The 
 ```sh
 mkdir -p .shrapnel
 dir=$(mktemp -d .shrapnel/learn-XXXXXX)
-run_dispatch() { ./shr --app apps/dispatch.shr --db "$dir/Dispatch.sqlite" "$@"; }
+run_dispatch() { ./frag --app apps/dispatch.shr --db "$dir/Dispatch.sqlite" "$@"; }
 run_dispatch check
 run_dispatch tools
 run_dispatch plan --action route --args '{"id":42}'
@@ -23,7 +23,7 @@ The plan lists declared capabilities and providers, actual observations up to th
 Continue using only the portable file.
 
 ```sh
-saved_dispatch() { ./shr --app "$dir/Dispatch.sqlite" "$@"; }
+saved_dispatch() { ./frag --app "$dir/Dispatch.sqlite" "$@"; }
 saved_dispatch runs 1
 saved_dispatch resume 1 --step 1 '{"team":"Identity","evidence":["Token refresh preceded the timeout"]}'
 saved_dispatch replay 1
@@ -48,8 +48,8 @@ Run IDs and checkpoint IDs are separate. Here the fork creates checkpoint 2. Fin
 For a workflow that begins at its public seed, `playback` accepts a JSON recording with the original `call`, the `answers` array and the pending `wait` for human review. The [sample](../website/incident.run.json) contains three model requests, each paired with its typed response. The command checks the complete recording against the supplied Shrapnel program and seed before it returns a checkpoint.
 
 ```sh
-./shr --app website/incident.shr playback website/incident.run.json --through 1
-./shr --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
+./frag --app website/incident.shr playback website/incident.run.json --through 1
+./frag --app website/incident.shr playback website/incident.run.json --through 2 --answer '{"team":"Checkout"}'
 ```
 
 `--through N` reuses the first N model responses and bound reads in order and stops at the next request. Without the flag it reuses all of them. `--answer` supplies a single replacement JSON value for the next model request. A mismatch in the prompt, arguments, provider, read binding, schema or step stops playback. The result shows the number reused, whether a reply was replaced, pending work and preview effects. The CLI cannot approve or deliver anything. It leaves both the source files and any durable runs untouched.
@@ -65,6 +65,8 @@ A successful final wake checks reads and writes against the branch tip. If other
 This is deterministic replay over a small language. Runs with many waits repeat earlier pure computations. Full snapshots and journals accumulate. SQLite files must be trusted, and a compatible host is required. Code upgrades, redaction, authentication, autonomous retry workers and real provider delivery remain open work.
 
 ## Language reference
+
+New projects use [indented apps](syntax.md). The brace examples below use the original spelling. A `workflow` is a `fuse`, an `action` is a `spark`, and a `proposal` is a `draft`. For an indented app, write `answer <- Host.ask(input)` for `let answer = await Host.ask(input)`. Both forms use the same checks and runtime.
 
 Programs use declarations in dependency order. A workspace can import a sibling module with `import routing` on its own line. The compiler reads `routing.shr` at build time and embeds its declarations in `module routing { ... }`. A module holds types, functions and [screen components](screens.md). It can use names from earlier declarations. Functions cannot be recursive and imports are local to the top-level program.
 
@@ -140,12 +142,12 @@ provide { CI.result: read "ci.result/v1" }
 A read must return a struct. The quoted name identifies a handler in the host's registry. It does not grant access or select a URL. `check` lists the bindings. The host verifies the caller and the requested arguments, fetches only the permitted data and answers the exact pending step. The CLI can read a JSON response from standard input with `-`.
 
 ~~~sh
-./shr --app investigation.sqlite resume 1 --step 1 --read ci.result/v1 - < check.json
+./frag --app investigation.sqlite resume 1 --step 1 --read ci.result/v1 - < check.json
 ~~~
 
 A missing or incorrect binding, a stale step or a value outside the declared schema leaves the request pending. `drive` stops at reads. `playback --answer` only replaces a model reply. A checkpoint verifies each recorded request against the embedded code and reuses its result without invoking the reader. `--through` counts both reads and model replies. Manual replies and approvals cannot cross this boundary.
 
-A trusted host can run the same calls from WebAssembly using `./shr host-runtime`. The [host adapter](../integrations/junior/host.mjs) starts an action or workflow, inspects a digest-pinned recording and resumes a matching read or model request. Each response returns a new checkpoint or preview effects. The runtime has no network, clock or storage imports. The [Junior example](../integrations/junior/checks.md) keeps authorization, cancellation and durable writes in the host.
+A trusted host can run the same calls from WebAssembly using `./frag host-runtime`. The [host adapter](../integrations/junior/host.mjs) starts an action or workflow, inspects a digest-pinned recording and resumes a matching read or model request. Each response returns a new checkpoint or preview effects. The runtime has no network, clock or storage imports. The [Junior example](../integrations/junior/checks.md) keeps authorization, cancellation and durable writes in the host.
 
 ### A model host
 
@@ -153,7 +155,7 @@ In [Junior](../apps/junior.shr), `Model.choose` takes a question and returns a s
 
 An editable text field in a local `view` can start with a literal or a value from the selected record. Use `label investigate.question "Question" default "Which span was slow?"` for a fixed suggestion. Use `label investigate.question "Question" default from suggestion` to take it from a `Text` column. Only an existing row has columns to read. These defaults apply to the form. CLI callers supply the complete argument list.
 
-Use `./shr --app saved.sqlite drive 1` to connect a process to model waits in an existing run. The journal is verified first. Each stdout line has `kind: "model"`, a run `id` and a `request` with the effect name, step, provider, instruction, arguments and result schema. Reply on stdin with one line of at most 16 KiB. The first answer for run 1 in Junior could look like this.
+Use `./frag --app saved.sqlite drive 1` to connect a process to model waits in an existing run. The journal is verified first. Each stdout line has `kind: "model"`, a run `id` and a `request` with the effect name, step, provider, instruction, arguments and result schema. Reply on stdin with one line of at most 16 KiB. The first answer for run 1 in Junior could look like this.
 
 ```json
 {"id":1,"step":1,"value":{"intent":"Question","source":"Trace"}}
@@ -170,7 +172,7 @@ The optional `dev --model-stdio` switch makes the loopback desk use the same req
 Reproduce the PR example in a fresh workspace.
 
 ```sh
-run_release() { ./shr --app apps/release.shr --db "$dir/Release.sqlite" "$@"; }
+run_release() { ./frag --app apps/release.shr --db "$dir/Release.sqlite" "$@"; }
 run_release fork checks
 run_release call pass_checks '{"id":82,"commit":"a206c17"}' --branch checks
 run_release agent checks ready '{"id":81}'

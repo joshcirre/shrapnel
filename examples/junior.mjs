@@ -1,5 +1,5 @@
 // Local runner for apps/junior.shr. No delivery credentials or approval API.
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {dirname, relative, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -8,6 +8,7 @@ import {binary, defaultModel, desk, drive, root} from './local-model.mjs';
 const help = `Usage:
   ./junior incident [--out NEW_DIR]          Replay a captured checkout and test Junior's repair
   ./junior check --demo [--try CompareParent]  Reopen a failed GitHub check
+  ./junior search TEXT [PATH...] [--save FILE.shrun]  Search a local Git commit and pause for review
   ./junior ask 42 "What changed in the latest release?"
   ./junior repair SOURCE TEST "Failure message" --root DIR --db NEW.sqlite
   ./junior continue RUN_ID
@@ -17,7 +18,7 @@ const help = `Usage:
 
 Options:
   --db FILE       Local journal, default .shrapnel/Junior.sqlite
-  --root DIR      Directory for repair's two relative text files (default cwd)
+  --root DIR      Git root for search or directory for repair's two files (default cwd)
   --save FILE     Write a portable checkpoint before approval
   --checkpoints DIR  Save at each model step and review in a new directory
   --model FILE    Local GGUF for llama-server (see docs/junior.md)
@@ -42,6 +43,24 @@ function number(input) {
 }
 
 async function main() {
+  if (process.argv[2] === 'search') {
+    // Resolve operator paths before invoking a custom SHRAPNEL_BIN or
+    // the old checkout-relative launcher. Both can change directories.
+    const args = process.argv.slice(3);
+    const pathOptions = new Set(['root','bgrep','blaze','save','out']);
+    const options = Object.fromEntries([...pathOptions,'rev','limit','ext'].map(key=>[key,{type:'string'}]));
+    const {tokens,values} = parseArgs({args,options,strict:false,tokens:true,allowPositionals:true});
+    for (const token of tokens) {
+      if (token.kind !== 'option' || !pathOptions.has(token.name) || typeof token.value !== 'string') continue;
+      if (token.inlineValue) args[token.index] = '--'+token.name+'='+resolve(token.value);
+      else args[token.index+1] = resolve(token.value);
+    }
+    if (values.root === undefined) args.unshift('--root',process.cwd());
+    const result = spawnSync(binary,['search',...args],{stdio:'inherit'});
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return;
+  }
   if (process.argv[2] === 'incident') {
     const {incident} = await import('./incident/run.mjs');
     return incident(process.argv.slice(3));
@@ -135,13 +154,13 @@ async function main() {
         // Keep terminal controls from untrusted inputs escaped.
         console.log(JSON.stringify(args.body).slice(1,-1).replaceAll('\\n','\n'));
       }
-      const command = './shr --app '+file+' resume '+id+' --step '+step;
+      const command = './frag --app '+file+' resume '+id+' --step '+step;
       console.log('\nRecord locally   '+command+' true');
       console.log('Decline          '+command+' false');
     }
     if (result.failure) console.error('Stopped with '+result.failure);
     if (result.saved) console.log('Checkpoint      ',JSON.stringify(result.saved));
-    console.log('Verify offline   ./shr --app '+file+' replay '+id);
+    console.log('Verify offline   ./frag --app '+file+' replay '+id);
   }
   if (result.failure) process.exitCode = 1;
 }

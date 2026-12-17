@@ -1,5 +1,6 @@
 [package]
 name = "shrapnel"
+default-run = "frag"
 version = "0.1.0-alpha.1"
 edition = "2024"
 license = "MIT"
@@ -11,12 +12,19 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
+name = "frag"
+path = "src/main.rs"
+required-features = ["native"]
+
+[[bin]]
 name = "shrapnel"
+path = "src/shrapnel.rs"
+test = false
 required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile"]
+native = ["sessions", "dep:sha2", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile"]
 sessions = ["dep:subtle"]
 playback = ["dep:base64"]
 host = ["playback"]
@@ -25,6 +33,7 @@ cloud = ["embed", "dep:postgres", "dep:tokio-postgres-rustls"]
 
 [build-dependencies]
 anyhow = "1"
+sha2 = { version = "0.11", optional = true }
 
 [dependencies]
 anyhow = "1"

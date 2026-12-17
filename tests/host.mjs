@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const root = fileURLToPath(new URL('../',import.meta.url));
-export const bin = process.env.SHRAPNEL_BIN || join(root,'target/debug/shrapnel');
+export const bin = process.env.SHRAPNEL_BIN || join(root,'target/debug/frag');
 export const drill = 'apps/fire-drill/live.shr';
 
 export function members({withExport=false} = {}) {

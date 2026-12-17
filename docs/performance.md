@@ -57,7 +57,7 @@ Use a Git checkout with both historical commits available, the pinned Rust toolc
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-./shr dist
+./frag dist
 node bench/compare.mjs > target/interpreter.json
 node bench/history.mjs > target/history.json
 node bench/live.mjs > target/room.json

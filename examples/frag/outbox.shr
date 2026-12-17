@@ -1,0 +1,20 @@
+app Outbox
+
+table notes { id: Int, ready: Bool }
+
+pub(agent) draft publish(id: Int):
+    needs notes.write
+
+    notes.update(id, ready: true)
+
+drill "A person gets the last word":
+    agent publish(1)
+    expect pending
+    expect "Ready" == 0
+    approve
+    expect "Ready" == 1
+
+page "Outbox":
+    needs notes.read
+    metric "Ready" notes.count(ready: true)
+    button "Publish" -> publish(1)

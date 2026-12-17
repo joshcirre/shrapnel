@@ -1,4 +1,4 @@
-// A transport for `shr drive`. The Shrapnel program supplies the instructions,
+// A transport for `frag drive`. The Shrapnel program supplies the instructions,
 // allowed inputs, output schema and stopping rules. No SDK or hosted API.
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -11,7 +11,7 @@ import {resolve} from 'node:path';
 import {stat} from 'node:fs/promises';
 
 export const root = fileURLToPath(new URL('../',import.meta.url));
-export const binary = process.env.SHRAPNEL_BIN || resolve(root,'shr');
+export const binary = process.env.SHRAPNEL_BIN || resolve(root,'frag');
 export const defaultModel = resolve(root,'target/agent-model/Qwen3-4B-Instruct-2507-Q4_K_M.gguf');
 
 function address(port) {

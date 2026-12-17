@@ -4,7 +4,7 @@ export function shrapnelHost(wasm) {
   const module = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
   if (WebAssembly.Module.imports(module).length) throw new Error('Unexpected host imports.');
   const shared = new WebAssembly.Instance(module).exports;
-  if (shared.shrapnel_host_v1?.() !== 1) throw new Error('Build the host with ./shr host-runtime.');
+  if (shared.shrapnel_host_v1?.() !== 1) throw new Error('Build the host with ./frag host-runtime.');
   const encoder = new TextEncoder();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   function call(op, input) {

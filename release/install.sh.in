@@ -6,7 +6,7 @@ set -eu
 fail_install() { printf 'shrapnel: %s\n' "$*" >&2; exit 1; }
 installer_help() {
     cat <<'HELP'
-Install Shrapnel @version@ (@revision@)
+Install Frag, the Shrapnel CLI @version@ (@revision@)
   sh install.sh [--from DIRECTORY | --download] [--prefix ABSOLUTE_PATH] [--version @version@]
   sh install.sh --use VERSION | --rollback | --uninstall [--prefix ABSOLUTE_PATH]
 
@@ -101,6 +101,7 @@ install_shrapnel() {
 
     store=$prefix/lib/shrapnel
     link=$prefix/bin/shrapnel
+    frag=$prefix/bin/frag
     contents="shrapnel LICENSE TRY.md build.json THIRD-PARTY.txt RUST-LICENSES.html .archive"
     if [ -e "$store" ] || [ -L "$store" ]; then
         [ ! -L "$store" ] && [ -d "$store" ] && [ -f "$store/.installer-v1" ] &&
@@ -108,6 +109,7 @@ install_shrapnel() {
     else
         case "$action" in install|download) ;; *) fail_install "No installation in $prefix." ;; esac
         [ ! -e "$link" ] && [ ! -L "$link" ] || fail_install "Won't replace $link."
+        [ ! -e "$frag" ] && [ ! -L "$frag" ] || fail_install "Won't replace $frag."
         mkdir -p "$prefix/bin" "$prefix/lib"
         mkdir "$store"
         : > "$store/.installer-v1"
@@ -116,6 +118,16 @@ install_shrapnel() {
     tmp="$store/.lock"
     trap 'rm -rf "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
+    # Both commands follow one atomic version switch. Never adopt an
+    # existing frag link, even if it happens to point at shrapnel.
+    if [ -e "$store/.frag-link" ] || [ -L "$store/.frag-link" ]; then
+        [ -f "$store/.frag-link" ] && [ ! -L "$store/.frag-link" ] ||
+            fail_install "Unexpected installer marker in $store."
+    fi
+    if [ -e "$frag" ] || [ -L "$frag" ]; then
+        [ -f "$store/.frag-link" ] && [ -L "$frag" ] && [ "$(readlink "$frag")" = shrapnel ] ||
+            fail_install "Won't replace $frag."
+    fi
     current=
     if [ -L "$link" ]; then
         target=$(readlink "$link")
@@ -132,6 +144,8 @@ install_shrapnel() {
                 [ -e "$dir" ] || continue
                 check_version "${dir##*/v}"
             done
+            if [ -L "$frag" ]; then rm "$frag"; fi
+            rm -f "$store/.frag-link"
             if [ -n "$current" ]; then rm "$link"; fi
             for dir in "$store"/v*; do
                 [ -e "$dir" ] || continue
@@ -170,6 +184,9 @@ install_shrapnel() {
             else
                 tar -xzf "$archive" -C "$tmp"
                 slot="$tmp/$name"
+                # Keep the v1 slot layout so old installers and rollbacks can
+                # verify the same files. The archive itself ships a single frag.
+                if [ -f "$slot/frag" ]; then mv "$slot/frag" "$slot/shrapnel"; fi
                 printf '%s\n' "$expected" > "$slot/.archive"
                 for entry in $contents; do file_hash "$slot/$entry" >> "$slot/.files"; done
             fi ;;
@@ -187,8 +204,12 @@ install_shrapnel() {
         ln -s "../lib/shrapnel/v$use/shrapnel" "$tmp/shrapnel"
         mv -f "$tmp/shrapnel" "$link"
     fi
-    printf 'Shrapnel %s is ready at %s\nTry "%s" demo\n' "$use" "$link" "$link"
-    case ":$PATH:" in *":$prefix/bin:"*) ;; *) printf 'Add %s to PATH to use shrapnel by name.\n' "$prefix/bin" ;; esac
+    if [ ! -L "$frag" ]; then
+        ln -s shrapnel "$frag"
+        : > "$store/.frag-link"
+    fi
+    printf 'Shrapnel %s is ready at %s\nTry "%s" demo\n' "$use" "$frag" "$frag"
+    case ":$PATH:" in *":$prefix/bin:"*) ;; *) printf 'Add %s to PATH to use frag by name.\n' "$prefix/bin" ;; esac
 }
 
 install_shrapnel "$@"

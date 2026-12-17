@@ -13,11 +13,11 @@ Use `link "Code" external "https://github.com/joshcirre/shrapnel"` for an explic
 Open [the rollout planner](../apps/rollout.shr) for a small application with two independent controls. You can run it without Fire Drill.
 
 ```sh
-./shr --app apps/rollout.shr check
-./shr --app apps/rollout.shr pack --serve --port 7319
+./frag --app apps/rollout.shr check
+./frag --app apps/rollout.shr pack --serve --port 7319
 ```
 
-Open [the planner](http://127.0.0.1:7319). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./shr --app apps/rollout.shr play --brief 2 5`.
+Open [the planner](http://127.0.0.1:7319). Change the traffic for Search, change Checkout, then revisit the first checkpoint. The same choices work from another terminal with `./frag --app apps/rollout.shr play --brief 2 5`.
 
 ## A complete tiny program
 
@@ -64,9 +64,9 @@ Put this in `counter.seed.json` beside the program.
 ```
 
 ```sh
-./shr --app counter.shr check
-./shr --app counter.shr play --brief 1 1
-./shr --app counter.shr pack --out target/counter.html
+./frag --app counter.shr check
+./frag --app counter.shr play --brief 1 1
+./frag --app counter.shr pack --out target/counter.html
 ```
 
 `check` verifies types, renders the first screen and tests each example against the seed. Change the expected count to `3` to see the failed check. `pack` performs the same checks before writing the page. With the examples intact, open `target/counter.html`. Click twice, then click the count. You will see the state before the last increment.
@@ -138,15 +138,15 @@ Each argument appears exactly once. `bind` evaluates an expression in the curren
 Boolean and enum menus start unanswered unless the program supplies a default. The host checks incoming values against the declared type. Keep revisions, vectors and structs in `bind`.
 
 ```sh
-./shr --app apps/fire-drill/impact.shr play --agent --brief 1
-./shr --app apps/fire-drill/impact.shr play --agent --brief 1 \
+./frag --app apps/fire-drill/impact.shr play --agent --brief 1
+./frag --app apps/fire-drill/impact.shr play --agent --brief 1 \
   '1={"accounts":2,"minutes":10,"message":"Two accounts affected. Checking recovery."}'
 ```
 
 Each numbered choice can carry a separate submission. In [Triage](../apps/triage.shr) the first form disappears after assignment. The remaining ticket becomes choice 1. Each submission below binds a different record.
 
 ```sh
-./shr --app apps/triage.shr play --agent --brief \
+./frag --app apps/triage.shr play --agent --brief \
   '1={"team":"Payments","urgent":false}' \
   '1={"team":"Identity","urgent":true}'
 ```

@@ -366,3 +366,69 @@ fn lexer_and_module_loader_reject_invalid_names() {
         );
     }
 }
+
+#[test]
+fn syntax_guide_renders_a_page_and_stops_for_review() {
+    let guide = include_str!("../docs/syntax.md");
+    let mut programs = guide
+        .split("```shrapnel\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let postcard = programs.next().unwrap();
+    let assign = programs.next().unwrap();
+    let outbox = programs.next().unwrap();
+    assert_eq!(assign, include_str!("../examples/frag/dispatch.shr"));
+    assert_eq!(outbox, include_str!("../examples/frag/outbox.shr"));
+    let seed = guide
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("postcard.shr"), postcard).unwrap();
+    fs::write(root.join("assign.shr"), assign).unwrap();
+    fs::write(root.join("assign.seed.json"), seed).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(BIN)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    run(&["--app", "postcard.shr", "page", "--out", "postcard.html"]);
+    assert!(
+        fs::read_to_string(root.join("postcard.html"))
+            .unwrap()
+            .contains("Hello, Maya.")
+    );
+    run(&[
+        "--app",
+        "assign.shr",
+        "--db",
+        "tickets.sqlite",
+        "call",
+        "assign",
+        r#"{"id":1}"#,
+    ]);
+    run(&[
+        "--app",
+        "tickets.sqlite",
+        "resume",
+        "1",
+        "--step",
+        "1",
+        r#"{"name":"Maya"}"#,
+    ]);
+    let report = run(&["--app", "tickets.sqlite", "runs", "1"]);
+    assert_eq!(report["wait"]["effect"], "Review.approve", "{report}");
+    assert_eq!(report["wait"]["args"]["name"], "Maya");
+}

@@ -14,7 +14,7 @@ approval. No AI service or chat account is connected.
 To try a change yourself, copy website/incident.shr to candidate.shr and
 edit the channel function. From the repository root, run this command.
 
-./shr --app website/incident.shr playback website/incident.run.json --compare candidate.shr
+./frag --app website/incident.shr playback website/incident.run.json --compare candidate.shr
 
 Compare original.args.channel with wait.args.channel. If a model question
 changes, Shrapnel stops instead of using an answer to a different question.
@@ -103,6 +103,6 @@ programs and checks the workflow and approvals.
 
 Build the page from the Shrapnel repository with this command.
 
-./shr --app website/lab.shr site
+./frag --app website/lab.shr site
 
 Open target/browser-site/portable/index.html to try the result offline.

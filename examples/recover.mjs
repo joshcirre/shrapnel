@@ -61,10 +61,10 @@ export function verify(binary,measure=(_,fn)=>fn(),drop=3) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  if (!process.env.SHRAPNEL_BIN) execFileSync(join(repo,'shr'),['--version']);
-  const binary=resolve(process.env.SHRAPNEL_BIN || join(repo,'target/debug/shrapnel'));
+  if (!process.env.SHRAPNEL_BIN) execFileSync(join(repo,'frag'),['--version']);
+  const binary=resolve(process.env.SHRAPNEL_BIN || join(repo,'target/debug/frag'));
   const result=verify(binary);
-  console.log('Recovered Junior from '+(result.blocks-1)+' of '+result.blocks+' blocks and parity.');
+  console.log('Recovered Junior from '+(result.blocks-1)+' of '+result.blocks+' data shards and one parity shard.');
   console.log('Replayed two saved model answers. No new inference.');
   console.log('Before approval   '+failure);
   console.log('- '+result.wait.args.before+'\n+ '+result.wait.args.after);

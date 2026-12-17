@@ -18,7 +18,7 @@ const count=Number(runs), inferences=Number(live), inspections=Number(tool);
 assert.ok(Number.isInteger(count) && count>0 && count<=10000);
 assert.ok(Number.isInteger(inferences) && inferences>=0 && inferences<=100);
 assert.ok(Number.isInteger(inspections) && inspections>=0 && inspections<=100000);
-const binary=resolve(process.env.SHRAPNEL_BIN || join(root,'target/dist/shrapnel'));
+const binary=resolve(process.env.SHRAPNEL_BIN || join(root,'target/dist/frag'));
 process.env.SHRAPNEL_BIN=binary;
 const {drive,withModel,defaultModel}=await import('../examples/local-model.mjs');
 const cli=(...args)=>JSON.parse(execFileSync(binary,args,{cwd:root,encoding:'utf8'}));

@@ -6,7 +6,7 @@
 
 1. Pick a fresh prerelease version in `Cargo.toml` and update the lockfile and user guide. Keep `publish = false`. Never replace an archive for a version already shared with testers.
 2. Run the [repository checks](../README.md#verify). Keep the two original format 1 recordings as compatibility fixtures. A release must reopen both and write format 2 with the same payload digest.
-3. Commit the source. The native build helper exports exactly `HEAD` into a temporary directory. It ignores uncommitted edits. The build embeds the full Git revision, platform and interpreter contract. Confirm them with `shrapnel version --json`.
+3. Commit the source. The native build helper exports exactly `HEAD` into a temporary directory. It ignores uncommitted edits. The build embeds the full Git revision, platform and interpreter contract. Confirm them with `frag version --json`.
 
 Use Git, Python 3.9+, Rustup, a C toolchain and the pinned Rust version. Linux builders use Docker and Debian 12 to keep the glibc baseline consistent. The CLI distribution embeds the standard Fire Drill workspace, SQLite and the three browser runtimes. Model weights, live credentials, private projects, the website and its fonts stay outside the package.
 
@@ -68,11 +68,11 @@ Leave this section out of unsigned builds. Keep keys and profiles outside the pr
 
 ~~~sh
 export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
-./shr dist
-./release/sign-macos.sh sign target/dist/shrapnel target/signed "$DEVELOPER_ID"
-./release/sign-macos.sh verify target/signed/shrapnel
-./release/sign-macos.sh submit-to-apple target/signed/shrapnel "$NOTARY_PROFILE"
-./release/package.sh --binary target/signed/shrapnel --developer-id --out target/signed-packages
+./frag dist
+./release/sign-macos.sh sign target/dist/frag target/signed "$DEVELOPER_ID"
+./release/sign-macos.sh verify target/signed/frag
+./release/sign-macos.sh submit-to-apple target/signed/frag "$NOTARY_PROFILE"
+./release/package.sh --binary target/signed/frag --developer-id --out target/signed-packages
 ~~~
 
 Use a clean checkout for the direct build. Retain the accepted Apple submission ID. A verified Developer ID signature alone does not establish notarization. Combine this archive with the two same-revision Linux archives and rerun assembly in a fresh directory. Test the resulting download under Gatekeeper on a clean Mac. Distribute the desktop experiment separately only after its own review and signing.

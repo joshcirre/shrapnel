@@ -1,90 +1,77 @@
-// A single public recording. The digest pins both the workflow and its inputs.
-workspace Shrapnel {
-  component Moment(name: Text, summary: Text, detail: Text, action: Text) {
-    stack {
-      badge name
-      heading summary
-      text detail
-      label action
-    }
-  }
+// One public recording. The digest pins both the fuse and its inputs.
+app Shrapnel
 
-  screen "Shrapnel — recover an AI agent after a crash" {
-    header {
-      image "/assets/wordmark.svg" alt "Shrapnel"
-      audience online {
-        nav {
-          link "How it works" to "#language"
-          link "GitHub ↗" external "https://github.com/joshcirre/shrapnel"
-        }
-      }
-    }
+component Moment(name: Text, summary: Text, detail: Text, action: Text):
+    stack:
+        badge name
+        heading summary
+        text detail
+        label action
+
+page "Shrapnel — recover an AI agent after a crash":
+    header:
+        image "/assets/wordmark.svg" alt "Shrapnel"
+        audience online:
+            nav:
+                link "How it works" to "#language"
+                link "GitHub ↗" external "https://github.com/joshcirre/shrapnel"
     title "A programming language for AI agents that can resume after a crash."
     text "Move one file to a new machine. Pick up at any saved step with the original code, tests and model replies."
 
-    section "incident" {
-      stack {
-        badge "Try it"
-        heading "Junior crashed before review."
-        text "Junior is written in Shrapnel. It was fixing a JavaScript app that alerts you on the sixth error instead of the fifth."
-        label "Recover Junior"
-        caption "One piece of the saved run is missing."
-      }
-      panel {
-        label "alerts.mjs"
-        code raw "export function shouldPage(errors) {\n  return errors > 5;\n}"
-        caption "Junior proposed changing > to >=. The same three checks pass on a copy."
-        audience online { link "Download the checkpoint" to "/example.shrun" }
-        Moment("Failure", "The alert never fired.", "The test expected an alert on the fifth error. The app stayed quiet.", "Replay diagnosis")
-        Moment("Diagnosis", "Junior found the cause.", "The original model answer", "Replay the fix")
-        Moment("Fix", "Junior is back.", "The fix was waiting for your review. Test it on a copy with the original checks.", "Test the fix")
-        notice {
-          heading "The fix works."
-          text "The original still misses the fifth error. The copy catches it."
-          label "Replay"
-        }
-      }
-    }
+    section "incident":
+        stack:
+            badge "Try it"
+            heading "Junior crashed before review."
+            text "Junior is written in Shrapnel. It was fixing a JavaScript app that alerts you on the sixth error instead of the fifth."
+            label "Recover Junior"
+            caption "One shard of the saved run is missing."
+        panel:
+            label "alerts.mjs"
+            code raw "export function shouldPage(errors) {\n  return errors > 5;\n}"
+            caption "Junior proposed changing > to >=. The same three checks pass on a copy."
+            audience online:
+                link "Download the checkpoint" to "/example.shrun"
+            Moment("Failure", "The alert never fired.", "The test expected an alert on the fifth error. The app stayed quiet.", "Replay diagnosis")
+            Moment("Diagnosis", "Junior found the cause.", "The original model answer", "Replay the fix")
+            Moment("Fix", "Junior is back.", "The fix was waiting for your review. Test it on a copy with the original checks.", "Test the fix")
+            notice:
+                heading "The fix works."
+                text "The original still misses the fifth error. The copy catches it."
+                label "Replay"
 
-    section "language" {
-      heading "What does the language do?"
-      text "Write the agent in Shrapnel. Keep your app in its own language. This demo simulates a crash using a real run of a local Junior prototype."
-      text "At each await, Shrapnel saves the request. On replay it reuses an answer only when the request matches exactly. You still decide whether to accept the fix."
-      code "let issue = await Model.diagnose(failure, source.content, tests.content)\nlet patch = await Model.fix(source.content, issue.cause)\nlet fixed = replace_once(source.content, patch.before, patch.after)"
-      text "You can build this in Rust, Go or Blood by adding storage and replay to the agent. Shrapnel makes both part of running the program."
-      caption "The demo removes one of 11 pieces from the checkpoint. A spare block rebuilds it. Shrapnel checks the result against the original checksum. Files you never saved can’t be restored."
-      audience online {
-        link "Read Junior’s program ↗" to "/agent.shr.txt"
-        link "Recovery guide ↗" external "https://github.com/joshcirre/shrapnel/blob/main/docs/recovery.md"
-      }
-    }
+    section "language":
+        heading "What does the language do?"
+        text "Write the agent in Shrapnel. Keep your app in its own language. This demo simulates a crash using a real run of a local Junior prototype."
+        text "A fuse is a workflow that can pause. Each <- asks for a typed reply. Shrapnel saves the request and reuses the answer only if the request still matches."
+        code "issue <- Model.diagnose(failure, source.content, tests.content)\npatch <- Model.fix(source.content, issue.cause)\nlet fixed = replace_once(source.content, patch.before, patch.after)\nok <- Review.approve(source.path, issue.cause, patch.before, patch.after)"
+        text "You can build this in Rust, Go or Blood by adding storage and replay to the agent. Shrapnel makes both part of running the program."
+        caption "The .shrun file holds 11 data shards and one parity shard. This demo removes shard 3. Shrapnel reconstructs it, checks the original digest and stops for your review. Files you never saved can’t be restored."
+        audience online:
+            link "Learn the syntax ↗" external "https://github.com/joshcirre/shrapnel/blob/main/docs/syntax.md"
+            link "Read Junior’s original program ↗" to "/agent.shr.txt"
+            link "Recovery guide ↗" external "https://github.com/joshcirre/shrapnel/blob/main/docs/recovery.md"
 
-    audience online {
-      footer {
-        link "Run locally" to "#local"
-        link "View the agent" to "/agent.shr.txt"
-        link "Lab" to "/lab/"
-      }
-      section "local" {
-        heading "Run the same recovery"
-        text "In a checkout of Shrapnel with Rust installed, run the example offline after the first build."
-        code "./shr recover --demo"
-        text "To replay the failure and test the recovered edit on a temporary copy, run this with Node 22.14 or newer."
-        code "node examples/recover.mjs"
-        link "Get the source ↗" external "https://github.com/joshcirre/shrapnel"
-        link "Download the damaged checkpoint" to "/example.shrun"
-      }
-    }
-  }
-  browser {
+    audience online:
+        footer:
+            link "Run locally" to "#local"
+            link "View the agent" to "/agent.shr.txt"
+            link "Lab" to "/lab/"
+        section "local":
+            heading "Write Shrapnel. Run Frag."
+            text "In a checkout with Rust installed, recover Junior’s saved run. After the first build this works offline."
+            code "./frag boom"
+            text "Flak tries every missing shard, corrupts each one in turn and checks that losing two stops recovery."
+            code "./frag test --flak"
+            text "To replay the failure and test the recovered edit on a temporary copy, run this with Node 22.14 or newer."
+            code "node examples/recover.mjs"
+            link "Get the source ↗" external "https://github.com/joshcirre/shrapnel"
+            link "Download the damaged checkpoint" to "/example.shrun"
+
+browser:
     description "Recover an AI agent after a crash. Rebuild Junior’s lost workspace, inspect the saved fix and test it on a copy. Runs in your browser."
     icon "assets/mark.svg"
     preview "https://shrapnel-lang.pages.dev/assets/preview.png" alt "Shrapnel. Recover an AI agent after a crash."
     styles "assets/recovery.css"
     assets "assets/wordmark.svg", "assets/geist.woff2", "assets/geist-license.txt", "assets/preview.png"
     sources "home.shr"
-    recovery "incident" agent "Junior"
-      digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2"
-      omit 3
-  }
-}
+    recovery "incident" agent "Junior" digest "b41a222e39f35241f4f0341d7668a60d23ff129e705a39f05783b9cb62082ca2" omit 3

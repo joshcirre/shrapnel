@@ -10,6 +10,19 @@ const BLOCK: usize = 512;
 const MAX_PAYLOAD: usize = 2 * 1024 * 1024;
 pub const MAX_INPUT: usize = 4 * 1024 * 1024;
 
+/// The parity shard recovers exactly one lost data shard. Distinguish this
+/// failure from a malformed envelope or an unrelated replay error.
+#[derive(Debug)]
+pub struct MultipleShardLoss;
+
+impl std::fmt::Display for MultipleShardLoss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("More than one block is missing or damaged")
+    }
+}
+
+impl std::error::Error for MultipleShardLoss {}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Block {
@@ -145,10 +158,7 @@ impl Checkpoint {
                 xor(&mut parity, &data);
                 part.copy_from_slice(&data);
             } else {
-                ensure!(
-                    loss.replace(i).is_none(),
-                    "More than one block is missing or damaged"
-                );
+                ensure!(loss.replace(i).is_none(), MultipleShardLoss);
             }
         }
         if let Some(i) = loss {

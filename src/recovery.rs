@@ -5,7 +5,7 @@ mod compare;
 mod compatibility;
 #[cfg(any(feature = "native", feature = "host"))]
 pub mod host;
-pub use blocks::{Checkpoint, MAX_INPUT};
+pub use blocks::{Checkpoint, MAX_INPUT, MultipleShardLoss};
 pub use compare::MAX_CANDIDATE;
 pub use compatibility::{ABI, FEATURES, FORMAT, LEGACY};
 

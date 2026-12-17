@@ -1,4 +1,4 @@
-// Integration check for ./shr dist. The copied executable must work
+// Integration check for ./frag dist. The copied executable must work
 // without Rust, a package manager, source tree or adjacent runtime files.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,8 +10,8 @@ import {root,start,send} from './host.mjs';
 
 test('a single executable builds and serves a new app outside its checkout',async t => {
   const work = await mkdtemp(join(tmpdir(),'shrapnel standalone '));
-  const binary = join(work,'shrapnel');
-  await copyFile(process.env.SHRAPNEL_DIST_BIN || join(root,'target/dist/shrapnel'),binary);
+  const binary = join(work,'frag');
+  await copyFile(process.env.SHRAPNEL_DIST_BIN || join(root,'target/dist/frag'),binary);
   await chmod(binary,0o700);
   const env = {PATH:'',HOME:work};
   const cwd = join(work,'agent-inbox');
@@ -19,6 +19,8 @@ test('a single executable builds and serves a new app outside its checkout',asyn
   try {
     assert.ok(!(await readFile(binary)).includes(root));
     assert.equal(run(['--app','@embedded','test','--json'],work).failed,0);
+    assert.equal(run(['boom','--json'],work).repaired_block,3);
+    assert.equal(run(['test','--flak','--json'],work).passed,78);
     const review = run(['recover','--demo','--out','review.sqlite'],work);
     assert.equal(review.reused,2);
     assert.equal(review.repaired_block,3);
@@ -28,10 +30,17 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     assert.equal(run(['new','agent-inbox'],work).workspace,'AgentInbox');
     // Add a sibling module. Both target runtimes need the expanded source.
     const code = await readFile(join(cwd,'app.shr'),'utf8');
-    await writeFile(join(cwd,'app.shr'),code.replace('workspace AgentInbox {',
-      'workspace AgentInbox {\n  import defaults').replace('default ticket.customers >= 10','default defaults.urgent(ticket.customers)'));
-    await writeFile(join(cwd,'defaults.shr'),'fn urgent(count: Int) -> Bool { return count >= 10 }\n');
+    await writeFile(join(cwd,'app.shr'),code.replace('app AgentInbox',
+      'app AgentInbox\nimport defaults').replace('default ticket.customers >= 10','default defaults.urgent(ticket.customers)'));
+    await writeFile(join(cwd,'defaults.shr'),'fn urgent(count: Int) -> Bool:\n    return count >= 10\n');
     assert.equal(run(['test','--json']).passed,3);
+    assert.equal(run(['test','--affected','--json']).passed,3);
+    assert.deepEqual(run(['test','--affected','--json']).affected.skipped,['app.shr']);
+    const uses = run(['query','--calls','defaults.urgent','--json']);
+    assert.equal(uses.count,1);
+    assert.equal(uses.results[0].kind,'screen');
+    assert.equal(run(['query','--kind','spark','--writes','inbox','--json']).results[0].name,'route');
+    assert.equal(run(['blast','inbox','--json']).results[0].name,'route');
     const frame = run(['play','--agent','--brief']);
     assert.equal(frame.run.workspace,'AgentInbox');
     assert.equal(frame.choices[1].fields[1].default,true);

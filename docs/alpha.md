@@ -11,14 +11,16 @@ From the kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on ma
 ~~~sh
 sh ./install.sh --version 0.1.0-alpha.1
 export PATH="$HOME/.local/bin:$PATH"
-shrapnel doctor
-shrapnel demo --save compare.shrun
-shrapnel recover compare.shrun --through 2
+frag doctor
+frag boom
+frag test --flak
+frag demo --save compare.shrun
+frag recover compare.shrun --through 2
 ~~~
 
 The installer checks the selected archive against a SHA-256 value inside the installer before extracting it. It runs an offline self-test before switching versions. The checksum list alone cannot authenticate the publisher. If macOS blocks an unsigned download, use a trusted source build or wait for a notarized release.
 
-The default location is `~/.local/bin/shrapnel`. No login files change. You can use an absolute `--prefix` with every installer command to choose a private directory. Use `--from /path/to/kit` to point at packages in a different folder. To skip installation, unpack the matching archive and run `./shrapnel demo` inside it.
+The installer provides `~/.local/bin/frag` and keeps `shrapnel` working for older scripts. No login files change. You can use an absolute `--prefix` with every installer command to choose a private directory. Use `--from /path/to/kit` to point at packages in a different folder. To skip installation, unpack the matching archive and run `./frag demo` inside it.
 
 | Archive suffix | Where to use it |
 | --- | --- |
@@ -30,18 +32,20 @@ The alpha targets the tested Mac setup and Debian 12 Linux. No native Windows, I
 
 ## Build something
 
-Follow the [five-minute exercise](../release/TRY.md) to compare plans and see an actual patch fix a check. Create an editable investigation with `shrapnel new investigation --template agent`. The saved test replays the agent's requests and checks the review it proposes.
+Follow the [five-minute exercise](../release/TRY.md) to compare plans and see an actual patch fix a check. Create an editable investigation with `frag new investigation --template agent`. The saved test replays the agent's requests and checks the review it proposes.
 
 For an app with a screen, create a second project in a fresh directory.
 
 ~~~sh
-shrapnel new inbox
+frag new inbox
 cd inbox
-shrapnel test
-shrapnel dev
+frag check
+frag test --affected
+frag blast inbox
+frag dev
 ~~~
 
-Open the loopback address. Switch to the demo agent, propose a ticket assignment and review it as a person. Press Ctrl+C to stop. In the same directory, `shrapnel pack --out inbox.html` writes an offline player with its own copy of the source and example data. Keep secrets out of the seed.
+Open the loopback address. Switch to the demo agent, propose a ticket assignment and review it as a person. Press Ctrl+C to stop. In the same directory, `frag pack --out inbox.html` writes an offline player with its own copy of the source and example data. Keep secrets out of the seed.
 
 The [Mac experiment](../examples/desktop/README.md) puts a Shrapnel screen in a desktop window. It is a separate source example.
 
@@ -59,8 +63,8 @@ Choose one command. Rollback needs a previous installation. Uninstall removes al
 
 ## What changed
 
-- `shrapnel version --json` reports the exact release commit, target, embedded features and supported recording formats. Unstamped source builds report a null revision.
-- `shrapnel doctor --json` checks replay, bundled web modules and the current directory's `.shrapnel-version` pin. It exits unsuccessfully on a mismatch. It never downloads another executable.
+- `frag version --json` reports the exact release commit, target, embedded features and supported recording formats. Unstamped source builds report a null revision.
+- `frag doctor --json` checks replay, bundled web modules and the current directory's `.shrapnel-version` pin. It exits unsuccessfully on a mismatch. It never downloads another executable.
 - Each new project includes a README, instructions for coding agents, a version pin and ignore rules for recordings, journals and environment files. Review private fixtures before committing.
 - The CLI opens checkpoint formats 1 and 2 and writes format 2 with interpreter ABI 1. New files record their writer, required features and provider bindings. Re-exporting an old recording can change its file bytes while preserving the verified investigation digest. See [compatibility](recovery.md#recording-compatibility).
 - Shrapnel's project code uses the [MIT license](../LICENSE). Native packages include dependency notices and Rust library licenses.
@@ -69,4 +73,4 @@ Choose one command. Rollback needs a previous installation. Uninstall removes al
 
 This is a local developer preview. A checkpoint restores what the agent recorded at a completed step. It cannot recreate lost external data, undo sent messages or infer approval. Checkpoints and SQLite files can contain private information in plain text. Use test data. The included Junior example uses public observations and a controlled replacement decision. Production Junior, live connectors and hosted model access are separate.
 
-When reporting a problem, include `shrapnel version --json`, your OS, the smallest public example and the first command that failed. Remove filenames, prompts and customer data as needed. Do not attach a private recording.
+When reporting a problem, include `frag version --json`, your OS, the smallest public example and the first command that failed. Remove filenames, prompts and customer data as needed. Do not attach a private recording.

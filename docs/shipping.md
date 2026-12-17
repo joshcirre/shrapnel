@@ -114,9 +114,9 @@ Both objects here come from the same constructor, with stable key order and plai
 5. To continue outside the browser, also save `app.shr` and `app.seed.json` from the download dialog. Put them next to the recording. With a [standalone Shrapnel executable](hosting.md), substitute the recording's filename for `run.json`.
 
 ```sh
-shrapnel --app app.shr restore --from run.json --out replay.sqlite
-shrapnel --app replay.sqlite verify-session
-shrapnel --app replay.sqlite serve --demo
+frag --app app.shr restore --from run.json --out replay.sqlite
+frag --app replay.sqlite verify-session
+frag --app replay.sqlite serve --demo
 ```
 
 ## Reproduce the comparison
@@ -129,7 +129,7 @@ cd shrapnel
 node examples/shipping.mjs
 ```
 
-With a matching standalone executable, use `SHRAPNEL_BIN=/path/to/shrapnel node examples/shipping.mjs`. For just the eight Shrapnel scenarios, use `./shr test website/shipping.shr`.
+With a matching standalone executable, use `SHRAPNEL_BIN=/path/to/frag node examples/shipping.mjs`. For just the eight Shrapnel scenarios, use `./frag test website/shipping.shr`.
 
 By default the runner compares its output byte for byte with the three checked-in files containing results, screen data and recordings. If the cases change, inspect the outcomes, run `node examples/shipping.mjs --write` and review the resulting diff. The saved $31 order is an independent input. It requires its original compiled program, seed and grants for restoration. To try a changed program, restore the original first and [compare the candidate](compare.md). The [browser tests](../tests/browser/page.mjs) also exercise the generated decision tree and restore a two-room browser run into native SQLite.
 

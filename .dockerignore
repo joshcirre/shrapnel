@@ -2,9 +2,11 @@
 !src/
 !apps/
 !examples/browser/
+!examples/frag/
 !examples/on-call/
 !examples/junior-check/
 !tests/
+!docs/syntax.md
 !Cargo.toml
 !Cargo.lock
 !build.rs

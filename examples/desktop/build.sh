@@ -2,10 +2,10 @@
 # Optional local experiment. No Apple developer identity or external services.
 set -eu
 cd "$(dirname "$0")/../.."
-bin=${SHRAPNEL_DIST_BIN:-target/dist/shrapnel}
+bin=${SHRAPNEL_DIST_BIN:-target/dist/frag}
 out=${1:-target/desktop}
 [ "$(uname -s)" = Darwin ] || { echo 'This example requires macOS and Swift.' >&2; exit 1; }
-[ -x "$bin" ] || { echo 'Run ./shr dist first, or set SHRAPNEL_DIST_BIN.' >&2; exit 1; }
+[ -x "$bin" ] || { echo 'Run ./frag dist first, or set SHRAPNEL_DIST_BIN.' >&2; exit 1; }
 mkdir -p "$out"
 dest="$out/Fire Drill.app"
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || { echo "Choose a new folder. $dest already exists." >&2; exit 1; }

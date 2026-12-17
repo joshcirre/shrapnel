@@ -51,11 +51,11 @@ Counts come from the resulting records. Some overlap. Evaluate outcomes individu
 Run these from the repository root. Each command starts an isolated run unless you pass `--from`. Numbers select the choices in their current order. The journal records stable action names and typed arguments.
 
 ```sh
-./shr --app apps/fire-drill/checkout.shr play --brief --agent
-./shr --app apps/fire-drill/checkout.shr play --brief --agent 3 1
-./shr --app apps/fire-drill/checkout.shr play --brief --agent 2 2 2
-./shr --app apps/fire-drill/handoff.shr play --brief --agent 1 2 1 3
-./shr --app apps/fire-drill/impact.shr play --brief --agent 1 \
+./frag --app apps/fire-drill/checkout.shr play --brief --agent
+./frag --app apps/fire-drill/checkout.shr play --brief --agent 3 1
+./frag --app apps/fire-drill/checkout.shr play --brief --agent 2 2 2
+./frag --app apps/fire-drill/handoff.shr play --brief --agent 1 2 1 3
+./frag --app apps/fire-drill/impact.shr play --brief --agent 1 \
   '1={"accounts":2,"minutes":10,"message":"Two customers had failed exports. We are checking recovery."}'
 ```
 
@@ -63,11 +63,11 @@ To exchange one decision with a colleague, choose a new destination for each sav
 
 ```sh
 dir=$(mktemp -d)
-./shr --app apps/fire-drill/checkout.shr play receipts --save "$dir/turn.json"
-./shr --app apps/fire-drill/checkout.shr play --agent --brief \
+./frag --app apps/fire-drill/checkout.shr play receipts --save "$dir/turn.json"
+./frag --app apps/fire-drill/checkout.shr play --agent --brief \
   --from "$dir/turn.json" --save "$dir/finished.json" \
   'settle={"method":"Reconcile"}' 'deliver={"which":"Unchanged"}'
-./shr --app apps/fire-drill/checkout.shr play --brief \
+./frag --app apps/fire-drill/checkout.shr play --brief \
   --from "$dir/finished.json" --at 1 3 1
 ```
 

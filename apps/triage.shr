@@ -1,84 +1,75 @@
-workspace Triage {
-  enum Team { Identity, Payments, Platform }
-  struct Ticket { number: Int, subject: Text, customers: Int }
-  table inbox {
+app Triage
+
+enum Team { Identity, Payments, Platform }
+struct Ticket { number: Int, subject: Text, customers: Int }
+table inbox {
     id: Int, subject: Text, customers: Int
     assigned: Bool, team: Team, urgent: Bool
-  }
+}
 
-  effect Queue.assign(ticket: Int, team: Team, urgent: Bool)
-  provide { Queue.assign: preview }
+signal Queue.assign(ticket: Int, team: Team, urgent: Bool)
+wire Queue.assign = preview
 
-  expose web, cli, agent
-  action route(id: Int, team: Team, urgent: Bool) needs inbox.write, Queue.assign {
+pub(web, cli, agent) spark route(id: Int, team: Team, urgent: Bool):
+    needs inbox.write, Queue.assign
+
     let ticket = inbox.get(id)
     require not ticket.assigned else "Someone already assigned this ticket."
     require ticket.customers < 10 or urgent else "Mark issues affecting ten or more customers as urgent."
     inbox.update(id, assigned: true, team: team, urgent: urgent)
     emit Queue.assign(ticket: id, team: team, urgent: urgent)
-  }
 
-  example "Assign both tickets" {
+example "Assign both tickets":
     route(id: 42, team: Team.Payments, urgent: false)
     route(id: 43, team: Team.Identity, urgent: true)
     expect "Assigned" == 2
     expect "Urgent" == 1
-  }
 
-  scenario "Two people handle different tickets" {
+drill "Two people handle different tickets":
     agent route(id: 43, team: Team.Identity, urgent: true)
     human route(id: 42, team: Team.Payments, urgent: false)
     expect preview Queue.assign(ticket: 43, team: Team.Identity, urgent: true)
     approve
     expect "Assigned" == 2
     expect "Urgent" == 1
-  }
 
-  scenario "A teammate takes the same ticket" {
+drill "A teammate takes the same ticket":
     agent route(id: 42, team: Team.Payments, urgent: false)
     human route(id: 42, team: Team.Payments, urgent: true)
     expect stale
     reject "Already assigned. Take the next ticket."
     expect clear
     expect "Assigned" == 1
-  }
 
-  screen "Triage" needs inbox.read {
-    header {
-      label "Support inbox"
-      if inbox.count(assigned: false) == 0 {
-        title "All tickets assigned"
-      } else {
-        title "Route incoming tickets"
-        text "Choose a team for each ticket. Mark issues affecting ten or more customers as urgent."
-      }
-    }
-    stack {
-      grid {
-        metric "Assigned" inbox.count(assigned: true)
-        metric "Urgent" inbox.count(urgent: true)
-      }
-      for ticket in inbox {
-        panel {
-          row {
-            label "Ticket #{ticket.id}"
-            if ticket.urgent { badge "Urgent" tone warning }
-          }
-          heading ticket.subject
-          if ticket.assigned {
-            badge "Assigned to {ticket.team}" tone good
-          } else {
-            evidence Ticket {
-              number: ticket.id, subject: ticket.subject, customers: ticket.customers
-            }
-            form "Assign ticket" detail "#{ticket.id} · {ticket.customers} affected" -> route {
-              bind id = ticket.id
-              field team "Team"
-              field urgent "Urgent" default ticket.customers >= 10
-            }
-          }
-        }
-      }
-    }
-  }
-}
+page "Triage":
+    needs inbox.read
+
+    header:
+        label "Support inbox"
+        if inbox.count(assigned: false) == 0:
+            title "All tickets assigned"
+        else:
+            title "Route incoming tickets"
+            text "Choose a team for each ticket. Mark issues affecting ten or more customers as urgent."
+
+    stack:
+        grid:
+            metric "Assigned" inbox.count(assigned: true)
+            metric "Urgent" inbox.count(urgent: true)
+        for ticket in inbox:
+            panel:
+                row:
+                    label "Ticket #{ticket.id}"
+                    if ticket.urgent:
+                        badge "Urgent" tone warning
+                heading ticket.subject
+                if ticket.assigned:
+                    badge "Assigned to {ticket.team}" tone good
+                else:
+                    evidence Ticket {
+                        number: ticket.id, subject: ticket.subject, customers: ticket.customers
+                    }
+                    form "Assign ticket" detail "#{ticket.id} · {ticket.customers} affected" -> route:
+                        bind id = ticket.id
+                        field team "Team"
+                        field urgent "Urgent" default ticket.customers >= 10

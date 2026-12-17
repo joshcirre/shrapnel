@@ -26,7 +26,7 @@ fi
 if [ -n "${SHR_SESSION_WASM:-}" ]; then
   set -- "$@" --session-wasm "$SHR_SESSION_WASM"
 fi
-"${SHR_BIN:-./shr}" "$@"
+"${SHR_BIN:-./frag}" "$@"
 rm -rf target/landing
 mv "$stage" target/landing
 printf '%s\n' 'Built target/landing/'

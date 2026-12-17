@@ -28,7 +28,7 @@ if [ "$2" = macos-arm64 ]; then
         cd "$stage/src"
         unset SHRAPNEL_EMBED SHRAPNEL_DIST_BIN RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR CARGO_BUILD_TARGET
         cargo test --locked
-        ./shr dist
+        ./frag dist
         ./release/package.sh --out "$out"
     )
 else
@@ -57,7 +57,7 @@ else
                 /tmp/probe || { echo "Enable x86-64 emulation in Docker, or build on an x86-64 runner." >&2; exit 1; }
             fi
             cargo test --locked
-            ./shr dist
-            ./release/package.sh --binary "target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/dist/shrapnel" --out /out
+            ./frag dist
+            ./release/package.sh --binary "target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/dist/frag" --out /out
         ' < "$stage/source.tar"
 fi

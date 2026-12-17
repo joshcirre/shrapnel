@@ -257,6 +257,15 @@ impl Parser<'_> {
             && self.eat("(")
         {
             let fields = cx.read_table(table)?;
+            self.site(
+                start,
+                if op == "sum" {
+                    Operation::Sum
+                } else {
+                    Operation::Count
+                },
+                table,
+            );
             if op == "count" && self.eat(")") {
                 return Ok((Expr::Count(table.into(), None), Kind::Int));
             }
@@ -337,6 +346,7 @@ impl Parser<'_> {
                     f.fails
                 );
                 let args = self.args(cx, &f.params)?;
+                self.site(start, Operation::Call, name);
                 return Ok((Expr::Invoke(name.clone(), args), f.output.clone()));
             }
             if self.peek() == "{"

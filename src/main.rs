@@ -2,11 +2,15 @@ mod assets;
 mod demo;
 mod distribution;
 mod drive;
+mod flak;
 mod live;
 mod pack;
 mod page;
 mod project;
+mod query;
+mod search;
 mod site;
+mod terminal;
 mod tester;
 mod transfer;
 mod trial;
@@ -25,11 +29,18 @@ use std::{fs, path::PathBuf};
 
 #[derive(Parser)]
 #[command(
+    name = terminal::binary(),
     version = env!("SHRAPNEL_BUILD_LABEL"),
-    about = "Run an agent, recover its work and try another decision.",
-    after_help = "Start here\n  shrapnel demo                       Reopen a real failed check offline\n  shrapnel new inbox --template agent  Write your first workflow\n  shrapnel doctor                     Check your installation"
+    about = "Frag · The Shrapnel CLI. Run an agent, recover its work and try another decision.",
+    after_help = "Start here\n  frag boom                        Recover a saved run with one missing shard\n  frag test --flak                 Stress-test recovery offline\n  frag new inbox --template agent  Write your first fuse\n  frag blast issues                Find every writer of the issues table\n  frag doctor                      Check your installation"
 )]
 struct Cli {
+    /// Show emoji even when human-readable output is redirected
+    #[arg(long, global = true)]
+    emoji: bool,
+    /// Hide emoji (also available through NO_EMOJI)
+    #[arg(long, global = true)]
+    no_emoji: bool,
     /// A .shr file, a saved .sqlite or @embedded. Defaults to app.shr in a new project.
     #[arg(long, global = true)]
     app: Option<PathBuf>,
@@ -45,6 +56,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Simulate a crash and rebuild a missing shard of a saved run offline
+    Boom {
+        /// Print the same verified report as recover --demo
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find every possible writer of a table, with source locations
+    Blast {
+        table: String,
+        /// Workspaces or directories. Defaults to app.shr or apps/.
+        paths: Vec<PathBuf>,
+        /// Return the full query report with references
+        #[arg(long)]
+        json: bool,
+    },
     /// Reopen Junior's investigation and compare plans offline
     Demo(demo::Options),
     /// Show the build, target and supported recording formats
@@ -62,15 +88,28 @@ enum Command {
         directory: PathBuf,
         #[arg(long, value_enum, default_value_t = project::Template::Inbox)]
         template: project::Template,
+        /// Print the project paths and next steps as JSON
+        #[arg(long)]
+        json: bool,
     },
-    /// Test examples and multi-participant scenarios, without a database
+    /// Test examples, drills and saved replies without a database
     Test {
-        /// Program files or directories. Defaults to apps/
+        /// Program files or directories. Defaults to app.shr or apps/
         paths: Vec<PathBuf>,
+        /// Rerun new, changed and previously failing workspaces. Saves local fingerprints.
+        #[arg(long)]
+        affected: bool,
+        /// Test shuffled, missing and damaged shards of a bundled run in memory
+        #[arg(long, conflicts_with_all = ["affected", "paths"])]
+        flak: bool,
         /// Return structured results, including every failure
         #[arg(long)]
         json: bool,
     },
+    /// Find declarations, callers, effects and table access in Shrapnel source
+    Query(query::Options),
+    /// Search a local Git commit and save the evidence for offline review
+    Search(search::Options),
     /// Substitute a real agent for the scripted decisions in a scenario over JSON Lines
     Trial(trial::Options),
     /// Host a shared screen with a durable journal and human approval
@@ -168,7 +207,11 @@ enum Command {
         out: PathBuf,
     },
     /// Compile without opening a database
-    Check,
+    Check {
+        /// Print the full schema, providers and grants as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the JSON schemas available to a proposing agent
     Tools,
     /// Build a self-contained HTML player from a .shr screen and its seed
@@ -321,6 +364,7 @@ fn run(cli: Cli) -> Result<Value> {
     if let Command::New {
         directory,
         template,
+        ..
     } = cli.command
     {
         ensure!(
@@ -495,7 +539,7 @@ fn run(cli: Cli) -> Result<Value> {
             approval: None,
         });
     }
-    if matches!(cli.command, Command::Check) {
+    if matches!(cli.command, Command::Check { .. }) {
         let mut summary = json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
             "view":p.view,"grants":grants,"effects":p.effects,"types":p.types,"functions":p.functions.keys().collect::<Vec<_>>(),
             "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
@@ -598,7 +642,7 @@ fn run(cli: Cli) -> Result<Value> {
         }
         ensure!(
             p.view.is_some(),
-            "Use dev with a view or local screen. For a workflow, run shrapnel test or shrapnel playback app.test.json."
+            "Use dev with a view or local screen. For a workflow, run frag test or frag playback app.test.json."
         );
     }
     let path = if embedded { Some(app_path) } else { cli.db }
@@ -608,11 +652,15 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let mut store = Store::open(&path, p, seed, grants)?;
     match cli.command {
-        Command::Demo(_)
+        Command::Boom { .. }
+        | Command::Blast { .. }
+        | Command::Demo(_)
         | Command::Version { .. }
         | Command::Doctor { .. }
         | Command::New { .. }
         | Command::Test { .. }
+        | Command::Query(_)
+        | Command::Search(_)
         | Command::Trial(_) => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
@@ -628,7 +676,7 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Restore { .. }
         | Command::Record { .. }
         | Command::Compare { .. }
-        | Command::Check
+        | Command::Check { .. }
         | Command::Tools
         | Command::Play { .. }
         | Command::Pack(_) => unreachable!(),
@@ -728,11 +776,17 @@ fn diagnostic(e: &anyhow::Error) -> Value {
 
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
+    terminal::configure(cli.emoji, cli.no_emoji);
     let comparing = matches!(cli.command, Command::Compare { .. });
-    let driving = matches!(cli.command, Command::Drive { .. });
+    let output = terminal::Output::for_command(&cli.command);
     let result = if matches!(
         cli.command,
-        Command::Demo(_) | Command::Version { .. } | Command::Doctor { .. }
+        Command::Boom { .. }
+            | Command::Test { flak: true, .. }
+            | Command::Demo(_)
+            | Command::Search(_)
+            | Command::Version { .. }
+            | Command::Doctor { .. }
     ) {
         if cli.app.is_some() || cli.db.is_some() || cli.allow.is_some() {
             Err(anyhow::anyhow!(
@@ -740,14 +794,27 @@ fn main() -> std::process::ExitCode {
             ))
         } else {
             match cli.command {
+                Command::Boom { json } => flak::boom(json),
+                Command::Test { json, .. } => flak::run(json),
                 Command::Demo(options) => demo::run(options),
+                Command::Search(options) => search::run(options),
                 Command::Version { json } => distribution::version(json),
                 Command::Doctor { json } => distribution::doctor(json),
                 _ => unreachable!(),
             }
         }
-    } else if let Command::Test { paths, json } = cli.command {
-        tester::run(paths, cli.app, cli.db, cli.allow, json)
+    } else if let Command::Test {
+        paths,
+        json,
+        affected,
+        flak: false,
+    } = cli.command
+    {
+        tester::run(paths, cli.app, cli.db, cli.allow, json, affected)
+    } else if let Command::Blast { table, paths, json } = cli.command {
+        query::blast(table, paths, json, cli.app, cli.db, cli.allow)
+    } else if let Command::Query(options) = cli.command {
+        query::run(options, cli.app, cli.db, cli.allow)
     } else if let Command::Trial(options) = cli.command {
         trial::run(
             options,
@@ -757,11 +824,7 @@ fn main() -> std::process::ExitCode {
         )
     } else {
         run(cli).map(|value| {
-            if driving {
-                println!("{value}");
-            } else {
-                println!("{}", serde_json::to_string_pretty(&value).unwrap());
-            }
+            output.print(&value);
             !comparing || value["matches"] == true
         })
     };
@@ -769,7 +832,11 @@ fn main() -> std::process::ExitCode {
         Ok(true) => std::process::ExitCode::SUCCESS,
         Ok(false) => std::process::ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("{}", diagnostic(&e));
+            if output.is_summary() {
+                eprintln!("{}{e:#}", terminal::mark("💣"));
+            } else {
+                eprintln!("{}", diagnostic(&e));
+            }
             std::process::ExitCode::FAILURE
         }
     }

@@ -65,8 +65,8 @@ Use the trusted values from the run that produced the files. These pins have dis
 result=$(./junior incident --json --out proof)
 checkout=$(node -p 'JSON.parse(process.argv[1]).digest' "$result")
 agent=$(node -p 'JSON.parse(process.argv[1]).agentDigest' "$result")
-./shr recover proof/checkout.shrun --expect-digest "$checkout" --compare proof/candidate.shr
-./shr recover proof/junior.shrun --expect-digest "$agent" --preview
+./frag recover proof/checkout.shrun --expect-digest "$checkout" --compare proof/candidate.shr
+./frag recover proof/junior.shrun --expect-digest "$agent" --preview
 ~~~
 
 `recover --compare` runs each program over the saved starting tables and exact recorded answers. It requires a pending approval. It projects a yes answer in memory and reports the review, preview effects and rows each version would write. Each side lists writes already prepared at the review in `pending_records` and all writes after projecting approval in `records`. Both are relative to the saved state. A same-value update still advances a row version. The checkout tool refuses any early write. `matches` describes these outcomes, so a different source can still match. `verified` means replay succeeded. It makes no judgment about the quality of the fix. Check the full source diff too. Replay of one workflow says nothing about changes to unrelated paths.
@@ -89,7 +89,7 @@ After the two npm installs above, run the native, adapter and end-to-end tests.
 ~~~sh
 cargo test --locked
 cargo build --locked
-export SHRAPNEL_WASM=$(./shr host-runtime)
+export SHRAPNEL_WASM=$(./frag host-runtime)
 npm test --prefix integrations/sentry
 npm run test:incident --prefix integrations/junior
 node --test tests/incident.mjs

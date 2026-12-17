@@ -4,12 +4,12 @@ A test author can forget to assert the arguments of a message. An agent can keep
 
 ## Start with one executable
 
-From a checkout, build with `./shr dist`. The following also works on a machine with only that executable. Use a new filename for each recording.
+From a checkout, build with `./frag dist`. The following also works on a machine with only that executable. Use a new filename for each recording.
 
 ```sh
-./shrapnel --app @embedded record "A late batch invalidates the original draft" --out incident.sqlite
-./shrapnel --app @embedded compare --from incident.sqlite
-./shrapnel --app incident.sqlite serve --demo
+./frag --app @embedded record "A late batch invalidates the original draft" --out incident.sqlite
+./frag --app @embedded compare --from incident.sqlite
+./frag --app incident.sqlite serve --demo
 ```
 
 Open [Fire Drill](http://127.0.0.1:7316/). Step 1 shows the first draft, step 2 shows the invalidation, step 3 shows the correction and step 4 shows the approval. The server lets you edit this file. Preserve the original if you want to keep it as a fixed test.
@@ -23,16 +23,16 @@ Play a live room on a local server, a Worker or a Postgres host. A reviewer with
 The downloaded JSON contains participant IDs, roles, request IDs, submitted inputs, branch points, review feedback and event hashes. It omits the program, seed, grants, credentials and computed decisions. Keep the file private. To recreate the full SQLite session, use the original trusted program, seed, runtime and grants. For the bundled Fire Drill example, save the download as `review.json` and run these commands beside the executable.
 
 ```sh
-./shrapnel --app @embedded restore --from review.json --out review.sqlite
-./shrapnel --app review.sqlite verify-session
-./shrapnel --app review.sqlite serve --demo --port 7317
+./frag --app @embedded restore --from review.json --out review.sqlite
+./frag --app review.sqlite verify-session
+./frag --app review.sqlite serve --demo --port 7317
 ```
 
-In a project created with `shrapnel new`, run `shrapnel restore --from review.json --out review.sqlite` in the project directory. In this checkout, use `./shr --app apps/fire-drill/live.shr restore --from review.json --out review.sqlite`. If the original server restricted capabilities with `--allow`, use the same list. A matching program in another trusted SQLite session can supply the original image and grants via `--app other.sqlite`.
+In a project created with `frag new`, run `frag restore --from review.json --out review.sqlite` in the project directory. In this checkout, use `./frag --app apps/fire-drill/live.shr restore --from review.json --out review.sqlite`. If the original server restricted capabilities with `--allow`, use the same list. A matching program in another trusted SQLite session can supply the original image and grants via `--app other.sqlite`.
 
 Restore checks the fingerprint, recreates each decision and verifies its digest before writing a new file. Existing output files are refused. For stronger checks when moving between machines, take the **Latest event digest** from **Verification hashes** on the original host and pass it separately as `--expect-digest HASH`. This also detects a file shortened to a valid earlier prefix. A hash inside a file alone cannot prove who prepared it.
 
-Keep `review.sqlite` as the original test case. Run `./shrapnel --app candidate.shr compare --from review.sqlite` to check a patch. If you want to continue the investigation, make a copy of the database first. The local copy is independent of the hosted session.
+Keep `review.sqlite` as the original test case. Run `./frag --app candidate.shr compare --from review.sqlite` to check a patch. If you want to continue the investigation, make a copy of the database first. The local copy is independent of the hosted session.
 
 ## Find a regression the examples miss
 
@@ -45,8 +45,8 @@ node examples/responder.mjs --save "$case_dir/incident.sqlite"
 cp apps/fire-drill/live.seed.json "$case_dir/candidate.seed.json"
 sed 's/emit Support.post(customers, minutes, message)/if customers == 3 and minutes == 8 { emit Support.post(customers, minutes + 1, message) } else { emit Support.post(customers, minutes, message) }/' \
   apps/fire-drill/live.shr > "$case_dir/candidate.shr"
-./shr test "$case_dir/candidate.shr"
-./shr --app "$case_dir/candidate.shr" compare --from "$case_dir/incident.sqlite" --values
+./frag test "$case_dir/candidate.shr"
+./frag --app "$case_dir/candidate.shr" compare --from "$case_dir/incident.sqlite" --values
 ```
 
 All five source scenarios pass. The comparison exits with status 1. This is the first difference in its JSON report.
@@ -70,7 +70,7 @@ All five source scenarios pass. The comparison exits with status 1. This is the 
 Run the original program against the same file. All four events match, including the approval.
 
 ```sh
-./shr --app apps/fire-drill/live.shr compare --from "$case_dir/incident.sqlite"
+./frag --app apps/fire-drill/live.shr compare --from "$case_dir/incident.sqlite"
 ```
 
 ## What a match means

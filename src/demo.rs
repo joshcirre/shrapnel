@@ -101,7 +101,10 @@ pub fn run(options: Options) -> Result<bool> {
         );
     } else {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-        println!("Junior stopped before review. You have the saved investigation.");
+        println!(
+            "{}Junior stopped before review. You have the saved investigation.",
+            crate::terminal::mark("🧨")
+        );
         println!(
             "\n  {}  ·  GitHub check #{}",
             text(&before["target"]["repository"]),
@@ -111,7 +114,10 @@ pub fn run(options: Options) -> Result<bool> {
         println!("\nJunior proposed\n  {}", text(&before["next"]));
         println!("\nYour alternative\n  {}", text(&after["next"]));
         println!("\nReused {through} saved observations. 0 GitHub requests. 0 model calls.");
-        println!("Both plans await review. No tests ran. The original is unchanged.");
+        println!(
+            "{}Both plans await review. No tests ran. The original is unchanged.",
+            crate::terminal::mark("⏸️")
+        );
         if let Some(path) = options.save {
             println!("\nSaved {path:?}\nCheckpoint SHA-256  {}", branch.digest);
         } else {
@@ -120,10 +126,10 @@ pub fn run(options: Options) -> Result<bool> {
                 Alternative::Isolate => "parent",
             };
             println!(
-                "\nTry another plan and keep a copy\n  shrapnel demo --try {other} --save review.shrun"
+                "\nTry another plan and keep a copy\n  frag demo --try {other} --save review.shrun"
             );
         }
-        println!("\nEdit the workflow\n  shrapnel new investigation --template agent");
+        println!("\nEdit the fuse\n  frag new investigation --template agent");
     }
     Ok(true)
 }

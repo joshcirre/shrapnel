@@ -8,7 +8,7 @@ import {join,resolve} from 'node:path';
 import {root} from './local-model.mjs';
 import {failure} from './recover.mjs';
 
-const binary=resolve(process.env.SHRAPNEL_BIN || join(root,'target/dist/shrapnel'));
+const binary=resolve(process.env.SHRAPNEL_BIN || join(root,'target/dist/frag'));
 const fixture=name=>readFileSync(join(root,'examples/on-call',name),'utf8');
 const cases=[
   {

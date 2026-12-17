@@ -9,7 +9,7 @@ import { test } from "node:test"
 
 async function host(t, app){
   const dir=mkdtempSync(join(tmpdir(),"shrapnel-"))
-  const binary="target/debug/shrapnel"
+  const binary="target/debug/frag"
   const db=["--app",app,"--db",join(dir,"desk.sqlite")]
   const child=spawn(binary,[...db,"dev","--port","0"])
   t.after(async()=>{

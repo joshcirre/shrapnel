@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {members,root,send,start} from '../tests/host.mjs';
 import {environment} from './build.mjs';
 
-const binary = process.env.SHRAPNEL_BIN || join(root,'target/dist/shrapnel');
+const binary = process.env.SHRAPNEL_BIN || join(root,'target/dist/frag');
 const clock = () => process.hrtime.bigint();
 const micros = t => Math.round(Number(clock()-t)/1000);
 const hooks = [];

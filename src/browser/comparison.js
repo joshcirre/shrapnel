@@ -79,7 +79,7 @@ function mountComparison(engine,sound,history) {
       const filename=file.split('/').at(-1).slice(0,-4)+'-'+index+'.json';
       const save=button('Save run','action',()=>saveFile(filename,JSON.stringify(agent.run,null,2)+'\n','application/json'),
         icon('down'),'Save run');
-      const command='shrapnel --app '+file+' play --agent --brief'+(agent.run.steps.length?' --from '+filename:'');
+      const command='frag --app '+file+' play --agent --brief'+(agent.run.steps.length?' --from '+filename:'');
       const snippet=copyField('agent command',command,true);
       instructions.replaceChildren(snippet,save);
     }

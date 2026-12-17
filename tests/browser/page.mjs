@@ -19,10 +19,10 @@ const engines = {chromium,firefox,webkit};
 const files = new Map();
 let headers, downloadHeaders;
 const read = name => readFileSync(files.get(name),'utf8');
-const cli = (...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/shrapnel'),[
+const cli = (...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/frag'),[
   '--app','website/incident.shr','playback','website/incident.run.json',...args
 ],{cwd:root}));
-const agent = (app,...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/shrapnel'),[
+const agent = (app,...args) => JSON.parse(execFileSync(process.env.SHR_BIN || join(root,'target/debug/frag'),[
   '--app','website/'+app+'.shr','play','--agent','--brief',...args
 ],{cwd:root}));
 const attachment = 'attachment; filename="shrapnel.html"';
@@ -82,7 +82,7 @@ test('only public screens, synthetic sample data and named assets are staged',as
 test('the shipping comparison matches both SQLite implementations after reopening',()=>{
   // Run the fixtures read-only. An intentional change requires recording again.
   execFileSync(process.execPath,['examples/shipping.mjs'],{cwd:root,
-    env:{...process.env,SHRAPNEL_BIN:process.env.SHR_BIN||join(root,'target/debug/shrapnel')}});
+    env:{...process.env,SHRAPNEL_BIN:process.env.SHR_BIN||join(root,'target/debug/frag')}});
   for (const file of ['compare.seed.json','shipping.run.json','shipping.seed.json']) {
     assert.equal(read('/'+file),readFileSync(join(root,'website',file),'utf8'));
   }
@@ -102,7 +102,7 @@ test('the public run is missing a real block and recovers the same workflow in W
   const invoke=interpreter();
   const tmp=mkdtempSync(join(tmpdir(),'shrapnel-checkpoint-'));
   t.after(()=>rmSync(tmp,{force:true,recursive:true}));
-  const recover=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),
+  const recover=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/frag'),
     ['recover',files.get('/example.shrun'),'--expect-digest',digest,...args],{cwd:tmp}));
   for(let through=0;through<=2;through++) {
     const web=invoke(7,{checkpoint,digest,through});
@@ -323,10 +323,12 @@ async function recoverJunior({open,requests,engine}) {
   await page.getByRole('link',{name:'How it works'}).click();
   await page.locator('dialog[open]').waitFor();
   assert.match(await text(page,'dialog[open]'),/Rust, Go or Blood/);
+  assert.match(await text(page,'dialog[open]'),/issue <- Model.diagnose/);
   await accessibility(page);
   await page.keyboard.press('Escape');
   await page.getByRole('link',{name:'Run locally'}).click();
-  assert.match(await text(page,'dialog[open]'),/shr recover --demo/);
+  assert.match(await text(page,'dialog[open]'),/frag boom/);
+  assert.match(await text(page,'dialog[open]'),/frag test --flak/);
   assert.equal(await page.locator('dialog[open] a[href="/example.shrun"]').count(),1);
   await click(page,'Close');
   await page.waitForLoadState('networkidle');
@@ -400,7 +402,7 @@ test('each published Shrapnel program and seed runs independently of the reposit
       assert.ok(Object.keys(app.runs).length);
     }
   }
-  const out=execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),['test',tmp,'--json'],{cwd:tmp});
+  const out=execFileSync(process.env.SHR_BIN||join(root,'target/debug/frag'),['test',tmp,'--json'],{cwd:tmp});
   assert.equal(JSON.parse(out).failed,0);
 });
 
@@ -669,7 +671,7 @@ async function practice({open,tmp,engine,requests}) {
   const data=await save(page,page.getByRole('button',{name:'Save app.seed.json'}),tmp);
   assert.equal(readFileSync(app,'utf8'),read('/shipping.shr.txt'));
   assert.deepEqual(JSON.parse(readFileSync(data,'utf8')),JSON.parse(read('/shipping.seed.json')));
-  const bin=process.env.SHR_BIN||join(root,'target/debug/shrapnel');
+  const bin=process.env.SHR_BIN||join(root,'target/debug/frag');
   const restored=JSON.parse(execFileSync(bin,['--app',app,'restore','--from',recording,
     '--out',join(tmp,'shipping.sqlite')],{cwd:tmp}));
   assert.equal(restored.journal.digest,file.digest);
@@ -811,7 +813,7 @@ async function tickets({open,tmp,requests,engine}) {
   await page.keyboard.press('Escape');
   await click(page,'Share run');
   const data=await save(page,page.getByText('Export run data',{exact:true}),tmp);
-  const play=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/shrapnel'),
+  const play=(...args)=>JSON.parse(execFileSync(process.env.SHR_BIN||join(root,'target/debug/frag'),
     ['--app',code,'play','--agent','--brief','--from',data,...args],{cwd:tmp}));
   assert.deepEqual(brief,play());
   const result=join(tmp,'booking.json');
@@ -1573,7 +1575,7 @@ async function touch({open}) {
 // The public site is only one consumer. Build from unrelated .shr files in
 // a separate directory with no Node, shell or package manager on the PATH.
 function compileExample(dir, app, out) {
-  const binary=resolve(root,process.env.SHR_BIN || 'target/debug/shrapnel');
+  const binary=resolve(root,process.env.SHR_BIN || 'target/debug/frag');
   const result=JSON.parse(execFileSync(binary,['--app',join(dir,app+'.shr'),'site',
     '--out',out,'--wasm',files.get('/assets/playback.wasm')],{cwd:dir,env:{PATH:'',HOME:dir}}));
   const module=readFileSync(join(out,'assets/lab.js'),'utf8');

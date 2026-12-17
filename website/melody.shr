@@ -1,5 +1,5 @@
 // The cube and a text agent both play this instrument.
-// Try it with ./shr --app website/melody.shr play --agent --brief '1={"block":315}'
+// Try it with ./frag --app website/melody.shr play --agent --brief '1={"block":315}'
 workspace Melody {
   table notes { id: Int, block: Int }
   struct Note { block: Int, pitch: Int }

@@ -88,7 +88,7 @@ For a sequence of forms, send `submissions` instead of `fields`. Supply one obje
 
 Use the previous `runJson` and one new pick to continue a run after a form. Submitted text is part of the history. Keep private information out of it.
 
-The tool uses the agent channel. For example, the checkout call with `picks: [2]` returns the same content as `./shr --app apps/fire-drill/checkout.shr play --agent --brief 2`, with the run serialized as `runJson`. The tool records no per-thread progress outside its response. The private trace summary contains the number of decisions and whether the exercise ended.
+The tool uses the agent channel. For example, the checkout call with `picks: [2]` returns the same content as `./frag --app apps/fire-drill/checkout.shr play --agent --brief 2`, with the run serialized as `runJson`. The tool records no per-thread progress outside its response. The private trace summary contains the number of decisions and whether the exercise ended.
 
 A fair practice run gives the actor this tool alone. Access to the source tree, answer scripts or seed would reveal later evidence. The included fixtures are intended for teaching. The tests exercise the adapter locally and do not measure Junior’s judgment on real conversations.
 

@@ -9,8 +9,8 @@ engine=${WORKERD_BIN:-workerd}
 mkdir -p target
 work=$(mktemp -d "$PWD/target/incident-portable.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-export SHRAPNEL_WASM=${SHRAPNEL_WASM:-$(./shr host-runtime)}
-cli=${SHRAPNEL_BIN:-./shr}
+export SHRAPNEL_WASM=${SHRAPNEL_WASM:-$(./frag host-runtime)}
+cli=${SHRAPNEL_BIN:-./frag}
 ./junior incident --json --out "$work/case" >"$work/result.json"
 node --input-type=module - "$work/result.json" <<'NODE' >"$work/pins.json"
 import {readFileSync} from 'node:fs';

@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {projectTrace} from '../examples/junior-trace.mjs';
 
 const exec = promisify(execFile);
-const bin = resolve('target/debug/shrapnel');
+const bin = resolve('target/debug/frag');
 const covered = {needs_deployment:false,needs_ownership:false,needs_timing:false};
 
 test('a killed driver leaves a separate checkpoint and resumes only the unanswered request',

@@ -4,7 +4,7 @@
 
 ## Install
 
-`wasm` is a trusted host runtime built with `./shr host-runtime`. It must support operation 9. `authorize(ctx, signal)` runs on every call. It resolves the tenant, principal and thread from `ctx`, never from tool input or the Sentry event, and returns the assignment or `undefined` to deny:
+`wasm` is a trusted host runtime built with `./frag host-runtime`. It must support operation 9. `authorize(ctx, signal)` runs on every call. It resolves the tenant, principal and thread from `ctx`, never from tool input or the Sentry event, and returns the assignment or `undefined` to deny:
 
 ~~~js
 {

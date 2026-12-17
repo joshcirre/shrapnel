@@ -25,7 +25,7 @@ node --test tests/player.mjs
 
 This regenerates the checked-in `site/index.html` so a static host can publish the repository with a blank build command. Include that file in the same change as the source. The Node test compares every checkpoint in the package with the native CLI. Node is a verification tool only.
 
-For another program, use `./shr --app path/to/app.shr pack --out target/app.html`. Add `--with path/to/another.shr` for another workspace in the same file. Each workspace must have a unique name. Optional data lives in a matching `.seed.json` file. Use `--serve --port 7316` to preview on loopback.
+For another program, use `./frag --app path/to/app.shr pack --out target/app.html`. Add `--with path/to/another.shr` for another workspace in the same file. Each workspace must have a unique name. Optional data lives in a matching `.seed.json` file. Use `--serve --port 7316` to preview on loopback.
 
 ## Cloudflare Workers
 

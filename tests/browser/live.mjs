@@ -253,6 +253,12 @@ test('two identically labelled forms retain only edits for the same record', asy
   await visible(agent,'Ticket #43');
   await fits(agent);
   await audit(agent);
+  await click(lead,'View Shrapnel');
+  await click(lead,'Drills');
+  assert.match(await lead.locator('.source').textContent(),/drill "A teammate/);
+  await click(lead,'Page');
+  assert.match(await lead.locator('.source').textContent(),/^page "Triage":/);
+  await click(lead,'Close');
   assert.equal(await urgent(agent).first().inputValue(),'false');
   assert.equal(await urgent(agent).last().inputValue(),'true');
   await click(agent,'Assign ticket');

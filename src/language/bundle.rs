@@ -12,9 +12,9 @@ fn ident(s: &str) -> bool {
     identifier_token(s) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-pub(super) struct Bundle {
-    pub source: String,
-    pub lines: Vec<(String, usize)>,
+pub struct Bundle {
+    pub(super) source: String,
+    pub(super) lines: Vec<(String, usize)>,
 }
 
 pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
@@ -33,6 +33,12 @@ pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
         bundled.push_str(text);
         bundled.push('\n');
     };
+    // Old checkpoint payloads contain unindented module wrappers. For an
+    // indented app, preserve the import's column so it cannot escape a block.
+    let layout = source
+        .lines()
+        .find_map(|line| line.split("//").next()?.split_whitespace().next())
+        == Some("app");
     for (n, line) in source.lines().enumerate() {
         let code = line.split("//").next().unwrap().trim();
         if let Some(name) = code.strip_prefix("import ") {
@@ -47,7 +53,12 @@ pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
                 "Module must live beside the app"
             );
             let text = std::fs::read_to_string(&file)?;
-            emit(path, n + 1, &format!("module {name} {{"));
+            let indent = if layout {
+                &line[..line.len() - line.trim_start().len()]
+            } else {
+                ""
+            };
+            emit(path, n + 1, &format!("{indent}module {name} {{"));
             for (index, line) in text.lines().enumerate() {
                 emit(&file, index + 1, line);
             }

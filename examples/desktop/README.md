@@ -11,7 +11,7 @@ SHRAPNEL_DIST_BIN="$(command -v shrapnel)" ./examples/desktop/build.sh
 open "target/desktop/Fire Drill.app"
 ~~~
 
-If building from source, run `./shr dist` followed by `./examples/desktop/build.sh`. Supply a fresh output directory as the first argument for a second build. The script does not overwrite an existing app, invoke a Developer ID or submit anything to Apple.
+If building from source, run `./frag dist` followed by `./examples/desktop/build.sh`. Supply a fresh output directory as the first argument for a second build. The script does not overwrite an existing app, invoke a Developer ID or submit anything to Apple.
 
 The build runs an offscreen test in a temporary WebKit data store. It creates a duplicate charge, rewinds, chooses reconciliation, verifies the second run and reloads the window. You can repeat it with the following command.
 

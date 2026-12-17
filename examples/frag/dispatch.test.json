@@ -1,0 +1,48 @@
+{
+  "call": {
+    "action": "assign",
+    "args": {
+      "id": 1
+    },
+    "channel": "cli"
+  },
+  "answers": [
+    {
+      "request": {
+        "args": {
+          "title": "The checkout times out"
+        },
+        "effect": "Model.suggest",
+        "instruction": "Pick a teammate.",
+        "provider": "model",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "step": 1
+      },
+      "value": {
+        "name": "Maya"
+      }
+    }
+  ],
+  "wait": {
+    "args": {
+      "name": "Maya"
+    },
+    "effect": "Review.approve",
+    "provider": "approval",
+    "schema": {
+      "type": "boolean"
+    },
+    "step": 2
+  }
+}

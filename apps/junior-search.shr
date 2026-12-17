@@ -1,0 +1,40 @@
+// The local host selects the repository, commit, paths and trusted readers.
+// A recording carries locations, never the working tree or source snippets.
+workspace JuniorSearch {
+  struct Target {
+    revision: Text, paths: Vec<Text>, extension: Text, limit: Int
+  }
+  struct Hit { path: Text, line: Int, enclosing: Text }
+  struct Matches { revision: Text, reader: Text, hits: Vec<Hit>, limited: Bool }
+  enum Problem { WrongRevision, TooManyHits }
+
+  effect Repo.search(target: Target, literal: Text) -> Matches
+  effect Rust.references(target: Target, symbol: Text) -> Matches
+  effect Review.inspect(target: Target, literal: Text, reports: Vec<Matches>) -> Bool
+
+  provide {
+    Repo.search: read "repo.search/v1",
+    Rust.references: read "rust.references/v1",
+    Review.inspect: approval
+  }
+
+  fn checked(target: Target, report: Matches) -> Matches fails { Problem } {
+    if report.revision != target.revision { fail Problem.WrongRevision }
+    if len(report.hits) > target.limit { fail Problem.TooManyHits }
+    return report
+  }
+
+  expose cli
+  workflow investigate(target: Target, literal: Text, symbol: Text)
+    needs { Repo.search, Rust.references, Review.inspect } fails { Problem } {
+    let text = await Repo.search(target, literal)
+    let found = checked(target, text)
+    if symbol != "" {
+      let refs = await Rust.references(target, symbol)
+      let candidates = checked(target, refs)
+      let reviewed = await Review.inspect(target, literal, [found, candidates])
+    } else {
+      let reviewed = await Review.inspect(target, literal, [found])
+    }
+  }
+}

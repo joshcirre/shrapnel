@@ -29,7 +29,7 @@ cmp "$work/native.shrun" "$work/copy/linux.shrun"
 echo "Native and offline Linux saved identical CompareParent reviews. The original is unchanged."
 
 # Start the Worker at the decision point saved by Linux. No host imports.
-cp "$(./shr host-runtime)" "$work/shrapnel.wasm"
+cp "$(./frag host-runtime)" "$work/shrapnel.wasm"
 cp integrations/junior/host.mjs integrations/junior/portable.worker.mjs "$work/"
 cat >"$work/proof.capnp" <<'CONFIG'
 using Workerd = import "/workerd/workerd.capnp";

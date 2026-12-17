@@ -2,14 +2,16 @@
 
 Junior investigated a real failing GitHub check. The machine that ran Junior is gone. You have the saved evidence. Can you try a different diagnosis without fetching the logs or paying for another model call?
 
-Use the commands below after installation. If you unpacked the archive directly, use its full path to `shrapnel` instead. Work in an empty directory. The first three exercises require no account, model, network or language toolchain.
+Use the commands below after installation. If you unpacked the archive directly, use its full path to `frag`. Work in an empty directory. The first three exercises require no account, model, network or language toolchain.
+
+Try `frag boom` to see a missing shard restored from a saved repair. Then run `frag test --flak` for all 78 recovery checks. These work anywhere, including an empty directory. Use `--no-emoji` for plain terminal output.
 
 ## 1. Try two plans using the same evidence
 
 ~~~sh
-shrapnel doctor
-shrapnel demo --save compare.shrun
-shrapnel demo --try isolate --save isolate.shrun
+frag doctor
+frag demo --save compare.shrun
+frag demo --try isolate --save isolate.shrun
 ~~~
 
 Junior wanted to measure the timing of a flaky test. Your first alternative compares the commit with its parent. Your second runs the test in isolation. Each command reuses two recorded GitHub observations and substitutes a choice at the model step. Both stop for review. Neither runs a test against GitHub.
@@ -19,8 +21,8 @@ Junior wanted to measure the timing of a flaky test. Your first alternative comp
 Copy `compare.shrun` to another machine running this alpha, or keep working here.
 
 ~~~sh
-shrapnel recover compare.shrun --through 2
-shrapnel recover compare.shrun --expect-digest bbf2b5f77d9a4915866bc594aaa4e9764ca884093116d666265833c42420b1be
+frag recover compare.shrun --through 2
+frag recover compare.shrun --expect-digest bbf2b5f77d9a4915866bc594aaa4e9764ca884093116d666265833c42420b1be
 ~~~
 
 At step two the next request is `Model.plan`. The full recording includes your choice and stops at approval. The original investigation is unchanged.
@@ -28,23 +30,23 @@ At step two the next request is `Model.plan`. The full recording includes your c
 ## 3. Change the agent
 
 ~~~sh
-shrapnel new my-agent --template agent
+frag new my-agent --template agent
 cd my-agent
-shrapnel test
-shrapnel playback app.test.json --through 2 --answer '{"experiment":"Isolate"}'
+frag test
+frag playback app.test.json --through 2 --answer '{"experiment":"Isolate"}'
 ~~~
 
-Change the text returned for `TraceTiming` in `app.shr`. Run `shrapnel test` again. The test catches a changed review even if the code still type-checks. Restore the text to get a passing test.
+Change the text returned for `TraceTiming` in `app.shr`. Run `frag test` again. The test catches a changed review even if the code still type-checks. Restore the text to get a passing test.
 
 ## 4. See a patch fix a failing check
 
-In a fresh directory, reopen a separate JavaScript repair with a deliberately missing block. Inspect the proposed edit before approving it on the disposable copy.
+In a fresh directory, reopen a saved JavaScript repair with one missing shard. Inspect the proposed edit before approving it on the disposable copy.
 
 ~~~sh
-shrapnel recover --demo --out junior.sqlite
-shrapnel --app junior.sqlite export-files --out before
-shrapnel --app junior.sqlite resume 1 --step 3 true
-shrapnel --app junior.sqlite export-files --out after
+frag recover --demo --out junior.sqlite
+frag --app junior.sqlite export-files --out before
+frag --app junior.sqlite resume 1 --step 3 true
+frag --app junior.sqlite export-files --out after
 diff -u before/alerts.mjs after/alerts.mjs
 ~~~
 

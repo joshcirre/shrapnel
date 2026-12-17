@@ -25,7 +25,10 @@ fn main() -> anyhow::Result<()> {
         std::env::var("TARGET")?
     );
     #[cfg(feature = "native")]
-    runtimes()?;
+    {
+        runtimes()?;
+        test_runner_id()?;
+    }
     #[cfg(feature = "embed")]
     embed()?;
     Ok(())
@@ -104,5 +107,58 @@ fn embed() -> anyhow::Result<()> {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("embedded.shr"), app.source)?;
     fs::write(out.join("embedded.seed.json"), data)?;
+    Ok(())
+}
+
+// Hash the test runner once when building it. Reading a multi-megabyte binary
+// on every affected run costs more than testing many small workspaces.
+#[cfg(feature = "native")]
+fn test_runner_id() -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::{env, fs, path::Path, process::Command};
+
+    fn add(hash: &mut Sha256, path: &Path) -> anyhow::Result<()> {
+        if path.is_dir() {
+            let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                if entry.file_type()?.is_dir()
+                    || entry.path().extension().is_some_and(|ext| ext == "rs")
+                {
+                    add(hash, &entry.path())?;
+                }
+            }
+        } else {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update(Sha256::digest(fs::read(path)?));
+        }
+        Ok(())
+    }
+
+    let mut hash = Sha256::new();
+    for path in ["src", "build.rs", "Cargo.lock", "Cargo.toml"] {
+        println!("cargo:rerun-if-changed={path}");
+        add(&mut hash, Path::new(path))?;
+    }
+    let rustc = Command::new(env::var_os("RUSTC").unwrap())
+        .arg("-vV")
+        .output()?;
+    anyhow::ensure!(rustc.status.success(), "Failed to identify rustc");
+    hash.update(rustc.stdout);
+    for key in [
+        "TARGET",
+        "PROFILE",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_FEATURE_EMBED",
+        "CARGO_FEATURE_CLOUD",
+    ] {
+        hash.update(env::var_os(key).unwrap_or_default().as_encoded_bytes());
+        hash.update([0]);
+    }
+    fs::write(
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join("test-runner"),
+        hash.finalize(),
+    )?;
     Ok(())
 }

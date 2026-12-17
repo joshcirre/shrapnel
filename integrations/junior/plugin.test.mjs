@@ -48,7 +48,7 @@ test('Junior can run every supplied example in the same artifact as a person',as
       let frame = await invoke({exercise});
       for (const decision of run.steps) {
         const path = root+'apps/fire-drill/'+exercise.toLowerCase()+'.shr';
-        const cli = JSON.parse(execFileSync(root+'target/debug/shrapnel',
+        const cli = JSON.parse(execFileSync(root+'target/debug/frag',
           ['--app',path,'play','--agent',...picks.map(String)]));
         const next = cli.choices.findIndex(c=>c.decision.action === decision.action &&
           Object.entries(c.decision.args || {}).every(([key,value]) => decision.args[key] === value));

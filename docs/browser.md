@@ -25,14 +25,14 @@ workspace Playground {
 With the [standalone compiler](hosting.md#a-single-executable-for-local-use-and-packaging) on your PATH, run these commands next to the file.
 
 ```sh
-shrapnel --app editor.shr check
-shrapnel --app editor.shr site --out public
+frag --app editor.shr check
+frag --app editor.shr site --out public
 ```
 
 Or try the [included example](../examples/browser/editor.shr) from a checkout with Rustup and a C toolchain.
 
 ```sh
-./shr --app examples/browser/editor.shr site --out target/editor
+./frag --app examples/browser/editor.shr site --out target/editor
 ```
 
 Open `portable/index.html` inside the output directory. Click **Edit the example**, change `title "Try Shrapnel"` to `title missing` and press **Check code**. The compiler points to the unknown value. **Reset** restores the source. The editor checks one file in a fresh WebAssembly instance. It never executes edits or replaces the live site. Save your file and build again to publish a change.
@@ -49,15 +49,15 @@ recovery "incident" agent "Junior"
   omit 3
 ~~~
 
-Use a dedicated screen for recovery. The digest is the SHA-256 of the original payload. The zero-based index names the data block to omit. The site build requires an explicitly supplied public checkpoint. A different digest, invalid block or recording that does not stop at approval fails the build.
+Use a dedicated screen for recovery. The digest is the SHA-256 of the original payload. The zero-based index names the data shard to omit. The site build requires an explicitly supplied public checkpoint. A different digest, invalid shard or recording that does not stop at approval fails the build.
 
 ~~~sh
-./shr --app website/home.shr site --out target/recovery-site \
+./frag --app website/home.shr site --out target/recovery-site \
   --checkpoint examples/on-call/review.shrun --checks examples/on-call \
   --lab website/lab.shr
 ~~~
 
-The example uses 11 blocks. The build supports 2–64 blocks and 1–16 model replies before approval. It publishes the damaged file at `/example.shrun` and recovered agent source at `/agent.shr.txt`. Removing a block **does not hide any data**. Only use public fixtures. See the [checkpoint format and limits](recovery.md#what-survives).
+The example uses 11 data shards. The build supports 2–64 data shards and 1–16 model replies before approval. It publishes the damaged file at `/example.shrun` and recovered agent source at `/agent.shr.txt`. The remaining shards can reconstruct the missing data. Only use public fixtures. See the [checkpoint format and limits](recovery.md#what-survives).
 
 `--checks` enables a specific two-file JavaScript test. The compiler verifies the original, expected and test bytes against the recovered states. The reviewed test module must export `check()` returning rows of `{errors, expected, actual}`. Only these static modules run online. The browser never executes arbitrary checkpoint text. Without the modules the last step is the saved review.
 
@@ -68,7 +68,7 @@ The example uses 11 blocks. The build supports 2–64 blocks and 1–16 model re
 Use `--project` once per public program. Each mapping gives a directory URL and the path to a Shrapnel screen. Repeat a URL to put several screens in the same player. The first screen opens by default.
 
 ```sh
-./shr --app examples/browser/editor.shr site --out target/showcase \
+./frag --app examples/browser/editor.shr site --out target/showcase \
   --project /tickets/=apps/box-office.shr \
   --project /incidents/=apps/fire-drill/checkout.shr \
   --project /incidents/=apps/fire-drill/handoff.shr
@@ -85,7 +85,7 @@ The [gallery](https://shrapnel-lang.pages.dev/demos/) uses [demos.shr](../websit
 Use `--practice` for a screen with proposals, reviews and a session history. A visitor can try the agent and reviewer roles in a single tab. The [shipping desk](https://shrapnel-lang.pages.dev/compare/try/) is one example.
 
 ```sh
-./shr --app examples/browser/editor.shr site --out target/practice \
+./frag --app examples/browser/editor.shr site --out target/practice \
   --practice /shipping/=website/shipping.shr \
   --practice-recordings /shipping/=website/shipping.recordings.json
 ```
@@ -103,8 +103,8 @@ Use `--session-wasm` to supply the sessions runtime explicitly. The [standalone 
 [Palette](../examples/browser/palette.shr) uses one saved answer and a second possible color. Its [workflow](../examples/browser/picker.shr) waits for a review before saving a swatch in preview. The example uses a scripted answer so that anyone can reproduce it.
 
 ```sh
-./shr --app examples/browser/palette.shr check
-./shr --app examples/browser/palette.shr site --out target/palette
+./frag --app examples/browser/palette.shr check
+./frag --app examples/browser/palette.shr site --out target/palette
 ```
 
 Open `target/palette/portable/index.html`. Approve Mint, then try Cobalt. The interpreter rejects the old approval because the swatch has changed. The original run is still there. The confirmation happens in preview and makes no external write.
@@ -149,8 +149,8 @@ To reproduce it locally, run these commands from the repo root. They change a co
 ```sh
 mkdir -p target
 sed 's/return "#identity"/return "#checkout"/' website/incident.shr > target/wrong-channel.shr
-./shr --app website/incident.shr playback website/incident.run.json --compare target/wrong-channel.shr
-./shr --app website/incident.shr playback website/incident.run.json --compare website/incident.shr
+./frag --app website/incident.shr playback website/incident.run.json --compare target/wrong-channel.shr
+./frag --app website/incident.shr playback website/incident.run.json --compare website/incident.shr
 ```
 
 The first comparison returns `matches: false`. The original channel is in `original.args.channel` and the new channel in `wait.args.channel`. The second returns `matches: true`. A changed draft is a successful comparison, so a test script should inspect `matches`. Both runs reuse three answers and stop before approval. A changed model request, an extra effect before review or a missing review fails the command. The candidate must keep the same tables and type definitions. It uses the original seed and permissions.
@@ -207,7 +207,7 @@ prompt "project" {
 
 ## Build a playable cube without a recording
 
-Save this page as `keys.shr` beside [melody.shr](../website/melody.shr) and [assets/shrapnel.svg](../website/assets/shrapnel.svg). Run `./shr --app keys.shr site --out target/keys`. This example uses the default styles.
+Save this page as `keys.shr` beside [melody.shr](../website/melody.shr) and [assets/shrapnel.svg](../website/assets/shrapnel.svg). Run `./frag --app keys.shr site --out target/keys`. This example uses the default styles.
 
 ```text
 workspace MusicBox {
@@ -230,7 +230,7 @@ workspace MusicBox {
 
 An instrument is a Shrapnel app. Its agent screen offers one form with an `Int` field called `block` until the score is full. For each chosen block it returns `Note` evidence with the block ID (1–729) and a MIDI pitch (21–108). Set `beats` from 2 to 16. The optional `demo` names a complete example of distinct blocks. The compiler tests the form, the ends of the grid and every beat of that example before building the page.
 
-The browser maps pointer or keyboard input to blocks, draws the cube and plays the pitches. Removing a note replays the later choices on a shorter run. Rewind retains the previous take for comparison. A share link contains only the ordered block IDs, so a recipient starts silently. The downloaded run includes its fingerprint and can be replayed using `shrapnel --app melody.shr play --agent --brief --from melody.json`.
+The browser maps pointer or keyboard input to blocks, draws the cube and plays the pitches. Removing a note replays the later choices on a shorter run. Rewind retains the previous take for comparison. A share link contains only the ordered block IDs, so a recipient starts silently. The downloaded run includes its fingerprint and can be replayed using `frag --app melody.shr play --agent --brief --from melody.json`.
 
 ## Add only the controls you need
 
@@ -255,4 +255,4 @@ Use a fresh output directory or one produced by the same site. A build refuses u
 - **Offline** — share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
 - **With scripts disabled** — the static screen and fallback links remain. Use [`page`](../website/README.md#compile-your-own-page) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
 
-The [generator](../src/site/bridge.rs) selects [shared JavaScript controls](../src/browser) for browser events, the DOM, canvas, audio, timing, clipboard and file downloads. Application data travels in a separate inert HTML template. A new kind of browser control requires a framework implementation. The declaration has no way to inject arbitrary scripts. A standalone `shrapnel` binary carries the generator, controls and interpreter. You need neither Node nor a package manager to build a site.
+The [generator](../src/site/bridge.rs) selects [shared JavaScript controls](../src/browser) for browser events, the DOM, canvas, audio, timing, clipboard and file downloads. Application data travels in a separate inert HTML template. A new kind of browser control requires a framework implementation. The declaration has no way to inject arbitrary scripts. A standalone `frag` binary carries the generator, controls and interpreter. You need neither Node nor a package manager to build a site.

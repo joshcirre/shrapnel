@@ -39,7 +39,7 @@ test('the example printed in the screen guide builds and replays outside Fire Dr
   const dir = mkdtempSync(resolve(tmpdir(),'shrapnel-counter-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
   const app = resolve(dir,'counter.shr');
-  const build = (...args) => JSON.parse(execFileSync('target/debug/shrapnel',['--app',app,...args]));
+  const build = (...args) => JSON.parse(execFileSync('target/debug/frag',['--app',app,...args]));
   writeFileSync(app,fenced('text'));
   writeFileSync(resolve(dir,'counter.seed.json'),fenced('json'));
   assert.deepEqual(build('check').verified_examples,['Two clicks']);
@@ -65,7 +65,7 @@ for (const app of manifest.apps) {
       const steps = frame.run.steps;
       assert.ok(steps.length <= 4);
       const args = steps.map(x => x.action + (x.args ? '=' + JSON.stringify(x.args) : ''));
-      const cli = execFileSync('target/debug/shrapnel',['--app',script,'play','--agent', ...args]);
+      const cli = execFileSync('target/debug/frag',['--app',script,'play','--agent', ...args]);
       assert.deepEqual(frame,JSON.parse(cli.toString()));
       assert.deepEqual(first,call(1,{run:frame.run,at:0}));
       if (frame.choices.length === 0) endings++;
@@ -134,7 +134,7 @@ test('typed forms and selected evidence survive a WebAssembly round trip', () =>
     assert.deepEqual(end,call(op,{picks:[1,1],submissions}));
     assert.match(call(op,{picks:[1],submissions}).error,/one submission/);
     assert.match(call(op,{picks:[1,1],submissions,fields:answer}).error,/one submission/);
-    assert.deepEqual(end.run,JSON.parse(execFileSync('target/debug/shrapnel',
+    assert.deepEqual(end.run,JSON.parse(execFileSync('target/debug/frag',
       ['--app',app,'play','--agent','1='+JSON.stringify(answer),'1={"team":"Identity","urgent":true}'])).run);
   }
 });

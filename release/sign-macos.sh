@@ -9,7 +9,7 @@ release/sign-macos.sh verify BINARY
 release/sign-macos.sh sign BINARY NEW_DIRECTORY 'Developer ID Application: Name (TEAMID)'
 release/sign-macos.sh submit-to-apple SIGNED_BINARY KEYCHAIN_PROFILE
 
-Sign copies a binary to NEW_DIRECTORY/shrapnel. It contacts Apple's timestamp service.
+Sign copies a binary to NEW_DIRECTORY/frag. It contacts Apple's timestamp service.
 Only submit-to-apple uploads a zip to Apple. Use a preconfigured notarytool profile.
 HELP
 }
@@ -40,7 +40,7 @@ case "$1" in
     sign)
         case "$4" in "Developer ID Application: "?*) ;; *) signing_fail 'Specify a Developer ID Application identity.' ;; esac
         mkdir "$3"
-        dest=$(cd "$3" && pwd)/shrapnel
+        dest=$(cd "$3" && pwd)/frag
         cp "$binary" "$dest"
         codesign --force --timestamp --options runtime --identifier com.joshcirre.shrapnel --sign "$4" "$dest"
         verify_developer_id "$dest"
