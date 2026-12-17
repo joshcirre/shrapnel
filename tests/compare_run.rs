@@ -106,6 +106,93 @@ fn side(result: &Value, name: &str) -> (Value, Value, Value) {
 }
 
 #[test]
+fn candidate_depth_is_a_located_error_and_independent_statements_still_compile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = checkpoint(tmp.path(), ORIGINAL, "Captured", None);
+    let n = 64;
+    let check = |body: String, issue: &str| {
+        let source =
+            format!("workspace Example {{\n expose cli\n action check() {{\n{body}\n}}\n}}");
+        let error = format!("{:#}", compare(&saved, &source).unwrap_err());
+        assert!(error.contains(issue) && error.contains("Line 4"), "{error}");
+    };
+    check(
+        format!("let value = {}true{}", "(".repeat(n), ")".repeat(n)),
+        "nesting",
+    );
+    check(format!("let value = {}true", "not ".repeat(n)), "nesting");
+    check(
+        format!("let value = {}1", "1 + ".repeat(n)),
+        "Operator chain",
+    );
+    check(
+        format!("{}{}", "if true { ".repeat(n), " }".repeat(n)),
+        "nesting",
+    );
+    check(
+        format!("{}if true {{}}", "if true {} else ".repeat(n)),
+        "nesting",
+    );
+    check(
+        format!("let value = {}", "a.".repeat(n) + "b"),
+        "Field path",
+    );
+    let types = format!(
+        "workspace Example {{ struct Items {{ data: {}Int{} }} }}",
+        "Vec<".repeat(n),
+        ">".repeat(n)
+    );
+    assert!(format!("{:#}", compare(&saved, &types).unwrap_err()).contains("nesting"));
+    let text = format!("{}{}", "(".repeat(n), ")".repeat(n));
+    let body = format!(
+        "// {text}\nlet message = \"{text}\"\n{}{}",
+        "if (true) {}\n".repeat(n),
+        FAULT
+    );
+    assert_eq!(
+        compare(&saved, &ORIGINAL.replace(FAULT, &body)).unwrap()["matches"],
+        true
+    );
+}
+
+#[test]
+fn a_comparison_limit_never_invalidates_an_installed_program_or_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let old = ORIGINAL.replace(FAULT, &format!("let sum = {}1\n{FAULT}", "1 + ".repeat(54)));
+    let saved = checkpoint(tmp.path(), &old, "Captured", None);
+    // Installed code can still run, reopen and serve as evidence for a patch.
+    saved.recover(Some(&saved.digest), None).unwrap();
+    assert_eq!(compare(&saved, &fixed()).unwrap()["verified"], true);
+    rejects(&saved, &old, "Operator chain");
+}
+
+#[test]
+fn combined_expression_and_call_depth_is_checked_before_candidate_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let saved = checkpoint(tmp.path(), ORIGINAL, "Captured", None);
+    let chain = " and true".repeat(32);
+    let grouped = format!("let check = ((true{chain}){chain}){chain}\n{FAULT}");
+    rejects(
+        &saved,
+        &ORIGINAL.replace(FAULT, &grouped),
+        "Candidate evaluation",
+    );
+
+    // Each helper is small. A shallow reference to the same function must
+    // not exclude a longer path through it from the check.
+    let mut helpers = "fn step0() -> Decision { return Decision.Charge }\n".to_owned();
+    for i in 1..=40 {
+        helpers += &format!("fn step{i}() -> Decision {{ return step{}() }}\n", i - 1);
+    }
+    helpers += "fn decide";
+    let source = ORIGINAL.replace("fn decide", &helpers);
+    let short = source.replace(FAULT, "let saved = step0() return step5()\n");
+    let long = source.replace(FAULT, "let saved = step0() return step40()\n");
+    rejects(&saved, &long, "Candidate evaluation");
+    assert_eq!(compare(&saved, &short).unwrap()["matches"], true);
+}
+
+#[test]
 fn the_fix_changes_the_review_and_intents_over_recorded_nonseed_tables() {
     let tmp = tempfile::tempdir().unwrap();
     let charge = json!([{"preview":true,"effect":"Payments.charge","args":{"id":7,"cents":4800}}]);

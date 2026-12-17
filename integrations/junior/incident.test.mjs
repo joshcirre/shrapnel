@@ -334,6 +334,23 @@ test('excessive nesting produces a diagnostic and the next comparison still work
   assert.equal((await run()).candidate.chargeCents, 0);
 });
 
+test('Wasm checks the whole candidate call path without limiting older recordings', () => {
+  const grant = assignment();
+  const links = ' and true'.repeat(32);
+  const grouped = original.replace(fault, '((true' + links + ')' + links + ')' + links);
+  assert.throws(() => host.compare(grant, grouped), /Candidate evaluation/);
+  let helpers = 'fn test0() -> Bool { return true }\n';
+  for (let i = 1; i <= 40; i++) helpers += `fn test${i}() -> Bool { return test${i - 1}() }\n`;
+  const long = original.replace('fn decide', helpers + 'fn decide').replace(fault, 'test40()');
+  assert.throws(() => host.compare(grant, long), /Candidate evaluation/);
+
+  const historical = original.replace(fault, 'false' + ' or false'.repeat(54));
+  const recorded = record(historical, { id: 42, cents: 4800, status: 'Captured' });
+  assert.equal(host.compare(recorded, patched).candidate.wait.args.decision, 'Reconcile');
+  assert.throws(() => host.compare(grant, historical), /Operator chain/);
+  assert.equal(host.compare(grant, patched).candidate.wait.args.decision, 'Reconcile');
+});
+
 test('a write before approval is visible even when it leaves the final projection unchanged', async () => {
   const grant = assignment();
   const candidate = patched.replace('let approved = await', 'orders.update(id, state: "Paid")\n    let approved = await');

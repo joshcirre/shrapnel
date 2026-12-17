@@ -9,50 +9,6 @@ use std::{
 const ARG: &str = r#"{"id":42}"#;
 const REC: &str = r#"{"team":"Identity","evidence":["Invalid token"]}"#;
 
-#[test]
-fn deeply_nested_syntax_is_a_located_error_and_independent_statements_still_compile() {
-    let n = 64;
-    let check = |body: String, issue: &str| {
-        let source =
-            format!("workspace Example {{\n expose cli\n action check() {{\n{body}\n}}\n}}");
-        let error = format!("{:#}", compile(&source).unwrap_err());
-        assert!(error.contains(issue) && error.contains("Line 4"), "{error}");
-    };
-    check(
-        format!("let value = {}true{}", "(".repeat(n), ")".repeat(n)),
-        "nesting",
-    );
-    check(format!("let value = {}true", "not ".repeat(n)), "nesting");
-    check(
-        format!("let value = {}1", "1 + ".repeat(n)),
-        "Operator chain",
-    );
-    check(
-        format!("{}{}", "if true { ".repeat(n), " }".repeat(n)),
-        "nesting",
-    );
-    check(
-        format!("{}if true {{}}", "if true {} else ".repeat(n)),
-        "nesting",
-    );
-    check(
-        format!("let value = {}", "a.".repeat(n) + "b"),
-        "Field path",
-    );
-    let types = format!(
-        "workspace Example {{ struct Items {{ data: {}Int{} }} }}",
-        "Vec<".repeat(n),
-        ">".repeat(n)
-    );
-    assert!(format!("{:#}", compile(&types).unwrap_err()).contains("nesting"));
-    let text = format!("{}{}", "(".repeat(n), ")".repeat(n));
-    let ordinary = format!(
-        "workspace Example {{ expose cli action check() {{ // {text}\nlet message = \"{text}\"\n{} }} }}",
-        "if (true) {}\n".repeat(n)
-    );
-    compile(&ordinary).unwrap();
-}
-
 struct Lab {
     root: tempfile::TempDir,
     app: PathBuf,

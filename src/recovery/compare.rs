@@ -1,9 +1,11 @@
 //! Run an explicit candidate program over a verified checkpoint's original
 //! tables and exact recorded replies, then project one approval in memory on
 //! both sides. Nothing is approved, written, delivered or asked for.
+mod depth;
+
 use super::{Checkpoint, Image};
 use crate::{
-    language::{Names, Program, compile},
+    language::{Names, Program, compile_candidate},
     runtime::{Answer, Effect, Execution, Observation, Wait},
 };
 use anyhow::{Context, Result, ensure};
@@ -166,8 +168,9 @@ impl Checkpoint {
             image.wait.provider == "approval",
             "The checkpoint must stop at a review"
         );
-        let candidate_program = compile(candidate)?;
+        let candidate_program = compile_candidate(candidate)?;
         contract(&recovered.program, &candidate_program)?;
+        depth::check(&candidate_program, &image.entry.call.action)?;
         // The candidate never gains a capability from its own declarations.
         let grants = recovered.program.grants();
         let original = image.project(

@@ -239,11 +239,18 @@ struct Parser<'a> {
     words: Vec<(usize, &'a str, usize)>,
     pos: usize,
     module: String,
+    source_kind: SourceKind,
     nesting: usize,
 }
 
-// Recursive descent must fail with a source location before exhausting the
-// native or Wasm stack. Count syntax, never braces in comments or strings.
+// Applying candidate limits to the installed program would also change
+// which historical checkpoints can be opened by an upgraded runtime.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceKind {
+    Application,
+    Candidate,
+}
+
 const MAX_NESTING: usize = 48;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -264,7 +271,12 @@ impl std::fmt::Display for Location {
 }
 
 pub fn compile(source: &str) -> Result<Program> {
-    compile_mapped(source, &[])
+    compile_mapped(source, &[], SourceKind::Application)
+}
+
+#[cfg(any(feature = "native", feature = "playback"))]
+pub(crate) fn compile_candidate(source: &str) -> Result<Program> {
+    compile_mapped(source, &[], SourceKind::Candidate)
 }
 
 fn qualified(name: &str, field: &str) -> String {
@@ -286,7 +298,11 @@ fn skip_space(input: &str) -> &str {
     }
 }
 
-fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
+fn compile_mapped(
+    source: &str,
+    lines: &[(String, usize)],
+    source_kind: SourceKind,
+) -> Result<Program> {
     let source_lines: Vec<_> = source.lines().collect();
     let locate = |line: usize, byte: usize| {
         let code = source_lines.get(line - 1).copied().unwrap_or_default();
@@ -348,6 +364,7 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
         words,
         pos: 0,
         module: String::new(),
+        source_kind,
         nesting: 0,
     };
     let mut program = parser
@@ -377,6 +394,9 @@ fn compile_mapped(source: &str, lines: &[(String, usize)]) -> Result<Program> {
 
 impl<'source> Parser<'source> {
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.source_kind == SourceKind::Application {
+            return parse(self);
+        }
         ensure!(
             self.nesting < MAX_NESTING,
             "Syntax nesting exceeds {MAX_NESTING} levels. Split this into smaller expressions or functions."
@@ -559,7 +579,7 @@ pub fn compile_file(path: &std::path::Path) -> Result<Program> {
         return compile(include_str!(concat!(env!("OUT_DIR"), "/embedded.shr")));
     }
     let file = bundle::read(path)?;
-    compile_mapped(&file.source, &file.lines)
+    compile_mapped(&file.source, &file.lines, SourceKind::Application)
 }
 
 #[cfg(feature = "native")]

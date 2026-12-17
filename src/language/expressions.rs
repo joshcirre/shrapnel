@@ -39,10 +39,6 @@ impl<'a> ContextTypes<'a> {
         if let Some(ty) = self.scope.get(key) {
             return Ok(ty.clone());
         }
-        ensure!(
-            key.split('.').take(MAX_NESTING + 1).count() <= MAX_NESTING,
-            "Field path exceeds {MAX_NESTING} levels"
-        );
         let (parent, field) = key
             .rsplit_once('.')
             .with_context(|| format!("Unknown value {key}"))?;
@@ -57,6 +53,14 @@ impl<'a> ContextTypes<'a> {
 }
 
 impl Parser<'_> {
+    fn reference(&mut self, cx: &ContextTypes, key: &str, start: usize) -> Result<Kind> {
+        if self.source_kind == SourceKind::Candidate && key.split('.').nth(MAX_NESTING).is_some() {
+            self.pos = start;
+            bail!("Field path exceeds {MAX_NESTING} levels");
+        }
+        cx.resolve(key).inspect_err(|_| self.pos = start)
+    }
+
     pub(super) fn dotted(&mut self) -> Result<String> {
         let name = self.identifier()?;
         if !self.eat(".") {
@@ -155,7 +159,7 @@ impl Parser<'_> {
             }
             operators += 1;
             ensure!(
-                operators <= MAX_NESTING,
+                self.source_kind != SourceKind::Candidate || operators <= MAX_NESTING,
                 "Operator chain exceeds {MAX_NESTING} operators. Use a local binding."
             );
             let op = self.take()?;
@@ -226,7 +230,7 @@ impl Parser<'_> {
             let mut parts = vec![];
             while let Some((prefix, tail)) = text.split_once('{') {
                 let (key, rest) = tail.split_once('}').context("Unclosed interpolation")?;
-                cx.resolve(key).inspect_err(|_| self.pos = start)?;
+                self.reference(cx, key, start)?;
                 parts.push(Expr::Value(prefix.into()));
                 parts.push(Expr::Ref(key.into()));
                 text = rest;
@@ -370,7 +374,7 @@ impl Parser<'_> {
                 }
             }
         }
-        let ty = cx.resolve(&key).inspect_err(|_| self.pos = start)?;
+        let ty = self.reference(cx, &key, start)?;
         Ok((Expr::Ref(key), ty))
     }
 }
