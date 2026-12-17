@@ -12,7 +12,7 @@ Use Git, Python 3.9+, Rustup, a C toolchain and the pinned Rust version. Linux b
 
 ## Build the three archives
 
-Run the matching command at the repository root on each target. Prefer native runners. Cross-platform Docker on Apple Silicon requires an x86-64 emulator for the Intel build.
+Run the matching command at the repository root on each target. Prefer native runners. On an ARM64 Docker engine, the Intel Linux build uses an ARM-hosted cross-compiler in a disposable Debian container. Docker must be able to run x86-64 executables for the tests. The compiler and guest libraries stay inside the container.
 
 ~~~sh
 export SHRAPNEL_REVISION="$(git rev-parse HEAD)"

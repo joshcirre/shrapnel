@@ -26,14 +26,38 @@ if [ "$2" = macos-arm64 ]; then
     tar -xf "$stage/source.tar" -C "$stage/src"
     (
         cd "$stage/src"
-        unset SHRAPNEL_EMBED SHRAPNEL_DIST_BIN RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR
+        unset SHRAPNEL_EMBED SHRAPNEL_DIST_BIN RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR CARGO_BUILD_TARGET
         cargo test --locked
         ./shr dist
         ./release/package.sh --out "$out"
     )
 else
     # The Bookworm toolchain sets a consistent glibc baseline across hosted runners.
-    docker run --rm -i --platform "$platform" -e SHRAPNEL_REVISION -v "$out:/out" -w /src \
+    # Do not emulate the compiler/linker on Apple Silicon. Build with native tools
+    # and run the resulting x86-64 tests using Docker's platform emulation.
+    builder=$platform
+    case "$platform/$(docker info --format '{{.Architecture}}')" in
+        linux/amd64/aarch64|linux/amd64/arm64) builder=linux/arm64 ;;
+    esac
+    docker run --rm -i --platform "$builder" -e SHRAPNEL_REVISION -e OUTPUT_PLATFORM="$platform" -v "$out:/out" -w /src \
         rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 \
-        sh -ec 'tar -xf -; cargo test --locked; ./shr dist; ./release/package.sh --out /out' < "$stage/source.tar"
+        sh -ec '
+            tar -xf -
+            if [ "$OUTPUT_PLATFORM" = linux/amd64 ] && [ "$(uname -m)" = aarch64 ]; then
+                # Tests spawn the CLI with an empty environment. Install the guest
+                # loader at its standard path in this disposable container.
+                dpkg --add-architecture amd64
+                apt-get update -qq
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                    gcc-x86-64-linux-gnu libc6-dev-amd64-cross libc6:amd64 libgcc-s1:amd64
+                export CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu
+                export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
+                rustup target add "$CARGO_BUILD_TARGET"
+                printf "int main(void) { return 0; }\n" | x86_64-linux-gnu-gcc -x c - -o /tmp/probe
+                /tmp/probe || { echo "Enable x86-64 emulation in Docker, or build on an x86-64 runner." >&2; exit 1; }
+            fi
+            cargo test --locked
+            ./shr dist
+            ./release/package.sh --binary "target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/dist/shrapnel" --out /out
+        ' < "$stage/source.tar"
 fi

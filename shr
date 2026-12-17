@@ -71,8 +71,10 @@ if [ "${1-}" = host-runtime ] || [ "$subcommand" = pack ] || [ "$subcommand" = w
     build_shrapnel_web playback target/site-runtime
     SHRAPNEL_WEB_TARGET="$PWD/target" CARGO_ENCODED_RUSTFLAGS="$flags" \
       cargo build --locked --profile dist --target-dir "$native_target" --features "$native_features"
-    "$native_target/dist/shrapnel" --app @embedded test
-    echo "Built $PWD/$native_target/dist/shrapnel"
+    # An explicit Cargo target adds its triple between target-dir and the profile.
+    native_bin="$native_target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}/dist/shrapnel"
+    "$native_bin" --app @embedded test
+    echo "Built $PWD/$native_bin"
     exit 0
   elif [ "$subcommand" = worker ]; then
     build_shrapnel_web sessions target/room-runtime
