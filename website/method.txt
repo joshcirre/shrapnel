@@ -73,9 +73,9 @@ The faster build took about 56 KB more space compressed. Results vary by
 task. In the same test on WebKit, a fresh editor check took 0.53 ms,
 up from 0.48 ms.
 
-The page times the version you have open. To see both versions, sample
-data, matched compiler settings and how to reproduce the measurements, see
-https://github.com/joshcirre/shrapnel/blob/main/docs/interpreter.md
+The page times the version you have open. If you have the private alpha
+checkout, see docs/interpreter.md for both versions, the sample data,
+compiler settings and steps to repeat the measurements.
 
 Portable replay
 

@@ -14,7 +14,7 @@ page "Shrapnel — recover an AI agent after a crash":
         audience online:
             nav:
                 link "How it works" to "#language"
-                link "GitHub ↗" external "https://github.com/joshcirre/shrapnel"
+                link "Demos" to "/demos/"
     title "A programming language for AI agents that can resume after a crash."
     text "Move one file to a new machine. Pick up at any saved step with the original code, tests and model replies."
 
@@ -47,9 +47,9 @@ page "Shrapnel — recover an AI agent after a crash":
         text "You can build this in Rust, Go or Blood by adding storage and replay to the agent. Shrapnel makes both part of running the program."
         caption "The .shrun file holds 11 data shards and one parity shard. This demo removes shard 3. Shrapnel reconstructs it, checks the original digest and stops for your review. Files you never saved can’t be restored."
         audience online:
-            link "Learn the syntax ↗" external "https://github.com/joshcirre/shrapnel/blob/main/docs/syntax.md"
+            link "See this page’s Shrapnel source" to "/home.shr.txt"
             link "Read Junior’s original program ↗" to "/agent.shr.txt"
-            link "Recovery guide ↗" external "https://github.com/joshcirre/shrapnel/blob/main/docs/recovery.md"
+            link "Replay another run" to "/lab/#replay"
 
     audience online:
         footer:
@@ -58,13 +58,13 @@ page "Shrapnel — recover an AI agent after a crash":
             link "Lab" to "/lab/"
         section "local":
             heading "Write Shrapnel. Run Frag."
-            text "In a checkout with Rust installed, recover Junior’s saved run. After the first build this works offline."
+            text "Frag is in private alpha. If you have the Shrapnel checkout and Rust installed, run these commands from its root. After the first build they work offline."
             code "./frag boom"
             text "Flak tries every missing shard, corrupts each one in turn and checks that losing two stops recovery."
             code "./frag test --flak"
             text "To replay the failure and test the recovered edit on a temporary copy, run this with Node 22.14 or newer."
             code "node examples/recover.mjs"
-            link "Get the source ↗" external "https://github.com/joshcirre/shrapnel"
+            link "Download the offline lab" to "/portable/"
             link "Download the damaged checkpoint" to "/example.shrun"
 
 browser:

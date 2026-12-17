@@ -312,7 +312,8 @@ async function recoverJunior({open,requests,engine}) {
   assert.equal(await page.locator('.document .missing').count(),1);
   assert.equal(await page.locator('.document .missing').getAttribute('data-block'),'3');
   assert.equal(await page.locator('canvas,#benchmark,#checkout').count(),0);
-  assert.equal(await page.locator('a[href="https://github.com/joshcirre/shrapnel"]').first().innerText(),'GitHub ↗');
+  assert.equal(await page.getByRole('link',{name:'Demos',exact:true}).getAttribute('href'),'/demos/');
+  assert.equal(await page.locator('a[href^="https://github.com/joshcirre/shrapnel"]').count(),0);
   for(const width of [320,360,390,480,640,750,751,900,1024,1280]) {
     await page.setViewportSize({width,height:850});
     await layout(page);
@@ -324,11 +325,14 @@ async function recoverJunior({open,requests,engine}) {
   await page.locator('dialog[open]').waitFor();
   assert.match(await text(page,'dialog[open]'),/Rust, Go or Blood/);
   assert.match(await text(page,'dialog[open]'),/issue <- Model.diagnose/);
+  assert.equal(await page.locator('dialog[open] a[href="/home.shr.txt"]').count(),1);
+  assert.equal(await page.locator('dialog[open] a[href="/lab/#replay"]').count(),1);
   await accessibility(page);
   await page.keyboard.press('Escape');
   await page.getByRole('link',{name:'Run locally'}).click();
   assert.match(await text(page,'dialog[open]'),/frag boom/);
   assert.match(await text(page,'dialog[open]'),/frag test --flak/);
+  assert.equal(await page.locator('dialog[open] a[href="/portable/"]').count(),1);
   assert.equal(await page.locator('dialog[open] a[href="/example.shrun"]').count(),1);
   await click(page,'Close');
   await page.waitForLoadState('networkidle');

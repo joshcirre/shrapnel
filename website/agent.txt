@@ -1,4 +1,4 @@
-Use the Shrapnel programming language from https://github.com/joshcirre/shrapnel.
+Use the Shrapnel programming language. See https://shrapnel-lang.pages.dev/home.shr.txt for an example.
 Work in a new folder with the sample data only. Keep the original files intact.
 Save each supplied file under its name. Keep each .seed.json beside its .shr file.
 Run frag, or use ./frag from the Shrapnel repository. Run --help for options.

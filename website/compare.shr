@@ -410,8 +410,8 @@ workspace LabelCheck {
       heading "Run both apps with SQLite."
       text "Start with the same data. Save a draft to SQLite, reopen it, apply the edit and try the old approval. If the app stops it, make a fresh draft and approve that. Check the name, street and price against the expected result."
       text "The runner tries four TypeScript checks and Shrapnel in eight chosen cases. A script plays the agent. Each app handles one change at a time. Printing and booking are previews."
-      code raw "git clone https://github.com/joshcirre/shrapnel\ncd shrapnel\nnode examples/shipping.mjs"
-      caption "Use Node 26 and Rust with Cargo. The runner also tests the price cap in a temporary copy and replays the saved order."
+      code raw "node examples/shipping.mjs"
+      caption "Run this from the private alpha checkout with Node 26 and Rust with Cargo. You can also inspect all eight results and the starting data below."
       row {
         link "Starting data" to "/shipping.seed.json"
         link "Full results" to "/shipping.run.json"
