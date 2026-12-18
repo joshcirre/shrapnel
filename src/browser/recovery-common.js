@@ -20,6 +20,23 @@ for(const link of $$('a[href="/'+downloadName+'"]')) {
   });
 }
 
+// A tap in WebKit can leave focus on the enclosing checkpoint. Give the
+// native dialog a control to restore. When one panel replaces another, the
+// first close restores the original opener before the second panel opens.
+function showDialog(dialog,opener) {
+  const previous=opener?.closest('dialog');
+  if(previous)previous.close();
+  else opener?.focus({preventScroll:true});
+  dialog.showModal();
+}
+
+// WebKit can mark restored focus as keyboard-visible even after a tap.
+// Limit the styling hint to dialog interactions and clear it on any key.
+document.addEventListener('pointerdown',event=>{
+  html.toggleAttribute('data-pointer-dialog',!!event.target.closest('dialog,[aria-haspopup="dialog"]'));
+},true);
+document.addEventListener('keydown',()=>html.removeAttribute('data-pointer-dialog'),true);
+
 function disclosure(id,onOpen) {
   const content=currentSection(id);
   if(!content)return;
@@ -31,8 +48,8 @@ function disclosure(id,onOpen) {
   dialog.setAttribute('aria-labelledby',heading.id);
   document.body.append(dialog);
   dialog.append(close,content);
-  function open() {
-    dialog.showModal();
+  function open(opener) {
+    showDialog(dialog,opener);
     dialog.scrollTop=0;
     onOpen?.();
   }
@@ -43,9 +60,7 @@ function disclosure(id,onOpen) {
     link.addEventListener('click',event=>{
       if(event.ctrlKey||event.shiftKey||event.altKey||event.metaKey)return;
       event.preventDefault();
-      // Moving between details must leave just one modal over the live run.
-      link.closest('dialog')?.close();
-      open();
+      open(link);
     });
   }
   for(const block of $$('pre',content)) {

@@ -232,7 +232,7 @@ function simulate() {
       paint('crashed',stopped);
       return;
     }
-    if(state==='resumed')return reset.hidden ? restart() : result.showModal();
+    if(state==='resumed')return reset.hidden ? restart() : showDialog(result,primary);
     waiting=true;
     primary.setAttribute('aria-disabled','true');
     const slow=setTimeout(()=>{primary.textContent='Checking the fix…';},400);

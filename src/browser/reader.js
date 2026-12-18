@@ -77,13 +77,8 @@ function bindReader() {
     a.addEventListener('click',event=>{
       if(event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
       event.preventDefault();
-      // Safari may leave focus on the previous button after a pointer
-      // click. Give the native dialog a visible focus target to return to.
-      const previous=a.closest('dialog');
-      if(previous)previous.close();
-      else a.focus({preventScroll:true});
       picker.value=a.getAttribute('href').slice(1,-4);
-      dialog.showModal();
+      showDialog(dialog,a);
       read();
     });
   }
