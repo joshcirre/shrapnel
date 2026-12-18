@@ -63,7 +63,7 @@ pub fn run(
     let app = image.compile()?;
     let choices = app.challenges();
     if options.list {
-        println!("{}", json!({"scenarios":choices}));
+        crate::terminal::Output::JsonLine.print(&json!({"scenarios":choices}))?;
         return Ok(true);
     }
     let name = options

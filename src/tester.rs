@@ -184,7 +184,7 @@ pub fn run(
         if affected {
             report["affected"] = json!({"cache":status, "skipped":skipped});
         }
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        crate::terminal::Output::Json.print(&report)?;
     } else {
         for suite in &suites {
             let name = suite.workspace.as_deref().unwrap_or("Load failed");

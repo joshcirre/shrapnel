@@ -25,7 +25,7 @@ fn info() -> Value {
 
 pub fn version(as_json: bool) -> Result<bool> {
     if as_json {
-        println!("{}", info());
+        crate::terminal::Output::JsonLine.print(&info())?;
     } else {
         println!(
             "{}Frag · Shrapnel {LABEL} · {TARGET}",
@@ -67,13 +67,10 @@ pub fn doctor(as_json: bool) -> Result<bool> {
     let demo = crate::demo::example()?.recover(Some(crate::demo::PIN), None)?;
     ensure!(demo.report["verified"] == true, "Offline replay failed");
     if as_json {
-        println!(
-            "{}",
-            json!({
-                "ok":pin_ok, "build":info(), "project_version":pin,
-                "project":crate::project::local_app(), "offline_replay":true
-            })
-        );
+        crate::terminal::Output::JsonLine.print(&json!({
+            "ok":pin_ok, "build":info(), "project_version":pin,
+            "project":crate::project::local_app(), "offline_replay":true
+        }))?;
     } else {
         println!(
             "{}Frag · Shrapnel {LABEL} · {TARGET}",

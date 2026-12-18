@@ -278,7 +278,7 @@ fn report(
     if options.json {
         let report =
             json!({"files":files.len(), "count":results.len(), "results":results,"errors":errors});
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        crate::terminal::Output::Json.print(&report)?;
     } else if let Some(table) = blast {
         let count = results.len();
         let noun = if count == 1 { "writer" } else { "writers" };

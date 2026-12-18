@@ -1,7 +1,10 @@
 //! Presentation only. Protocol and JSON output never call `mark`.
 use crate::Command;
 use serde_json::Value;
-use std::{io::IsTerminal, sync::OnceLock};
+use std::{
+    io::{self, IsTerminal, Write},
+    sync::OnceLock,
+};
 
 static EMOJI: OnceLock<bool> = OnceLock::new();
 
@@ -78,11 +81,23 @@ impl Output {
         !matches!(self, Self::Json | Self::JsonLine)
     }
 
-    pub fn print(&self, value: &Value) {
+    pub fn print(&self, value: &Value) -> anyhow::Result<()> {
         let workspace = value["workspace"].as_str().unwrap_or_default();
         match self {
-            Self::Json => println!("{}", serde_json::to_string_pretty(value).unwrap()),
-            Self::JsonLine => println!("{value}"),
+            Self::Json | Self::JsonLine => {
+                let mut report = if matches!(self, Self::Json) {
+                    serde_json::to_vec_pretty(value)?
+                } else {
+                    serde_json::to_vec(value)?
+                };
+                report.push(b'\n');
+                // A consumer like grep -q may already have its answer. Only
+                // tolerate this for a final report, never a protocol exchange.
+                match io::stdout().lock().write_all(&report) {
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+                    result => result?,
+                }
+            }
             Self::Created => {
                 println!("{}Created {workspace} · {}", mark("🧨"), value["program"]);
                 println!("Run these commands in {}", value["directory"]);
@@ -135,5 +150,6 @@ impl Output {
                 );
             }
         }
+        Ok(())
     }
 }

@@ -91,14 +91,11 @@ pub fn run(options: Options) -> Result<bool> {
     let before = &original["wait"]["args"];
     let after = &reviewed["wait"]["args"];
     if options.json {
-        println!(
-            "{}",
-            json!({
-                "original":before, "alternate":after, "original_digest":PIN, "digest":branch.digest,
-                "reused_reads":through, "github_requests":0, "model_calls":0, "verified":true,
-                "committed":false, "status":"awaiting_review", "saved":saved,
-            })
-        );
+        crate::terminal::Output::JsonLine.print(&json!({
+            "original":before, "alternate":after, "original_digest":PIN, "digest":branch.digest,
+            "reused_reads":through, "github_requests":0, "model_calls":0, "verified":true,
+            "committed":false, "status":"awaiting_review", "saved":saved,
+        }))?;
     } else {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         println!(

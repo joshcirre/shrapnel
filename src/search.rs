@@ -158,7 +158,7 @@ pub fn run(mut options: Options) -> Result<bool> {
         report["saved"] = crate::transfer::write_checkpoint(&review.checkpoint, path)?;
     }
     if options.json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        crate::terminal::Output::Json.print(&report)?;
     } else {
         println!("{}  {literal:?}", snapshot.revision);
         text.print("Matching lines");

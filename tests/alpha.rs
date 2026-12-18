@@ -27,6 +27,37 @@ fn json_ok(root: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn a_closed_report_pipe_preserves_the_command_status() {
+    let root = tempfile::tempdir().unwrap();
+    let closed = |args: &[&str]| {
+        // Deterministic equivalent of a consumer exiting after its first match.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_frag"))
+            .current_dir(root.path())
+            .env_clear()
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["boom", "--json"][..],
+        &["demo", "--json"],
+        &["recover", "--demo"],
+        &["test", "--flak", "--json"],
+    ] {
+        let out = closed(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty());
+    }
+    fs::write(root.path().join(".shrapnel-version"), "99.9.9\n").unwrap();
+    let out = closed(&["doctor", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
 fn offline_demo_carries_the_decision_and_never_overwrites_or_approves() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();

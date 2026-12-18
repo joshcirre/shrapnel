@@ -25,7 +25,7 @@ pub fn boom(as_json: bool) -> Result<bool> {
         "Recovery did not stop at review"
     );
     if as_json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        crate::terminal::Output::Json.print(&report)?;
     } else {
         let workspace = report["workspace"].as_str().context("Missing workspace")?;
         let effect = report["wait"]["effect"]
@@ -111,14 +111,11 @@ pub fn run(as_json: bool) -> Result<bool> {
     }
     let passed = 1 + missing + damaged + refused;
     if as_json {
-        println!(
-            "{}",
-            json!({
-                "suite": "Flak", "passed": passed,
-                "counts": {"reversed": 1, "missing": missing, "damaged": damaged, "refused": refused},
-                "waiting": expected["wait"]["effect"], "committed": expected["committed"]
-            })
-        );
+        crate::terminal::Output::JsonLine.print(&json!({
+            "suite": "Flak", "passed": passed,
+            "counts": {"reversed": 1, "missing": missing, "damaged": damaged, "refused": refused},
+            "waiting": expected["wait"]["effect"], "committed": expected["committed"]
+        }))?;
     } else {
         println!(
             "{}Flak · testing {count} data shards and 1 parity shard",

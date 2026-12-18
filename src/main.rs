@@ -823,9 +823,9 @@ fn main() -> std::process::ExitCode {
             cli.allow,
         )
     } else {
-        run(cli).map(|value| {
-            output.print(&value);
-            !comparing || value["matches"] == true
+        run(cli).and_then(|value| {
+            output.print(&value)?;
+            Ok(!comparing || value["matches"] == true)
         })
     };
     match result {
