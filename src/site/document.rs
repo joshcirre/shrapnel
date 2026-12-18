@@ -4,7 +4,11 @@ use super::files::{GENERATOR, Output};
 use crate::page::{BASE, escape};
 use crate::{assets::digest, pack};
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use sha2::{Digest, Sha256};
 use shrapnel::language::browser::Browser;
 use std::fmt::Write;
 
@@ -131,16 +135,37 @@ pub(super) fn module(spec: &Browser) -> &'static str {
     }
 }
 
+/// Keep the HTML preload and compiler-generated loader in lockstep, including
+/// when an older cached page first encounters the new loader.
+pub(super) struct Interpreter<'a> {
+    pub url: String,
+    pub integrity: String,
+    bytes: &'a [u8],
+}
+
+impl<'a> Interpreter<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        let hash = Sha256::digest(bytes);
+        Self {
+            url: format!("/assets/playback.wasm?v={}", URL_SAFE_NO_PAD.encode(hash)),
+            integrity: format!("sha256-{}", STANDARD.encode(hash)),
+            bytes,
+        }
+    }
+}
+
 pub(super) struct Page<'a> {
     pub workspace: &'a str,
     pub title: &'a str,
     pub spec: &'a Browser,
     pub assets: &'a Output,
     pub bindings: &'a serde_json::Value,
+    pub script: &'a str,
+    pub interpreter: &'a Interpreter<'a>,
 }
 
 impl Page<'_> {
-    pub fn html(&self, content: &str, offline: Option<(&str, &[u8], &str)>) -> Result<String> {
+    pub fn html(&self, content: &str, offline: Option<&str>) -> Result<String> {
         let mut head = String::from(GENERATOR);
         let title = escape(self.title);
         let description = escape(self.spec.description.as_deref().unwrap_or(self.title));
@@ -148,8 +173,9 @@ impl Page<'_> {
             head,
             r#"<title>{title}</title><meta name="description" content="{description}">"#
         )?;
-        let manifest = if let Some((js, wasm, css)) = offline {
-            let compressed = miniz_oxide::deflate::compress_to_vec_zlib(wasm, 9);
+        let manifest = if let Some(css) = offline {
+            let js = self.script;
+            let compressed = miniz_oxide::deflate::compress_to_vec_zlib(self.interpreter.bytes, 9);
             let mut data = self.bindings.clone();
             data["wasm"] = STANDARD.encode(compressed).into();
             let policy = format!(
@@ -163,11 +189,12 @@ impl Page<'_> {
             )?;
             data.to_string()
         } else {
-            // Start the interpreter alongside the bridge only if scripts can
-            // run. Keep this request in sync with compileInterpreter().
-            head.push_str(
-                r#"<link rel="preload" href="/assets/playback.wasm" as="fetch" type="application/wasm" media="(scripting: enabled)">"#,
-            );
+            // Match the fixed same-origin fetch in compileInterpreter().
+            write!(
+                head,
+                r#"<link rel="preload" href="{}" as="fetch" type="application/wasm" media="(scripting: enabled)">"#,
+                self.interpreter.url,
+            )?;
             // Use only a declared font referenced by the stylesheet. Don't
             // preload a whole family of unused weights.
             let css = self
@@ -190,9 +217,11 @@ impl Page<'_> {
             }
             let style = styles(self.spec);
             let bridge = module(self.spec);
+            let style_hash = URL_SAFE_NO_PAD.encode(Sha256::digest(css.as_bytes()));
+            let bridge_hash = URL_SAFE_NO_PAD.encode(Sha256::digest(self.script.as_bytes()));
             write!(
                 head,
-                r#"<style>{BASE}</style><link rel="stylesheet" href="/{style}"><script type="module" src="/{bridge}"></script>"#
+                r#"<style>{BASE}</style><link rel="stylesheet" href="/{style}?v={style_hash}"><script type="module" src="/{bridge}?v={bridge_hash}"></script>"#
             )?;
             if let Some((url, alt)) = &self.spec.preview {
                 write!(

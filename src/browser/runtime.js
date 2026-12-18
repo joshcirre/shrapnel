@@ -7,14 +7,35 @@ async function compileInterpreter() {
     const inflated=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
     return WebAssembly.compile(await new Response(inflated).arrayBuffer());
   }
-  // Match the HTML preload's mode and credentials. This is a fixed local
-  // asset, like the stylesheet. A cross-origin response is never readable.
-  const response=await fetch('/assets/playback.wasm',{mode:'no-cors',credentials:'include'});
-  if(!response.ok) throw new Error('The local interpreter could not be loaded.');
-  // Plain static hosts may label Wasm as application/octet-stream.
-  if(WebAssembly.compileStreaming && response.headers.get('content-type')==='application/wasm')
-    return WebAssembly.compileStreaming(response);
-  return WebAssembly.compile(await response.arrayBuffer());
+  if(typeof WebAssembly==='undefined') throw new Error('WebAssembly is unavailable.');
+  // WebKit reuses this preload with no-cors/include. Verify the bytes before
+  // compilation, including when an old cache serves a valid but incompatible
+  // interpreter. On plain HTTP hosts without Web Crypto use fetch integrity.
+  async function download(retry) {
+    const url=PLAYBACK_URL+(retry?'&retry=1':'');
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    try {
+      const options={mode:'no-cors',credentials:'include',signal:controller.signal};
+      if(!crypto.subtle)options.integrity=PLAYBACK_INTEGRITY;
+      if(retry)options.cache='reload';
+      const response=await fetch(url,options);
+      if(!response.ok) throw new Error('The local interpreter could not be loaded.');
+      const bytes=await response.arrayBuffer();
+      if(crypto.subtle) {
+        const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+        if('sha256-'+btoa(String.fromCharCode(...digest))!==PLAYBACK_INTEGRITY)
+          throw new Error('Unexpected interpreter digest.');
+      }
+      return bytes;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  // A failed preload can itself be cached. Bypass it once. Never retry a
+  // rejected checkpoint or fall back to a different runtime version.
+  const bytes=await download(false).catch(()=>download(true));
+  return WebAssembly.compile(bytes);
 }
 async function loadInterpreter() {
   const module=await compileInterpreter();

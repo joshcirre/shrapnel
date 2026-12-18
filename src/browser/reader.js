@@ -125,7 +125,7 @@ function bindCode(controls,remember) {
   return {
     get active(){return !sample.hidden;},
     paint(state) {
-      toggle.hidden=state==='resumed'||state==='error';
+      toggle.hidden=state==='resumed';
       for(const reply of slots) {
         reply.textContent=state==='error'?'Unverified':state==='resumed'?'Reused':'Saved';
       }

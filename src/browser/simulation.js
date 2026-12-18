@@ -11,6 +11,12 @@ async function testCopy(checks,run) {
   return results;
 }
 
+function loadProblem(error) {
+  return typeof WebAssembly==='undefined'||error?.name==='CompileError'
+    ? 'This browser can’t run WebAssembly. Try opening the demo in another browser.'
+    : 'The browser couldn’t download the right version of Shrapnel. Try reloading the demo.';
+}
+
 // Inspect the recording independently. Looking at a step never advances
 // the demo, restores its crashed VM or grants an approval.
 function inspectSteps(runtime,checks) {
@@ -48,8 +54,9 @@ function inspectSteps(runtime,checks) {
     const testing=index===last+1;
     const request=++revision;
     next.setAttribute('aria-disabled','true');
+    let engine;
     try {
-      const engine=await runtime;
+      engine=await runtime;
       if(request!==revision || !dialog.open)return;
       if(moments.length!==last+1)throw new Error('Unexpected steps');
       const step=Math.min(index,last);
@@ -77,9 +84,9 @@ function inspectSteps(runtime,checks) {
       const back=testing || (step===last&&!checks);
       destination=back?0:index+1;
       next.replaceChildren(back?$('.label',outcome).textContent:moment.action,icon(back?'reset':'arrow'));
-    } catch {
+    } catch(error) {
       if(request!==revision)return;
-      detail.textContent='Couldn’t verify this run. Nothing was changed.';
+      detail.textContent=engine?'Couldn’t verify this run. Nothing was changed.':loadProblem(error);
       evidence.replaceChildren();
       note.textContent='';
       next.replaceChildren('Try again',icon('reset'));
@@ -134,7 +141,7 @@ function simulate() {
   touch.setAttribute('aria-hidden','true');
   plate.append(touch);
   plate.setAttribute('aria-hidden','true');
-  const code=bindCode($('.controls',screen),()=>remember(state==='crashed'));
+  const code=bindCode($('.controls',screen),()=>remember(state==='crashed'||(state==='error'&&interrupted)));
 
   let state,engine,session,waiting=false;
   const recoveryLink=!isFile && LAB.lab && /^\/recover\/?$/.test(location.pathname);
@@ -176,7 +183,7 @@ function simulate() {
       item.dataset.state=failed?'unknown':last&&!done?(lost?'paused':'next'):'saved';
       task.textContent=labels[i];
       dot.replaceChildren(failed?'!':last&&!done?icon(lost?'pause':'play'):icon('check'));
-      if(failed)note.textContent='Unverified';
+      if(failed)note.textContent=engine?'Unverified':'Not started';
       else if(!last)note.textContent=done?'Restored':'Saved';
       else if(!done)note.textContent=lost?'Paused':'Up next';
       else {
@@ -188,12 +195,16 @@ function simulate() {
       markers.at(-1).note.textContent].join('. ');
   }
 
-  function fail() {
+  function fail(error) {
     session=null;
-    paint('error',{
+    paint('error',engine?{
       badge:'Recovery stopped',title:'Couldn’t verify',heading:'this run.',
       text:'The recording or its checks could not be verified. Nothing was applied.',
-      label:'Reload demo',caption:'Check your connection and try again.'
+      label:'Reload demo',caption:'Reload to start with a fresh copy.'
+    }:{
+      badge:'Demo unavailable',title:'Couldn’t load',heading:'the demo.',
+      text:loadProblem(error),label:'Reload demo',
+      caption:code?'You can still view the code.':'The recording hasn’t been opened.'
     });
   }
 
@@ -256,8 +267,8 @@ function simulate() {
     if(!interrupted)openSession();
     initial();
     html.dataset.lab='ready';
-  }).catch(()=>{
-    fail();
+  }).catch(error=>{
+    fail(error);
     html.dataset.lab='unavailable';
   }).finally(()=>{
     clearTimeout(loading);

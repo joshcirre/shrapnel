@@ -115,7 +115,7 @@ pub(super) fn lab(
     output: &mut Output,
     home: &mut Value,
     path: &Path,
-    wasm: &[u8],
+    interpreter: &document::Interpreter<'_>,
 ) -> Result<String> {
     let program = compile_file(path)?;
     let spec = program
@@ -137,16 +137,18 @@ pub(super) fn lab(
                 .collect::<Vec<_>>()
         );
     }
-    let module = bridge::emit(spec)?;
+    let module = bridge::emit(spec, interpreter)?;
     let page = document::Page {
         workspace: &program.workspace,
         title: &program.screen.as_ref().context("Missing lab screen")?.title,
         spec,
         assets: &site.output,
         bindings: &site.data,
+        script: &module,
+        interpreter,
     };
     let html = page.html(&site.online, None)?;
-    let offline = page.html(&site.offline, Some((&module, wasm, &site.portable_css)))?;
+    let offline = page.html(&site.offline, Some(&site.portable_css))?;
     for (name, bytes) in site.output.0 {
         if output.0.get(&name) != Some(&bytes) {
             output.add(&name, bytes)?;

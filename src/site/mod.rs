@@ -356,11 +356,12 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
     }
     let wasm = crate::assets::playback(options.wasm.as_deref())?;
     public_runtime(&wasm)?;
-    let module = bridge::emit(spec)?;
+    let interpreter = document::Interpreter::new(&wasm);
+    let module = bridge::emit(spec, &interpreter)?;
     let offline_lab = options
         .lab
         .as_deref()
-        .map(|path| recovery::lab(&mut output, &mut data, path, &wasm))
+        .map(|path| recovery::lab(&mut output, &mut data, path, &interpreter))
         .transpose()?;
     let page = document::Page {
         workspace: &program.workspace,
@@ -368,12 +369,14 @@ pub fn build(path: PathBuf, options: Options) -> Result<Value> {
         spec,
         assets: &output,
         bindings: &data,
+        script: &module,
+        interpreter: &interpreter,
     };
     let html = page.html(&online, None)?;
     let portable = if let Some(lab) = offline_lab {
         lab
     } else {
-        page.html(&offline, Some((&module, &wasm, &portable_css)))?
+        page.html(&offline, Some(&portable_css))?
     };
     // Project and practice back links depend on all parent routes.
     let projects = projects::publish(

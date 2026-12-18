@@ -1,6 +1,7 @@
 // Integration check for ./frag dist. The copied executable must work
 // without Rust, a package manager, source tree or adjacent runtime files.
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdtemp,copyFile,chmod,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -154,6 +155,21 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     assert.equal(await readFile(unrelated,'utf8'),'Not part of this site.');
     assert.equal(await readFile(index,'utf8'),before);
     const compiler=await readFile(join(cwd,'public','assets','playback.wasm'));
+    // Exercise two valid runtimes with identical exports and different bytes.
+    // The preload and generated loader must agree in both builds.
+    const version=bytes=>createHash('sha256').update(bytes).digest('base64url');
+    const alternate=Buffer.concat([compiler,Buffer.from([0,2,1,118])]); // empty custom section "v"
+    await writeFile(join(cwd,'alternate.wasm'),alternate);
+    run(['--app','editor.shr','site','--out','alternate','--wasm','alternate.wasm']);
+    for(const [folder,bytes] of [['public',compiler],['alternate',alternate]]) {
+      const html=await readFile(join(cwd,folder,'index.html'),'utf8');
+      const script=await readFile(join(cwd,folder,'assets','lab.js'),'utf8');
+      const path='/assets/playback.wasm?v='+version(bytes);
+      assert.ok(html.includes('href="'+path+'"'));
+      assert.ok(html.includes('src="/assets/lab.js?v='+version(script)+'"'));
+      assert.ok(script.includes(path));
+      assert.ok(script.includes('sha256-'+createHash('sha256').update(bytes).digest('base64')));
+    }
     const siteModule=await WebAssembly.compile(compiler);
     assert.deepEqual(WebAssembly.Module.imports(siteModule),[]);
     assert.ok(WebAssembly.Module.exports(siteModule).some(e=>e.name==='shrapnel_playback_v1'));
