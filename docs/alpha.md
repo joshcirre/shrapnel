@@ -1,10 +1,10 @@
-# Shrapnel 0.1.0-alpha.2
+# Shrapnel 0.1.0-alpha.3
 
 Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior check](checks.md) offline, change the proposed next step and reopen the result elsewhere.
 
 ## Install Frag
 
-The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
+The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.3) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
 
 ~~~sh
 curl -fsSL https://shrapnel-lang.org/download | sh
@@ -16,10 +16,10 @@ Run `frag boom` from any directory. If the installer added `~/.local/bin` to PAT
 
 ## Install a pinned release
 
-For `v0.1.0-alpha.2`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Its SHA-256 should be `dd939403a1c4b45d4a013bf097d1eb614b9b2b3cf6668debea630b2310235d52`.
+For `v0.1.0-alpha.3`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.3/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Compare the result with the installer SHA-256 in the [release notes](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.3).
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.2
+sh ./install.sh --version 0.1.0-alpha.3
 ~~~
 
 If you have an existing `frag` or `shrapnel` from another tool, use a separate `--prefix` as described below.
@@ -36,14 +36,14 @@ For an offline install, transfer the [pinned installer](#install-a-pinned-releas
 
 | Archive | Where to use it |
 | --- | --- |
-| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
-| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
-| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.2/shrapnel-v0.1.0-alpha.2-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
+| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.3/shrapnel-v0.1.0-alpha.3-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
+| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.3/shrapnel-v0.1.0-alpha.3-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
+| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.3/shrapnel-v0.1.0-alpha.3-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
 
-For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.2) or use `gh release download v0.1.0-alpha.2 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
+For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.3) or use `gh release download v0.1.0-alpha.3 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.2
+sh ./install.sh --version 0.1.0-alpha.3
 ~~~
 
 Open a new shell if the installer added Frag to PATH, then try the offline checks.
@@ -84,14 +84,20 @@ Open the loopback address. Switch to the demo agent, propose a ticket assignment
 Keep a trusted copy of each recording and the matching CLI. Use `install.sh` from your kit or [download and verify the pinned installer](#install-a-pinned-release). Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
 
 ~~~sh
-sh ./install.sh --use 0.1.0-alpha.2
+sh ./install.sh --use 0.1.0-alpha.3
 sh ./install.sh --rollback
 sh ./install.sh --uninstall
 ~~~
 
-Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.2/shrapnel`.
+Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.3/shrapnel`.
 
-## What changed
+## What changed in alpha.3
+
+- [Watch an agent revise a draft](sessions.md#watch-an-agent-revise-its-work) when a third customer reports a problem. Fork the room before the report and compare the two drafts. Local servers and generated Cloudflare Workers can stream committed updates over WebSockets. Approval still requires a separate request.
+- [Replay a timed room](../integrations/realtime/README.md) with one participant’s inputs changed. The optional plugin is available in the source checkout.
+- Shrapnel checks integer multiplication and division for overflow and rejects division by zero.
+
+## Included in the alpha
 
 - `frag version --json` reports the exact release commit, target, embedded features and supported recording formats. Unstamped source builds report a null revision.
 - `frag doctor --json` checks replay, bundled web modules and the current directory's `.shrapnel-version` pin. It exits unsuccessfully on a mismatch. It never downloads another executable.
