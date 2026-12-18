@@ -29,6 +29,44 @@ fn metric(frame: &Frame, label: &str) -> i64 {
 }
 
 #[test]
+fn checked_integer_products_and_quotients_are_portable() {
+    let evaluate = |expression: &str| -> anyhow::Result<i64> {
+        let app = compile(&format!(
+            "app Scale\npage \"Test\":\n    let n = {expression}\n    metric \"Value\" n"
+        ))?;
+        let player = Player::new(app, Default::default(), Default::default())?;
+        Ok(metric(&player.play(Request::default(), "agent")?, "Value"))
+    };
+    for (expression, value) in [
+        ("2 + 3 * 4 - 9 / 2", 10),
+        ("(2 + 3) * 4 / 2", 10),
+        ("12 / 2 / 3", 2),
+        ("5 / 2 * 2", 4),
+        ("-7 / 3", -2),
+        ("7 / -3", -2),
+        ("-3 * -7", 21),
+        ("9007199254740991 * 1", 9007199254740991),
+        ("121 *\n        10 / 3 // integer", 403),
+    ] {
+        assert_eq!(evaluate(expression).unwrap(), value, "{expression}");
+    }
+    for (expression, expected) in [
+        ("1 / 0", "Division by zero"),
+        ("1 / (10 - 2 * 5)", "Division by zero"),
+        ("9007199254740991 * 2", "Integer out of range"),
+        (
+            "9007199254740991 * 9007199254740991",
+            "Integer out of range",
+        ),
+        (r#""a" * "b""#, "Invalid *"),
+        ("true / false", "Invalid /"),
+    ] {
+        let error = format!("{:#}", evaluate(expression).unwrap_err());
+        assert!(error.contains(expected), "{expression}: {error}");
+    }
+}
+
+#[test]
 fn every_visible_choice_works_and_every_path_finishes_for_people_and_agents() {
     fn walk(player: &Player, steps: Vec<Decision>) -> usize {
         assert!(steps.len() <= 4, "case never finishes");

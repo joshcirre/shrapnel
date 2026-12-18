@@ -191,7 +191,15 @@ impl<'a> Machine<'a> {
                         "<=" => (a <= b).into(),
                         ">=" => (a >= b).into(),
                         _ => {
-                            let n: Value = if op == "+" { a + b } else { a - b }.into();
+                            let result = match op.as_str() {
+                                "+" => a.checked_add(b),
+                                "-" => a.checked_sub(b),
+                                "*" => a.checked_mul(b),
+                                "/" if b == 0 => bail!("Division by zero"),
+                                "/" => a.checked_div(b),
+                                _ => bail!("Unknown integer operator {op}"),
+                            };
+                            let n: Value = result.context("Integer out of range")?.into();
                             ensure!(Kind::Int.accepts(self.app, &n), "Integer out of range");
                             n
                         }

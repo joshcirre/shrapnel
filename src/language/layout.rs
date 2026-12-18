@@ -79,7 +79,7 @@ impl<'a> Layout<'a, '_> {
                 _ => {}
             }
             if open.is_empty()
-                && !matches!(token.1, "+" | ",")
+                && !matches!(token.1, "+" | "-" | "*" | "/" | ",")
                 && input.get(i + 1).is_none_or(|next| next.0 != token.0)
             {
                 return Ok(i + 1);
