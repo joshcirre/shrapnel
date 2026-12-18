@@ -36,4 +36,14 @@ cd my-agent
 frag test
 ```
 
+## Watch an agent revise its work
+
+Start the included Fire Drill in an empty directory.
+
+```sh
+frag --app @embedded serve --demo
+```
+
+Open the printed address as the reviewer. In a second tab, add `?as=agent` to the address and request approval. In the first tab, choose **Receive a late batch**. Both tabs see the draft go stale. Use **Room history** to fork the earlier decision, or [run the example agent](docs/sessions.md#watch-an-agent-revise-its-work) to revise the draft automatically.
+
 [Try it online](https://shrapnel-lang.org/) · [Install guide](docs/alpha.md) · [Syntax](docs/syntax.md) · [Recovery](docs/recovery.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

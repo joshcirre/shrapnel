@@ -65,7 +65,7 @@ The example uses 11 data shards. The build supports 2–64 data shards and 1–1
 
 ### Let visitors interrupt the run
 
-The [interactive repair](https://shrapnel-lang.org/#code) uses an optional `simulate` control. See [the full page source](https://shrapnel-lang.org/crash.shr.txt) and [the agent](https://shrapnel-lang.org/repair.shr.txt). This is a site compiler feature added after alpha.2. Published checkpoints can still be inspected with the alpha CLI.
+The [interactive repair](https://shrapnel-lang.org/#code) uses the optional `simulate` control included in Frag alpha.3. See [the full page source](https://shrapnel-lang.org/crash.shr.txt) and [the agent](https://shrapnel-lang.org/repair.shr.txt). The CLI can also inspect earlier published checkpoints.
 
 ~~~shrapnel
 recovery "run" agent "Agent"
