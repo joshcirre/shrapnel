@@ -2,6 +2,8 @@
 
 A room lets several participants inspect the same evidence and review proposals against a single journal. One server holds the trusted program, the seed and the grants. A browser, a terminal and a model harness can all take part. [Fire Drill](../tests/fixtures/fire-drill/live.shr) is a runnable example.
 
+For simultaneous inputs in a short, effect-free app, try the [real-time room plugin](../integrations/realtime/README.md). It can replay a recording and change one participant’s inputs in a private copy.
+
 ## Try it with two windows
 
 ```sh

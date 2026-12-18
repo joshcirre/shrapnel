@@ -11,6 +11,7 @@
 /integrations/junior/node_modules/
 /integrations/sentry/node_modules/
 /integrations/mcp/node_modules/
+/integrations/realtime/node_modules/
 .dev.vars
 .dev.vars.*
 .env

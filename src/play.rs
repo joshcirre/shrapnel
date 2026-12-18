@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+#[cfg(any(feature = "native", feature = "realtime"))]
+pub mod realtime;
+
 const FORMAT: u32 = 1;
 pub const MAX_STEPS: usize = 128;
 pub const MAX_RUN_BYTES: usize = 256 * 1024;

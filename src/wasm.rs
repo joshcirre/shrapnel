@@ -4,8 +4,13 @@
 use std::cell::RefCell;
 #[cfg(all(feature = "playback", not(feature = "sessions")))]
 mod playback;
-#[cfg(not(any(feature = "sessions", feature = "playback")))]
+#[cfg(not(any(feature = "sessions", feature = "playback", feature = "realtime")))]
 mod player;
+#[cfg(all(
+    feature = "realtime",
+    not(any(feature = "sessions", feature = "playback"))
+))]
+mod realtime;
 #[cfg(feature = "sessions")]
 mod session;
 thread_local! {
@@ -31,15 +36,20 @@ pub extern "C" fn input(length: u32) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn invoke(op: u32) -> usize {
     BUFFER.with_borrow_mut(|buf| {
-        #[cfg(not(any(feature = "sessions", feature = "playback")))]
+        #[cfg(not(any(feature = "sessions", feature = "playback", feature = "realtime")))]
         let result = player::call(op, buf);
+        #[cfg(all(
+            feature = "realtime",
+            not(any(feature = "sessions", feature = "playback"))
+        ))]
+        let result = realtime::call(op, buf);
         #[cfg(all(feature = "playback", not(feature = "sessions")))]
         let result = playback::call(op, buf);
         #[cfg(feature = "sessions")]
         let result = session::call(op, buf);
         buf.clear();
         match result {
-            #[cfg(not(any(feature = "sessions", feature = "playback")))]
+            #[cfg(not(any(feature = "sessions", feature = "playback", feature = "realtime")))]
             Ok(frame) if op == 2 => serde_json::to_writer(&mut *buf, &frame.brief()),
             Ok(frame) => serde_json::to_writer(&mut *buf, &frame),
             Err(error) => {

@@ -1,0 +1,21 @@
+// A tiny live app. Players hit the same pad at the same time.
+app Jam
+table pad { id: Int, hits: Int, last: Int, pitch: Int, seat: Int }
+
+pub(web, agent) spark hit(player: Int, ms: Int, note: Int):
+    needs pad.write
+    require note >= 0 and note <= 7 else "Note outside octave"
+    let p = pad.get(1)
+    pad.update(1, hits: p.hits + 1, last: ms, pitch: note, seat: player)
+
+page "Jam":
+    needs pad.read
+    let p = pad.get(1)
+    metric "Hits" p.hits
+    metric "Time" p.last
+    metric "Note" p.pitch
+    metric "Seat" p.seat
+    form "Play" -> hit:
+        field player "Player"
+        field ms "Time"
+        field note "Note"
