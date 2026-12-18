@@ -4,6 +4,7 @@ import {DurableObject} from 'cloudflare:workers';
 import module from './shrapnel.wasm';
 import program from './program.json';
 import web from './web.json';
+import {SessionUpdates} from './watch.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8',{fatal:true});
@@ -58,6 +59,7 @@ export class SharedRoom extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);
     this.host = undefined;
+    this.updates = new SessionUpdates(ctx,env.SHRAPNEL_MEMBERS);
   }
 
   load() {
@@ -100,6 +102,7 @@ export class SharedRoom extends DurableObject {
       }
       if (batch.length) flush();
       check(head === meta.head && digest === meta.digest);
+      this.head = head;
     });
     this.host = call;
   }
@@ -123,12 +126,35 @@ export class SharedRoom extends DurableObject {
           seq,digest,seq-1).one();
         check(saved.head === seq);
       });
+      this.head = seq;
+      this.updates.publish(seq);
     }
     return json(reply.status,reply.body);
   }
 
   async fetch(request) {
     const authorization = request.headers.get('Authorization') || '';
+    try {
+      const canWatch = await this.updates.ready;
+      if (new URL(request.url).pathname === '/watch') {
+        if (!canWatch) return unavailable();
+        if (request.method === 'GET') return await this.updates.upgrade(request, () => {
+          if (!this.host) this.load();
+          return this.head;
+        });
+        if (!this.host) this.load();
+        // Reuse the installed runtime's role authentication. An unchanged
+        // view never renders application data or appends a command.
+        const {reply} = this.host(2,{authorization,json:true,
+          body:JSON.stringify({op:'view',since:this.head})});
+        if (reply.status !== 200) return json(reply.status,reply.body);
+        check(reply.body.unchanged === true);
+        return await this.updates.issue();
+      }
+    } catch {
+      this.host = undefined;
+      return unavailable();
+    }
     const isJSON = request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() === 'application/json';
     let body;
     try { body = await readBody(request); }
@@ -141,13 +167,21 @@ export class SharedRoom extends DurableObject {
       return unavailable();
     }
   }
+
+  // The platform answers keepalives while asleep. There are no client
+  // commands on this transport, even for an authenticated reviewer.
+  webSocketMessage(socket) { socket.close(1008,'Read-only subscription'); }
+  webSocketClose(socket,code) {
+    if (code !== 1006 && socket.readyState !== 3) socket.close(1000,'Closed');
+  }
+  webSocketError(socket) { socket.close(1011,'Reconnect'); }
 }
 
 export default {
   async fetch(request,env) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
-    if (origin && origin !== url.origin) return response(403,'text/plain','Invalid origin');
+    if (origin !== null && origin !== url.origin) return response(403,'text/plain','Invalid origin');
     if (request.method === 'GET') {
       switch (url.pathname) {
         case '/': return response(200,'text/html',web.html);
@@ -157,8 +191,11 @@ export default {
         case '/health': return json(200,{ok:true});
       }
     }
-    if (request.method === 'POST' && url.pathname === '/api') {
-      if (!request.headers.get('Authorization')) {
+    const watch = url.pathname === '/watch';
+    if (watch && url.search) return response(400,'text/plain','Unexpected query');
+    if ((request.method === 'POST' && (url.pathname === '/api' || watch)) ||
+        (request.method === 'GET' && watch)) {
+      if (request.method === 'POST' && !request.headers.get('Authorization')) {
         return json(401,{code:'unauthorized',error:'A valid session credential is required.'});
       }
       if (!env.SHRAPNEL_MEMBERS) return unavailable();

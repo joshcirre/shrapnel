@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {start,root,bin,members,send} from './host.mjs';
 import {transcript} from './parity.mjs';
+import {listen,ticket} from './watch-contract.mjs';
 
 const binary = process.env.SHRAPNEL_CLOUD_BIN || join(root,'target/cloud/debug/frag');
 const docker = (args,env=process.env) => execFileSync('docker',args,{encoding:'utf8',env}).trim();
@@ -45,7 +46,12 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
     // The two replicas start at the same head. One approval must win.
     const room='competing';
     const fork = {op:'change',room:'main',id:'parallel',at:0,action:{kind:'fork',name:room}};
-    assert.equal((await send(a.url,human,fork)).status,200);
+    const remote = listen(ipv6,await ticket(ipv6,human));
+    try {
+      await remote.expect(0,verified.events);
+      assert.equal((await send(a.url,human,fork)).status,200);
+      await remote.expect(1,verified.events+1);
+    } finally {remote.socket.close();}
     const draft = {op:'propose',room,at:1,choice:1,fields:{customers:2,minutes:10,message:'Two affected.'}};
     assert.equal((await send(ipv6,agent,draft)).status,200);
     const approval = {op:'change',room,id:'approve',at:2,action:{kind:'approve',proposal:2}};

@@ -1,14 +1,18 @@
 // Apply the same responder to a room with a real reviewer. This example
 // can only join a loopback demo and will not replace another draft.
-import {setTimeout as wait} from 'node:timers/promises';
 import {isDeepStrictEqual} from 'node:util';
 import {roomClient} from '../integrations/junior/room.mjs';
+import {watchSession} from '../integrations/realtime/session.mjs';
 
 export async function participate(decide) {
-  const client = roomClient({
-    demo:true, url:process.env.SHRAPNEL_DEMO_URL || 'http://127.0.0.1:7316',
-    room:process.env.SHRAPNEL_ROOM || 'main'
-  });
+  const url = process.env.SHRAPNEL_DEMO_URL || 'http://127.0.0.1:7316';
+  const client = roomClient({demo:true,url,room:process.env.SHRAPNEL_ROOM || 'main'});
+  const updates = watchSession({url,authorization:'Demo agent'});
+  try { return await respond(client,updates,decide); }
+  finally { updates.close(); }
+}
+
+async function respond(client,updates,decide) {
   const log = (kind,at,detail={}) => console.log(JSON.stringify({kind,at,...detail}));
   let mine = null;
   let seen;
@@ -17,7 +21,7 @@ export async function participate(decide) {
     if (view.actor.role !== 'agent' || view.workspace !== 'Response') {
       throw new Error('Open the Fire Drill demo as a reviewer.');
     }
-    if (seen === view.at) { await wait(700); continue; }
+    if (seen === view.at) { await updates.waitAfter(view.cursor); continue; }
     seen = view.at;
     if (view.metrics['Updates sent'] === 1) return log('approved',view.at);
     const pending = view.reviews[0];
@@ -28,6 +32,7 @@ export async function participate(decide) {
       if (pending?.id !== mine || pending.author.id !== view.actor.id) return log('handed_off',view.at);
       if (pending.status === 'ready') {
         log('awaiting_review',view.at,{draft:mine});
+        await updates.waitAfter(view.cursor);
         continue;
       }
     }

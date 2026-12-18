@@ -83,7 +83,7 @@ fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result
         )
         .replace("Shrapnel · Shared room", "Shrapnel · Practice room")
         .replace(r#"<link rel="stylesheet" href="/style.css">"#, &format!("<style>{STYLE}</style>"))
-        .replace(r#"<script src="/app.js" defer></script>"#, "")
+        .replace(r#"<script type="module" src="/app.js"></script>"#, "")
         .replace(r#"<div id="intro"></div>"#, &format!(r#"{controls}<div id="intro"></div>"#))
         .replace(
             "</body>",

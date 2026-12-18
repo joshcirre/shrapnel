@@ -1,5 +1,7 @@
 *
 !src/
+!integrations/realtime/session.mjs
+!integrations/realtime/session-cloudflare.mjs
 !apps/
 !examples/browser/
 !examples/frag/

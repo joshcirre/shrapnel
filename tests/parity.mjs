@@ -34,7 +34,7 @@ export function transcript(keys) {
           assert.equal(one.headers.get(name),two.headers.get(name));
         }
       }
-      for (const path of ['/program.json','/web.json','/shrapnel.wasm','/source','/.dev.vars']) {
+      for (const path of ['/program.json','/web.json','/watch.mjs','/shrapnel.wasm','/source','/.dev.vars']) {
         assert.equal((await fetch(other+path)).status,404);
       }
       await same('Demo lead',view,401);

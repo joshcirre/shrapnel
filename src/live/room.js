@@ -76,6 +76,8 @@ function paint(view, edited = new Map()) {
   const focusId = focus.getAttribute('aria-label');
   const previous = frame;
   frame = view;
+  offeredCursor = undefined;
+  pauseUntil = 0;
   if (!localSession) {
     const url = new URL(location.pathname,location.origin);
     if (frame.room !== 'main') url.searchParams.set('room',frame.room);
@@ -135,6 +137,7 @@ async function navigate(room,at) {
   if (mayLeave()) await reload(room,at,true);
 }
 function signOut(message = '') {
+  stopWatching();
   ++version;
   credential = '';
   unconfirmed = undefined;
@@ -157,6 +160,7 @@ function signOut(message = '') {
 }
 async function join(auth) {
   if (frame && !mayLeave()) return;
+  stopWatching();
   const previous = credential;
   const location = new URL(window.location.href).searchParams;
   credential = auth;
@@ -176,6 +180,7 @@ async function join(auth) {
     throw e;
   } finally {
     busy = false;
+    watchRoom();
   }
 }
 function shortcut(event) {
@@ -241,6 +246,9 @@ async function start() {
   } else signOut();
   window.addEventListener('focus',poll);
   document.addEventListener('visibilitychange',poll);
+  window.addEventListener('pagehide',stopWatching);
+  window.addEventListener('pageshow',watchRoom);
+  dialog.addEventListener('close',poll);
   setInterval(poll,1000);
 }
 attempt(start);

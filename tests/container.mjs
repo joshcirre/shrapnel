@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {start,root,bin,members} from './host.mjs';
 import {transcript} from './parity.mjs';
+import {listen,ticket} from './watch-contract.mjs';
 
 const docker = (args,env=process.env) => execFileSync('docker',args,{cwd:root,env,encoding:'utf8'}).trim();
 const image = process.env.SHRAPNEL_IMAGE || 'shrapnel:local';
@@ -40,7 +41,13 @@ test('a container can resume, share, persist and package a session with all sour
     // No writer can run between this completed request and the copy.
     await copyFile(host.db,copy);
     const result = await container(dir,keys,url=>scenario.run(host.url,url));
-    await container(dir,keys,url=>scenario.resumed(url,result));
+    await container(dir,keys,async url=>{
+      const peer = listen(url,await ticket(url,'Bearer '+keys[0].key));
+      try {
+        await peer.expect(0,result.events);
+        await scenario.resumed(url,result);
+      } finally {peer.socket.close();}
+    });
     const report = JSON.parse(execFileSync(bin,['--app',copy,'verify-session'],{cwd:root}));
     assert.deepEqual(report,result);
     const bundled = JSON.parse(docker(['run','--rm','--network=none','--read-only','--tmpfs','/desk/apps:ro',

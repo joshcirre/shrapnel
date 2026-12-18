@@ -1,5 +1,9 @@
 # Real-time rooms for Shrapnel
 
+For a shared app with reviewers and agents, run `./frag --app tests/fixtures/fire-drill/live.shr serve --demo` from the repository root. Open [the reviewer](http://127.0.0.1:7316/) and run `node examples/responder.mjs --live`. A participant can leave and reconnect without losing committed work. The [session client](session.mjs) and [Cloudflare adapter](session-cloudflare.mjs) ship with `frag`. See [the agent example and protocol](../../docs/sessions.md#watch-an-agent-revise-its-work) or [generate a Worker](../../docs/hosting.md#cloudflare-worker-with-a-sqlite-backed-durable-object). This path needs no npm install.
+
+## Timed inputs
+
 Two players hit a pad at the same time. Keep the first note, try a different second note, then play either take from a saved run. [Jam](jam.shr) is the complete app.
 
 The [Rust timeline](../../src/play/realtime.rs) accepts actions, indexes checkpoints, seeks by elapsed time and forks one player's moves. The host supplies identity and time. The [WebSocket client](client.mjs), [Node adapter](node.mjs) and [Cloudflare adapter](cloudflare.mjs) are replaceable. No network, storage or clock imports enter the interpreter.
@@ -83,6 +87,8 @@ noteButton.onclick=()=>socket.input({note:4});
 The server starts a countdown once all connected seats are ready. It assigns the authenticated seat and elapsed milliseconds on receipt. Only committed decisions are broadcast. Reconnect restores the latest accepted journal. A rematch needs all seats to opt in again. Save before rematch. The guest has no command to install code, replace state, commit a fork or set the clock. Clone `copy.exportRun()` into another timeline for private analysis.
 
 ## Cloudflare
+
+With Wrangler 4 on your path, run `npm run test:worker` here after `npm run build`. Two clients connect to a local Durable Object, submit notes and reconnect after a Worker restart. The test changes one note in a private fork and fetches the shared recording again to check that it stayed intact. It uses temporary credentials and never deploys.
 
 The optional [Worker adapter](cloudflare.mjs) uses one SQLite-backed Durable Object per invited room. Bundle your trusted page, program and Wasm with this entry point.
 

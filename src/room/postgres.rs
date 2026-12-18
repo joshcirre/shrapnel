@@ -180,6 +180,23 @@ impl Postgres {
         })
     }
 
+    pub fn cursor(&self) -> usize {
+        self.journal.len()
+    }
+
+    pub fn refresh(&mut self) -> Result<()> {
+        if self.db.is_closed() {
+            self.db = connection()?;
+        }
+        catch_up(
+            &mut self.db,
+            &self.name,
+            &self.app,
+            &mut self.journal,
+            false,
+        )
+    }
+
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {
         if self.db.is_closed() {
             self.db = connection()?;
@@ -192,13 +209,7 @@ impl Postgres {
             return Ok(Reply::ok(log.report(&self.app)));
         }
         if !input.writes() {
-            catch_up(
-                &mut self.db,
-                &self.name,
-                &self.app,
-                &mut self.journal,
-                false,
-            )?;
+            self.refresh()?;
             return Ok(self
                 .journal
                 .dispatch(&self.app, actor, input, |_| bail!("Read attempted a write")));

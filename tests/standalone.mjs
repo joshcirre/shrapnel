@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {root,start,send} from './host.mjs';
+import {listen,ticket} from './watch-contract.mjs';
 
 test('a single executable builds and serves a new app outside its checkout',async t => {
   const work = await mkdtemp(join(tmpdir(),'shrapnel standalone '));
@@ -67,6 +68,8 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     const bundle = run(['worker','--out','worker','--name','triage-test']);
     assert.equal(bundle.events,0);
     const dir = join(cwd,'worker');
+    assert.match(await readFile(join(dir,'watch.mjs'),'utf8'),/acceptWebSocket/);
+    assert.match(JSON.parse(await readFile(join(dir,'web.json'),'utf8')).script,/shrapnel\.watch\.v1/);
     const runtime = await readFile(join(dir,'shrapnel.wasm'));
     const shared = await WebAssembly.compile(runtime);
     assert.ok(WebAssembly.Module.exports(shared).some(e=>e.name==='shrapnel_room_v1'));
@@ -95,7 +98,7 @@ test('a single executable builds and serves a new app outside its checkout',asyn
     assert.deepEqual(resultPage.practice,{'/try/':'Outbox'});
     const practicePage=await readFile(join(cwd,'desk','try','index.html'),'utf8');
     assert.ok(!practicePage.includes(trap));
-    assert.doesNotMatch(practicePage,/unsafe-inline|<script[^>]* src=|href="\/style\.css"/);
+    assert.doesNotMatch(practicePage,/unsafe-inline|<script[^>]* src=|href="\/style\.css"|new WebSocket\(/);
     const practiceData=JSON.parse(practicePage.match(/id="room-data">([^<]+)<\/script>/)[1]);
     assert.equal(practiceData.image.source,source);
     assert.equal(practiceData.scenarios.length,1);
@@ -232,6 +235,9 @@ test('a single executable builds and serves a new app outside its checkout',asyn
       assert.equal(view.status,200);
       assert.equal(view.body.workspace,'AgentInbox');
       assert.deepEqual(view.body.facts,frame.facts);
+      const peer = listen(server.url,await ticket(server.url,'Demo observer'));
+      try {await peer.expect(0,view.body.cursor);}
+      finally {peer.socket.close();}
     } finally {await server.close();}
   } finally {await rm(work,{recursive:true,force:true});}
 });

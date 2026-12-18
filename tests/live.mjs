@@ -5,6 +5,67 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
 import {bin,drill,members,root,send,start} from './host.mjs';
+import {checkExpiry,checkWatch,draft,listen,ticket} from './watch-contract.mjs';
+import {watchSession} from '../integrations/realtime/session.mjs';
+
+test('an agent reconnects after a process restart, catches up and stops when its key is revoked',
+  {timeout:15000},async t=>{
+    const keys = members();
+    const first = await start(t,{keys});
+    const {url,db} = first;
+    const port = Number(new URL(url).port);
+    const authorization = 'Bearer '+keys[2].key;
+    const initial = Promise.withResolvers();
+    const recovered = Promise.withResolvers();
+    const denied = Promise.withResolvers();
+    const updates = watchSession({url,authorization,
+      onCursor:cursor=>(cursor===0 ? initial : recovered).resolve(cursor),
+      onUnauthorized:denied.resolve
+    });
+    t.after(()=>updates.close());
+    assert.equal(await initial.promise,0);
+    await first.close();
+    // A different process commits the reviewer action while this URL is offline.
+    const other = await start(t,{keys,db,restart:true});
+    const change = {op:'change',id:'late',room:'main',at:0,action:{kind:'choose',choice:'late_batch'}};
+    assert.equal((await send(other.url,'Bearer '+keys[0].key,change)).status,200);
+    await other.close();
+    const second = await start(t,{keys,db,restart:true,port});
+    assert.equal(await recovered.promise,1);
+    assert.equal(await updates.waitAfter(0),1);
+    assert.equal((await send(url,authorization,{op:'observe'})).body.at,1);
+    await second.close();
+    await start(t,{keys:members(),db,restart:true,port});
+    await denied.promise;
+    assert.equal(updates.cursor,undefined);
+    assert.equal(await updates.waitAfter(1),null);
+  });
+
+test('native tickets expire while idle subscribers keep receiving commits', {timeout:25000}, async t=>{
+  const keys = members();
+  await checkExpiry((await start(t,{keys})).url,keys);
+});
+
+test('native watch authenticates once, exposes only committed cursors and cannot approve', {timeout:15000},async t => {
+  const keys = members();
+  const {url} = await start(t,{keys});
+  await checkWatch(url,keys);
+});
+
+test('a socket on another process sees a committed SQLite change', {timeout:12000},async t => {
+  const {url,db} = await start(t);
+  const other = await start(t,{db,restart:true});
+  const pending = await ticket(url,'Demo observer');
+  assert.equal((await send(other.url,'Demo agent',draft)).status,200);
+  const reader = listen(url,pending);
+  try {
+    await reader.expect(0,1);
+    assert.equal((await send(other.url,'Demo lead',{op:'change',at:1,id:'late',room:'main',
+      action:{kind:'choose',choice:'late_batch'}})).status,200);
+    await reader.expect(1,2);
+    assert.equal((await send(url,'Demo lead',{op:'view',since:1})).body.reviews[0].status,'stale');
+  } finally {reader.socket.close();}
+});
 
 const change = (at,id,action) => ({op:'change',room:'main',at,id,action});
 const propose = (at, customers = 2) => change(at,'draft-'+at,{kind:'choose',choice:'notify',

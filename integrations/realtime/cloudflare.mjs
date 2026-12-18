@@ -137,8 +137,8 @@ export function durableRoom(program) {
         for (const s of this.ctx.getWebSockets()) s.close(1011, 'Reconnect');
       }
     }
-    webSocketClose(socket) {
-      if (socket.readyState < 2) socket.close(1000, 'Closed');
+    webSocketClose(socket, code) {
+      if (code !== 1006 && socket.readyState !== 3) socket.close(1000, 'Closed');
       if (!this.ctx.getWebSockets().some((s) => s.readyState === 1)) return;
       try {
         this.load();

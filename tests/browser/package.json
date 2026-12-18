@@ -7,6 +7,7 @@
     "test:junior": "node --test junior.mjs",
     "test:incident": "node --test incident.mjs",
     "test:live": "node --test live.mjs",
+    "test:worker": "node --test worker.mjs",
     "browsers": "playwright-core install chromium firefox webkit"
   },
   "devDependencies": {

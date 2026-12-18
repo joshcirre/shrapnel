@@ -153,6 +153,17 @@ impl Database {
         Self::verify(path)
     }
 
+    /// The last verified commit. A failed or deduplicated change never advances it.
+    pub fn cursor(&self) -> usize {
+        self.journal.len()
+    }
+
+    /// Catch up with other hosts sharing this file without rendering a participant's view.
+    pub fn refresh(&mut self) -> Result<()> {
+        let tx = self.db.transaction()?;
+        sync(&tx, &self.app, &mut self.journal)
+    }
+
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {
         let write = input.writes();
         let tx = self.db.transaction_with_behavior(if write {

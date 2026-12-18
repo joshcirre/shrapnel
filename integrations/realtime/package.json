@@ -8,12 +8,14 @@
   "exports": {
     ".": "./engine.mjs",
     "./client": "./client.mjs",
+    "./session": "./session.mjs",
     "./cloudflare": "./cloudflare.mjs",
     "./node": "./node.mjs"
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test *.test.mjs"
+    "test": "node --test *.test.mjs",
+    "test:worker": "node --test worker.local.mjs"
   },
   "dependencies": { "ws": "8.23.1" }
 }

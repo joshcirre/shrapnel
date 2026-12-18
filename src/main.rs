@@ -112,9 +112,9 @@ enum Command {
     Search(search::Options),
     /// Substitute a real agent for the scripted decisions in a scenario over JSON Lines
     Trial(trial::Options),
-    /// Host a shared screen with a durable journal and human approval
+    /// Host a shared room with WebSocket updates, human approvals and replay
     Serve(live::Options),
-    /// Build a Cloudflare Worker and a SQLite-backed Durable Object
+    /// Build a Cloudflare Worker with WebSockets and a SQLite-backed Durable Object
     Worker(worker::Options),
     /// Publish a small screen and its finite button paths as static HTML
     Page(page::Options),

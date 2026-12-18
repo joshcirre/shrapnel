@@ -3,6 +3,7 @@ WORKDIR /build
 RUN rustup target add wasm32-unknown-unknown
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
+COPY integrations/realtime/session.mjs integrations/realtime/session-cloudflare.mjs integrations/realtime/
 COPY tests tests
 COPY docs/syntax.md docs/syntax.md
 COPY examples/browser examples/browser

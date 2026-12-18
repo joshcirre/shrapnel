@@ -32,6 +32,14 @@ SHRAPNEL_MEMBERS="$(cat .shrapnel/members.json)" \
 
 To reopen the same room, use `--app .shrapnel/team.sqlite serve` with the same environment setting. Take a consistent backup before moving it. See [session semantics and limits](sessions.md).
 
+## Live updates
+
+Every shared room includes the [read-only subscription endpoint](sessions.md#wire-protocol). Forward both `POST /watch` and the WebSocket upgrade at `GET /watch` through your proxy. Preserve the host, origin and WebSocket protocol headers. Use HTTPS and WSS outside loopback. Exclude authorization and protocol headers from logs. The browser can still use HTTP if a proxy blocks upgrades.
+
+Each native process or Durable Object supports 128 open subscriptions and 128 outstanding tickets. Native tickets live in process memory, so keep the ticket request and upgrade on the same replica. Local commits notify listeners immediately. While listeners are present, a native host checks for commits from other processes once per second. The Durable Object owns its journal and has no polling loop.
+
+To measure the complete round trip, run `./frag dist` and `node bench/watch.mjs`. The benchmark starts a fresh local SQLite room, connects eight subscribers and times each proposal until the agent has its receipt and all eight readers have fetched and checked the new draft. It discards ten warmup samples and reports median and p95 over 100 revisions. This measures local server and client work before any screen rendering.
+
 ## Docker
 
 ```sh
@@ -54,7 +62,9 @@ npx wrangler@4 dev --local --config target/live-worker/wrangler.jsonc --port 731
 
 This loads the same application and browser assets in the local Workers runtime. Open [the keyed Worker](http://127.0.0.1:7318/) and sign in. The `.dev.vars` example uses the generator's single-line JSON. Keep local credentials out of production.
 
-The generator produces a **private server bundle** with `worker.mjs`, `shrapnel.wasm`, `program.json`, `web.json` and `wrangler.jsonc`. Never serve this directory as static files. Program source, the seed and any imported history are private deployment data. The host exports only the browser shell, its assets and the room protocol. The Worker uses one [SQLite-backed Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) per deployment. All rooms in that deployment share membership and one ordered journal.
+The generator produces a **private server bundle** with `worker.mjs`, `watch.mjs`, `shrapnel.wasm`, `program.json`, `web.json` and `wrangler.jsonc`. Never serve this directory as static files. Program source, the seed and any imported history are private deployment data. The host exports only the browser shell, its assets and the room protocol. The Worker uses one [SQLite-backed Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) per deployment. All rooms in that deployment share membership and one ordered journal.
+
+The [adapter](../integrations/realtime/session-cloudflare.mjs) uses [WebSocket Hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/) and [automatic keepalive replies](https://developers.cloudflare.com/durable-objects/api/state/#setwebsocketautoresponse). Only ticket digests and expiration times go in a separate SQLite table. Rotating the membership configuration invalidates pending tickets and disconnects old subscriptions before the next update. Downloaded recordings contain no subscription data. Regenerate existing bundles with the same Worker name and storage binding.
 
 ### Start from a saved room
 
@@ -80,6 +90,8 @@ cargo build --locked
 node --test tests/container.mjs
 npm exec --yes --package=wrangler@4 -- node --test tests/worker.mjs
 ```
+
+For a browser check, run `npm ci --prefix tests/browser`, `npm run browsers --prefix tests/browser` and `npm exec --yes --package=wrangler@4 -- node --test tests/browser/worker.mjs`. A Chromium reviewer and a WebKit observer receive the same update and sign out of the local Worker.
 
 The Worker test starts from a pending native draft, adds evidence, exercises duplicate and stale requests, branches, reviews and restarts. The authorized reviewer downloads the decisions over HTTP. The CLI rebuilds a local SQLite session and checks the complete digest against the Worker's report. This path works without reading the emulator's private files. Tests run against local Wrangler.
 

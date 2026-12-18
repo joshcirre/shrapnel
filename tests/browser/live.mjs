@@ -5,17 +5,19 @@ import {readFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
-import {bin,drill,root,start, members} from '../host.mjs';
+import {bin,drill,root,start,members,send} from '../host.mjs';
+import {draft} from '../watch-contract.mjs';
 
 async function open(t, engine = chromium) {
   const browser = await engine.launch();
   t.after(() => browser.close());
   const errors = [];
   t.after(() => assert.deepEqual(errors,[]));
-  return async (url,width = 1260) => {
+  return async (url,width = 1260,prepare) => {
     const page = await browser.newPage({viewport:{width,height:900}});
     page.setDefaultTimeout(6000);
     page.on('pageerror',error => errors.push(String(error)));
+    await prepare?.(page);
     await page.goto(url);
     return page;
   };
@@ -38,6 +40,47 @@ async function fits(page) {
 }
 
 for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
+  test(name+' · a healthy websocket replaces idle reads, catches up on reconnect and leaves history in place',async t => {
+    const {url} = await start(t);
+    const launch = await open(t,engine);
+    const reads = [];
+    const page = await launch(url+'?as=observer',390,async page=>{
+      page.on('request',r=>{
+        if (r.url() === url+'/api' && r.postDataJSON().op === 'view') reads.push(r.postDataJSON());
+      });
+      await page.addInitScript(()=>{
+        window.cursors = [];
+        window.WebSocket = class extends WebSocket {
+          constructor(...args) {
+            super(...args);
+            window.peer = this;
+            this.addEventListener('message',e=>{
+              if (e.data !== 'pong') window.cursors.push(JSON.parse(e.data).cursor);
+            });
+          }
+        };
+      });
+    });
+    await page.waitForFunction(()=>window.cursors.length === 1);
+    assert.equal(await page.evaluate(()=>window.peer.protocol),'shrapnel.watch.v1');
+    await page.waitForTimeout(1250); // Cross a fallback tick.
+    assert.equal(reads.length,1);
+    await page.evaluate(()=>window.peer.close());
+    assert.equal((await send(url,'Demo agent',draft)).status,200);
+    await page.waitForFunction(()=>window.cursors.at(-1) === 1);
+    await visible(page,'Ready for review');
+    assert.equal(reads.at(-1).since,0);
+    await page.goto(url+'?as=observer&at=0');
+    await visible(page,'Checkpoint 0');
+    await page.waitForFunction(()=>window.cursors[0] === 1);
+    const before = reads.length;
+    assert.equal((await send(url,'Demo lead',{op:'change',room:'main',at:1,id:'approve-1',
+      action:{kind:'approve',proposal:1}})).status,200);
+    await page.waitForFunction(()=>window.cursors.at(-1) === 2);
+    assert.equal(reads.length,before);
+    assert.equal(await page.locator('.step').textContent(),'Step 00');
+  });
+
   test(name+' · change the evidence, revise, approve, rewind, fork and verify',async t => {
     const {url,db} = await start(t);
     const launch = await open(t,engine);
@@ -112,6 +155,15 @@ for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
     await fits(page);
   });
 }
+
+test('blocking WebSocket still leaves a working shared room',async t => {
+  const {url} = await start(t);
+  const page = await (await open(t))(url+'?as=observer',800,page=>
+    page.addInitScript(()=>{window.WebSocket = undefined;}));
+  await visible(page,'No pending drafts');
+  assert.equal((await send(url,'Demo agent',draft)).status,200);
+  await visible(page,'Ready for review');
+});
 
 test('an interrupted download starts again at the same verified prefix',async t => {
   const {url} = await start(t);

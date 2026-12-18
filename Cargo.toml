@@ -24,7 +24,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:sha2", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile"]
+native = ["sessions", "dep:sha2", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile", "dep:axum", "dep:tokio"]
 sessions = ["dep:subtle"]
 realtime = []
 playback = ["dep:base64"]
@@ -38,6 +38,8 @@ sha2 = { version = "0.11", optional = true }
 
 [dependencies]
 anyhow = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "ws"], optional = true }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net"], optional = true }
 base64 = { version = "0.22", optional = true }
 getrandom = { version = "0.4", optional = true }
 postgres = { version = "0.19.15", optional = true }

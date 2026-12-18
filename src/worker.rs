@@ -61,6 +61,7 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     // bundle can be rebuilt without replacing .dev.vars or local DO storage.
     let files = [
         "worker.mjs",
+        "watch.mjs",
         "wrangler.jsonc",
         "shrapnel.wasm",
         "program.json",
@@ -86,6 +87,10 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     fs::write(out.join("program.json"), serde_json::to_vec(&data)?)?;
     fs::write(out.join("web.json"), serde_json::to_vec(&web)?)?;
     fs::write(out.join("worker.mjs"), include_str!("worker/worker.mjs"))?;
+    fs::write(
+        out.join("watch.mjs"),
+        include_str!("../integrations/realtime/session-cloudflare.mjs"),
+    )?;
     fs::write(
         out.join("wrangler.jsonc"),
         serde_json::to_string_pretty(&config)?,

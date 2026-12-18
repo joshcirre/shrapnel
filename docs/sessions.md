@@ -19,6 +19,55 @@ Open [the reviewer](http://127.0.0.1:7316/) and [the simulated responder](http:/
 
 **Run demo agent** submits the only available agent choice when all its fields have defaults. No model runs. The public agent operations also work with [Junior](../integrations/junior/README.md) and [MCP](../integrations/mcp/README.md).
 
+## Watch an agent revise its work
+
+Start a fresh room with the command above. Keep the reviewer open. In another terminal, run `node examples/responder.mjs --live` with Node 24 or newer. The [responder](../examples/live.mjs) counts two affected customers and sends a draft. Click **Receive a late batch**. The responder wakes up, reads the new evidence and replaces its draft with a count of three. You still decide whether to approve. Both versions remain in **Room history**.
+
+Approve the revised draft. In **Room history**, open step 1, choose **Fork here** and name the room `alternate`. Start a new responder in that room.
+
+```sh
+SHRAPNEL_ROOM=alternate node examples/responder.mjs --live
+```
+
+This copy starts before the late batch. Approve the new draft and switch between rooms. The original reports three customers and the fork reports two. **Verify replay** checks all seven saved decisions across both rooms. No messages leave this simulation.
+
+`frag serve` and `frag worker` include WebSocket updates for shared rooms. The app needs no socket code. Earlier checkpoints stay where you opened them. If new evidence arrives while you type, **Review changes** brings it in and keeps your edits.
+
+### Connect another agent
+
+Use the [session client](../integrations/realtime/session.mjs) alongside the existing HTTP agent client. Run this example from the repository root on a loopback demo. Set the URL and credential in the host, outside the model's input.
+
+```js
+import {roomClient} from './integrations/junior/room.mjs';
+import {watchSession} from './integrations/realtime/session.mjs';
+
+const url = 'http://127.0.0.1:7316';
+const agent = roomClient({url, demo: true});
+const changes = watchSession({url, authorization: 'Demo agent'});
+try {
+  const first = await agent.observe();
+  let next = first;
+  while (next.at === first.at) {
+    await changes.waitAfter(next.cursor);
+    next = await agent.observe();
+  }
+  console.log('Room advanced to step', next.at);
+} finally {
+  changes.close();
+}
+```
+
+`cursor` counts commits across the session. `at` identifies a step in one room. A fork can advance the cursor while your room stays at the same step. Always use the `at` from a fresh observation when proposing a change. The example waits through updates in other rooms.
+
+### Wire protocol
+
+1. Send an empty `POST /watch` with the same `Authorization` header as `/api`. The host returns `{"ticket":"…"}`. A ticket expires in 15 seconds and permits one subscription.
+2. Open a same-origin WebSocket at `/watch` with protocols `['shrapnel.watch.v1', 'ticket.' + ticket]`. The server selects only `shrapnel.watch.v1`. Keep credentials and tickets out of URLs and logs.
+3. The first frame gives the current head, for example `{"cursor":7}`. Further frames announce committed changes. A slow client may skip intermediate numbers. Read `observe` or request `{"op":"view","room":"main","since":6}` with the last cursor you applied. Only the HTTP response supplies the authorized contents. Use room history to inspect intermediate decisions.
+4. The only application message accepted from a socket is the text `ping`, answered with `pong`. Proposals, approvals and retries stay on `POST /api`. A refused proposal, preview or repeated receipt creates no new event.
+
+The client exchanges a fresh ticket after disconnects and backs off between attempts. Its `onCursor` callback receives the initial number on every connection. `waitAfter` resolves immediately if the socket is already ahead. It returns `null` on close or after a second without a working subscription so the caller can refresh over HTTP. A rejected credential ends the subscription and calls the optional `onUnauthorized` callback.
+
 ## Write a decision
 
 The existing types, [component system](screens.md), action checks and effect providers apply in shared rooms. An action exposed to the web can be applied directly by a reviewer. Declare a `proposal` for a change that always needs a separate reviewer.
@@ -149,7 +198,7 @@ The same endpoint serves the browser. Examples below assume a fresh room and the
 {"op":"change","room":"main","at":1,"id":"lead-3","action":{"kind":"fork","name":"alternate"}}
 ```
 
-- `view` accepts `at` to inspect old evidence, `brief:true` for text or `since` with a cursor previously returned for this room. A cursor covers all rooms in the session. The UI checks once per second while visible. A view includes up to 20 recent events, or four in a brief view. Inspect earlier checkpoints for older events.
+- `view` accepts `at` to inspect old evidence, `brief:true` for text or `since` with a cursor previously returned for this room. A cursor covers all rooms in the session. The browser follows [WebSocket updates](#wire-protocol) and uses conditional reads while disconnected. A view includes up to 20 recent events, or four in a brief view. Inspect earlier checkpoints for older events.
 - `reject` takes `proposal` and `reason`. A fork is the only change allowed from a historical checkpoint. A fork inherits the prefix and adds a fork event. A room's step and the global journal sequence can differ.
 - `{"op":"verify"}` requires a reviewer. Replay checks the stored decisions, actor, observations, effects and hash chain against the program and seed.
 - **Download recording** requires [explicit reviewer access](hosting.md#let-a-reviewer-download-a-recording) on keyed hosts. A full browser view advertises `can_export: true` when allowed. After a successful verification with at least one event, send `{"op":"recording","after":0,"through":N,"digest":"HASH"}` with the report's event count and final digest. Each response contains `format`, `fingerprint`, `events`, `digest` and a page of `steps`. Keep the first four fields fixed. Append consecutive steps and set `after` to the last sequence number for each subsequent request until it reaches `N`. Only save the complete object. Preserve exact strings and use compact JSON. [Restore the result](compare.md#bring-a-hosted-session-back-to-your-laptop).

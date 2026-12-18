@@ -11,6 +11,8 @@ let dirty = false;
 let version = 0;
 let polling = false;
 let pauseUntil = 0;
+let subscription;
+let offeredCursor;
 let feedback;
 let unconfirmed;
 
@@ -92,9 +94,28 @@ async function reload(room = frame?.room || 'main', at, discard = false) {
   paint(data, keep ? edits() : new Map());
 }
 
+function stopWatching() {
+  subscription?.close();
+  subscription = undefined;
+}
+function watchRoom() {
+  if (!credential || localSession || subscription) return;
+  try {
+    subscription = watchSession({
+      url:location.origin,authorization:credential,
+      onCursor:() => poll(),
+      onUnauthorized:() => signOut('Your key is no longer valid.')
+    });
+  } catch {
+    // An HTTP-only development host can keep using conditional views.
+  }
+}
 async function poll() {
   if (!credential || !frame?.current || busy || unconfirmed || polling || document.hidden ||
       dialog.open || Date.now() < pauseUntil) return;
+  // The timer retries a deferred update and covers HTTP-only connections.
+  // A healthy, idle subscription makes no periodic view requests.
+  if (subscription?.cursor !== undefined && subscription.cursor <= (offeredCursor ?? frame.cursor)) return;
   const ticket = version;
   polling = true;
   try {
@@ -109,7 +130,8 @@ async function poll() {
       showRooms(view);
     } else if (dirty || document.activeElement?.closest(':is(#screen,#intro) form')) {
       offerUpdate(view);
-      pauseUntil = Date.now() + 4000;
+      offeredCursor = view.cursor;
+      if (subscription?.cursor === undefined) pauseUntil = Date.now() + 4000;
     } else {
       paint(view);
       announce('Room updated to step ' + view.at);
