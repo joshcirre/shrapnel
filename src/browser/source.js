@@ -101,6 +101,17 @@ function openSource(initial,startEditing=null) {
     mirror.replaceChildren(nodes);
     sync();
   }
+  function styleEditor() {
+    const color=getComputedStyle(surface).getPropertyValue('--shrapnel-highlight').trim()==='1';
+    mirror.hidden=!color;
+    if(color)editor.wrap='off';
+    repaint();
+  }
+  // On a direct editor link WebKit can run the module before the stylesheet
+  // applies. Recheck only the presentation, preserving the draft and selection.
+  if(document.readyState!=='complete')window.addEventListener('load',()=>{
+    if(surface.isConnected&&!editor.hidden&&mirror.hidden)styleEditor();
+  },{once:true});
   editor.addEventListener('scroll',sync,{passive:true});
   editor.addEventListener('compositionstart',()=>surface.classList.add('composing'));
   editor.addEventListener('compositionend',()=>{
@@ -152,10 +163,7 @@ function openSource(initial,startEditing=null) {
     if(editing) {
       editor.value=content;
       editor.scrollTop=editor.scrollLeft=0;
-      const color=getComputedStyle(surface).getPropertyValue('--shrapnel-highlight').trim()==='1';
-      mirror.hidden=!color;
-      if(color)editor.wrap='off';
-      repaint();
+      styleEditor();
       check();
       editor.focus({preventScroll:true});
     } else code.replaceChildren(...highlight(content));
