@@ -228,8 +228,11 @@ impl Journal {
             }
             // It can quote what only some people may see.
             let reads = actor.role == Role::Reviewer || *actor == stamp.actor;
-            if let Some(filled) = stamp.note.filled.as_ref().filter(|_| reads && !brief) {
-                entry["filled"] = json!(filled);
+            let Note { filled, said, .. } = &stamp.note;
+            for (key, text) in [("filled", filled), ("said", said)] {
+                if let Some(text) = text.as_ref().filter(|_| reads && !brief) {
+                    entry[key] = json!(text);
+                }
             }
             if let Some(when) = stamp.note.when.as_ref().filter(|_| !brief) {
                 entry["when"] = json!(when);

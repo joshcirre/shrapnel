@@ -28,12 +28,27 @@ const plain = text => text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
   .replace(/[øłđßæœı]/g,letter => letters[letter]).replace(/(\d),(?=\d)/g,'$1')
   .replace(/([$£¥฿\u20a0-\u20cf]) (?=\d)/g,'$1').replace(/[‘’ʼ´`]/g,"'");
 // 06-12345678, (06) 12345678 and 0612345678 are the same number to look for. An
-// amount and a day next to it are not a part of it.
+// amount and a day next to it are not a part of it. From eight digits on, 32.49 in
+// the middle is no amount.
 const numbers = /\(?\d+(?:[ \u00a0./()\u2010-\u2013-]+\d+)*\)?/g;
-const isLong = text => text.replace(/\D/g,'').length > 4;
-const joined = text => text.replace(numbers,run => run.split(/[ \u00a0()]+/)
-  .map(part => /^(\d+\.\d{1,3}|\d{4}-\d\d-\d\d)$/.test(part) ? ' ' + part + ' ' : part.replace(/\D/g,'')).join(''));
-const holds = (text, word) => text.includes(word) || isLong(word) && joined(text).includes(joined(word));
+const digitsOf = text => text.replace(/\D/g,'');
+const isLong = text => digitsOf(text).length > 4;
+const isDay = text => /^[12]\d{3}-(0\d|1[0-2])-([0-2]\d|3[01])$/.test(text);
+const isAmount = text => /^\d+\.\d{1,3}$/.test(text);
+const joined = (text, whole) => text.replace(numbers,run => run.split(/[ \u00a0()]+/)
+  .map(part => isDay(part) || !whole && isAmount(part) ? ' ' + part + ' ' : digitsOf(part)).join(''));
+const holds = (text, word) => {
+  const whole = digitsOf(word).length > 7;
+  return text.includes(word) || isLong(word) && joined(text,whole).includes(joined(word,whole));
+};
+// What somebody looks for: words that all have to be there. The parts of a long
+// number are such words, or they are one number, as in 06-32 49 99 19.
+function wordsOf(typed) {
+  const parts = typed.replace(numbers,run => isLong(run) ?
+    run.replace(/[^\d ]*[()][^\d ]*/g,' ').replace(/(\d)\s+(?=\d)/g,'$1\n') : run).split(/[^\S\n]+/).filter(Boolean);
+  // 49,95 is 49.95 on the page, and 1.234,50 is 1,234.50.
+  return parts.map(part => ({number:part.includes('\n') && digitsOf(part),words:part.split('\n').map(word => plain(withPoint(word)))}));
+}
 
 // What a search compares with. Captions, buttons and the names of folded parts
 // are the same for a whole list, so they would find all of it.
@@ -337,8 +352,7 @@ function renderSearch(part, page, trail) {
   let opened = new Set();
   function filter() {
     const typed = input.value.trim();
-    // 49,95 is 49.95 on the page, and 1.234,50 is 1,234.50.
-    const looked = typed.replace(numbers,run => isLong(run) ? run.replace(/[^\d ]*[()][^\d ]*/g,' ') : run).split(/\s+/).filter(Boolean).map(word => plain(withPoint(word)));
+    const looked = wordsOf(typed);
     const before = opened;
     opened = new Set();
     const open = part => {
@@ -348,7 +362,11 @@ function renderSearch(part, page, trail) {
       return tell(true);
     };
     const found = new Map();
-    const matches = thing => looked.every(word => thing.some(part => has(part,word))) && found.set(thing[0],thing);
+    const matches = thing => {
+      const inIt = word => thing.some(part => has(part,word));
+      const words = looked.flatMap(({number,words}) => number && inIt(number) ? [number] : words);
+      return words.every(inIt) && found.set(thing[0],{thing,words});
+    };
     const {left,all} = sift(part.children,page.nodes,typed ? matches : undefined,open);
     // Where only a folded part of a thing has a word, it opens too. In a long
     // list that would be in the way.
@@ -361,7 +379,7 @@ function renderSearch(part, page, trail) {
         look(fold.children,here);
       }
     };
-    if (left < 4) for (const thing of found.values()) look(thing,looked);
+    if (left < 4) for (const {thing,words} of found.values()) look(thing,words);
     for (const tell of before) if (!opened.has(tell)) tell(false);
     clear.hidden = !input.value;
     // What a screen reader says is also about the tab that is open.

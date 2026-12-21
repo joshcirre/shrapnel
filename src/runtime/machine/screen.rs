@@ -86,25 +86,44 @@ impl Field {
             },
             _ => value.to_string(),
         };
-        let mut line = String::new();
-        for word in text.split_whitespace() {
-            if line.chars().count() > LONG {
-                break;
-            }
-            line.extend((!line.is_empty()).then_some(' '));
-            line.push_str(word);
-        }
-        if let Some((end, _)) = line.char_indices().nth(LONG) {
-            line.truncate(end);
-            line.push('…');
-        }
-        (!line.is_empty()).then_some(line)
+        in_short(&text)
     }
 }
 
 /// How much of one value a history shows.
 #[cfg(feature = "sessions")]
 const LONG: usize = 60;
+
+/// A text as one short line, if it says anything. A number is there as a whole
+/// or not at all.
+#[cfg(feature = "sessions")]
+pub(crate) fn in_short(text: &str) -> Option<String> {
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if line.chars().count() > LONG {
+            break;
+        }
+        line.extend((!line.is_empty()).then_some(' '));
+        line.push_str(word);
+    }
+    if let Some((end, _)) = line.char_indices().nth(LONG) {
+        line.truncate(before_half(&line, end).unwrap_or(end));
+        line.push('…');
+    }
+    (!line.is_empty()).then_some(line)
+}
+
+/// Where to cut instead, if this is in a number. Not every language has spaces,
+/// so a letter ends a number too.
+#[cfg(feature = "sessions")]
+fn before_half(line: &str, end: usize) -> Option<usize> {
+    let apart = |c: char| c == ' ' || c.is_alphabetic();
+    let start = line[..end].trim_end_matches(|c| !apart(c)).len();
+    let number = line[start..].split(apart).next()?;
+    let half = start + number.len() > end && number.contains(|c: char| c.is_ascii_digit());
+    let before = line[..start].trim_end_matches(|c: char| !c.is_alphanumeric());
+    (half && !before.is_empty()).then_some(before.len())
+}
 
 /// `DvdBox` is `Dvd Box` where somebody picks it.
 #[cfg(feature = "sessions")]

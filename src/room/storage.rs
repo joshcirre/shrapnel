@@ -51,6 +51,11 @@ const VERSIONS: &str = "CREATE TABLE IF NOT EXISTS versions(
 const NUMBERS: &str = "CREATE TABLE IF NOT EXISTS numbers(
     n INTEGER PRIMARY KEY, number INTEGER NOT NULL)";
 
+// What a version reads like in the last package that had it, if only comments or
+// layout changed since. People run this one, so an error is on its lines.
+const TEXTS: &str = "CREATE TABLE IF NOT EXISTS texts(
+    n INTEGER PRIMARY KEY, source TEXT NOT NULL)";
+
 // Present only after the first refused attempt.
 const REFUSALS: &str = "CREATE TABLE IF NOT EXISTS refusals(
     n INTEGER PRIMARY KEY, refusal TEXT NOT NULL)";
@@ -180,7 +185,8 @@ fn own(had: &Program, has: &Program, drops: &Names, ours: bool) -> Result<()> {
 /// the programs that the session had before.
 fn once_own(db: &Connection, image: &Image, ours: bool) -> Result<()> {
     let now = stored_image(db)?;
-    if now.source == image.source {
+    // It ends here nearly each time that somebody opens their app.
+    if now.source == image.source || read_as(db, &image.source)?.is_some() {
         return Ok(());
     }
     let has = image.compile()?.program;
@@ -268,6 +274,58 @@ fn stored_image(db: &Connection) -> Result<Image> {
         .query_row("SELECT image FROM session WHERE id=1", [], |row| row.get(0))
         .context("Expected a Shrapnel shared session database.")?;
     Ok(serde_json::from_str(&image)?)
+}
+
+/// Whether these are one program for whoever uses it. The order of the values
+/// of an enum is no part of a fingerprint, and people see it.
+fn alike(one: &App, other: &App) -> bool {
+    one.fingerprint == other.fingerprint && one.program.variants == other.program.variants
+}
+
+/// Keep how the current version reads in this package. The record stays as it
+/// is, because an update names the exact text that it began with.
+fn reads(db: &Connection, now: &Image, source: &str) -> Result<()> {
+    if now.source == source && !has_table(db, "texts")? {
+        return Ok(());
+    }
+    let past = "SELECT COUNT(*)-1 FROM versions";
+    let n = if has_table(db, "versions")? {
+        db.query_row(past, [], |row| row.get(0))?
+    } else {
+        0_usize
+    };
+    db.execute_batch(TEXTS)?;
+    db.execute("DELETE FROM texts WHERE n=?1", [n])?;
+    if now.source != source {
+        db.execute("INSERT INTO texts VALUES(?1,?2)", params![n, source])?;
+    }
+    Ok(())
+}
+
+/// The first version that a package had with exactly this text.
+pub(super) fn read_as(db: &Connection, source: &str) -> Result<Option<usize>> {
+    if !has_table(db, "texts")? {
+        return Ok(None);
+    }
+    let query = "SELECT n FROM texts WHERE source=?1 ORDER BY n";
+    let found = db.query_row(query, [source], |row| row.get(0));
+    Ok(found.optional()?)
+}
+
+/// A version as people last had it, with its program. It can do without.
+fn reread(db: &Connection, n: usize, image: Image, app: &App) -> Result<Option<(Image, App)>> {
+    if !has_table(db, "texts")? {
+        return Ok(None);
+    }
+    let query = "SELECT source FROM texts WHERE n=?1";
+    let source: Option<String> = db.query_row(query, [n], |row| row.get(0)).optional()?;
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    let image = Image { source, ..image };
+    let read = passed(&image).ok();
+    let read = read.filter(|read| read.fingerprint == app.fingerprint);
+    Ok(read.map(|app| (image, app)))
 }
 
 /// A program whose drills passed already. What its session has can be from
@@ -1086,8 +1144,15 @@ impl Database {
         let db = look(path)?;
         let tx = db.unchecked_transaction()?;
         let image = stored_image(&tx)?;
-        Eras::read(&tx, &image.compile()?)?;
-        images(&tx, image)
+        let app = image.compile()?;
+        let eras = Eras::read(&tx, &app)?;
+        let mut found = images(&tx, image)?;
+        for (n, image) in found.iter_mut().enumerate() {
+            if let Some((read, _)) = reread(&tx, n, image.clone(), eras.program(n, &app))? {
+                *image = read;
+            }
+        }
+        Ok(found)
     }
 
     pub fn verify(path: &Path) -> Result<Value> {
@@ -1306,10 +1371,15 @@ impl Database {
         let kept = |why: String| Ok(Tried::Done(Moved::Kept { why, report: None }));
         let old = stored_image(tx)?;
         if old.source == image.source && old.grants == image.grants && old.tenant == image.tenant {
+            reads(tx, &old, &image.source)?;
             return Ok(Tried::Done(Moved::Same));
         }
         let from = old.compile()?;
         let to = image.compile()?;
+        if old.tenant == image.tenant && alike(&from, &to) {
+            reads(tx, &old, &image.source)?;
+            return Ok(Tried::Done(Moved::Same));
+        }
         let mut journal = load(tx, &from)?;
         let number = (!plan.earlier.is_empty()).then_some(plan.earlier.len() + 1);
         // This names tables and columns, never what is in them.
@@ -1333,7 +1403,7 @@ impl Database {
             images: Some(digest(&(&old, image))?),
             returns: None,
             digest: String::new(),
-            clock: to.program.uses_clock.then(Clock::noon).transpose()?,
+            clock: (to.program.uses_clock.then(|| Clock::local(None))).transpose()?,
             number,
         };
         let from = Arc::new(from);
@@ -1471,7 +1541,7 @@ impl Database {
         let db = look(path)?;
         let tx = db.unchecked_transaction()?;
         let mut image = stored_image(&tx)?;
-        let app = image.compile()?;
+        let mut app = image.compile()?;
         let mut journal = load(&tx, &app)?;
         let input = &journal.attempt(number)?.request;
         let (room, at) = (input.room.clone(), input.at);
@@ -1481,6 +1551,14 @@ impl Database {
             let query = "SELECT image FROM versions WHERE n=?1";
             let text: String = tx.query_row(query, [era], |row| row.get(0))?;
             image = serde_json::from_str(&text)?;
+        }
+        let ran = journal.past.get(era).map_or(&app, AsRef::as_ref);
+        if let Some((read, program)) = reread(&tx, era, image.clone(), ran)? {
+            image = read;
+            match journal.past.get_mut(era) {
+                Some(past) => *past = Arc::new(program),
+                None => app = program,
+            }
         }
         let after = journal.attempt(number)?.after;
         let before = lately(&tx, &room, after)?;

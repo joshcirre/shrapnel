@@ -244,7 +244,7 @@ fn a_history_says_what_somebody_filled_in() {
     let expected = [
         "Name: Noor · Anything to know? So that nobody forgets it, this goes on and on, over more th…",
         "Who: Noor · Size: DVD box · When: 2026-03-02 14:15 · Fee: 12.50 · …",
-        "Nora",
+        "Name: Nora",
         "Who: Nora · Size: Extra Large · When: 2026-03-02 14:15 · Fee: 12.50 · …",
         "Name: Nora · Anything to know? So that nobody forgets it, this goes on and on, over more th…",
         "Anything to know? left empty · Born: 1990-02-28",
@@ -277,6 +277,58 @@ fn a_history_says_what_somebody_filled_in() {
     let report = read("2026-03-07T08:00:00", &["history", text(&file)]);
     assert_eq!(filled(&report), filled(&view));
     assert_eq!(report["history"][2]["detail"], "Noor");
+}
+
+#[test]
+fn a_history_names_a_single_field_unless_that_is_said_already() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, file) = (dir.path().join("bills.shr"), dir.path().join("b.sqlite"));
+    let source = r#"
+app Bills
+
+table bills { id: Int, text: Text = "" }
+
+pub(web) spark keep(kind: Int, text: Text):
+    needs bills.write
+    bills.insert(text: text)
+
+page "Bills":
+    needs bills.read
+    form "Send" detail "Draft 140" -> keep:
+        bind kind = 1
+        field text "Days to pay"
+    form "Add a tag" -> keep:
+        bind kind = 2
+        field text "Tag"
+    form "Save" detail "The discount in %" -> keep:
+        bind kind = 3
+        field text "Discount in %"
+    form "Move" -> keep:
+        bind kind = 4
+        field text "Room"
+    form "Answer" -> keep:
+        bind kind = 5
+        field text "What is sete?"
+    form "Ask" -> keep:
+        bind kind = 6
+        field text "What do you need? Such as milk"
+"#;
+    fs::write(&app, source).unwrap();
+    let mut desk = Desk::new(&file, &app, "2026-03-02T09:30:00");
+    for (label, text, expected) in [
+        ("Send/Draft 140", "14", "Days to pay: 14"),
+        ("Add a tag", "Red", "Red"),
+        ("Save/The discount in %", "5.00", "5.00"),
+        ("Move", "The Room of Ana", "The Room of Ana"),
+        ("Move", "Attic", "Room: Attic"),
+        ("Answer", "seven", "What is sete? seven"),
+        ("Ask", "Tea", "Tea"),
+    ] {
+        desk.does(label, json!({"text":text}));
+        let view = desk.view();
+        assert_eq!(*filled(&view).last().unwrap(), expected, "{label}");
+        assert_eq!(view["undo"]["filled"], expected, "{label}");
+    }
 }
 
 #[test]

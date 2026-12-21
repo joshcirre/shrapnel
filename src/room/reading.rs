@@ -66,10 +66,16 @@ impl Journal {
         let (before, after) = (room.snapshot(stamp.at - 1)?, room.snapshot(stamp.at)?);
         let mut item = json!({"step":stamp.at,"kind":stamp.kind,"actor":stamp.actor.id,
             "label":stamp.label});
-        let Note { detail, filled, .. } = &stamp.note;
+        let Note {
+            detail,
+            filled,
+            said,
+            ..
+        } = &stamp.note;
         for (key, text) in [
             ("detail", detail),
             ("filled", filled),
+            ("said", said),
             ("reason", &stamp.reason),
         ] {
             if let Some(text) = text {

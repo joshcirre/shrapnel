@@ -1185,8 +1185,16 @@ impl Database {
         approve: Option<&str>,
     ) -> Result<Value> {
         let (mut versions, mut from, mut journal) = Self::history(path)?;
+        let read = storage::read_as(&storage::look(path)?, &image.source)?;
         let returns = plan.returns.or_else(|| {
-            let same = versions.iter().position(|was| *was == image);
+            let mut each = versions.iter().cloned().enumerate();
+            let same = each.position(|(index, mut was)| {
+                // A package had this version with other comments.
+                if read == Some(index) {
+                    was.source.clone_from(&image.source);
+                }
+                was == image
+            });
             same.map(|index| index + 1)
         });
         let old = versions.pop().context("This session has no program.")?;

@@ -2,14 +2,17 @@
 //! people wrote stays with them when it can't.
 mod support;
 use serde_json::{Value, json};
-use shrapnel::room::{
-    Image,
-    storage::{Database, Moved},
-    upgrade::{Fill, Plan, Release},
+use shrapnel::{
+    room::{
+        Image,
+        storage::{Database, Moved},
+        upgrade::{Fill, Plan, Release},
+    },
+    runtime::Clock,
 };
 use std::{collections::BTreeMap, path::Path};
 use support::{
-    lending::{LoanDesk, own},
+    lending::{LENDING, LoanDesk, changed, own},
     says,
 };
 
@@ -457,6 +460,81 @@ fn open(dir: &Path, line: &[Step], from: usize, stops: &[usize]) -> Vec<String> 
     }
     Database::verify(&file).unwrap();
     says(&desk.view())
+}
+
+#[test]
+fn an_update_says_when_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.sqlite");
+    let mut desk = LoanDesk::new(&file, own(LENDING));
+    desk.done("befriend", json!({"name":"Sam"}));
+    let next = own(&changed(&[("title \"Lent out\"", "title \"Lent\"")]));
+    let now = || Clock::local(None).unwrap().now;
+    let before = now();
+    let moved = Database::bring_up(&file, &next, &Plan::default(), 1, None).unwrap();
+    assert!(matches!(moved, Moved::Updated));
+    let after = now();
+    desk.reopen();
+    let history = &desk.view()["history"];
+    let when = history[1]["when"].as_str().unwrap().to_owned();
+    assert!(
+        (&before..=&after).contains(&&when),
+        "{before} {when} {after}"
+    );
+    Database::verify(&file).unwrap();
+}
+
+/// A drill that fails by now shows whether anybody still runs it.
+#[test]
+fn a_package_with_other_comments_opens_as_quickly_the_next_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.sqlite");
+    let source = "app Notes
+
+table notes { id: Int, what: Text }
+
+pub(web) spark add(what: Text):
+    needs notes.write
+    notes.insert(what: what)
+
+drill \"One more\":
+    human add(\"Tea\")
+    expect \"Notes\" == 1
+
+page \"Notes\":
+    needs notes.read
+    metric \"Notes\" notes.count()
+    form \"Add\" -> add:
+        field what \"What\"
+";
+    LoanDesk::new(&file, own(source));
+    let mut noted = own(&format!("// What to remember.\n{source}"));
+    let open = |image: &Image| Database::bring_up(&file, image, &Plan::default(), 1, None);
+    assert!(matches!(open(&noted).unwrap(), Moved::Same));
+    let (right, wrong) = ("\"Notes\" == 1", "\"Notes\" == 2");
+    noted.source = noted.source.replace(right, wrong);
+    assert!(open(&noted).is_err());
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let edit = "UPDATE texts SET source=replace(source,?1,?2)";
+    assert_eq!(db.execute(edit, [right, wrong]).unwrap(), 1);
+    assert!(matches!(open(&noted).unwrap(), Moved::Same));
+}
+
+/// The order of a list to pick from is no part of the fingerprint, and people
+/// see it.
+#[test]
+fn another_order_of_choices_is_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.sqlite");
+    LoanDesk::new(&file, own(LENDING));
+    let next = own(&changed(&[("Tool, Book, Other }", "Book, Tool, Other }")]));
+    let moved = Database::bring_up(&file, &next, &Plan::default(), 1, None).unwrap();
+    assert!(matches!(moved, Moved::Updated));
+    let view = LoanDesk::saved(&file).view();
+    assert!(
+        view.to_string().contains(r#"["Book","Tool","Other"]"#),
+        "{view}"
+    );
 }
 
 #[test]

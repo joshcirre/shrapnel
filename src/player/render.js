@@ -36,7 +36,17 @@ function fill(box, texts, ...buttons) {
   for (const node of byId('notices').querySelectorAll('.words')) node.tabIndex = node.scrollHeight > node.clientHeight ? 0 : -1;
   makeRoom();
 }
-const cutTo = (most, text) => text.length > most ? text.slice(0,most - 1) + '…' : text;
+// Half of an amount or a day would say something else. Not every language has
+// spaces, so a letter ends a number too.
+const asWhole = /\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{L}*(?: \d{4}(?!\S?\d))?|[^\s\p{L}]*\d[^\s\p{L}]*/gu;
+function cutTo(most, text) {
+  if (text.length <= most) return text;
+  const end = most - 1;
+  // No day is longer than this, and to look through all of a long text takes long.
+  const half = [...text.slice(0,most + 20).matchAll(asWhole)].find(({0:part,index}) => index < end && index + part.length > end);
+  const before = half && text.slice(0,half.index).replace(/[\s,·:\p{Sc}]+$/u,'');
+  return (before || text.slice(0,end)) + '…';
+}
 function closeButton(close) {
   const node = plainButton('flat square',() => {
     close();

@@ -445,6 +445,9 @@ fn print_history(out: &mut String, report: &Value) {
             };
             line!(out, "          {}", change::call(&item["action"], args));
         }
+        if let Some(said) = item["said"].as_str() {
+            line!(out, "          “{}”", change::clean(said));
+        }
         for text in [&item["error"], &item["reason"]] {
             if let Some(text) = text.as_str() {
                 line!(out, "          {}", change::clean(text));

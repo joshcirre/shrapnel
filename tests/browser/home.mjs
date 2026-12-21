@@ -195,7 +195,7 @@ for (const [name,engine] of engines) {
       await title.press('Enter');
       await page.getByRole('heading',{name:text}).waitFor();
     }
-    await named('Undo Add a book · Walden').waitFor();
+    await named('Undo Add a book · Title: Walden').waitFor();
     assert.equal(await redo.getAttribute('aria-disabled'),'true');
     await title.fill('Ulys');
     for (const text of ['Emma','Iliad']) {
@@ -246,7 +246,7 @@ for (const [name,engine] of engines) {
     await page.keyboard.up('Enter');
     await page.waitForTimeout(300);
     assert.equal((await kinds()).length,12);
-    for (const name of ['Add a book · Walden','Add a book · Iliad']) {
+    for (const name of ['Add a book · Title: Walden','Add a book · Title: Iliad']) {
       await page.keyboard.press('Space');
       await named('Undo ' + name).waitFor();
     }
@@ -263,9 +263,10 @@ for (const [name,engine] of engines) {
     const told = page.locator('#history li strong');
     assert.deepEqual((await told.allTextContents()).slice(0,4),['Lend','Undid: Add a book','Undid: Give away','Undid: Give away']);
     const beside = await page.locator('#history li .caption').allTextContents();
-    assert.deepEqual(beside.slice(0,3).map(text => text.split(' · ')[0]),['Dune','Walden','Emma']);
+    assert.deepEqual(beside.slice(0,3).map(text => text.split(' · ')[0]),['Dune','Title: Walden','Emma']);
     await page.getByRole('button',{name:'Hello'}).click();
-    await page.getByText('Hello.',{exact:true}).waitFor();
+    await page.locator('#said').getByText('Hello.',{exact:true}).waitFor();
+    await page.locator('#history .note').getByText('Hello.',{exact:true}).waitFor();
     await named('Undo Lend · Dune').waitFor();
     // An attempt that was refused says which row it was, as the steps do.
     const dune = text => page.locator('#screen .panel',{hasText:'Dune'}).getByRole('button',{name:text}).click();
@@ -325,7 +326,7 @@ for (const [name,engine] of engines) {
     for (const word of ['one','two']) {
       await page.keyboard.type(word);
       await page.keyboard.press('Enter');
-      await page.getByRole('button',{name:new RegExp('^Undo .*· ' + word + '$')}).waitFor();
+      await page.getByRole('button',{name:new RegExp('^Undo .*· What is it\\? ' + word + '$')}).waitFor();
     }
     await at('três');
     await undo.click();
@@ -337,7 +338,7 @@ for (const [name,engine] of engines) {
     await page.keyboard.type('zwei');
     await page.keyboard.press('Enter');
     await at('três');
-    assert.equal((await view()).history.at(-1).filled,'zwei');
+    assert.equal((await view()).history.at(-1).filled,'What is it? zwei');
   });
 }
 
@@ -398,7 +399,7 @@ for (const [name,engine] of engines) {
     await page.getByRole('button',{name:'Close message'}).click();
     await page.getByLabel('Title').fill('Tristram Shandy');
     await page.keyboard.press('Enter');
-    await page.getByRole('button',{name:'Undo Add a book · Tristram Shandy'}).waitFor();
+    await page.getByRole('button',{name:'Undo Add a book · Title: Tristram Shandy'}).waitFor();
     for (const width of [1100,700,420,320]) {
       const [footer,saved,past,copy,undo,redo] = await sizes(width);
       assert.ok(footer.height <= 72 && footer.bottom === 800,width + JSON.stringify(footer));
@@ -509,7 +510,7 @@ for (const [name,engine] of engines) {
     assert.ok(Math.abs((await field.boundingBox()).y - y) < 3);
     // The page is shorter after this.
     await end();
-    await page.getByRole('button',{name:'Undo Let in · Ida'}).click();
+    await page.getByRole('button',{name:'Undo Let in · Who walks in: Ida'}).click();
     await page.getByRole('heading',{name:'Ida',exact:true}).waitFor({state:'detached'});
     await page.locator('.ask').waitFor();
     await page.waitForTimeout(300);
@@ -611,10 +612,10 @@ for (const [name,engine] of engines) {
     assert.equal(await heard.textContent(),'Enter text for “Name”.');
     await field.fill('Feed the cat');
     await page.keyboard.press('Enter');
-    const undo = page.getByRole('button',{name:'Undo Add · Feed the cat'});
+    const undo = page.getByRole('button',{name:'Undo Add · Name: Feed the cat'});
     await undo.waitFor();
     // Another text than its name would be read out after that.
-    assert.equal(await undo.getAttribute('title'),'Undo Add · Feed the cat');
+    assert.equal(await undo.getAttribute('title'),'Undo Add · Name: Feed the cat');
     assert.equal(await page.getByRole('button',{name:'Redo'}).getAttribute('title'),'');
   });
 

@@ -189,11 +189,16 @@ let offered;
 const offers = () => (frame.unfinished || []).filter(({number}) => !notNow.has(number));
 // The values that go with it, in the words of the page.
 function entered(item, values, say) {
-  const said = (field, value) => field.choices === undefined && !field.decimals ? shown(value,nameOf(field,value)) : reading(field,value,frame.lists);
-  return (frame.choices[item.choice - 1].fields || []).map(field => say(field.label) + said(field,values[field.name])).join(', ');
+  const said = (field, value) => {
+    if (field.choices !== undefined || field.decimals) return reading(field,value,frame.lists);
+    const [day,time] = value && inputTypes[field.kind]?.startsWith('date') ? value.split('T') : [];
+    return day ? dayOf(day) + (time ? ', ' + time.slice(0,5) : '') : shown(value,nameOf(field,value));
+  };
+  return (frame.choices[item.choice - 1].fields || []).map(field => say(field,said(field,values[field.name]))).filter(Boolean).join(', ');
 }
 function nameOfOffer(item) {
-  const about = frame.choices[item.choice - 1].detail ?? entered(item,item.fields,() => '');
+  const filled = ({name}, text) => (item.fields[name] ?? '') !== '' && text;
+  const about = frame.choices[item.choice - 1].detail ?? entered(item,item.fields,filled);
   return '“' + cutTo(60,[item.label,about].filter(Boolean).join(' · ')) + '”';
 }
 function unfinished() {
@@ -210,7 +215,7 @@ function unfinished() {
 }
 function offerOfAgain(item) {
   const fields = frame.choices[item.choice - 1].fields || [];
-  const entry = values => entered(item,values,labelled);
+  const entry = values => entered(item,values,({label}, text) => labelled(label) + text);
   // The form may still hold the same entry. Once it is saved, that is done.
   const finish = () => {
     dialog.close();
@@ -239,18 +244,23 @@ function offerOfAgain(item) {
 }
 
 // The same words as an app uses, without another time zone in between.
-function dated(when) {
-  const [day,time] = when.split('T');
+function dayOf(day) {
   const year = frame.current && frame.now?.slice(0,4) || String(new Date().getFullYear());
-  const words = new Date(day).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'long',year:day.startsWith(year) ? undefined : 'numeric'});
-  return Object.assign(el('time','',words + ', ' + time.slice(0,5)),{dateTime:when});
+  return new Date(day).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'long',year:day.startsWith(year) ? undefined : 'numeric'});
+}
+// `frag upgrade`, and older versions of an app, say noon for an update at any
+// time of the day.
+function dated({kind,when}) {
+  const [day,time] = when.split('T');
+  const known = kind !== 'upgraded' || time !== '12:00:00';
+  return Object.assign(el('time','',dayOf(day) + (known ? ', ' + time.slice(0,5) : '')),{dateTime:known ? when : day});
 }
 // Ten lines that all say “Paid” are told apart by what stood with the button.
 function aside(item, label) {
   const who = personal && (item.actor.id === frame.actor.id || item.kind === 'upgraded') ? '' :
     item.actor.id + (personal ? '' : ' · ' + item.actor.role);
   const words = [label,item.detail,item.filled,who].filter(Boolean).join(' · ');
-  return el('span','caption',words && item.when ? words + ' · ' : words,item.when && dated(item.when));
+  return el('span','caption',words && item.when ? words + ' · ' : words,item.when && dated(item));
 }
 function historyPanel() {
   const section = byId('history');
@@ -279,7 +289,7 @@ function historyPanel() {
   for (const stamp of [...frame.history].reverse()) {
     tried(stamp.at);
     const title = actionText(stamp);
-    step(stamp.at,title,aside(stamp,stamp.proposal && stamp.label),stamp.reason);
+    step(stamp.at,title,aside(stamp,stamp.proposal && stamp.label),stamp.reason ?? stamp.said);
   }
   const previous = (frame.history[0]?.at || 1) - 1;
   tried(previous);

@@ -1,5 +1,5 @@
 use super::{way::Way, *};
-use crate::runtime::Field;
+use crate::runtime::{Field, in_short};
 
 pub(super) struct Outcome {
     pub snapshot: Snapshot,
@@ -59,11 +59,22 @@ impl Proposal {
     }
 }
 
+/// Whether these texts together have every word of a label.
+fn has_words(label: &str, texts: &[&str]) -> bool {
+    let words = |text: &str| -> Names {
+        let words = text.split(|letter: char| !letter.is_alphanumeric());
+        words.map(str::to_lowercase).collect()
+    };
+    let mut said = Names::from([String::new()]);
+    said.extend(texts.iter().flat_map(|text| words(text)));
+    words(label).is_subset(&said)
+}
+
 /// What somebody filled in. A form that changes a row suggests what it has, so
-/// only what is new counts, unless they took all of it as it was. The label only
-/// tells one value from the next, so it stays out where there is one value, or
-/// where it is a whole question.
-fn filled(fields: &[Field], args: &Row) -> Option<String> {
+/// only what is new counts, unless they took all of it as it was. A label stays
+/// out where it is a whole question. So does the only one, if the button or the
+/// value says the same.
+fn filled(form: &Choice, args: &Row) -> Option<String> {
     const MOST: usize = 4;
     const SHORT: usize = 24;
     let new = |field: &Field| {
@@ -73,8 +84,8 @@ fn filled(fields: &[Field], args: &Row) -> Option<String> {
             None => field.says(value).is_some(),
         }
     };
-    let left = !fields.iter().any(new);
-    let fields = fields.iter().filter(|field| left || new(field));
+    let left = !form.fields.iter().any(new);
+    let fields = form.fields.iter().filter(|field| left || new(field));
     let said = fields.filter_map(|field| {
         let value = args.get(&field.name)?;
         let text = field.says(value);
@@ -90,8 +101,10 @@ fn filled(fields: &[Field], args: &Row) -> Option<String> {
             .char_indices()
             .nth(SHORT)
             .map(|(end, _)| &label[..end]);
+        let button = [&form.label, form.detail.as_deref().unwrap_or_default()];
+        let twice = || has_words(label, &[button[0], button[1], &text]);
         match long {
-            _ if bare && (one || long.is_some()) => text,
+            _ if bare && (long.is_some() || one && twice()) => text,
             Some(start) => format!("{}… {text}", start.trim_end()),
             None if label.ends_with('?') => format!("{label} {text}"),
             None => format!("{label}: {text}"),
@@ -243,6 +256,7 @@ impl App {
                     note: Note {
                         detail: mark.detail.clone(),
                         filled: mark.filled.clone(),
+                        said: None,
                         when: state.clock.as_ref().map(|clock| clock.now.clone()),
                     },
                 }),
@@ -323,7 +337,7 @@ impl App {
                     actor.role == Role::Agent || self.program.actions[&decision.action].proposal;
                 stamp.label = option.label.clone();
                 stamp.note.detail.clone_from(&option.detail);
-                stamp.note.filled = filled(&option.fields, &decision.args);
+                stamp.note.filled = filled(option, &decision.args);
                 if is_proposal {
                     // One draft per participant. A revision replaces its
                     // predecessor but never changes the main records.
@@ -434,6 +448,10 @@ impl App {
                 stamp.label = format!("Forked from {} at step {}", request.room, request.at);
             }
             Operation::Undo { .. } => return Err(problem(409, "no_undo", NO_UNDO)),
+        }
+        // A draft hasn't said anything yet.
+        if matches!(&*stamp.kind, "applied" | "approved") {
+            stamp.note.said = in_short(&said.join(" "));
         }
         next.way = match (&*stamp.kind, &evidence) {
             ("applied", Some(entry)) => base.way.after(&stamp, entry),

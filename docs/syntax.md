@@ -347,7 +347,7 @@ pub(web) spark borrow_tool(item: Text, friend: Int):
     say "{person.name} has {loans.count(friend: friend, returned: none)} of your things now."
 ```
 
-The page shows it as long as it takes to read, or until that person does something else. Nobody else sees it and nothing keeps it, so what has to last goes into a row, and what has to stay in sight, such as what they need for the next step, goes into a `notice` on the page. A draft says it when somebody approves it. A function that an action calls can say something too, but a page can't. There is room for ten sentences of up to 500 letters. The rest is left out.
+The page shows it as long as it takes to read, or until that person does something else. The history keeps the first 60 letters with the step, for a reviewer and whoever did it. Nothing else keeps it, so what has to last goes into a row, and what has to stay in sight, such as what they need for the next step, goes into a `notice` on the page. A draft says it when somebody approves it. A function that an action calls can say something too, but a page can't. There is room for ten sentences of up to 500 letters. The rest is left out.
 
 ## Operators
 

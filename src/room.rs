@@ -380,6 +380,9 @@ struct Note {
     /// whoever did it can read that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     filled: Option<String>,
+    /// The start of what the action said to them. The same people can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     when: Option<String>,
 }

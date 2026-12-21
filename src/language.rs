@@ -396,7 +396,7 @@ pub enum Step {
     Render(Box<Display>),
     /// Call a function for what it does.
     Do(Expr),
-    /// A sentence for the person who just did this. It isn't kept.
+    /// A sentence for the person who just did this. The record doesn't have it.
     Say(Expr),
 }
 

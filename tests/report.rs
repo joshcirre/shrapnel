@@ -439,6 +439,65 @@ fn after_an_update_people_can_finish_what_failed() {
 }
 
 #[test]
+fn a_package_with_other_comments_is_no_update() {
+    let mut session = nobody_home();
+    session.fails("Split Corner Café 7", json!({}));
+    let before = session.view();
+    assert_eq!(before["undo"]["label"], "Tomás is away");
+    let line = |report: &Value| {
+        let place = report["place"][0].clone();
+        let source = report["image"]["source"].as_str().unwrap().to_owned();
+        let line = place["line"].as_u64().unwrap();
+        let code = source.lines().nth(line as usize - 1).unwrap().trim();
+        assert_eq!(place["code"], code);
+        line
+    };
+    let first = line(&session.report(1));
+    let noted = image(&format!("// What we owe\n// each other.\n\n{TAB}"), EMPTY);
+    let old = image(TAB, EMPTY);
+    for (released, image, more) in [(2, &noted, 3), (3, &old, 0), (4, &noted, 3)] {
+        let moved = Database::bring_up(&session.path, image, &Plan::default(), released, None);
+        assert!(matches!(moved.unwrap(), Moved::Same));
+        session.reopen();
+        assert_eq!(session.view(), before);
+        // An error is on the line of the package that they have.
+        let report = session.report(1);
+        assert_eq!(line(&report), first + more);
+        assert_eq!(report["image"]["source"], image.source);
+        assert_eq!(read(&report).repeat().unwrap()["result"], "fails");
+        let failure = Database::failure(&session.path, 1).unwrap();
+        assert_eq!(failure["place"], report["place"]);
+        let versions = Database::versions(&session.path).unwrap();
+        assert!(versions == [image.clone()]);
+    }
+    let fixed = image(&edit(&noted.source, SHARE, FIXED), EMPTY);
+    let moved = Database::bring_up(&session.path, &fixed, &Plan::default(), 5, None).unwrap();
+    assert!(matches!(moved, Moved::Updated));
+    let versions = Database::versions(&session.path).unwrap();
+    assert!(versions == [noted.clone(), fixed.clone()]);
+    session.reopen();
+    assert_eq!(
+        session.view()["unfinished"][0]["label"],
+        "Split Corner Café 7"
+    );
+    assert_eq!(line(&session.report(1)), first + 3);
+    // The same after an update.
+    let last = image(&format!("// Fixed.\n{}", fixed.source), EMPTY);
+    let moved = Database::bring_up(&session.path, &last, &Plan::default(), 6, None).unwrap();
+    assert!(matches!(moved, Moved::Same));
+    let versions = Database::versions(&session.path).unwrap();
+    assert!(versions == [noted.clone(), last]);
+    session.reopen();
+    assert_eq!(session.view()["unfinished"].as_array().unwrap().len(), 1);
+    Database::verify(&session.path).unwrap();
+    // Both files are the first version.
+    for image in [old, noted] {
+        let back = Database::upgrade(&session.path, image, Plan::default(), "Ana", None);
+        assert_eq!(back.unwrap()["returns_to"], 1);
+    }
+}
+
+#[test]
 fn an_update_that_does_not_fit_is_not_applied() {
     let mut session = nobody_home();
     let shown = session.view()["elements"].clone();

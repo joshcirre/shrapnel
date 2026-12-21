@@ -13,6 +13,8 @@ pub(crate) use cells::{same, tag};
 pub use halt::Halt;
 #[cfg(feature = "sessions")]
 pub(crate) use halt::{HEAVY, lifted, too_much};
+#[cfg(feature = "sessions")]
+pub(crate) use machine::screen::in_short;
 pub use machine::screen::{Choice, Decision, Field, Listed, Projection};
 #[cfg(feature = "native")]
 pub(crate) use machine::weight;
