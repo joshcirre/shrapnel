@@ -322,18 +322,30 @@ kbd:empty { visibility: hidden }
 .entry .solid { width: 100%; min-height: 46px; font-size: 15px; white-space: normal; overflow-wrap: anywhere }
 :is(.listed, .tab, .inside) .entry .solid { width: fit-content; max-width: 100%; min-height: 40px; padding-inline: 18px; font-size: 14px }
 .entry .ask .solid { width: auto; min-height: 40px; font-size: 14px }
+/* As light as the other fields, also where the panel around it is dark. */
+.file { --panel-ink:initial; --control:initial; --control-edge:initial; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; min-height: 50px; padding: 6px; color: var(--ink); background: var(--paper); border: 1px solid #90958c; border-radius: 8px }
+.file .compact { flex: none }
+.chosen { flex: 1 1 0; min-width: 0; display: grid; gap: 1px; color: var(--muted); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere }
+.chosen:has(strong) { flex-basis: 220px }
+.chosen strong { color: var(--ink); font-weight: 560 }
+.first-line { font: 12.5px/1.5 var(--mono); white-space: pre; overflow: hidden; text-overflow: ellipsis }
+.file .square { flex: none; width: 36px; min-height: 36px }
+.file.over { outline: 2px solid var(--accent); outline-offset: 1px }
+.file:has([aria-invalid]) { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) }
+/* Whatever its length, the button and the next field stay near. */
+.entry textarea:has(+ .file) { max-height: 40vh }
 .solid.good { background: var(--green) }
 .solid.danger { background: var(--red) }
 .solid.warning { background: var(--amber) }
 .solid.accent { background: var(--rust) }
 .entry-error { font-size: 14px; color: var(--red) }
 .entry-error:empty { display: none }
-.entry [aria-invalid] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) }
+.entry [aria-invalid]:not(.choose) { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) }
 .panel.interactive .entry-error { color: #ffb39f }
 .panel.interactive .entry .detail { color: #d3d6ce }
 .panel.interactive .entry > .solid:not(.danger,.good), .panel.interactive .entry-actions .solid:not(.danger,.good) { background: #ff936b; color: var(--ink) }
 .panel.interactive .entry :focus-visible { outline-color: white }
-.panel.interactive .ask :focus-visible { outline-color: var(--ink) }
+.panel.interactive :is(.ask,.file) :focus-visible { outline-color: var(--ink) }
 .finish { gap: 13px }
 .finish-controls { gap: 8px; flex-wrap: wrap }
 .finish-controls :is(.line,.solid) { flex: 1; min-height: 44px }
@@ -529,6 +541,8 @@ dialog > #notices { position: static; flex: none; margin: 0 16px 16px }
 @media (pointer:coarse) {
   .compact, .tab-name, .details > summary, .ask-actions button, #notices button { min-height: 44px }
   .listed :is(.compact, .details > summary) { min-height: 40px }
+  /* Nobody drops a file with a finger. */
+  .chosen:not(:has(strong)) { display: none }
 }
 @media (prefers-reduced-motion:reduce) {
   button, .choice .icon, .details > summary .icon { transition: none }

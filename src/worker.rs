@@ -4,7 +4,7 @@ use crate::live;
 use anyhow::{Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
-use shrapnel::room::{MAX_REQUEST, storage::Database};
+use shrapnel::room::{storage::Database, too_long};
 use std::{fs, path::PathBuf};
 
 #[derive(Args)]
@@ -51,8 +51,9 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     let origin = events.last().map_or(&app.fingerprint, |e| &e.digest);
     let data =
         json!({"image":image,"origin":origin,"fingerprint":app.fingerprint,"records":records});
+    let most = app.max_request();
     let web = json!({"html":live::HTML,"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
-        "policy":live::POLICY,"maxRequest":MAX_REQUEST});
+        "policy":live::POLICY,"maxRequest":most,"tooLong":too_long(most).body});
     let config = json!({
         "name":name, "main":"worker.mjs", "compatibility_date":"2026-12-01",
         "durable_objects":{"bindings":[{"name":"ROOM","class_name":"SharedRoom"}]},

@@ -2,6 +2,7 @@ use crate::language::{Definition, Expr, Fields, Kind, Names, Program, Step};
 use anyhow::{Context, Result, ensure};
 pub(crate) mod calendar;
 mod cells;
+pub(crate) mod csv;
 mod halt;
 mod machine;
 mod sorted;
@@ -13,12 +14,16 @@ pub(crate) use cells::{same, tag};
 pub use halt::Halt;
 #[cfg(feature = "sessions")]
 pub(crate) use halt::{HEAVY, lifted, too_much};
-#[cfg(feature = "sessions")]
-pub(crate) use machine::screen::in_short;
+pub(crate) use machine::screen::Drawing;
+#[cfg(feature = "native")]
+pub(crate) use machine::screen::length;
 pub use machine::screen::{Choice, Decision, Field, Listed, Projection};
+#[cfg(feature = "sessions")]
+pub(crate) use machine::screen::{both_ends, in_short};
 #[cfg(feature = "native")]
 pub(crate) use machine::weight;
-pub use machine::{before, decimal, measured};
+pub use machine::{File, before, decimal, measured};
+pub(crate) use machine::{Files, fits_a_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use state::{Clock, State, Table};

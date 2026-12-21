@@ -13,6 +13,33 @@ async function ofApp(path) {
   if (!answer.ok) throw new Error(body.error || 'That didn’t work.');
   return body;
 }
+// Why the last file didn't come.
+let noFile;
+// The file of a `save`, for the page that they look at. It gives true if its
+// button has nothing to add to what they heard.
+async function saveFile({number,file}) {
+  let made;
+  try {
+    made = await api({op:'file',room:frame.room,at:frame.at,number,file,now:frame.now});
+  } catch (error) {
+    if (error.code === 'unauthorized') {
+      signOut('Your key is no longer valid.');
+      return true;
+    }
+    if (error.code === 'stale_checkpoint') {
+      if (dirty()) offerUpdate(await read(frame.room));
+      else await reload();
+    }
+    noFile = error.message;
+    throw error;
+  }
+  // What it says about the one before isn't true anymore.
+  if (!unconfirmed && byId('error').firstChild?.textContent === noFile) fill(byId('error'),[]);
+  if (!personal) return saveText(made.file,made.text,'text/csv;charset=utf-8');
+  const shows = made.can_show && {label:'Show in Finder',show:() => attempt(() => ofApp('/show'))};
+  tell([{text:'Saved in ' + made.folder + ' as ' + made.file,...shows}]);
+  return true;
+}
 async function makeCopy() {
   copying = true;
   hush(true);

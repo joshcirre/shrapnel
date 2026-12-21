@@ -5,6 +5,7 @@ use serde_json::json;
 use shrapnel::{
     language::compile,
     room::{
+        Image,
         report::Report,
         storage::{Database, Moved},
         upgrade::Plan,
@@ -99,6 +100,19 @@ pub(web) spark small(count: Int):
             notes.delete(1)
     notes.insert(text: "Small")
 
+pub(web) spark take(count: Int):
+    needs notes.write
+    let text = big()
+    let other = big()
+    // Most of it goes to what takes no time, or this test takes a minute.
+    for i in 1 to 490:
+        if text != other:
+            notes.delete(1)
+    for i in many(count):
+        if len(read_csv(text)) != 1 or read_decimal(text, 2) != none:
+            notes.delete(1)
+    notes.insert(text: "Taken")
+
 pub(web) spark sort(count: Int):
     needs notes.write
     for i in many(count):
@@ -131,6 +145,8 @@ page "Notes":
     form "Read" -> read:
         field count "Count"
     form "Small" -> small:
+        field count "Count"
+    form "Take" -> take:
         field count "Count"
     form "Sort" -> sort:
         field count "Count"
@@ -167,6 +183,7 @@ fn an_action_can_only_take_so_much() {
         ("mail", 15, 16),
         ("read", 50, 52),
         ("small", 90, 100),
+        ("take", 1, 2),
         ("sort", 100, 130),
         ("save", 15, 16),
     ] {
@@ -675,4 +692,56 @@ fn a_report_about_it_fails_again_until_it_is_fixed() {
         let offered = view["unfinished"].as_array().map_or(0, Vec::len);
         assert_eq!(offered, tries, "{view}");
     }
+}
+
+const BANK: &str = r#"app Bank
+
+table files { id: Int, content: Text }
+table payments { id: Int, day: Date, name: Text, cents: Int }
+
+pub(web) spark add(file: Int):
+    needs files.read, payments.write
+    let found = files.get(file)
+    let before = payments.max(id) ?? 0
+    for cells in read_csv(found.content):
+        let day = read_date(cells[0], "D-M-YYYY")
+        require day != none else "“{cells[0]}” is no day."
+        let cents = read_decimal(cells[2], 2)
+        require cents != none else "“{cells[2]}” is no amount."
+        if payments.count(id <= before, day: day, name: cells[1], cents: cents) == 0:
+            payments.insert(day: day, name: cells[1], cents: cents)
+
+page "Bank":
+    needs payments.read
+    metric "Payments" payments.count()
+    metric "Together" payments.sum(cents)
+    form "Add" -> add:
+        field file "File"
+"#;
+
+#[test]
+fn an_action_can_read_the_file_of_a_bank_at_once() {
+    let rest = "\"Card payment, 14:05\";\"NL00TEST0123456789\";;EUR;;Booked;;\"\";1.234,56";
+    let line = |n: usize| {
+        let (day, month) = (n % 28 + 1, n / 28 % 12 + 1);
+        format!(
+            "{day}-{month}-2026;\"Shop; {n}\";\"-1.012,5{}\";{rest}\r\n",
+            n % 10
+        )
+    };
+    let year: String = (0..5_000).map(line).collect();
+    let files = json!({"files":[{"id":1,"content":year},{"id":2,"content":"a;".repeat(300_000)}]});
+    let image = Image {
+        seed: files.to_string(),
+        ..own(BANK)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = LoanDesk::new(&dir.path().join("app.sqlite"), image);
+    // The second time, all of them are there.
+    for _ in 0..2 {
+        desk.done("add", json!({"file":1}));
+        let metrics = desk.view()["metrics"].clone();
+        assert_eq!(metrics, json!({"Payments":5_000,"Together":-506_272_500}));
+    }
+    assert_eq!(desk.fails("add", json!({"file":2}))["error"], TOO_MUCH);
 }

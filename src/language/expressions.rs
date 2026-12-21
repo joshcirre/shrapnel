@@ -506,6 +506,9 @@ impl<'source> Parser<'source> {
             self.pos = sign;
             bail!(match kind {
                 Kind::Nothing => "This is always none. Write only what comes after `??`.",
+                _ if matches!(left, Expr::Item(..)) => {
+                    "An item that isn't there stops the action. Check first, as in `len(cells) > 3` before `cells[3]`."
+                }
                 _ => "The left side is always there, so leave out `??` and what comes after it.",
             });
         }
@@ -574,6 +577,10 @@ impl<'source> Parser<'source> {
             const PART: &str = "Write `slice(list, 0, 3)` for a part of a list";
             let ends = |word: &Token| word.1 == ":";
             ensure!(!self.words[self.pos..].iter().take(2).any(ends), PART);
+            ensure!(
+                !self.peek().starts_with('"'),
+                "An item has a number and no name, as in `cells[0]` for the first one."
+            );
             let at = self.expr(cx, &Kind::Int)?;
             ensure!(self.peek() != ":", PART);
             ensure!(

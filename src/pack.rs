@@ -74,6 +74,8 @@ pub(crate) static STYLE: &str = concat!(
 static RENDERER: &str = concat!(
     include_str!("player/fields.js"),
     "\n",
+    include_str!("player/files.js"),
+    "\n",
     include_str!("player/blocks.js"),
     "\n",
     include_str!("player/table.js"),

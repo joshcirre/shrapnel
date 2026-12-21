@@ -1,0 +1,27 @@
+app Shifts
+
+table shifts { id: Int, name: Text, ends: Time }
+
+pub(web) spark add(name: Text, ends: Time):
+    needs shifts.write
+    shifts.insert(name: name, ends: ends)
+
+page "Shifts":
+    needs shifts.read
+    form "Add" -> add:
+        field name "Name"
+        field ends "Until"
+    for shift in shifts where shift.ends > time(now()):
+        heading shift.name
+        save "Hours of {shift.name}" as "hours.csv":
+            table "Name", "Ends":
+                row shift.name, shift.ends
+
+drill "A shift that ended is gone":
+    now 2026-12-20T14:00
+    human add("Ann", 14:01)
+    human add("Bo", 23:58)
+    expect saves "hours.csv" with "Ann,14:01"
+    now 2026-12-20T14:01
+    expect not "Hours of Ann"
+    expect saves "hours.csv" with "Bo,23:58"

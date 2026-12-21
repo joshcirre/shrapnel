@@ -741,7 +741,7 @@ impl<'a> Rehearsal<'a> {
         report["actor"] = json!(actor.id);
         report["at"] = json!(at);
         report["action"] = json!(decision.action);
-        report["args"] = json!(decision.args);
+        report["args"] = json!(self.from.in_short(&decision.action, &decision.args));
         if let Some(author) = author {
             report["drafted_by"] = json!(author.id);
         }
@@ -1137,7 +1137,7 @@ impl<'a> Rehearsal<'a> {
             "actor":event.actor.id,"kind":"applied"});
         let mut named = |action: &str, args: &Row| {
             item["action"] = json!(action);
-            item["args"] = json!(args);
+            item["args"] = json!(self.from.in_short(action, args));
         };
         if let Some(decision) = &event.decision {
             named(&decision.action, &decision.args);

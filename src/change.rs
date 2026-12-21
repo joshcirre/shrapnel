@@ -751,7 +751,8 @@ pub fn clean(text: &str) -> String {
 pub fn show(value: &Value) -> String {
     let written = written(value);
     match value {
-        Value::String(text) if written.starts_with('"') => format!("{:?}", clean(text)),
+        // This writes a control letter as `\n` or `\u{…}`, so it moves nothing.
+        Value::String(text) if written.starts_with('"') => format!("{text:?}"),
         _ => clean(&written),
     }
 }

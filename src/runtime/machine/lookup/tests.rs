@@ -209,6 +209,7 @@ impl Writer<'_> {
                 "replace(w, \"a\", \"b\")",
                 "slice(w, 0, k)",
                 "last(split(w, \"\")) ?? w",
+                "join(first(read_csv(w)) ?? l, \"\")",
                 "first(l) ?? w",
                 "join(l, \"\")",
                 "slice(join(l, w), v)",

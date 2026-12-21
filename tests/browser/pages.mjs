@@ -2,7 +2,7 @@
 // details, search and the clock. Runs against the real server.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -107,7 +107,7 @@ test('amounts and dates are read exactly or refused',async () => {
   })) {
     assert.ok(Object.is(readAmount(text,2),cents),text);
   }
-  for (const text of ['12,345,6','1234,567','12,50.00','1.234','12.345','-1.234','1.23,50','1,234,50','1234.567,50','1,2,3']) {
+  for (const text of ['12,345,6','1234,567','12,50.00','1.234','12.345','-1.234','0,005','-012,345','1.23,50','1,234,50','1234.567,50','1,2,3']) {
     assert.throws(() => readAmount(text,2),/^Error: It isn’t clear which amount this is\. Write it as 1234\.50 or 1,234\.50\.$/,text);
   }
   for (const text of ['12.','.','-','€12','12 50','1 23','1 234 56','1234 567','1 234.','1e3','twelve','1.2.3','0x10','12,',',']) {
@@ -999,6 +999,47 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       await line.waitFor();
       assert.equal(await line.locator('.note').textContent(),'That was too much to do at once.');
     }
+  });
+
+  test(name + ' · a page that is full says so, and not to do less at once',async t => {
+    const folder = await mkdtemp(join(tmpdir(),'shrapnel-full-'));
+    t.after(() => rm(folder,{recursive:true,force:true}));
+    const app = join(folder,'full.shr');
+    await writeFile(app,`app Full
+
+table rows { id: Int, name: Text }
+
+pub(web) spark add(name: Text):
+    needs rows.write
+    rows.insert(name: name)
+
+page "Full":
+    needs rows.read
+    title "Full"
+    form "Add it" -> add:
+        field name "Name"
+    metric "Rows" rows.count()
+    // One row is no work, and two are too much.
+    for n in 1 to (rows.count() - 1) * 9007199254740991:
+        if n == 0:
+            text "Never"
+`);
+    const {url} = await start(t,{app});
+    const page = await open(t,engine,url);
+    const add = async () => {
+      await page.getByLabel('Name').fill('One more');
+      await form(page,'Add it').getByRole('button',{name:'Add it'}).click();
+    };
+    await add();
+    await said(metric(page,'Rows'),'1');
+    await add();
+    await page.getByText('There is no room for that on the page, so nothing was changed. Delete something that you don’t need any more, or add less.').waitFor();
+    // Nothing they typed is gone, so a reload would ask. Look from another window.
+    assert.equal(await page.getByLabel('Name').inputValue(),'One more');
+    const later = await open(t,engine,url);
+    const line = later.locator('#history li',{hasText:'Didn’t work · Add it'});
+    await line.waitFor();
+    assert.equal(await line.locator('.note').textContent(),'There was no room for that on the page.');
   });
 
   test(name + ' · a search finds a number and a name however they are written',async t => {

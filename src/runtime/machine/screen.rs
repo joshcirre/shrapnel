@@ -1,5 +1,5 @@
 use super::{
-    limits::{CHOICE, FIELD, PART},
+    limits::{CHOICE, FIELD, LARGEST, PART},
     *,
 };
 use crate::address::{Part, address};
@@ -40,6 +40,9 @@ pub struct Field {
     /// The rows to pick from. The value is the ID of one of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choices: Option<Arc<Vec<Listed>>>,
+    /// The endings of the files to choose from. The value is the text in one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file: Vec<String>,
 }
 
 impl Field {
@@ -61,6 +64,9 @@ impl Field {
     #[cfg(feature = "sessions")]
     pub(crate) fn reads(&self, value: &Value) -> Option<String> {
         if let Some(word) = value.as_str() {
+            if !self.file.is_empty() {
+                return length(word);
+            }
             return self.names.get(word).cloned();
         }
         let number = value.as_i64()?;
@@ -87,6 +93,16 @@ impl Field {
             _ => value.to_string(),
         };
         in_short(&text)
+    }
+}
+
+/// What to say of a text from a file, which is too long to show.
+#[cfg(feature = "sessions")]
+pub(crate) fn length(text: &str) -> Option<String> {
+    match text.lines().count() {
+        0 => None,
+        1 => Some("1 line".into()),
+        count => Some(format!("{count} lines")),
     }
 }
 
@@ -117,12 +133,39 @@ pub(crate) fn in_short(text: &str) -> Option<String> {
 /// so a letter ends a number too.
 #[cfg(feature = "sessions")]
 fn before_half(line: &str, end: usize) -> Option<usize> {
-    let apart = |c: char| c == ' ' || c.is_alphabetic();
-    let start = line[..end].trim_end_matches(|c| !apart(c)).len();
-    let number = line[start..].split(apart).next()?;
+    let start = line[..end].trim_end_matches(in_number).len();
+    let number = line[start..].split(|c| !in_number(c)).next()?;
     let half = start + number.len() > end && number.contains(|c: char| c.is_ascii_digit());
     let before = line[..start].trim_end_matches(|c: char| !c.is_alphanumeric());
     (half && !before.is_empty()).then_some(before.len())
+}
+
+#[cfg(feature = "sessions")]
+fn in_number(letter: char) -> bool {
+    letter != ' ' && !letter.is_alphabetic()
+}
+
+/// The letters of a reason that people get, and how many of those are its end.
+#[cfg(feature = "sessions")]
+const REASON: (usize, usize) = (300, 100);
+
+/// Why something was turned away, for a page and to keep. It can quote a whole
+/// file, and what is wrong with that often comes after it. So both ends stay.
+/// Checking a session makes this again and compares, so it can't be cut in
+/// another place later.
+#[cfg(feature = "sessions")]
+pub(crate) fn both_ends(reason: &str) -> String {
+    let (most, last) = REASON;
+    let count = reason.chars().count();
+    if count <= most {
+        return reason.into();
+    }
+    let letter = |nth| reason.char_indices().nth(nth).map_or(0, |(at, _)| at);
+    let start = letter(most - last - 1);
+    let start = &reason[..before_half(reason, start).unwrap_or(start)];
+    let end = &reason[letter(count - last)..];
+    let whole = end.trim_start_matches(in_number);
+    format!("{start}…{}", if whole.is_empty() { end } else { whole })
 }
 
 /// `DvdBox` is `Dvd Box` where somebody picks it.
@@ -324,6 +367,9 @@ pub struct Projection {
     /// in the same place.
     #[serde(skip)]
     pub rows: Vec<String>,
+    /// What each `save` offers, in the order of the page.
+    #[serde(skip)]
+    pub files: Vec<File>,
     /// Which of the [`CHANNELS`] have a page that goes another way somewhere.
     /// Everybody else has this very one.
     #[serde(skip)]
@@ -427,6 +473,16 @@ fn shown(app: &Program, value: &Value, kind: &Kind) -> Option<String> {
         Value::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
         value => value.to_string(),
     })
+}
+
+/// What to draw of a page, besides the choices on it.
+#[derive(Default)]
+pub(crate) struct Drawing<'a> {
+    /// The parts to look at.
+    pub paint: bool,
+    pub offline: bool,
+    pub files: Files,
+    pub trace: Option<&'a Trace>,
 }
 
 impl<'a> Machine<'a> {
@@ -571,6 +627,7 @@ impl<'a> Machine<'a> {
             decimals: input.and_then(|input| input.decimals),
             lines: input.and_then(|input| input.lines),
             choices: None,
+            file: input.map(|input| input.file.clone()).unwrap_or_default(),
         };
         // Each form has a copy of every value, and of what people read for it.
         self.keep(|| {
@@ -596,6 +653,46 @@ impl<'a> Machine<'a> {
             field.choices = Some(list);
         }
         Ok(field)
+    }
+
+    /// A number in a text. In a file it is one for a spreadsheet.
+    pub(super) fn figure(&self, text: String) -> String {
+        match &self.sheet {
+            Some(sheet) => sheet.number(&text),
+            None => text,
+        }
+    }
+
+    /// Whether to work out what is in the next file.
+    fn asked(&self) -> bool {
+        let made = &self.projection.files;
+        match self.files {
+            Files::None => false,
+            Files::One(number) => made.len() + 1 == number,
+            Files::All => {
+                let texts = made.iter().flat_map(|file| &file.text);
+                made.iter().map(|file| file.steps).sum::<usize>() < 10 * BUDGET
+                    && texts.map(String::len).sum::<usize>() < LARGEST as usize
+            }
+        }
+    }
+
+    /// What is in a file. That has steps and room of its own, so a page never
+    /// takes longer to open for it.
+    fn file(
+        &mut self,
+        body: &'a [Step],
+        semicolon: bool,
+        vars: &mut Locals<'a, '_>,
+    ) -> Result<(String, usize)> {
+        let budget = std::mem::replace(&mut self.budget, BUDGET);
+        let limits = self.limits.replace(Limits::new());
+        self.sheet = Some(Sheet::new(semicolon));
+        self.nested(body, vars)?;
+        self.limits = limits;
+        let steps = BUDGET - std::mem::replace(&mut self.budget, budget);
+        let sheet = self.sheet.take();
+        Ok((sheet.map(Sheet::done).unwrap_or_default(), steps))
     }
 
     /// Whether a part is there for who reads this page. Others can differ.
@@ -660,6 +757,11 @@ impl<'a> Machine<'a> {
             }
             Display::Table(columns, body) => {
                 let columns = self.texts(columns, vars)?;
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.line(&columns)?;
+                    *flow = self.nested(body, vars)?;
+                    return Ok(());
+                }
                 let start = self.projection.elements.len();
                 *flow = self.nested(body, vars)?;
                 let rows = self.projection.elements.split_off(start);
@@ -677,6 +779,9 @@ impl<'a> Machine<'a> {
             }
             Display::Row(cells, tone, tools) => {
                 let cells = self.texts(cells, vars)?;
+                if let Some(sheet) = &mut self.sheet {
+                    return sheet.line(&cells);
+                }
                 let tone = self.toned(tone, vars)?;
                 let start = self.projection.elements.len();
                 *flow = self.nested(tools, vars)?;
@@ -706,6 +811,27 @@ impl<'a> Machine<'a> {
                     return Ok(());
                 }
                 json!({"kind":"copy", "text":name, "value":text})
+            }
+            Display::Save {
+                label,
+                name,
+                semicolon,
+                body,
+            } => {
+                let label = self.text(label, vars)?;
+                ensure!(!label.trim().is_empty(), "Empty name for save");
+                let mut file = File::new(label, &self.text(name, vars)?);
+                if self.asked() {
+                    let (text, steps) = self.file(body, *semicolon, vars)?;
+                    (file.text, file.steps) = (Some(text), steps);
+                }
+                let files = &mut self.projection.files;
+                files.push(file);
+                if !self.paint {
+                    return Ok(());
+                }
+                let file = &files[files.len() - 1];
+                json!({"kind":"save", "text":file.label, "file":file.name, "number":files.len()})
             }
             Display::Link(label, path, tone) => {
                 let text = self.text(label, vars)?;
@@ -997,10 +1123,27 @@ impl Program {
         Ok(m.projection)
     }
 
+    /// The page of a site, where nobody can ask for a file later.
+    #[cfg(feature = "native")]
+    pub fn online_screen(&self, state: &State, grants: &Names) -> Result<Projection> {
+        self.still_screen(state, grants, false)
+    }
+
     /// The downloadable site is a web projection with offline copy and links.
     #[cfg(feature = "native")]
     pub fn offline_screen(&self, state: &State, grants: &Names) -> Result<Projection> {
-        self.project_target(state, grants, "web", true, true, None)
+        self.still_screen(state, grants, true)
+    }
+
+    #[cfg(feature = "native")]
+    fn still_screen(&self, state: &State, grants: &Names, offline: bool) -> Result<Projection> {
+        let drawing = Drawing {
+            paint: true,
+            offline,
+            files: Files::All,
+            ..Drawing::default()
+        };
+        self.project_target(state, grants, "web", drawing)
     }
     #[cfg(feature = "sessions")]
     pub(crate) fn scenario_values(
@@ -1058,7 +1201,11 @@ impl Program {
         channel: &str,
         paint: bool,
     ) -> Result<Projection> {
-        self.project_target(state, grants, channel, paint, false, None)
+        let drawing = Drawing {
+            paint,
+            ..Drawing::default()
+        };
+        self.project_target(state, grants, channel, drawing)
     }
 
     pub(crate) fn project_target(
@@ -1066,9 +1213,7 @@ impl Program {
         state: &State,
         grants: &Names,
         channel: &str,
-        paint: bool,
-        offline: bool,
-        trace: Option<&Trace>,
+        drawing: Drawing,
     ) -> Result<Projection> {
         let screen = self
             .screen
@@ -1082,9 +1227,10 @@ impl Program {
             None => Cow::Borrowed(state),
         };
         let mut m = Machine::new(self, state, 0, &[], grants, channel);
-        m.paint = paint;
-        m.offline = offline;
-        m.trace = trace;
+        m.paint = drawing.paint;
+        m.offline = drawing.offline;
+        m.files = drawing.files;
+        m.trace = drawing.trace;
         let drawn = m.block(&screen.body, &mut Locals::default());
         drawn
             .with_context(|| format!("Rendering {}", screen.title))
@@ -1178,6 +1324,7 @@ mod tests {
                                 decimals: None,
                                 lines: None,
                                 choices: None,
+                                file: vec![],
                             });
                         }
                     }
@@ -1210,5 +1357,32 @@ mod tests {
             }
         }
         assert_eq!(checked, 205);
+    }
+
+    #[cfg(feature = "sessions")]
+    #[test]
+    fn a_long_reason_keeps_both_ends() {
+        use crate::runtime::{HEAVY, too_much};
+        let most = "é".repeat(300);
+        assert_eq!(both_ends(&most), most);
+        let ends = [199, 100].map(|count| "é".repeat(count));
+        assert_eq!(both_ends(&(most.clone() + "é")), ends.join("…"));
+        for (long, start, end) in [
+            (format!("“{most}” is no day."), "“éé", "é” is no day."),
+            // A number is there as a whole, or not at all.
+            (
+                format!("“Rent {}” is no day.", "12,50;".repeat(90)),
+                "“Rent…",
+                "… is no day.",
+            ),
+            ("1".repeat(301), "111", "1…111"),
+            (format!("“{most}” {HEAVY}"), "“éé", HEAVY),
+        ] {
+            let short = both_ends(&long);
+            assert!(short.chars().count() <= 300, "{short}");
+            assert!(short.starts_with(start) && short.contains(end), "{short}");
+            assert_eq!(both_ends(&short), short);
+            assert_eq!(too_much(&short), too_much(&long));
+        }
     }
 }

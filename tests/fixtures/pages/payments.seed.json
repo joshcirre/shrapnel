@@ -1,0 +1,5 @@
+{"payments":[
+  {"id":1,"day":"2025-12-31","name":"Rent","cents":-95000},
+  {"id":2,"day":"2026-01-03","name":"BAKKER JANSEN","cents":-439},
+  {"id":3,"day":"2026-02-14","name":"Flowers; \"red\", 12","cents":9800}
+]}

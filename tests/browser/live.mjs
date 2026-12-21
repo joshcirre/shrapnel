@@ -349,6 +349,21 @@ test('what an action says stays on the page of whoever did it, until they go on'
   assert.deepEqual(await said(maya),[]);
 });
 
+test('what an action said is gone for the next participant in a demo',async t => {
+  const {url} = await start(t,{app:'tests/fixtures/repairs/repairs.shr'});
+  const page = await (await open(t))(url);
+  await page.getByLabel('What',{exact:true}).fill('bike');
+  await page.getByLabel('Whose').fill('Ana');
+  await page.getByLabel('Today').selectOption('false');
+  await click(page,'Take in');
+  await page.locator('#said').getByText('Write 1 on the bike.').waitFor();
+  assert.match(await page.locator('#announce').textContent(),/bike/);
+  await page.getByLabel('Demo participant').selectOption('observer');
+  await page.getByRole('button',{name:'Take in',exact:true}).waitFor({state:'detached'});
+  assert.equal(await page.locator('#said p').count(),0);
+  assert.doesNotMatch(await page.locator('#announce').textContent(),/bike/);
+});
+
 test('a lost answer and a draft bring what was said to the right person',async t => {
   const {url} = await start(t,{app:'tests/fixtures/repairs/repairs.shr'});
   const launch = await open(t);

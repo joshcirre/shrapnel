@@ -808,7 +808,7 @@ fn a_download_is_explicit_per_reviewer_and_never_granted_by_request_fields() {
     let mut page = json!({"op":"recording","after":0,"through":1,"digest":report["digest"]});
     let fetch = |db: &mut Database, policy: &Access, actor: &Actor, input: &Value| {
         let request = policy
-            .request(actor, &serde_json::to_vec(input).unwrap())
+            .request(actor, &serde_json::to_vec(input).unwrap(), 60 * 1024)
             .unwrap();
         let reply = db.dispatch(actor, request).unwrap();
         policy.present(actor, reply)
@@ -831,7 +831,7 @@ fn a_download_is_explicit_per_reviewer_and_never_granted_by_request_fields() {
     page["authorized"] = json!(true);
     assert_eq!(
         enabled
-            .request(&junior, &serde_json::to_vec(&page).unwrap())
+            .request(&junior, &serde_json::to_vec(&page).unwrap(), 60 * 1024)
             .unwrap_err()
             .status,
         400
@@ -850,7 +850,11 @@ fn paginated_recordings_pin_the_verified_prefix_during_concurrent_updates() {
     let page = |db: &mut Database, after: usize, through: usize, digest: &Value| {
         let request = json!({"op":"recording","after":after,"through":through,"digest":digest});
         let parsed = Access::local_demo()
-            .request(&reviewer(), &serde_json::to_vec(&request).unwrap())
+            .request(
+                &reviewer(),
+                &serde_json::to_vec(&request).unwrap(),
+                60 * 1024,
+            )
             .unwrap();
         db.dispatch(&reviewer(), parsed).unwrap()
     };
@@ -889,7 +893,7 @@ fn restoring_checks_every_event_and_rejects_bad_inputs_before_creating_a_file() 
     let proof = send(&mut db, &reviewer(), json!({"op":"verify"}), 200);
     let msg = json!({"op":"recording","after":0,"through":2,"digest":proof["digest"]});
     let request = Access::local_demo()
-        .request(&reviewer(), &serde_json::to_vec(&msg).unwrap())
+        .request(&reviewer(), &serde_json::to_vec(&msg).unwrap(), 60 * 1024)
         .unwrap();
     let data = db.dispatch(&reviewer(), request).unwrap().body;
     let recording = dir.path().join("session.json");

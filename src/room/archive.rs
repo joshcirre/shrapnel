@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 
 /// How many decisions, and how many steps of each room, stay in memory.
 pub(super) const KEEP: usize = 1_000;
+/// How many bytes of decisions, whatever their number. A file can be in each.
+pub(super) const HELD: usize = 64 << 20;
 
 #[derive(Serialize, Deserialize)]
 struct Standing {
@@ -141,8 +143,8 @@ impl Room {
         }
     }
 
-    fn trim(&mut self) {
-        let extra = self.frames.len().saturating_sub(KEEP);
+    fn trim(&mut self, kept: usize) {
+        let extra = self.frames.len().saturating_sub(kept);
         if extra > 0 {
             self.trail = self.before(self.start + extra);
             self.start += extra;
@@ -198,16 +200,80 @@ impl Journal {
 
     /// Let go of what storage can bring back.
     pub(super) fn trim(&mut self) {
-        if self.events.len() < KEEP * 2 {
+        if self.events.len() < KEEP * 2 && self.sizes.iter().sum::<usize>() <= HELD {
             return;
         }
-        let extra = self.events.len() - KEEP;
+        // Half of what there is room for, so that this isn't for each decision.
+        let mut held = 0;
+        let latest = self.sizes.iter().rev().take(KEEP);
+        let kept = latest.take_while(|size| {
+            held += **size;
+            held <= HELD / 2
+        });
+        let kept = kept.count();
+        let extra = self.events.len() - kept;
         for event in self.events.drain(..extra) {
             self.ids.remove(&(event.actor.id, event.request.id));
         }
+        self.sizes.drain(..extra);
         self.dropped += extra;
         for room in self.rooms.values_mut() {
-            room.trim();
+            room.trim(kept);
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// An app with one button.
+    pub(in crate::room) fn tally() -> Image {
+        let source = "app Tally
+
+table marks { id: Int }
+
+pub(web) spark mark():
+    needs marks.write
+    marks.insert()
+
+page \"Tally\":
+    needs marks.read
+    metric \"Marks\" marks.count()
+    button \"Mark\" -> mark()
+";
+        Image {
+            source: source.into(),
+            seed: r#"{"marks":[]}"#.into(),
+            grants: crate::language::compile(source).unwrap().grants(),
+            tenant: None,
+            drill_seed: None,
+        }
+    }
+
+    #[test]
+    fn a_few_long_decisions_take_the_room_of_many_short_ones() {
+        let app = tally().compile().unwrap();
+        let person = Actor {
+            id: "Ada".into(),
+            role: Role::Reviewer,
+        };
+        let mut journal = Journal::new(&app);
+        for at in 0..100 {
+            let press = json!({"op":"change","room":"main","at":at,"id":at.to_string(),
+                "action":{"kind":"choose","choice":1}});
+            let press = serde_json::from_value(press).unwrap();
+            let reply = journal.dispatch(&app, &person, press, |_| Ok(()));
+            assert_eq!(reply.status, 200, "{}", reply.body);
+        }
+        journal.trim();
+        assert_eq!(journal.events.len(), 100);
+        journal.sizes.fill(HELD / 80);
+        journal.trim();
+        assert_eq!((journal.events.len(), journal.dropped), (40, 60));
+        assert_eq!(journal.rooms["main"].frames.len(), 40);
+        assert_eq!((journal.len(), journal.ids.len()), (100, 40));
+        journal.trim();
+        assert_eq!(journal.events.len(), 40);
     }
 }

@@ -285,6 +285,10 @@ pub struct Program {
     /// digits. Any other form for the same action can do that too.
     #[serde(skip)]
     pub amounts: BTreeMap<String, u32>,
+    /// Inputs that a form takes from a file, such as `add_file.content`. The
+    /// hosts of a program with one have more room for a request.
+    #[serde(skip)]
+    pub files: Names,
     /// The values of each enum in the order they were written.
     #[serde(skip)]
     pub variants: BTreeMap<String, Vec<String>>,
@@ -516,6 +520,7 @@ struct Parser<'a> {
     /// be called that changes rows, so that nobody has to wonder when it does.
     whole: Option<usize>,
     amounts: BTreeMap<String, u32>,
+    files: Names,
     within: Within,
     /// Whether a row can be a parameter here.
     rows: bool,
@@ -786,6 +791,7 @@ fn parse(
         writes: false,
         whole: None,
         amounts: BTreeMap::new(),
+        files: Names::new(),
         within: Within::Page,
         rows: false,
         looping: false,
@@ -824,6 +830,7 @@ fn parse(
     program.lines = lines.to_vec();
     program.uses_clock = parser.clock;
     program.amounts = parser.amounts;
+    program.files = parser.files;
     Ok(program)
 }
 

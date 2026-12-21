@@ -209,7 +209,8 @@ impl Desk {
             id: who.into(),
             role,
         };
-        let request = match Access::local_demo().request(&actor, &body) {
+        let most = self.db.max_request();
+        let request = match Access::local_demo().request(&actor, &body, most) {
             Ok(request) => request,
             Err(reply) => return reply,
         };

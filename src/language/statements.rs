@@ -32,6 +32,10 @@ impl Parser<'_> {
         let Some(kind) = cx.scope.get(&name).filter(|_| cx.changes(&name)).cloned() else {
             self.pos = start;
             ensure!(
+                !cx.scope.contains_key(&qualified(&name, "$shown")),
+                "What is in a `save` is only worked out when somebody asks for the file, so it can't change {name}. Declare a `var` inside of it."
+            );
+            ensure!(
                 !cx.scope.contains_key(&name),
                 "{name} keeps its first value. Declare it with `var` to change it."
             );

@@ -8,6 +8,10 @@ use std::{
 };
 mod builtins;
 mod columns;
+mod file;
+pub use file::File;
+use file::Sheet;
+pub(crate) use file::{Files, fits_a_name};
 mod limits;
 mod locals;
 pub(crate) use limits::weight;
@@ -136,6 +140,9 @@ struct Machine<'a> {
     /// The rows that forms on this page offer, by where they come from.
     lists: Vec<Offer<'a>>,
     said: Vec<String>,
+    /// Which files somebody asked for, and the one that is being written.
+    files: Files,
+    sheet: Option<Sheet>,
 }
 
 /// Where a list of rows comes from, what its conditions compare with, and the
@@ -216,6 +223,8 @@ impl<'a> Machine<'a> {
             once: vec![],
             lists: vec![],
             said: vec![],
+            files: Files::None,
+            sheet: None,
         }
     }
     fn tick(&mut self) -> Result<()> {
@@ -500,7 +509,8 @@ impl<'a> Machine<'a> {
                     .as_i64()
                     .context("Expected an integer")?;
                 let sign = if number < 0 { "-" } else { "" };
-                format!("{sign}{}", builtins::grouped(number.unsigned_abs())).into()
+                let text = format!("{sign}{}", builtins::grouped(number.unsigned_abs()));
+                self.figure(text).into()
             }
             Expr::Dated(a, op, b) => {
                 let (a, b) = (self.eval(a, vars)?, self.eval(b, vars)?);
@@ -721,7 +731,8 @@ impl<'a> Machine<'a> {
             let mark = vars.len();
             vars.bind(name, Local::Value(item));
             let start = self.projection.choices.len();
-            let flow = self.block(body, vars)?;
+            let flow = self.block(body, vars);
+            let flow = flow.map_err(|error| Halt::round(error, at))?;
             self.belong(start, at)?;
             vars.truncate(mark);
             if let Some(flow) = flow.ends() {
@@ -1023,12 +1034,13 @@ impl<'a> Machine<'a> {
                 let Value::Array(values) = self.eval(items, vars)?.into_owned() else {
                     bail!("Expected a Vec")
                 };
-                for item in values {
+                for (at, item) in (0..).zip(values) {
                     self.tick()?;
                     let mark = vars.len();
                     vars.bind(name, Local::Value(item));
                     let start = self.projection.choices.len();
-                    let flow = self.block(body, vars)?;
+                    let flow = self.block(body, vars);
+                    let flow = flow.map_err(|error| Halt::round(error, at))?;
                     // With an ID, it stays the same one when the rest changes.
                     let round = vars.value(mark).map(|item| item.get("id").unwrap_or(item));
                     self.belong(start, round)?;

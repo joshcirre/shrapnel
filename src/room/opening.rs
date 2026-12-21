@@ -3,7 +3,7 @@
 use super::{weigh::grouped, *};
 use crate::{
     language::{Location, Step},
-    runtime::Halt,
+    runtime::{Files, Halt},
 };
 
 /// The tables that these statements delete rows from.
@@ -164,6 +164,24 @@ impl App {
             };
             self.explained(error, what.into(), &state)
         })?;
-        self.weigh(&state)
+        let mut page = self.weigh(&state)?;
+        let files = self.files(&state, Role::Reviewer, Files::All);
+        let files = files.map_err(|error| {
+            let what = match rows {
+                Some(_) => "A file on the page fails with these rows",
+                None => "A file on the page fails with the seed today",
+            };
+            self.explained(error, what.into(), &state)
+        })?;
+        let limit = &page["limit"];
+        let made = files.files.iter().filter_map(|file| {
+            let bytes = file.text.as_ref()?.len();
+            Some(json!({"file":file.name,"steps":file.steps,"limit":limit,"bytes":bytes}))
+        });
+        let made: Vec<_> = made.collect();
+        if !made.is_empty() {
+            page["files"] = json!(made);
+        }
+        Ok(page)
     }
 }

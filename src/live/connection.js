@@ -107,40 +107,65 @@ function letGo() {
 }
 // Nobody can act on "Division by zero". Say whose mistake it is, and that
 // nothing was lost.
-function broken({error,reported}, op) {
-  const report = reported ? ' The app’s maker gets a report. It has the numbers involved, but nothing you wrote as text.' : '';
+function broken({error,reported}, {op,action}) {
+  if (op === 'file') return 'There is no file, because of a mistake in the app. (' + error + ')';
+  const report = reported ? ' The app’s maker gets a report with ' + inReport(action) + '.' : '';
+  if (op !== 'view' && tooFull(error)) return 'There is no room for that on the page, so nothing was changed. Delete something that you don’t need any more, or add less.' + report;
   if (op !== 'view' && tooMuch(error)) return 'That was too much to do at once, so nothing was changed. Try it in smaller parts.' + report;
   return 'This didn’t work because of a mistake in the app. Nothing was changed.' + report + ' (' + error + ')';
 }
-// As in halt.rs.
+// A list keeps its days and amounts there, from a file or pasted.
+const isList = text => typeof text === 'string' && text.split('\n').filter(line => /[\t;,]/.test(line)).length > 1;
+function inReport(action) {
+  const fields = action?.kind === 'choose' && frame.choices[action.choice - 1]?.fields || [];
+  const list = fields.find(({name}) => isList(action.fields?.[name]));
+  if (!list) return 'the numbers and dates involved, but nothing you wrote as text';
+  return 'the days and amounts in your ' + (list.file ? 'file' : 'list') + ', but no names, account numbers or notes';
+}
+// As in halt.rs. The page can be what it is too much for, with all that is there
+// already. Then smaller parts don't help.
 const tooMuch = error => /(Instruction budget exhausted|or do less at once\.)$/.test(error);
-function reason(body, op) {
-  if (body.code === 'app_fault') return broken(body,op);
+const tooFull = error => tooMuch(error) && error.startsWith('Rendering ');
+function reason(body, data) {
+  const {op} = data;
+  if (body.code === 'app_fault') return broken(body,data);
   if (personal && body.code === 'session_upgraded') return 'This app was updated. Close this window and open the app again.';
-  if (body.code === 'stale_checkpoint') return 'This page changed in the meantime, so this wasn’t saved. Look at what is new, then try again.';
+  if (body.code === 'stale_checkpoint' && op !== 'file') return 'This page changed in the meantime, so this wasn’t saved. Look at what is new, then try again.';
   if (body.code === 'too_large') return 'This text is too long to save at once. Save it in parts.';
   return body.error || 'This didn’t work. Try again in a moment.';
 }
 // The same limit as MAX_REQUEST in room.rs. An é counts for two and a Chinese
-// letter for three, so say how many letters of their own text fit.
-const maxRequest = 60 * 1024;
+// letter for three, so say how many letters of their own text fit. A page for
+// files has more room, and says how much.
+const usual = 60 * 1024;
+const maxRequest = () => frame?.max_request ?? usual;
+const roomForFile = () => maxRequest() - 1024;
+const replaced = (label, text) => setDown([{label,text:fileWords(text),whole:text}],'You typed ',', and a file took its place.',true,'close');
 const sizeOf = data => new TextEncoder().encode(JSON.stringify(data)).length;
 function tooLong(request) {
   const [text = ''] = Object.values(request.action?.fields ?? {}).filter(value => typeof value === 'string').sort((a, b) => b.length - a.length);
-  const letters = [...text.normalize('NFC')].length;
   const size = sizeOf(text);
-  const fit = Math.floor(letters * (size + maxRequest - sizeOf(request)) / size / 100) * 100;
+  if (maxRequest() > usual) {
+    const all = sizeOf(request);
+    // Splitting one of them helps nobody if there are more.
+    if (all - size > usual) return 'This has ' + Math.ceil(all / 1000) + ' KB in all, and about 500 KB fits. Send less at once.';
+    return tooLarge('This text',size,size + maxRequest() - all);
+  }
+  const letters = [...text.normalize('NFC')].length;
+  const fit = Math.floor(letters * (size + maxRequest() - sizeOf(request)) / size / 100) * 100;
   const count = number => number.toLocaleString('en-US');
   return 'This text is too long to save at once. ' + (fit > 0 ? 'It has ' + count(letters) + ' letters, and about ' + count(fit) + ' fit. ' : '') + 'Save it in parts.';
 }
 const noAnswer = 'This app doesn’t answer. Close this window and open the app again.';
 async function api(data, auth = credential) {
-  if (sizeOf(data) > maxRequest) throw Object.assign(new Error(tooLong(data)), {code:'too_large'});
+  const size = sizeOf(data);
+  if (size > maxRequest()) throw Object.assign(new Error(tooLong(data)), {code:'too_large'});
   if (localSession) return localSession.request(data,auth);
   let res, body;
   try {
-    res = await fetch('/api', {
-      method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.timeout(data.op === 'verify' ? 300000 : 10000),
+    // A packaged app writes a file itself, because its window has no downloads.
+    res = await fetch(personal && data.op === 'file' ? '/save' : '/api', {
+      method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.timeout(data.op === 'verify' ? 300000 : size > usual || data.op === 'entered' ? 60000 : 10000),
       headers:{'Content-Type':'application/json', Authorization:auth, 'X-Shrapnel-Offset':String(ahead())},
       body:JSON.stringify(data)
     });
@@ -149,7 +174,7 @@ async function api(data, auth = credential) {
     throw Object.assign(new Error(personal ? noAnswer : 'There is no answer. Check your connection.'), {transient:true});
   }
   if (!res.ok) {
-    throw Object.assign(new Error(reason(body,data.op)), {
+    throw Object.assign(new Error(reason(body,data)), {
       code:body.code, field:body.field, current:body.revision, transient:res.status >= 500
     });
   }
@@ -207,9 +232,9 @@ function startOver(held) {
   const entry = isEntry(key);
   const empty = fieldsOf(key).some(({required,dataset}) => required && !dataset.initial.trim());
   for (const [input,text] of same) {
-    if (entry || empty) {
+    if (entry || empty || input.endings) {
       input.value = input.dataset.initial;
-      if (entry || input.placeholder && !('behind' in input.dataset)) continue;
+      if (entry || input.endings || input.placeholder && !('behind' in input.dataset)) continue;
       input.placeholder = text;
       input.dataset.behind = '';
     } else {
@@ -484,8 +509,10 @@ function showLost() {
   const box = byId('lost');
   if (!lost.length) return fill(box,[]);
   const [{fields,words}] = lost;
-  const value = fields.length > 1 ? fields.map(({label,text}) => labelled(label) + text).join('\n') : fields[0].text;
-  fill(box,[words],renderCopy({text:'Copy',value}),closeButton(() => {
+  const value = fields.map(({label,text,whole = text}) => (fields.length > 1 ? labelled(label) : '') + whole).join('\n');
+  const copy = renderCopy({text:'Copy',value});
+  copy.dataset.about = words;
+  fill(box,[words],copy,closeButton(() => {
     lost.shift();
     showLost();
   }));

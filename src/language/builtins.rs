@@ -39,6 +39,8 @@ pub enum Builtin {
     Minute,
     AddMonths,
     Format,
+    ReadCsv,
+    ReadDecimal,
 }
 
 use Builtin as B;
@@ -65,8 +67,18 @@ const ALL: &[(&str, B, &str)] = &[
         "last(list). For a text, write slice(text, -1)",
     ),
     ("number", B::Number, "number(text)"),
-    ("read_date", B::ReadDate, "read_date(text)"),
+    (
+        "read_date",
+        B::ReadDate,
+        "read_date(text), or read_date(text, \"D-M-YYYY\") for a day in another form",
+    ),
     ("read_time", B::ReadTime, "read_time(text)"),
+    ("read_decimal", B::ReadDecimal, "read_decimal(text, 2)"),
+    (
+        "read_csv",
+        B::ReadCsv,
+        "read_csv(text). It finds the mark between the cells by itself",
+    ),
     ("decimal", B::Decimal, "decimal(cents, 2)"),
     ("pad", B::Pad, "pad(number, 2)"),
     ("min", B::Min, "min(a, b) with two numbers, dates or times"),
@@ -127,7 +139,10 @@ impl Builtin {
     /// Whether it is complete with the value it is about.
     pub fn takes_one(self) -> bool {
         !self.entry().2.contains(", ")
-            || matches!(self, B::Date | B::Time | B::Weekday | B::First | B::Last)
+            || matches!(
+                self,
+                B::Date | B::Time | B::Weekday | B::First | B::Last | B::ReadDate
+            )
     }
 
     fn entry(self) -> &'static (&'static str, Self, &'static str) {
@@ -153,7 +168,9 @@ impl Builtin {
             (B::First | B::Last, [Vector(of)]) if of.optional() => (**of).clone(),
             (B::First | B::Last, [Vector(of)]) => Optional(of.clone()),
             (B::Number, [Text]) => Optional(Int.into()),
-            (B::ReadDate, [Text]) => Optional(Date.into()),
+            (B::ReadDate, [Text] | [Text, Text]) => Optional(Date.into()),
+            (B::ReadDecimal, [Text, Int]) => Optional(Int.into()),
+            (B::ReadCsv, [Text]) => Vector(Vector(Text.into()).into()),
             (B::ReadTime, [Text]) => Optional(Time.into()),
             (B::Decimal | B::Pad, [Int, Int]) => Text,
             (B::Min | B::Max, [a, b]) if a == b && a.counts() => a.clone(),
@@ -268,7 +285,12 @@ impl Parser<'_> {
                 [] => format!("Use {usage}"),
                 given => {
                     let mut args = args.iter().filter(|_| !self.dates);
-                    let advice = args.find_map(hints::subtracts).unwrap_or_default();
+                    let advice = match (function, &kinds[..]) {
+                        (B::Decimal, [Kind::Text, ..]) => {
+                            ". `read_decimal(text, 2)` reads an amount from a text.".into()
+                        }
+                        _ => args.find_map(hints::subtracts).unwrap_or_default(),
+                    };
                     format!("Use {usage}. This gives it {}{advice}", given.join(", "))
                 }
             }
@@ -290,7 +312,7 @@ impl Parser<'_> {
                 let range = whole(&args[0]).zip(whole(&args[1]));
                 ensure!(range.is_none_or(|(low, high)| low <= high), "Use {usage}");
             }
-            B::Decimal | B::Pad => {
+            B::Decimal | B::ReadDecimal | B::Pad => {
                 let most = if function == B::Pad { 18 } else { 6 };
                 ensure!(
                     whole(&args[1]).is_some_and(|digits| (1..=most).contains(&digits)),
@@ -321,6 +343,12 @@ impl Parser<'_> {
                         "There is no such time"
                     );
                 }
+            }
+            B::ReadDate if args.len() == 2 => {
+                let pattern = literal(&args[1]).context(
+                    "Write the pattern between quotes right here, as in read_date(text, \"D-M-YYYY\")",
+                )?;
+                calendar::check_day(pattern)?;
             }
             B::Format => {
                 if let Some(pattern) = literal(&args[1]) {

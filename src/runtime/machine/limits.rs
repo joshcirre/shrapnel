@@ -3,7 +3,7 @@
 use super::{Result, Value, ensure, halt};
 
 /// In bytes, for one value, and for all that stays in rows or on the page.
-const LARGEST: u64 = 8 << 20;
+pub(super) const LARGEST: u64 = 8 << 20;
 const KEPT: u64 = 16 << 20;
 /// For all that is read or made on the way. That is about a second.
 const HANDLED: u64 = 1 << 30;

@@ -2,6 +2,7 @@
 use super::*;
 use crate::language::{Builtin, Filter, Order};
 use crate::runtime::calendar::{self, DAY};
+use crate::runtime::csv;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 
@@ -68,6 +69,86 @@ pub fn decimal(number: i64, places: u32) -> String {
     (rest.len()..places as usize).for_each(|_| text.push('0'));
     text.push_str(rest);
     text
+}
+
+/// 12.50, 12,50 and 1.247,41 in the smallest unit, or nothing if it isn't clear
+/// which amount it is. The page has the same for a field, in `readAmount`. An
+/// amount in a file can also have € or EUR next to it, and its sign at the end.
+pub fn read_decimal(text: &str, places: u32) -> Option<i64> {
+    // A Japanese keyboard writes １２.
+    let narrow = |letter: char| match letter {
+        '−' => '-',
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(letter as u32 - 0xfee0).unwrap_or(letter),
+        _ => letter,
+    };
+    let text: String = text.trim_matches(spaced).chars().map(narrow).collect();
+    let within = |letter: char| letter.is_ascii_digit() || matches!(letter, '.' | ',');
+    let (from, until) = (text.find(within)?, text.rfind(within)? + 1);
+    let around = [&text[..from], &text[until..]];
+    let sign = |letter: char| matches!(letter, '+' | '-');
+    let unit = around.map(|part| part.trim_matches(|c: char| sign(c) || spaced(c)));
+    let code = |unit: &str| unit.len() == 3 && unit.bytes().all(|b| b.is_ascii_uppercase());
+    let signs = around.concat();
+    let fits = match unit {
+        ["", ""] => !signs.contains(spaced),
+        // INR.50 is as likely to be fifty.
+        [unit, ""] if code(unit) => !text.contains(&format!("{unit}.")),
+        [unit, ""] | ["", unit] => before(unit) || code(unit),
+        _ => false,
+    };
+    let mut signs = signs.chars().filter(|letter| sign(*letter));
+    let minus = signs.next() == Some('-');
+    let size = amount(&text[from..until], places as usize)?;
+    (fits && signs.next().is_none()).then_some(if minus { -size } else { size })
+}
+
+/// What JavaScript takes for a space, so that a field reads the same.
+fn spaced(letter: char) -> bool {
+    letter == '\u{feff}' || letter.is_whitespace() && letter != '\u{85}'
+}
+
+/// The same without a sign.
+fn amount(text: &str, places: usize) -> Option<i64> {
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let whole = |groups: &[&str]| match groups {
+        [first, threes @ ..] if !threes.is_empty() => {
+            let sizes = (1..=3).contains(&first.len()) && threes.iter().all(|it| it.len() == 3);
+            sizes && groups.iter().all(|group| digits(group))
+        }
+        groups => groups.iter().all(|group| digits(group)),
+    };
+    // A spreadsheet can have 1 234,50, with spaces of any width.
+    let (start, rest) = text.split_at(text.find(['.', ',']).unwrap_or(text.len()));
+    let groups: Vec<_> = start.split(spaced).collect();
+    if !whole(&groups) {
+        return None;
+    }
+    let text = groups.concat() + rest;
+    // A comma is the point where nothing else can be meant: it is the only one,
+    // without three digits after it.
+    let text = match text.split_once(',') {
+        Some((start, rest))
+            if !matches!(rest.len(), 0 | 3)
+                && digits(rest)
+                && whole(&start.split('.').collect::<Vec<_>>()) =>
+        {
+            format!("{}.{rest}", start.replace('.', ""))
+        }
+        _ => text,
+    };
+    let (start, rest) = match text.split_once('.') {
+        Some((_, "")) => return None,
+        Some(parts) => parts,
+        // With three digits, 1,234 is as likely to be one and a bit.
+        None if places > 2 && text.matches(',').count() == 1 => return None,
+        None => (text.as_str(), ""),
+    };
+    let groups: Vec<_> = start.split(',').collect();
+    // Nobody writes a thousand as 0,005.
+    let clear = groups.len() == 1 || !start.starts_with('0');
+    let fits = clear && whole(&groups) && digits(rest) && rest.len() <= places;
+    let number = groups.concat();
+    fits.then(|| format!("{number}{rest:0<places$}").parse().ok())?
 }
 
 /// Whether it goes before the number, as € and US$ do.
@@ -244,7 +325,7 @@ fn alphabetical(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
-/// To look up the other form of each letter takes far longer than a copy.
+/// To look at each letter, or for its other form, takes far longer than a copy.
 const LETTERS: u64 = 8;
 
 /// What it takes to sort these.
@@ -337,7 +418,7 @@ impl Machine<'_> {
         {
             trace.compared(a, b);
         }
-        if let (Lower | Upper, [a]) = (function, args) {
+        if let (Lower | Upper | ReadCsv | ReadDecimal, [a, ..]) = (function, args) {
             self.handle(|| LETTERS * weight(a))?;
         }
         let number = |n: i64| {
@@ -416,7 +497,39 @@ impl Machine<'_> {
                 let found = Some(text(a)?.trim()).filter(|it| calendar::read_time(it).is_some());
                 found.into()
             }
-            (Decimal, [a, b]) => decimal(int(a)?, u32::try_from(int(b)?)?).into(),
+            (ReadDate, [a, b]) => {
+                self.took("date", a);
+                let found = calendar::read_day(text(a)?.trim(), text(b)?.trim());
+                found.map(calendar::show_date).transpose()?.into()
+            }
+            (ReadDecimal, [a, b]) => {
+                self.took("number", a);
+                let found = read_decimal(text(a)?, u32::try_from(int(b)?)?);
+                found.and_then(|n| number(n).ok()).unwrap_or_default()
+            }
+            (ReadCsv, [a]) => {
+                let file = text(a)?;
+                // A report keeps the cells of a file, but not those of one line.
+                if !file.contains(['\n', '\r']) {
+                    self.took("cells", a);
+                }
+                let (mut lines, mut line) = (vec![], vec![]);
+                for (cell, last) in csv::cells(file) {
+                    self.tick()?;
+                    line.push(Value::from(cell.value()));
+                    if last {
+                        let cells = std::mem::take(&mut line);
+                        if cells.iter().any(|cell| cell != "") {
+                            lines.push(cells.into());
+                        }
+                    }
+                }
+                Value::Array(lines)
+            }
+            (Decimal, [a, b]) => {
+                let text = decimal(int(a)?, u32::try_from(int(b)?)?);
+                self.figure(text).into()
+            }
             (Pad, [a, b]) => {
                 let (n, digits) = (int(a)?, int(b)? as usize);
                 let sign = if n < 0 { "-" } else { "" };

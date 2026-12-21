@@ -2,6 +2,7 @@
 //! accept bearer credentials provisioned out of band. Neither API messages
 //! nor the shared database carry keys or select a role.
 use super::*;
+use crate::runtime::both_ends;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -88,8 +89,14 @@ impl Access {
         actor.role == Role::Reviewer && (self.demo() || self.exporters.contains(&actor.id))
     }
 
-    pub fn request(&self, actor: &Actor, bytes: &[u8]) -> std::result::Result<Request, Reply> {
-        let mut input = parse_request(bytes)?;
+    /// `most` is how many bytes the program takes, see [`App::max_request`].
+    pub fn request(
+        &self,
+        actor: &Actor,
+        bytes: &[u8],
+        most: usize,
+    ) -> std::result::Result<Request, Reply> {
+        let mut input = parse_within(bytes, most)?;
         if let Request::Recording { authorized, .. } = &mut input {
             *authorized = self.can_export(actor);
         }
@@ -97,8 +104,12 @@ impl Access {
     }
 
     /// Advertise the control only in complete browser views. The request
-    /// gate above independently checks each page of the download.
+    /// gate above independently checks each page of the download. A reason is as
+    /// short as everybody else will see it.
     pub fn present(&self, actor: &Actor, mut reply: Reply) -> Reply {
+        if let Some(Value::String(reason)) = reply.body.get_mut("error") {
+            *reason = both_ends(reason);
+        }
         if reply.body.get("elements").is_some() && self.can_export(actor) {
             reply.body["can_export"] = json!(true);
         }

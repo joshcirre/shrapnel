@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdir,mkdtemp,readFile,rm,stat} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,readFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium,firefox,webkit} from 'playwright-core';
@@ -101,6 +101,41 @@ for (const [name,engine] of engines) {
     await dialog.getByText('There is not enough room for a copy in ~/Downloads.').waitFor();
     await press('Try again');
     await dialog.getByText('~/Downloads/Tab copy 3',{exact:true}).waitFor();
+  });
+}
+
+for (const [name,engine] of engines) {
+  test(name + ' · a file of the page goes to Downloads and never over another',{timeout:60000},async t => {
+    const {page,view,downloads,shown} = await packaged(t,engine,'tests/fixtures/pages/payments.shr');
+    const press = text => page.getByRole('button',{name:text,exact:true}).click();
+    const said = page.locator('#said');
+    await press('2026 for your accountant');
+    await said.getByText('Saved in Downloads as payments-2026.csv',{exact:true}).waitFor();
+    const first = await readFile(join(downloads,'payments-2026.csv'),'utf8');
+    assert.ok(first.startsWith('\ufeffDay,Name,Amount\r\n'),first);
+    await audit(page);
+    assert.equal(await said.getByRole('button',{name:'Show in Finder'}).count(),mac ? 1 : 0);
+    if (mac) {
+      await press('Show in Finder');
+      while (!shown.length) await page.waitForTimeout(20);
+    }
+    await press('2026 for your accountant');
+    await said.getByText('Saved in Downloads as payments-2026 2.csv',{exact:true}).waitFor();
+    assert.equal(await readFile(join(downloads,'payments-2026 2.csv'),'utf8'),first);
+
+    // Without that folder it goes where the person's own files are.
+    await rm(downloads,{recursive:true});
+    await press('All for Excel');
+    await said.getByText(/^Saved in shrapnel-home-.* as payments 3\.csv$/).waitFor();
+    const home = join(downloads,'..');
+    await chmod(home,0o500);
+    try {
+      await press('All for Excel');
+      await page.locator('#error').getByText("This app can't save anything in ~/.").waitFor();
+    } finally {
+      await chmod(home,0o700);
+    }
+    assert.equal((await view()).at,0);
   });
 }
 
@@ -898,7 +933,7 @@ test('a shared session offers no copy',{timeout:30000},async t => {
   await page.goto(url);
   await page.locator('#screen > *').first().waitFor();
   assert.equal(await page.getByText('Save a copy').isVisible(),false);
-  for (const path of ['/copy','/show']) {
+  for (const path of ['/copy','/save','/show']) {
     assert.equal((await fetch(url + path,{method:'POST',headers:{authorization:'Demo lead'}})).status,404);
   }
 });

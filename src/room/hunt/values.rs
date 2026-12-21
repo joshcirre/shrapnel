@@ -28,7 +28,9 @@ impl Literals {
                         ("Require", Value::Array(parts)) => {
                             parts.first().into_iter().for_each(|c| self.read(c, false));
                         }
-                        ("Call", Value::Array(call)) if call[0] == "format" => {
+                        ("Call", Value::Array(call))
+                            if call[0] == "format" || call[0] == "read_date" =>
+                        {
                             self.read(&call[1][0], compared);
                         }
                         ("Compare" | "Dated" | "Among" | "Call", _) => self.read(inner, true),
@@ -58,11 +60,31 @@ pub(super) fn moments(kind: &Kind, clock: Option<&Clock>) -> Vec<Value> {
     moved.map(Value::from).collect()
 }
 
+/// How a file goes wrong on its way: cut short, or with a line or a cell that
+/// isn't there.
+fn damaged(text: &str) -> Vec<String> {
+    let lines: Vec<_> = text.lines().collect();
+    let middle = text.char_indices().nth(text.chars().count() / 2);
+    let cells = |line: &&&str| line.contains([';', ',', '\t']);
+    let without = lines.iter().rfind(cells).map(|line| {
+        let end = line.rfind([';', ',', '\t']).unwrap_or_default();
+        text.replacen(*line, &line[..end], 1)
+    });
+    let mut found = vec![
+        lines[..lines.len().saturating_sub(1)].join("\n"),
+        text[..middle.map_or(0, |(at, _)| at)].to_owned(),
+        lines.join("\n\n"),
+    ];
+    found.extend(without);
+    found
+}
+
 /// Put likely values first. `wide` adds everything else worth a try.
 pub(super) fn candidates(
     field: &Field,
     near: &Literals,
     far: &Literals,
+    files: &[String],
     state: &State,
     wide: bool,
 ) -> Vec<Value> {
@@ -116,6 +138,8 @@ pub(super) fn candidates(
             // A field that has to be filled in takes no blanks.
             let blank = |value: &Value| value.as_str().is_some_and(|text| text.trim().is_empty());
             let takes = |value: &Value| field.optional || !blank(value);
+            list.extend(files.iter().map(|text| json!(text)));
+            list.extend(files.iter().flat_map(|text| damaged(text)).map(Value::from));
             list.extend(near.texts.iter().map(|text| json!(text)));
             list.retain(takes);
             if wide || list.is_empty() {

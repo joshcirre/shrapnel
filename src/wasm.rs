@@ -49,8 +49,6 @@ pub extern "C" fn invoke(op: u32) -> usize {
         let result = session::call(op, buf);
         buf.clear();
         match result {
-            #[cfg(not(any(feature = "sessions", feature = "playback", feature = "realtime")))]
-            Ok(frame) if op == 2 => serde_json::to_writer(&mut *buf, &frame.brief()),
             Ok(frame) => serde_json::to_writer(&mut *buf, &frame),
             Err(error) => {
                 let mut result = serde_json::json!({"error":format!("{error:#}")});

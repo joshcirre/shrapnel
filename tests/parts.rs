@@ -40,20 +40,34 @@ fn seed() -> String {
     .to_string()
 }
 
-fn shows(body: &str, channel: &str) -> Result<Projection, String> {
+fn player(body: &str) -> Result<Player, String> {
     let program = compile(&source(body)).map_err(|error| format!("{error:#}"))?;
     let rows = program.seed(&seed()).unwrap();
     let grants = program.grants();
-    let request = Request {
+    Player::new(program, rows, grants).map_err(|error| format!("{error:#}"))
+}
+
+fn now() -> Request {
+    Request {
         clock: Some(Clock {
             now: "2026-12-24T09:00:00".into(),
             seed: 1,
         }),
         ..Default::default()
-    };
-    Player::new(program, rows, grants)
-        .and_then(|player| player.play(request, channel))
+    }
+}
+
+fn shows(body: &str, channel: &str) -> Result<Projection, String> {
+    player(body)?
+        .play(now(), channel)
         .map(|frame| frame.projection)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// The first file on this page.
+fn saves(body: &str) -> Result<Value, String> {
+    player(body)?
+        .file(now(), 1)
         .map_err(|error| format!("{error:#}"))
 }
 
@@ -173,7 +187,17 @@ fn a_guess_at_paper_or_the_clipboard_gets_an_answer() {
         r#"button "Copy" -> copy_to_clipboard("x")"#,
         "Unknown action copy_to_clipboard. Write `copy",
     );
-    refused(r#"button "Save" -> export()"#, "gives paper or a PDF");
+    let save = "write `save \"Save the list\" as \"list.csv\":` with a `table` below it";
+    refused(r#"button "Save" -> export()"#, save);
+    for guess in [
+        r#"download "x""#,
+        "export csv",
+        "to_csv(t)",
+        r#"button "x" -> write_file("a.csv", "x")"#,
+        r#"let x = to_csv(t)"#,
+    ] {
+        refused(guess, save);
+    }
     refused(r#"button "Print" -> print()"#, "puts a part on paper");
     refused(r#"pdf "x""#, "gives paper or a PDF");
     refused(r#"button "x" -> other()"#, "Unknown action other");
@@ -184,6 +208,241 @@ fn a_static_page_shows_the_text_that_it_cannot_copy() {
     let html = still(r#"copy "Copy <it>" "a\tb\n<c>""#).unwrap();
     let block = "<details class=\"copy\"><summary>Copy &lt;it&gt;</summary><pre>a\tb\n&lt;c&gt;</pre></details>";
     assert!(html.contains(block), "{html}");
+}
+
+#[test]
+fn what_is_in_a_file_waits_until_somebody_asks() {
+    let share = r#"save upper("all") as "list {len("ab")}.csv": | ~table "Name", "Share": | ~~for row in t by name: | ~~~row row.name, 12 / row.n"#;
+    let page = shows(share, "web").unwrap();
+    assert_eq!(
+        json!(page.elements),
+        json!([{"kind":"save","text":"ALL","file":"list 2.csv","number":1}])
+    );
+    assert!(page.choices.is_empty() && page.files[0].text.is_none());
+    for channel in ["web", "agent", "cli"] {
+        let page = shows(share, channel).unwrap();
+        assert_eq!(page.evidence(), ["ALL \u{b7} list 2.csv"], "{channel}");
+    }
+    let error = saves(share).unwrap_err();
+    assert!(error.contains("Division by zero"), "{error}");
+    let fixed = saves(&share.replace("/ row.n", "/ (row.n + 1)")).unwrap();
+    let text = "\u{feff}Name,Share\r\nBread,3\r\nMilk,12\r\n";
+    assert_eq!(fixed, json!({"file":"list 2.csv","text":text}));
+
+    // A name that some computer can't have doesn't stop the page.
+    for (name, file) in [
+        (r#""{"a/b: c"}.csv""#, "a b c.csv"),
+        (r#""{"???"}.csv""#, "For Ana.csv"),
+    ] {
+        let body = format!(r#"save "For Ana" as {name}: | ~table "a": | ~~row "b""#);
+        assert_eq!(elements(&body)[0]["file"], file);
+    }
+    // It is only a word at the start of a line on a page.
+    assert_eq!(
+        elements(r#"var save = 1 | save += 1 | text "{save}""#)[0]["text"],
+        "2"
+    );
+}
+
+#[test]
+fn a_file_has_numbers_and_days_for_a_spreadsheet() {
+    let body = |with: &str| {
+        format!(
+            r#"var all = 0 | for row in t: | ~all += row.n | save "Save" as "list.csv"{with}: | ~table "Name; or not", "Price", "All, together", "On": | ~~var line = 0 | ~~for row in t by name: | ~~~line += 1 | ~~~if row.n > 0: | ~~~~row "{{line}} {{row.name}}", decimal(row.n * 50000, 2), grouped(all * 1000), today() | ~~row "- \"x\"", decimal(-5, 1), "", "" | text decimal(125000, 2)"#
+        )
+    };
+    let text = |with: &str| saves(&body(with)).unwrap()["text"].clone();
+    assert_eq!(
+        text(""),
+        "\u{feff}\"Name; or not\",Price,\"All, together\",On\r\n1 Bread,1500.00,3000,2026-12-24\r\n\"'- \"\"x\"\"\",-0.5,,\r\n"
+    );
+    assert_eq!(
+        text(r#" with ";""#),
+        "\u{feff}\"Name; or not\";Price;All, together;On\r\n1 Bread;1500,00;3000;2026-12-24\r\n\"'- \"\"x\"\"\";-0,5;;\r\n"
+    );
+    // On the page a number is for people, also below a file.
+    assert_eq!(elements(&body(""))[1]["text"], "1,250.00");
+}
+
+/// A page that takes out the commas itself, or writes an amount as they do in
+/// Dutch, has functions for that. Between semicolons, they would take the cents
+/// for thousands otherwise.
+#[test]
+fn an_amount_between_semicolons_keeps_its_cents() {
+    let plain = r#"replace(decimal(-125000, 2), ",", "")"#;
+    let dutch = r#"replace(replace(replace(decimal(125000, 2), ",", "_"), ".", ","), "_", ".")"#;
+    let body = |with: &str| {
+        format!(
+            r#"save "Save" as "list.csv"{with}: | ~table "A", "B", "C": | ~~row {plain}, {dutch}, "€ {{decimal(125000, 2)}}" | ~~row "1.50", len(decimal(5, 2)), upper(decimal(5, 2))"#
+        )
+    };
+    let text = |with: &str| saves(&body(with)).unwrap()["text"].clone();
+    assert_eq!(
+        text(r#" with ";""#),
+        "\u{feff}A;B;C\r\n-1250,00;1250,00;€ 1250,00\r\n1.50;4;0,05\r\n"
+    );
+    assert_eq!(
+        text(""),
+        "\u{feff}A,B,C\r\n-1250.00,\"1250,00\",€ 1250.00\r\n1.50,4,0.05\r\n"
+    );
+}
+
+#[test]
+fn a_file_has_steps_of_its_own() {
+    let long = |rounds: usize| {
+        let body = format!(
+            r#"save "Save" as "list.csv": | ~table "n": | ~~var n = 0 | ~~for i in 1 to {rounds}: | ~~~n += i | ~~row n"#
+        );
+        saves(&format!(
+            "var m = 0 | for i in 1 to 120000: | ~m += i | {body}"
+        ))
+    };
+    assert!(long(120000).is_ok());
+    let error = long(300000).unwrap_err();
+    assert!(error.contains("Instruction budget exhausted"), "{error}");
+}
+
+#[test]
+fn a_save_that_is_not_one_table_in_a_csv_says_what_to_write() {
+    let like = "as in `save \"Save the list\" as \"list.csv\":`";
+    let table = r#"table "a": | ~~row "b""#;
+    for (line, why) in [
+        (r#"save "x""#, like),
+        (r#"save "x": | ~text "y""#, like),
+        (r#"save "x" as "list": | ~text "y""#, "`.csv` at the end"),
+        (r#"save "x" as "a.xlsx": | ~text "y""#, "`.csv` at the end"),
+        (
+            r#"let n = "a.csv" | save "x" as n: | ~text "y""#,
+            "between quotes",
+        ),
+        (r#"save "x" as "{"a"}": | ~text "y""#, "`.csv` at the end"),
+        (
+            r#"save "x" as "a/b.csv": | ~text "y""#,
+            "can't have `/` in it",
+        ),
+        (
+            r#"save "x" as "a.csv" with ",": | ~text "y""#,
+            "only comes `\";\"`",
+        ),
+        (r#"save "x" as "a.csv""#, "put a `table` below it"),
+        (r#"save "x" as "a.csv" "y""#, "put a `table` below it"),
+        (r#"save "x" "y""#, like),
+        (
+            r#"save "x" as "a.csv" -> drop(1)"#,
+            "put a `table` below it",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~text "y""#,
+            "Put `text` above or below",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~let n = 1"#,
+            "A file has one `table`",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~if 1 == 1: | ~~table "a": | ~~~row "b""#,
+            "an `if` or a `for` inside of it",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~table "a": | ~~row "b" tone danger"#,
+            "a file has no colors",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~table "a": | ~~row "b": | ~~~button "Gone" -> drop(1)"#,
+            "nothing to press",
+        ),
+        (
+            "save \"All\" as \"a.csv\": | ~row \"a\"",
+            "Name the columns first, as in `table \"What\", \"Price\":`",
+        ),
+        (
+            r#"save "x" as "a.csv": | ~table "a": | ~~button "Gone" -> drop(1)"#,
+            "Put `button` above or below the `save`",
+        ),
+        (
+            r#"var n = 0 | save "x" as "a.csv": | ~table "a": | ~~n += 1 | ~~row n"#,
+            "it can't change n. Declare a `var` inside of it.",
+        ),
+        (
+            r#"for row in t: | ~save "x" as "a.csv": | ~~table "a": | ~~~break"#,
+            "break",
+        ),
+        (
+            r#"table "a": | ~save "x" as "a.csv": | ~~table "b": | ~~~row "c""#,
+            "end the `row` with `:`",
+        ),
+    ] {
+        refused(line, why);
+    }
+    refused(
+        &format!(r#"save "x" as "a.csv": | ~{table} | ~{table}"#),
+        "another `save`",
+    );
+    refused(
+        &format!(r#"save "" as "a.csv": | ~{table}"#),
+        "Empty name for save",
+    );
+}
+
+#[test]
+fn a_static_page_has_the_whole_file_in_a_link() {
+    let html = still(r#"save "For <Ana>" as "{"R&D"}.csv": | ~table "Name": | ~~for row in t by name: | ~~~row row.name"#).unwrap();
+    let data = "77u/TmFtZQ0KQnJlYWQNCk1pbGsNCg==";
+    let link = format!(
+        r#"<a class="save" download="R&amp;D.csv" href="data:text/csv;charset=utf-8;base64,{data}">For &lt;Ana&gt;</a>"#
+    );
+    assert!(html.contains(&link), "{html}");
+    let error = still(r#"save "x" as "a.csv": | ~table "a": | ~~row 1 / 0"#).unwrap_err();
+    assert!(error.contains("Division by zero"), "{error}");
+}
+
+#[test]
+fn a_drill_says_what_is_in_a_file() {
+    let source = fs::read_to_string(fixture("payments.shr")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("payments.shr");
+    fs::copy(
+        fixture("payments.seed.json"),
+        dir.path().join("payments.seed.json"),
+    )
+    .unwrap();
+    let (start, _) = source.split_once("drill ").unwrap();
+    let run = |lines: &str| {
+        let lines = lines.replace(" | ", "\n    ");
+        fs::write(&app, format!("{start}drill \"One\":\n    {lines}\n")).unwrap();
+        support::frag(&["test", app.to_str().unwrap(), "--json"])
+    };
+    let (ok, report) = support::frag(&["test", &fixture("payments.shr"), "--json"]);
+    assert!(ok && report["passed"] == 1, "{report}");
+    let all = r#"\"payments-2026.csv\", \"payments 3.csv\", \"Rent.csv\""#;
+    let missing = r#"\"2026-01-03,BAKKER JANSEN,-4.39\""#;
+    for (line, why) in [
+        (r#"saves "payments-2025.csv""#, all),
+        (r#"not saves "payments-2026.csv""#, "The page has a file"),
+        (
+            r#"saves "payments-2026.csv" with "2026-01-03,BAKKER JANSEN,4.39""#,
+            missing,
+        ),
+        (
+            r#"not saves "payments-2026.csv" with "2026-01-03,BAKKER JANSEN,-4.39""#,
+            "has the line",
+        ),
+        // Else a mistake in the name would go by unseen.
+        (
+            r#"not saves "payment.csv" with "x""#,
+            "The page has no file",
+        ),
+        ("saves payments", "Say which file"),
+        (r#"saves "Rent.csv" with 4"#, "Give a whole line"),
+    ] {
+        let (ok, report) = run(&format!("expect {line}"));
+        assert!(!ok && report.to_string().contains(why), "{line}: {report}");
+    }
+    let free = r#"human add(2026-04-01, "Free", 0) | expect saves "Free.csv""#;
+    let (ok, report) = run(free);
+    let report = report.to_string();
+    assert!(!ok && report.contains("Free.csv can't be made"), "{report}");
+    assert!(report.contains("Division by zero"), "{report}");
 }
 
 #[test]

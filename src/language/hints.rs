@@ -24,6 +24,10 @@ const TYPES: &[(&str, &str)] = &[
         "Write `Text?` for a Text that can be none.",
     ),
     (
+        "File Blob Buffer bytes Bytes",
+        "Write `Text`. A form gives the text of a file with `field content \"The file\" file csv`.",
+    ),
+    (
         "Void void Unit None none",
         "Leave out the `->` of a function that gives nothing back, as in `fn pay(id: Int):`.",
     ),
@@ -31,6 +35,7 @@ const TYPES: &[(&str, &str)] = &[
 
 const WHOLE: &str =
     "Numbers are whole. Store cents as an Int, and show them with `decimal(cents, 2)`.";
+const READS: &str = "`number(text)` reads a whole number that somebody typed, and `read_decimal(text, 2)` an amount such as 12.50, in cents.";
 const COUNTS: &str = "`date + 7` counts days and `moment + 90` counts minutes. A difference counts the same way. Months go with `add_months`.";
 const LOOPS: &str = "Go through a list or the rows of a table with `for`, or through numbers and days as in `for i in 0 to 6:`. Both ends are part of it.";
 const KEEPS: &str = "A page keeps nothing by itself. Use `search`, `tabs` or `details`, or keep the choice in a row of a table.";
@@ -88,8 +93,16 @@ const WORDS: &[(&str, &str)] = &[
         "Write `copy \"Copy the list\" list` on the page.",
     ),
     (
-        "pdf csv export download",
-        "On the page, `print \"Print it\":` gives paper or a PDF, and `copy \"Copy it\" text` fills the clipboard.",
+        "upload attach attachment",
+        "Write `field content \"The file\" file csv, txt` in a form. The spark gets the text in the file.",
+    ),
+    (
+        "pdf",
+        "On the page, `print \"Print it\":` gives paper or a PDF.",
+    ),
+    (
+        "save csv export download to_csv toCsv write_file writeFile write_csv",
+        "On the page, write `save \"Save the list\" as \"list.csv\":` with a `table` below it.",
     ),
     (
         "const let var",
@@ -193,10 +206,34 @@ const HABITS: &[(&str, &str)] = &[
     ),
     ("True TRUE yes", "Write `true`."),
     ("False FALSE no", "Write `false`."),
-    ("Number Int parseFloat float", "Write `number(text)`."),
+    ("Number Int", "Write `number(text)`."),
     (
-        "parse_date parseDate to_date toDate strptime fromisoformat Date.parse date.parse date.fromisoformat datetime.strptime",
-        "Write `read_date(text)`, which is none if the text is no date such as 2026-07-31.",
+        "parseFloat float Decimal decimal.Decimal parse_float parse_decimal parse_amount parse_money to_cents toCents parse_cents",
+        "Write `read_decimal(text, 2)`, which reads 12.50 and 12,50 as 1250. A whole number is `number(text)`.",
+    ),
+    (
+        "parse_csv parseCsv parseCSV csv.reader csv.DictReader csv.parse csv.NewReader CSV.parse Papa.parse pd.read_csv str_getcsv",
+        "Write `read_csv(text)`. It gives a list of lines, and each is a list of its cells.",
+    ),
+    (
+        "csv CSV",
+        "Write `read_csv(text)` for the lines of a file and their cells. A page gives a file with `save`.",
+    ),
+    (
+        "open file File read_file readFile readFileSync fs.readFile fs.readFileSync File.read Path FileReader load_file loadFile",
+        "A program can't reach the disk. A form with `field content \"The file\" file csv` lets somebody choose a file, and the spark gets its text.",
+    ),
+    (
+        "json JSON JSON.parse json.loads json.load json_decode JSON.stringify json.dumps",
+        "Nothing reads or writes JSON. Ask for a CSV file, and read it with `read_csv(text)`.",
+    ),
+    (
+        "splitlines read_lines readlines",
+        "Write `split(text, \"\\n\")`, or `read_csv(text)` for lines with cells.",
+    ),
+    (
+        "parse_date parseDate to_date toDate strptime fromisoformat Date.parse date.parse date.fromisoformat datetime.strptime DateTime.strptime Date.strptime LocalDate.parse",
+        "Write `read_date(text)` for 2026-07-31, or `read_date(text, \"D-M-YYYY\")` for 31-07-2026. It is none for any other text.",
     ),
     (
         "parse_time parseTime to_time Time.parse time.fromisoformat",
@@ -458,8 +495,7 @@ pub(super) fn mismatch(p: &Program, expected: &Kind, (value, got): Side<'_>) -> 
         (Kind::Text, Kind::Vector(_) | Kind::Nothing) => String::new(),
         (Kind::Text, _) => ". Put it between braces, as in `\"{count}\"`.".into(),
         (Kind::Int, Kind::Text) => {
-            ". Leave out the braces and `decimal`. `number(text)` reads a number that somebody typed."
-                .into()
+            format!(". Leave out the braces and `decimal`. {READS}")
         }
         (Kind::Date, Kind::DateTime) => ". Write `date(moment)`.".into(),
         (Kind::Date, Kind::Int) => subtracts(value).unwrap_or_else(|| format!(". {A_DATE}")),
@@ -497,7 +533,7 @@ fn unquoted(p: &Program, kind: &Kind, text: &Expr) -> String {
     match kind {
         _ if literal(text) == Some("") => ". Write `none` for what isn't there.".into(),
         Kind::Int if literal(text).is_some() => ". Write a number without quotes.".into(),
-        Kind::Int => ". `number(text)` reads a number that somebody typed.".into(),
+        Kind::Int => format!(". {READS}"),
         Kind::Date if literal(text).is_some() => format!(". {A_DATE}"),
         Kind::Date => ". `read_date(text)` reads one that somebody typed.".into(),
         Kind::Time if literal(text).is_none() => {
@@ -988,7 +1024,7 @@ impl Line<'_, '_> {
     fn alone(&self) -> Option<(usize, String)> {
         let text = self.from == self.parser.pos && self.word(self.from).starts_with('"');
         let advice = match self.parser.within {
-            Within::Table(_) => columns::BEGIN,
+            Within::Table(..) => columns::BEGIN,
             _ => ALONE,
         };
         text.then(|| (self.from, advice.into()))

@@ -285,6 +285,25 @@ test('a standalone page shows what a step says until the next one',async t => {
   assert.deepEqual(await said(),[]);
 });
 
+test('a standalone page makes the file of the step that is shown',async t => {
+  const page = await standalone(t,'tests/fixtures/pages/payments.shr');
+  const take = async label => {
+    const [file] = await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:label,exact:true}).click()]);
+    return [file.suggestedFilename(),await readFile(await file.path(),'utf8')];
+  };
+  const [name,before] = await take('2026 for your accountant');
+  assert.equal(name,'payments-2026.csv');
+  assert.ok(before.startsWith('\ufeffDay,Name,Amount\r\n2026-01-03,BAKKER JANSEN,-4.39\r\n'),before);
+  await page.locator('.copy',{hasText:'Downloaded'}).waitFor();
+  for (const [field,value] of [['Day','2026-05-01'],['Name','Free'],['Amount','0']]) await page.getByLabel(field).fill(value);
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByRole('button',{name:'Free',exact:true}).click();
+  await page.locator('#said').getByText('Division by zero').waitFor();
+  assert.ok((await take('2026 for your accountant'))[1].includes('\r\n2026-05-01,Free,0.00\r\n'));
+  await page.getByRole('button',{name:'Rewind one checkpoint'}).click();
+  assert.deepEqual(await take('2026 for your accountant'),[name,before]);
+});
+
 test('a button in a standalone page keeps what you typed in another form',async t => {
   const page = await standalone(t,'examples/tab/tab.shr');
   const field = name => page.getByLabel(name,{exact:true});

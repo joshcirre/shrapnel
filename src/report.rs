@@ -2,7 +2,7 @@
 use crate::{change, desktop, live, reading, terminal, transfer};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use shrapnel::{
     language::Bundle,
     room::{
@@ -11,15 +11,23 @@ use shrapnel::{
         storage::Database,
         upgrade::Plan,
     },
-    runtime::written,
+    runtime::{Field, written},
 };
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-/// Enough rows to see what they look like. `--json` has all of them.
+/// Enough rows of a table to see what they look like. `--json` has all of them.
 const SHOWN: usize = 5;
+/// As many letters of one value. It can be a whole file.
+const LETTERS: usize = 300;
+/// And as many items of a list in one value that is longer than that.
+const ITEMS: usize = 20;
+/// Another program gets all of a report that has no more bytes than this.
+/// Whoever reads a longer one would only see its beginning.
+const WHOLE: usize = 20_000;
 
 #[derive(Args)]
 pub struct Make {
@@ -243,19 +251,30 @@ pub fn reproduce(
             anyhow::bail!("Choose one report to open as a session.");
         };
         ensure!(!out.exists(), "{} already exists.", out.display());
-        let (image, command, rolls) = apart(|| {
+        let (image, command, rolls, files) = apart(|| {
             let report = Report::read(&transfer::read(path, MAX_REPORT)?)?;
             report.repeat()?;
             let own = tried.map(|(app, image)| candidate(app, image, &report));
             let image = report.session(own.transpose()?, &plan)?;
-            Ok((image, opens(out, &report), report.rolls()))
+            Ok((image, opens(out, &report), report.rolls(), report.files()?))
         })
         .with_context(|| path.display().to_string())?;
+        let beside = |(field, text): (Field, String)| {
+            let name = format!("{}.{}", field.name, field.file[0]);
+            (out.with_extension(name), field, text)
+        };
+        let files: Vec<_> = files.into_iter().map(beside).collect();
+        for (file, ..) in &files {
+            ensure!(!file.exists(), "{} already exists.", file.display());
+        }
         image.checked()?;
         Database::open(out, image)?;
-        saved = Some((command, rolls));
+        for (file, _, text) in &files {
+            transfer::create(file, text.as_bytes())?;
+        }
+        saved = Some((command, rolls, files));
     }
-    let found: Vec<Value> = options
+    let mut found: Vec<Value> = options
         .reports
         .iter()
         .map(|path| {
@@ -269,7 +288,15 @@ pub fn reproduce(
     let read = found.iter().all(|item| item["problem"].is_null());
     let passes = |item: &&Value| item["passes"] == true;
     let good = read && (app.is_none() || found.iter().all(|item| passes(&item)));
-    if terminal::readable(options.show.json, options.show.text) {
+    let readable = terminal::readable(options.show.json, options.show.text);
+    if !options.show.json {
+        for item in found.iter_mut().filter(|item| item["problem"].is_null()) {
+            if readable || serde_json::to_vec_pretty(item)?.len() > WHOLE {
+                shorten(item);
+            }
+        }
+    }
+    if readable {
         let mut to = io::stdout().lock();
         let mut show = || -> io::Result<()> {
             for item in &found {
@@ -288,9 +315,13 @@ pub fn reproduce(
             if app.is_none() {
                 writeln!(to, "\nNo program was tried. Use --app to try one.")?;
             }
-            if let Some((command, rolls)) = &saved {
+            if let Some((command, rolls, files)) = &saved {
                 writeln!(to, "\nSaved one step before it failed. To try it yourself:")?;
                 writeln!(to, "  {command}")?;
+                for (file, field, _) in files {
+                    let (file, label) = (file.display(), clean(&field.label));
+                    writeln!(to, "  Then choose {file} for “{label}”.")?;
+                }
                 if *rolls {
                     writeln!(to, "  Random numbers come out differently there.")?;
                 }
@@ -306,12 +337,103 @@ pub fn reproduce(
         // Without a program to try, nothing here says that anything is fixed.
         let ok = (app.is_some() || !read).then_some(good);
         let mut report = json!({"reports":found,"tried":app,"ok":ok,"session":options.out});
-        if let Some((command, _)) = saved.filter(|(command, _)| command.contains("SHRAPNEL_NOW")) {
-            report["open"] = json!(command);
+        if let Some((command, _, files)) = saved {
+            if command.contains("SHRAPNEL_NOW") {
+                report["open"] = json!(command);
+            }
+            for (file, field, _) in files {
+                report["files"][field.name] = json!(file);
+            }
         }
         terminal::Output::Json.print(&report)?;
     }
     Ok(good)
+}
+
+/// Leave out what is too long to read, and count it. A file has thousands of
+/// payments, and what matters more would stand behind them.
+fn shorten(item: &mut Value) {
+    let mut left = Map::new();
+    let mut note = |what: &str, more: Value| {
+        if more != json!({}) && more != json!(0) {
+            left.insert(what.into(), more);
+        }
+    };
+    let mut more = BTreeMap::new();
+    for (table, rows) in item["rows"].as_object_mut().into_iter().flatten() {
+        if let Some(rows) = rows.as_array_mut().filter(|rows| rows.len() > SHOWN) {
+            more.insert(table.clone(), rows.len() - SHOWN);
+            rows.truncate(SHOWN);
+        }
+    }
+    note("rows", json!(more));
+    let now = &mut item["now"];
+    if let Some(changes) = now.get_mut("changes").and_then(Value::as_array_mut) {
+        // Each column has a change of its own. Those of one row stand together.
+        let mut seen: BTreeMap<String, (usize, Value)> = BTreeMap::new();
+        changes.retain(|change| {
+            let (rows, last) = seen.entry(text(&change["table"])).or_default();
+            if *last != change["id"] {
+                *rows += 1;
+                last.clone_from(&change["id"]);
+            }
+            *rows <= SHOWN
+        });
+        let more = seen.into_iter().map(|(table, (rows, _))| (table, rows));
+        let more = more.filter(|(_, rows)| *rows > SHOWN);
+        let more: BTreeMap<_, _> = more.map(|(table, rows)| (table, rows - SHOWN)).collect();
+        note("changes", json!(more));
+    }
+    if let Some(effects) = now.get_mut("effects").and_then(Value::as_array_mut) {
+        note("effects", json!(effects.len().saturating_sub(SHOWN)));
+        effects.truncate(SHOWN);
+    }
+    let (mut letters, mut items) = (0, 0);
+    let mut cut = |value: &mut Value| cut(value, &mut letters, &mut items);
+    for key in ["error", "values", "attempt", "before", "rows"] {
+        cut(&mut item[key]);
+    }
+    for (key, value) in item["now"].as_object_mut().into_iter().flatten() {
+        match value {
+            // Their rows are counted already.
+            Value::Array(changes) if key == "changes" => changes.iter_mut().for_each(&mut cut),
+            _ => cut(value),
+        }
+    }
+    note("letters", json!(letters));
+    note("items", json!(items));
+    if !left.is_empty() {
+        left.insert("all".into(), json!("Use --json for all of it."));
+        item["not_shown"] = Value::Object(left);
+    }
+}
+
+/// Every value in this, as far as it is worth reading.
+fn cut(value: &mut Value, letters: &mut usize, items: &mut usize) {
+    match value {
+        Value::String(text) => {
+            // The report itself can end like this too.
+            let end = text.char_indices().nth(LETTERS).map(|(end, _)| end);
+            if let Some(end) = end.filter(|end| &text[*end..] != "…") {
+                *letters += text[end..].chars().count();
+                text.replace_range(end.., "…");
+            }
+        }
+        Value::Array(list) => {
+            if list.len() > ITEMS && json!(list).to_string().len() > LETTERS {
+                *items += list.len() - ITEMS;
+                list.truncate(ITEMS);
+                list.push(json!("…"));
+            }
+            for item in list {
+                cut(item, letters, items);
+            }
+        }
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|value| cut(value, letters, items)),
+        _ => {}
+    }
 }
 
 /// Text from somebody else's machine can hold codes that move the cursor.
@@ -335,7 +457,13 @@ fn text(value: &Value) -> String {
 fn pairs(row: &Value) -> String {
     let fields = row.as_object().into_iter().flatten();
     let shown: Vec<_> = fields
-        .map(|(name, value)| format!("{name} {}", written(value)))
+        .map(|(name, value)| {
+            let mut text = written(value);
+            if let Some((end, _)) = text.char_indices().nth(LETTERS) {
+                text.replace_range(end.., "…");
+            }
+            format!("{name} {text}")
+        })
         .collect();
     clean(&shown.join(", "))
 }
@@ -379,11 +507,11 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
     }
     for (table, rows) in item["rows"].as_object().into_iter().flatten() {
         let (table, rows) = (clean(table), rows.as_array().map_or(&[][..], Vec::as_slice));
-        for row in rows.iter().take(SHOWN) {
+        for row in rows {
             writeln!(to, "  {table} has {}", pairs(row))?;
         }
-        if rows.len() > SHOWN {
-            writeln!(to, "  {table} has {} more", rows.len() - SHOWN)?;
+        if let Some(more) = item["not_shown"]["rows"].get(&table) {
+            writeln!(to, "  {table} has {more} more")?;
         }
     }
     let Some(app) = app else {
@@ -397,20 +525,6 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
     match now["result"].as_str() {
         Some("works") => {
             writeln!(to, "{good}With {app} it works.")?;
-            let change = |item: &Value| {
-                let was_empty = item["recorded"].is_null();
-                let word = if was_empty { "becomes" } else { "goes to" };
-                format!(
-                    "{} {word} {}",
-                    change::cell(item),
-                    change::show(&item["new"])
-                )
-            };
-            let changes = now["changes"].as_array();
-            let changes = changes.map_or(&[][..], Vec::as_slice);
-            for line in change::rows(changes, "is new:", change) {
-                writeln!(to, "  {}", clean(&line))?;
-            }
             if now["waits"] == true {
                 writeln!(to, "  It waits for a second person.")?;
             }
@@ -434,12 +548,12 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
     } else if item["passes"] == true && now["result"] != "works" {
         writeln!(to, "  You accepted that for this report.")?;
     }
-    let missing = |key: &str| {
-        let tables = now[key].as_object().into_iter().flatten();
+    let tables = |counts: &Value| {
+        let tables = counts.as_object().into_iter().flatten();
         let tables: Vec<_> = tables.map(|(table, n)| format!("{n} of {table}")).collect();
         clean(&tables.join(", "))
     };
-    let (unseen, page) = (missing("unseen"), missing("page_unseen"));
+    let (unseen, page) = (tables(&now["unseen"]), tables(&now["page_unseen"]));
     if !unseen.is_empty() {
         writeln!(
             to,
@@ -470,6 +584,7 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
                 Some("number") => "the number in a text",
                 Some("date") => "the date in a text",
                 Some("time") => "the time in a text",
+                Some("cells") => "the cells in a text",
                 _ => "the order of texts",
             })
             .collect();
@@ -478,6 +593,27 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
             "  It goes by {}. The report has stand-ins for what they wrote, so it can turn out differently there.",
             takes.join(" and ")
         )?;
+    }
+    if now["result"] != "works" {
+        return Ok(());
+    }
+    let change = |item: &Value| {
+        let was_empty = item["recorded"].is_null();
+        let word = if was_empty { "becomes" } else { "goes to" };
+        format!(
+            "{} {word} {}",
+            change::cell(item),
+            change::show(&item["new"])
+        )
+    };
+    let changes = now["changes"].as_array();
+    let changes = changes.map_or(&[][..], Vec::as_slice);
+    for line in change::rows(changes, "is new:", change) {
+        writeln!(to, "  {}", clean(&line))?;
+    }
+    let more = tables(&item["not_shown"]["changes"]);
+    if !more.is_empty() {
+        writeln!(to, "  … and more rows: {more}. Use --json for all.")?;
     }
     Ok(())
 }

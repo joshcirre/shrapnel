@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use shrapnel::{
     language::{Bundle, Names},
     room::{
-        Access, Image, MAX_REQUEST, Reply, Role,
+        Access, Image, Reply, Role,
         storage::{Database, MOVED},
     },
 };
@@ -152,6 +152,14 @@ impl Backend {
             Self::Postgres(db) => db.cursor(),
         }
     }
+
+    fn max_request(&self) -> usize {
+        match self {
+            Self::Local(db) => db.max_request(),
+            #[cfg(feature = "cloud")]
+            Self::Postgres(db) => db.max_request(),
+        }
+    }
 }
 
 /// A packaged app that opens in a browser gives it this first. Others on the
@@ -163,10 +171,12 @@ pub struct Opening {
     pub until: std::time::Instant,
 }
 
-/// How a packaged app hands out all of itself.
+/// How a packaged app hands out all of itself, or a file from its page.
 pub struct Copy {
     /// Writes a new app with everything in this one.
     pub make: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
+    /// Writes a text to a new file with this name.
+    pub save: fn(&str, &str) -> Result<PathBuf>,
     /// Shows that file to its person, on a computer where that works.
     pub show: Option<fn(&Path) -> Result<()>>,
     /// Says where a file is, as people write it.
@@ -187,10 +197,12 @@ struct Host {
     held: bool,
     opening: Mutex<Option<Opening>>,
     copy: Option<Copy>,
-    /// The last copy. Nobody can ask to be shown another file.
+    /// The last one it wrote. Nobody can ask to be shown another file.
     made: Mutex<Option<PathBuf>>,
     /// One at a time verifies the whole session.
     checking: Arc<tokio::sync::Semaphore>,
+    /// What the program that this runs takes at once.
+    max_request: usize,
     port: u16,
 }
 
@@ -272,7 +284,34 @@ impl Host {
         }
     }
 
-    /// Only the copy that was made last, so the request names no file.
+    /// Answers as `/api` does, but a file goes to the disk and not to the page.
+    async fn save(self: Arc<Self>, request: Request) -> Result<Reply> {
+        let reply = self.clone().api(request).await?;
+        let word = |key: &str| reply.body[key].as_str().map(str::to_owned);
+        let Some((name, text)) = word("file").zip(word("text")) else {
+            return Ok(reply);
+        };
+        tokio::task::spawn_blocking(move || {
+            let copy = self.copy.as_ref().context("This app saves no files.")?;
+            let file = match (copy.save)(&name, &text) {
+                Ok(file) => file,
+                Err(error) => return Ok(Reply::error(500, "no_file", &format!("{error:#}"))),
+            };
+            let word = |name: Option<&std::ffi::OsStr>| {
+                name.map(|name| name.to_string_lossy().into_owned())
+            };
+            let folder = file.parent().and_then(Path::file_name);
+            let body = json!({"file":word(file.file_name()),"folder":word(folder),
+                "can_show":copy.show.is_some()});
+            if let Ok(mut made) = self.made.lock() {
+                *made = Some(file);
+            }
+            Ok(Reply { status: 200, body })
+        })
+        .await?
+    }
+
+    /// Only the file that was made last, so the request names none.
     async fn show(&self, headers: &HeaderMap) -> Reply {
         let key = header(headers, "authorization").unwrap_or_default();
         if self.access.authenticate(key).is_none() {
@@ -281,7 +320,7 @@ impl Host {
         let made = self.made.lock().ok().and_then(|made| made.clone());
         let show = self.copy.as_ref().and_then(|copy| copy.show);
         let Some((file, show)) = made.filter(|file| file.exists()).zip(show) else {
-            return Reply::error(404, "no_copy", "The copy isn't there anymore.");
+            return Reply::error(404, "no_copy", "It isn't there anymore.");
         };
         match tokio::task::spawn_blocking(move || show(&file)).await {
             Ok(Ok(())) => Reply {
@@ -320,16 +359,17 @@ impl Host {
             return Ok(Reply::error(415, "content_type", "Send JSON."));
         }
         let offset = header(req.headers(), "x-shrapnel-offset").and_then(|text| text.parse().ok());
+        let most = self.max_request;
+        // A file takes longer over a slow connection.
+        let seconds = if most > 64 * 1024 { 60 } else { 15 };
         let body = match tokio::time::timeout(
-            Duration::from_secs(15),
-            to_bytes(req.into_body(), MAX_REQUEST),
+            Duration::from_secs(seconds),
+            to_bytes(req.into_body(), most),
         )
         .await
         {
             Ok(Ok(bytes)) => bytes,
-            Ok(Err(_)) => {
-                return Ok(Reply::error(413, "too_large", shrapnel::room::TOO_LONG));
-            }
+            Ok(Err(_)) => return Ok(shrapnel::room::too_long(most)),
             Err(_) => {
                 return Ok(Reply::error(
                     408,
@@ -339,7 +379,7 @@ impl Host {
             }
         };
         let clock = shrapnel::runtime::Clock::local(offset)?;
-        let input = match self.access.request(&actor, &body) {
+        let input = match self.access.request(&actor, &body, most) {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
@@ -420,6 +460,11 @@ impl Host {
                 }))
             }
             (&Method::POST, "/open") if host.personal => host.open(request).await,
+            (&Method::POST, "/save") if host.copy.is_some() => {
+                json_response(host.save(request).await.unwrap_or_else(|_| {
+                    Reply::error(500, "no_file", "The file could not be saved.")
+                }))
+            }
             (&Method::POST, "/copy") if host.copy.is_some() => {
                 json_response(host.copy(request.headers()).await)
             }
@@ -574,6 +619,7 @@ pub fn serve(
         access,
         demo_source,
         updates: watch::Updates::new(backend.cursor()),
+        max_request: backend.max_request(),
         session: Mutex::new(backend),
         reporter,
         container: options.container || options.cloud,
@@ -607,6 +653,7 @@ pub fn personal(
         access,
         demo_source: None,
         updates: watch::Updates::new(session.cursor()),
+        max_request: session.max_request(),
         session: Mutex::new(Backend::Local(Box::new(session))),
         reporter,
         container: false,
@@ -695,6 +742,7 @@ mod tests {
             access: Access::local_demo(),
             demo_source: None,
             updates: watch::Updates::new(0),
+            max_request: session.max_request(),
             session: Mutex::new(Backend::Local(Box::new(session))),
             reporter: None,
             container: false,
@@ -729,6 +777,7 @@ mod tests {
                 fs::write(&made, "app")?;
                 Ok(made.clone())
             }),
+            save: |_, _| anyhow::bail!("Not here."),
             show: Some(|file| {
                 SHOWN.lock().unwrap().push(file.into());
                 Ok(())
@@ -755,7 +804,7 @@ mod tests {
     async fn a_shared_session_hands_out_no_copy() {
         let dir = tempfile::tempdir().unwrap();
         let host = Arc::new(personal_host(dir.path()));
-        for path in ["/copy", "/show"] {
+        for path in ["/copy", "/save", "/show"] {
             assert_eq!(ask(&host, path, "Demo lead").await.0, 404);
         }
     }

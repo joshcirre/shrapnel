@@ -187,6 +187,10 @@ impl Postgres {
         })
     }
 
+    pub fn max_request(&self) -> usize {
+        self.app.max_request()
+    }
+
     pub fn cursor(&self) -> usize {
         self.journal.len()
     }

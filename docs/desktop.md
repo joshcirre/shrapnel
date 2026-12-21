@@ -128,11 +128,12 @@ That is the program she had, on the rows the failing step read. It isn't a simul
 ## What is in a report
 
 - **Her text is replaced.** `Priya` is sent as `text 2`. The same text gets the same replacement everywhere, so comparisons still hold. Two texts that only differ in capitals or spaces are marked as such. Text that your program or its seed file contains stays, because the program may compare with it.
+- **A file keeps its lines and cells,** and so does a list with columns that somebody pasted. Then a mistake in reading it also happens in the report. Days and amounts in it stay, unless they could be something else, such as an account written as `20260731` or `12345678.00`. Any other number, such as a phone number, gets other digits, and every other cell gets a replacement.
 - **Numbers, dates, times and yes/no values are sent as they are.** They are usually what went wrong. So is the moment when it happened. Don't send reports from an app where a number or a date is private, such as a birthday.
 - **A value that was none stays none.** A choice from an `enum` keeps its name, because the program lists it.
 - **Rows the action didn't need are left out.** Those it read are kept, up to 200 in each table, so a fix that only looks right fails here too. So are those of a table it hadn't come to yet, because a fix goes on to it. If it failed because it had too much to do, all of them are kept.
 - **The report contains your program and its seed file.** Anyone who can open the event in Sentry can read both.
-- **The last 10 steps before it are included,** with text replaced the same way. They often show how the rows got that way.
+- **The last 10 steps before it are included,** with text replaced the same way. They often show how the rows got that way. Of a long text in one of them, only the beginning is included.
 - **Keys and the rest of her history are never in it.**
 
 Some mistakes only happen with the exact text. Then the event says so and names the fields, and the attached report doesn't run. Ask for it, or use `frag report SESSION.sqlite NUMBER --with-text` on a file you may read.
@@ -149,11 +150,11 @@ frag --app examples/tab/v2/tab.shr reproduce shrapnel-report.json
 
 ```text
 With examples/tab/v2/tab.shr it works.
-  bills #2 each goes to 900
   The page was only tried without 1 of bills.
+  bills #2 each goes to 900
 ```
 
-The report left out the bill that the failing step didn't read, and the page shows it.
+The report left out the bill that the failing step didn't read, and the page shows it. If the fix changes many rows, you see five of each table and how many more there are. `--json` has all of them.
 
 It passes only if the action works now. Look at the values too, because a wrong fix can also work. Otherwise it exits with status 1. You can keep reports in your repository and run all of them on every change.
 
@@ -175,7 +176,7 @@ A report has less than her computer does, so a fix can turn out differently ther
 
 - The fix, or the page after it, looks at rows that the report left out. It says how many are missing.
 - The fix compares what she wrote with other text, such as `kind == "Iron"`. The report has a stand-in for hers, so it never matches.
-- The action goes by the number, the date, the length or the order of what she wrote, as in `number(kind)`, `read_date(kind)`, `len(kind)` or `by kind`, and didn't before the fix. The stand-in has others.
+- The action goes by the number, the date, the cells, the length or the order of what she wrote, as in `number(kind)`, `read_date(kind)`, `read_csv(kind)` of a single line, `len(kind)` or `by kind`, and didn't before the fix. The stand-in has others.
 
 To see it yourself, open the app one step before it failed.
 
@@ -184,7 +185,7 @@ frag --app examples/tab/v2/tab.shr reproduce shrapnel-report.json --out try.sqli
 frag --app try.sqlite serve --demo
 ```
 
-If the app asks for the date, `reproduce` prints the second command with `SHRAPNEL_NOW` in front of it. Use that one. Something that fails on the 31st may work today.
+If the app asks for the date, `reproduce` prints the second command with `SHRAPNEL_NOW` in front of it. Use that one. Something that fails on the 31st may work today. If they chose a file, its text from the report is next to the session, such as `try.content.csv`. Choose that one on the page.
 
 ## Give it to an agent
 
@@ -212,7 +213,7 @@ mkdir -p releases && mv Tab.app releases/Tab-1.app
 frag --app app.shr desktop --after releases/Tab-1.app --out Tab.app --sentry YOUR_DSN
 ```
 
-When they open it, their current rows move to the new program and their history gets an `upgraded` step, “The app was updated to version 2”. Without `--after` it has no number. A package where only comments or layout changed is no update, so it adds no step and **Undo** goes on. What failed before is offered again, in one line at the bottom: “Split Rent” didn’t work earlier because of a mistake in the app. Now it does. Behind **Show** is what they entered, with **Do it now** and **Don’t offer this again**. Nothing runs by itself, and earlier decisions aren't redone. The offer goes away when they do the same thing themselves with the same entries. If they entered something else since, such as “Rent May” for “Rent”, it shows what that was and asks. It also goes away when the button would now do something else.
+When they open it, their current rows move to the new program and their history gets an `upgraded` step, “The app was updated to version 2”. Without `--after` it has no number. A package where only comments or layout changed is no update, so it adds no step and **Undo** goes on. What failed before is offered again, in one line at the bottom: “Split Rent” didn’t work earlier because of a mistake in the app. Now it does. Behind **Show** is what they entered, with **Do it now** and **Don’t offer this again**. If the app uses the date, it says when that was. If there were several files, it shows a line of each. Nothing runs by itself, and earlier decisions aren't redone. The offer goes away when they do the same thing themselves with the same entries. If they entered something else since, such as “Rent May” for “Rent”, it shows what that was and asks. For a file, it says how many lines are the same. It also goes away when the button would now do something else.
 
 Only what still matters to them is offered. A mistake in the app counts for 50 of their own decisions, and for 30 days if the app uses the date. Something that a rule turned away has to be the last thing they tried before the update.
 
@@ -269,10 +270,12 @@ The first command lists what people tried and couldn't do. `fault` marks a mista
 
 ## Limits
 
-- There are no reminders, no exports, no pictures and no charts. The page can't remember a choice unless a row keeps it, but it can have [a tab for each month](syntax.md#a-tab-for-each-month). Read [what it doesn't have](syntax.md#what-it-doesnt-have) before you choose it for an app.
+- There are no reminders, no pictures and no charts. The page can't remember a choice unless a row keeps it, but it can have [a tab for each month](syntax.md#a-tab-for-each-month). Read [what it doesn't have](syntax.md#what-it-doesnt-have) before you choose it for an app.
 - An action or a page stops after 1,000,000 small steps. That is enough to go through 100,000 rows once. Rows are found quickly by what a column is equal to, as in `checks.count(habit: h.id)` or `for c in checks where c.habit == h.id:`. From the third time on, that only takes steps for the rows that fit, so a page can do it hundreds of times. If there is more than one of these, it uses the one that the fewest rows have. A condition like `c.day >= start` looks at every row each time. A total of a column, `count`, `sum`, `min` or `max`, takes one step for each row it looks at. A `for` with the same conditions takes four to nine, so `payments.sum(cents, month: m)` costs far less than a loop that adds them up. The part that is the same for every row, such as a function without the row in it, is only worked out once. If a page has to do that often, keep a running total in a row instead.
 - The seed file is what each new person starts with. Leave example rows out of it, or they have to delete them. To show somebody a full app, use `frag serve --seed rows.json`.
 - Cmd+P prints the whole page, and a [`print`](syntax.md#on-paper-and-on-the-clipboard) has a button for its own part.
+- A form can take [the text of a file](syntax.md#the-text-of-a-file). People choose it, or drop it on the page.
+- A [`save`](syntax.md#a-file-for-a-spreadsheet) writes its file in Downloads. If there is one with that name, it becomes `loans 2.csv`.
 - A [`link`](syntax.md#links-out-of-the-app) opens in the person's own browser or mail program. Nothing from the web opens in the window of the app.
 - Closing the window, or Cmd+Q, first asks about text in a form that isn't saved, and about a copy that is still being made. Quitting from the Dock, logging out and shutting down don't ask, and that text is gone.
 - The window is tested on macOS. Linux opens the app in the default browser. Windows is untested. Build one package on each kind of computer.

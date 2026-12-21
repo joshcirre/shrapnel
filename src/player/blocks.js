@@ -5,13 +5,15 @@ let blocks = [];
 let drawing = false;
 
 const isControl = part => part.kind === 'button' || part.kind === 'form';
+// Gives somebody a text to take along, so it isn't a decision.
+const isHandout = part => part.kind === 'copy' || part.kind === 'save';
 function choicesIn(part) {
   return isControl(part) ? [part.index] : (part.children || []).flatMap(choicesIn);
 }
 // What a block says. Buttons and forms are not content, and neither is the name
 // of something that holds nothing else.
 function words(part) {
-  if (isControl(part) || part.kind === 'copy') return '';
+  if (isControl(part) || isHandout(part)) return '';
   if (part.children || part.cells) {
     const inside = [...part.cells || [],...(part.children || []).map(words)].filter(Boolean).join(' ');
     return inside && part.text && part.kind !== 'print' ? part.text + ' ' + inside : inside;
@@ -112,7 +114,7 @@ function sift(parts, nodes, matches, open) {
 // The first words in a block tell one row of a list from the next.
 function firstWords(parts) {
   for (const part of parts) {
-    if (isControl(part) || ['tabs','details','search','copy'].includes(part.kind)) continue;
+    if (isControl(part) || isHandout(part) || ['tabs','details','search'].includes(part.kind)) continue;
     const text = part.cells?.find(Boolean) ?? (part.children ? firstWords(part.children) : part.text);
     if (text) return text;
   }

@@ -40,7 +40,9 @@ function readAmount(text, digits) {
   // A spreadsheet can have 1 234,50, with spaces of any width.
   const typed = narrow(text).replace(/^[+-]?\d{1,3}(?:\s\d{3})+(?=[.,]\d|$)/,whole => whole.replace(/\s/g,''));
   const [,sign,whole,point,rest = ''] = /^([+-]?)(\d{1,3}(?:,\d{3})+|\d*)(?:(\.)(\d*))?$/.exec(withPoint(typed)) || [];
-  const unclear = digits > 2 ? !point && whole?.split(',').length === 2 : /^[1-9]\d{0,2}$/.test(whole) && rest.length === 3;
+  // Nobody writes a thousand as 0,005.
+  const unclear = /^0\d*,/.test(whole)
+    || (digits > 2 ? !point && whole?.split(',').length === 2 : /^[1-9]\d{0,2}$/.test(whole) && rest.length === 3);
   if (whole === undefined || !(whole || rest) || point && !rest || unclear) {
     throw new Error(unclear || /\d.*,\d/.test(typed)
       ? 'It isn’t clear which amount this is. Write it as ' + amountSample(digits,'1234') + ' or ' + amountSample(digits,'1,234') + '.'
@@ -85,9 +87,15 @@ function readMoment(kind, text) {
 // What people read for a value of an enum, if the app has another word for it.
 const nameOf = (field, value) => Object.entries(field.names || {}).find(([word]) => word === value)?.[1];
 const rowsOf = (field, lists) => typeof field.choices === 'number' ? lists[field.choices] : field.choices;
+// How long a text is, for one that is too long to show. As `length` in Rust.
+function lineCount(text) {
+  const count = text.split('\n').length - text.endsWith('\n');
+  return count + (count === 1 ? ' line' : ' lines');
+}
 // The same value in the words of the page.
 function reading(field, value, lists) {
   if (value === null || value === undefined || value === '') return 'Left empty';
+  if (field.file) return lineCount(value);
   const rows = rowsOf(field,lists);
   if (rows) return rows.find(row => row.value === value)?.label ?? '#' + value;
   if (field.decimals) return decimal(value,field.decimals);
@@ -104,7 +112,7 @@ function typedText(field, value, native = true) {
 
 // The value of a control. An error says what to write instead.
 function readField(field, input) {
-  const {kind,label,optional,decimals,choices} = field;
+  const {kind,label,optional,decimals,choices,file,lines} = field;
   const text = input.value;
   const about = ' for “' + label + '”';
   const sample = ', such as ' + (decimals ? amountSample(decimals) : samples[kind]) + '.';
@@ -119,6 +127,7 @@ function readField(field, input) {
       : decimals ? 'Enter an amount' + about + sample
       : kind === 'Int' ? 'Enter a whole number' + about + '.'
       : wanted[kind] ? 'Enter ' + wanted[kind] + about + sample
+      : file && !lines ? 'Choose a file' + about + '.'
       : 'Enter text' + about + '.');
   }
   if (decimals) return readAmount(text,decimals);

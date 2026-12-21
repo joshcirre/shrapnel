@@ -353,7 +353,7 @@ fn a_component_can_give_rows_or_what_stands_at_the_end_of_one() {
     ] {
         refused(
             &format!("{end}{part}"),
-            "At the end of a `row` only go buttons, `details`, `copy` and links.",
+            "At the end of a `row` only go buttons, `details`, `copy`, `save` and links.",
         );
     }
     // What somebody opens has room for anything, also for a table.

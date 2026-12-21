@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 use support::*;
 
@@ -43,6 +44,12 @@ fn save(dir: &Path, name: &str, source: &str) -> PathBuf {
 fn edit(from: &str, to: &str) -> String {
     assert!(TAB.contains(from), "{from}");
     TAB.replace(from, to)
+}
+
+/// What it prints, as another program gets it.
+fn printed(args: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_frag")).args(args).output();
+    String::from_utf8(output.unwrap().stdout).unwrap()
 }
 
 #[test]
@@ -225,11 +232,7 @@ fn another_rule_in_the_same_helper_is_another_rule() {
     assert_eq!(now["error"], "Not enough in stock.");
     let accept = format!("{}=refused", text(&report));
     assert!(frag(&[&args[..], &["--accept", &accept]].concat()).0);
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_frag"))
-        .args([&args[..], &["--text"]].concat())
-        .output()
-        .unwrap();
-    let said = String::from_utf8(output.stdout).unwrap();
+    let said = printed(&[&args[..], &["--text"]].concat());
     assert!(said.contains(&format!("--accept '{accept}'")), "{said}");
 
     // The first rule still stops them, even if the app changed elsewhere.
@@ -241,5 +244,267 @@ fn another_rule_in_the_same_helper_is_another_rule() {
     assert!(
         !ok && found["reports"][0]["now"]["result"] == "fails",
         "{found}"
+    );
+}
+
+/// Reads a file from a bank and stops at a payment of nothing. The page and the
+/// repair look at payments that a report has no room for.
+const BANK: &str = r#"app Bank
+
+table payments { id: Int, day: Date, name: Text, cents: Int, share: Int }
+table files { id: Int, content: Text, lines: Int }
+
+pub(web) spark add_file(content: Text):
+    needs payments.read, payments.write, files.write
+    let known = payments.count()
+    var added = 0
+    for cells in read_csv(content):
+        if cells[0] == "Day":
+            continue
+        let cents = read_decimal(cells[2], 2) ?? 0
+        payments.insert(day: read_date(cells[0], "D-M-YYYY") ?? 2026-01-01, name: cells[1], cents: cents, share: 100000 / cents)
+        added += 1
+    files.insert(content: content, lines: added + known)
+
+page "Bank":
+    needs payments.read, files.read
+    metric "Payments" payments.count()
+    form "Add the payments" -> add_file:
+        field content "The file from your bank" file csv, txt
+"#;
+const FILE: &str = "The file from your bank";
+
+fn write(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let app = dir.join(name);
+    fs::write(&app, source).unwrap();
+    app
+}
+
+/// The report of the first thing in a session that didn't work.
+fn first_report(session: &Path) -> PathBuf {
+    let report = session.with_extension("json");
+    let args = ["report", text(session), "1", "--out", text(&report)];
+    let (ok, made) = frag(&args);
+    assert!(ok, "{made}");
+    report
+}
+
+/// 300 payments that went through, and then 400 with one of nothing in them.
+/// With each comes a repair that works.
+fn long_report(dir: &Path) -> (PathBuf, PathBuf) {
+    let old = write(dir, "bank.shr", BANK);
+    let share = "share: 100000 / cents)";
+    let repair = "share: 100000 / max(cents, 1) + payments.count(cents: cents))";
+    let new = write(dir, "fixed.shr", &BANK.replace(share, repair));
+    let line = |n: usize| {
+        let cents = if n == 650 { 0 } else { n % 90 + 10 };
+        format!("{}-{}-2026;Shop {n};3,{cents:02}\n", n % 28 + 1, n % 12 + 1)
+    };
+    let file = |lines: std::ops::Range<usize>| -> String {
+        let lines: String = lines.map(line).collect();
+        format!("Day;Name;Amount\n{}", lines.replace("3,00", "0,00"))
+    };
+    let session = dir.join("bank.sqlite");
+    let mut desk = Desk::new(&session, &old, "2026-12-20T09:00:00");
+    desk.does("Add the payments", json!({"content":file(0..300)}));
+    let content = json!({"content":file(300..700)});
+    desk.refuses("Add the payments", content, "Division by zero");
+    (first_report(&session), new)
+}
+
+/// An agent runs this right after somebody's report. What it has to know stood
+/// behind thousands of payments, and only the beginning gets read.
+#[test]
+fn a_report_of_a_large_file_has_a_short_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, fixed) = long_report(dir.path());
+    let args = ["--app", text(&fixed), "reproduce", text(&report)];
+    let read = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+
+    let short = printed(&args);
+    assert!(short.len() < 20_000, "{}", short.len());
+    let short = read(&short);
+    let whole = read(&printed(&[&args[..], &["--json"]].concat()));
+    let [few, all] = [&short, &whole].map(|found| &found["reports"][0]);
+    let rows = |item: &Value, table: &str| {
+        let changes = item["now"]["changes"].as_array().unwrap().iter();
+        let new = changes.filter(|it| it["table"] == table && it["column"] == "id");
+        new.count()
+    };
+    assert_eq!((rows(all, "payments"), rows(all, "files")), (400, 1));
+    assert_eq!((rows(few, "payments"), rows(few, "files")), (5, 1));
+    let left = &few["not_shown"];
+    assert_eq!(left["changes"], json!({"payments":395}), "{left}");
+    let kept = all["rows"]["payments"].as_array().unwrap().len();
+    assert_eq!(left["rows"], json!({"payments":kept - 5}));
+    assert_eq!(few["rows"]["payments"].as_array().unwrap().len(), 5);
+    assert_eq!(left["all"], "Use --json for all of it.");
+    // Nothing else about it is different, and a text says that it goes on.
+    let sent = |item: &Value| {
+        item["attempt"]["args"]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(sent(all).starts_with(sent(few).trim_end_matches('…')) && sent(few).ends_with('…'));
+    assert!(left["letters"].as_u64().unwrap() > 8_000 && all.get("not_shown").is_none());
+    for key in ["error", "values", "place", "passes", "id"] {
+        assert_eq!(few[key], all[key], "{key}");
+    }
+    assert_eq!(few["now"]["unseen"], all["now"]["unseen"]);
+
+    let said = printed(&[&args[..], &["--text"]].concat());
+    let at = |line: &str| {
+        said.find(line)
+            .unwrap_or_else(|| panic!("No {line} in {said}"))
+    };
+    let [works, unseen, first, more] = [
+        "it works.\n",
+        "  It also looks at rows that are not in the report: ",
+        "  payments #301 is new: ",
+        "  … and more rows: 395 of payments. Use --json for all.\n",
+    ]
+    .map(at);
+    assert!(works < unseen && unseen < first && first < more, "{said}");
+    assert!(
+        said.lines().count() < 40 && !said.contains("#306 is new"),
+        "{said}"
+    );
+    assert!(
+        said.lines().all(|line| line.chars().count() < 1_500),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_short_report_is_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mistake, _) = reports(dir.path());
+    let fixed = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tab/v2/tab.shr");
+    let args = ["--app", text(&fixed), "reproduce", text(&mistake)];
+    let short = printed(&args);
+    assert_eq!(short, printed(&[&args[..], &["--json"]].concat()));
+    assert!(!short.contains("not_shown") && !short.contains("files"));
+}
+
+/// Nobody can type a file again. The only one that fails is in the report.
+#[test]
+fn a_saved_session_has_the_file_that_failed_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (report, _) = long_report(dir.path());
+    let whole: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let out = dir.path().join("try.sqlite");
+    let args = ["reproduce", text(&report), "--out", text(&out)];
+    let (ok, found) = frag(&args);
+    let file = dir.path().join("try.content.csv");
+    assert!(ok && found["files"] == json!({"content":file}), "{found}");
+    let content = fs::read_to_string(&file).unwrap();
+    assert_eq!(whole["attempt"]["args"]["content"], content);
+    assert!(!content.contains("Shop"), "{content}");
+    // It fails there as it did for them.
+    let mut desk = Desk::again(&out, "2026-12-20T09:00:00");
+    let sent = json!({"content":content});
+    desk.refuses("Add the payments", sent, "Division by zero");
+    drop(desk);
+
+    // Neither is ever written over.
+    fs::remove_file(&out).unwrap();
+    fails(&args, "try.content.csv already exists.");
+    assert!(!out.exists());
+    fs::remove_file(&file).unwrap();
+    let said = printed(&[&args[..], &["--text"]].concat());
+    let choose = format!("  Then choose {} for “{FILE}”.\n", file.display());
+    assert!(said.contains(&choose), "{said}");
+}
+
+/// Two forms for the same action. The first one on the page isn't where they
+/// chose it.
+#[test]
+fn a_file_is_for_the_form_that_they_chose_it_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = |bank: usize| {
+        format!(
+            "    form \"Bank {bank}\" -> add_file:
+        bind bank = {bank}
+        field content \"The file from bank {bank}\" file csv, txt\n"
+        )
+    };
+    let app = BANK.replace(
+        "add_file(content: Text)",
+        "add_file(bank: Int, content: Text)",
+    );
+    let (page, _) = app.split_once("    form").unwrap();
+    let app = write(
+        dir.path(),
+        "bank.shr",
+        &(page.to_owned() + &form(1) + &form(2)),
+    );
+    let session = dir.path().join("bank.sqlite");
+    let content = json!({"content":"Day;Name;Amount\n1-12-2026;Shop;0,00\n"});
+    Desk::new(&session, &app, "2026-12-20T09:00:00").refuses("Bank 2", content, "Division by zero");
+    let (report, out) = (first_report(&session), dir.path().join("try.sqlite"));
+    let said = printed(&["reproduce", text(&report), "--out", text(&out), "--text"]);
+    assert!(
+        said.contains("try.content.csv for “The file from bank 2”."),
+        "{said}"
+    );
+}
+
+/// A bank can have more columns than there is room for in a long list. The one
+/// that matters is often the last.
+const WIDE: &str = r#"app Wide
+
+struct Line { name: Text, cents: Int }
+
+table bills { id: Int, lines: Vec<Line> }
+
+pub(web) spark add_file(content: Text):
+    needs bills.write
+    var lines: Vec<Line> = []
+    for cells in read_csv(content):
+        lines += [Line { name: cells[0], cents: read_decimal(cells[26], 2) ?? 0 }]
+    bills.insert(lines: lines)
+
+page "Wide":
+    needs bills.read
+    metric "Bills" bills.count()
+    form "Add the payments" -> add_file:
+        field content "The file from your bank" file csv
+"#;
+
+#[test]
+fn a_list_is_whole_or_says_that_it_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = write(dir.path(), "wide.shr", WIDE);
+    let fixed = write(
+        dir.path(),
+        "fixed.shr",
+        &WIDE.replace("cells[26]", "cells[25]"),
+    );
+    let session = dir.path().join("wide.sqlite");
+    let line = |n: usize| format!("Shop {n}{}3,10\n", ";".repeat(25));
+    let content = json!({"content":(0..1000).map(line).collect::<String>()});
+    let fault = "There is no item 26 in a list of 26.";
+    Desk::new(&session, &app, "2026-12-20T09:00:00").refuses("Add the payments", content, fault);
+    let report = first_report(&session);
+    let args = ["--app", text(&fixed), "reproduce", text(&report)];
+
+    let short = printed(&args);
+    assert!(short.len() < 20_000, "{}", short.len());
+    let short: Value = serde_json::from_str(&short).unwrap();
+    let found = &short["reports"][0];
+    let cells = found["values"]["cells"].as_array().unwrap();
+    assert_eq!((cells.len(), &cells[25]), (26, &json!("3,10")));
+    let mut changes = found["now"]["changes"].as_array().unwrap().iter();
+    let lines = changes.find(|it| it["column"] == "lines").unwrap();
+    let lines = lines["new"].as_array().unwrap();
+    assert_eq!((lines.len(), &lines[20]), (21, &json!("…")));
+    assert_eq!(found["not_shown"]["items"], 980);
+
+    let said = printed(&[&args[..], &["--text"]].concat());
+    assert!(said.contains(r#""", "3,10"], content"#), "{said}");
+    assert!(
+        said.lines().all(|line| line.chars().count() < 1_500),
+        "{said}"
     );
 }

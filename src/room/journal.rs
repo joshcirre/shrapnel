@@ -156,11 +156,12 @@ impl Journal {
             clock,
         };
         let size = serde_json::to_vec(&event)?.len();
-        if size > MAX_EVENT {
+        let most = app.max_event();
+        if size > most {
             return Err(problem(
                 413,
                 "too_large",
-                "The resolved decision exceeded 128 KiB.",
+                format!("The resolved decision exceeded {} KiB.", most / 1024),
             ));
         }
         Ok(Prepared {
@@ -203,6 +204,7 @@ impl Journal {
             offer.settle(&event);
         }
         self.events.push(event);
+        self.sizes.push(prepared.size);
     }
 
     // Prepare without installing. Preview cannot reserve an ID, replace an
@@ -433,6 +435,16 @@ impl Journal {
                 offer,
             } => Mutation::agent(room, at, choice, fields, offer)
                 .and_then(|input| self.change(app, actor, &input, clock, save)),
+            Request::File {
+                room,
+                at,
+                number,
+                file,
+                now,
+            } => {
+                let asked = (number, &*file, now.as_deref());
+                self.file(app, actor.role, (&room, at), asked, clock)
+            }
             Request::Recording {
                 after,
                 through,
@@ -450,6 +462,10 @@ impl Journal {
                 }
             }
             Request::Dismiss { .. } => Err(anyhow::anyhow!("This host has nothing to dismiss.")),
+            #[cfg(feature = "native")]
+            Request::Entered { number } => self.entered(actor, number),
+            #[cfg(not(feature = "native"))]
+            Request::Entered { .. } => Err(anyhow::anyhow!("This host keeps no attempts.")),
             Request::Verify {} => {
                 if actor.role != Role::Reviewer {
                     Err(problem(

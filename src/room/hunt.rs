@@ -18,8 +18,8 @@ use super::{
     *,
 };
 use crate::{
-    language::Kind,
-    runtime::{Cells, Halt, weight},
+    language::{Kind, ScenarioStep},
+    runtime::{Cells, File, Files, Halt, weight},
 };
 use std::{
     collections::{HashSet, VecDeque},
@@ -253,6 +253,8 @@ struct Hunt<'a> {
     changes: Changes,
     near: Literals,
     far: Literals,
+    /// What the drills choose as a file, by the input that it is for.
+    files: BTreeMap<String, Vec<String>>,
     tally: Tally,
     best: Option<Case>,
     /// A change to one row that the start only pretends to have.
@@ -294,6 +296,7 @@ impl App {
                     field,
                     &none,
                     &none,
+                    &[],
                     &State::new().at(self.moment.clone()),
                     true,
                 )
@@ -314,6 +317,25 @@ impl App {
         })
     }
 
+    fn chosen_files(&self, found: &mut BTreeMap<String, Vec<String>>) {
+        for (_, step) in self.program.scenarios.values().flatten() {
+            let ScenarioStep::Choose { action, args, .. } = step else {
+                continue;
+            };
+            let args = self.program.scenario_values(args, &self.seed, &Row::new());
+            for (name, value) in args.unwrap_or_default() {
+                let input = format!("{action}.{name}");
+                if self.program.files.contains(&input)
+                    && let Some(text) = value.as_str()
+                    && let texts = found.entry(input).or_default()
+                    && !texts.iter().any(|known| known == text)
+                {
+                    texts.push(text.to_owned());
+                }
+            }
+        }
+    }
+
     /// Make one move. With `views` the result is provisional: nobody has
     /// opened the page it leads to, and it has no metrics.
     fn take(
@@ -329,7 +351,13 @@ impl App {
         let (actor, action) = match act {
             Move::Look { agent } => {
                 let role = if *agent { Role::Agent } else { Role::Reviewer };
-                return match self.screen(&base.state, role, true) {
+                let page = self.screen(&base.state, role, true);
+                // What is in a file can go wrong too, or be something else.
+                let page = page.and_then(|page| match page.files.is_empty() {
+                    true => Ok(page),
+                    false => self.files(&base.state, role, Files::All).map(Arc::new),
+                });
+                return match page {
                     Ok(view) => Turn::Seen(view),
                     Err(error) => Turn::refused(error, false),
                 };
@@ -433,6 +461,11 @@ impl Projection {
         };
         if self.elements != other.elements {
             return Some(leaf(None, &json!(self.elements), &json!(other.elements)));
+        }
+        if let Some((a, b)) = (self.files.iter().zip(&other.files)).find(|(a, b)| a.text != b.text)
+        {
+            let lines = |file: &File| json!(file.lines().collect::<Vec<_>>());
+            return Some(leaf(Some(&a.label), &lines(a), &lines(b)));
         }
         let mut pairs = self.choices.iter().zip(&other.choices);
         let (a, b) = pairs.find(|(a, b)| a != b)?;
@@ -701,7 +734,9 @@ impl Hunt<'_> {
                         .fields
                         .iter()
                         .map(|field| {
-                            candidates(field, &self.near, &self.far, &here.old.state, wide)
+                            let files = self.files.get(&format!("{action}.{}", field.name));
+                            let files = files.map_or(&[][..], Vec::as_slice);
+                            candidates(field, &self.near, &self.far, files, &here.old.state, wide)
                         })
                         .collect();
                     for (distance, fields) in
@@ -1358,6 +1393,10 @@ impl Database {
             near.read(&Value::Array(rules::every_statement(&to)?), false);
             near.ints.insert(0);
         }
+        let mut files = BTreeMap::new();
+        for app in [&to, &from] {
+            app.chosen_files(&mut files);
+        }
         let mut hunt = Hunt {
             from: &from,
             to: &to,
@@ -1375,6 +1414,7 @@ impl Database {
             changes,
             near,
             far,
+            files,
             tally: Tally::default(),
             best: None,
             supposing: None,

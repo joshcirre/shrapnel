@@ -55,7 +55,7 @@ frag --app examples/loans/loans.shr serve --demo             # Who has your thin
 frag --app examples/loans/loans.shr desktop --out Loans.app  # One app to open, with its own data
 ```
 
-[Hours](examples/hours/hours.shr) is a bigger one, with a timer, clients and invoices. The language has dates, sorting, totals, forms and search. It has no reminders, charts or pictures. Read [what it doesn't have](docs/syntax.md#what-it-doesnt-have) before you choose it.
+[Hours](examples/hours/hours.shr) is a bigger one, with a timer, clients and invoices. The language has dates, sorting, totals, forms, search, and files in and out. It has no reminders, charts or pictures. Read [what it doesn't have](docs/syntax.md#what-it-doesnt-have) before you choose it.
 
 ## Change an app people are using
 

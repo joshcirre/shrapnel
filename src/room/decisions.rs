@@ -355,6 +355,10 @@ impl App {
                         let mut entry =
                             json!({"label":field.label, "name":field.name, "value":value});
                         if let Some(text) = field.reads(value) {
+                            // Every page has this, and a file is long.
+                            if !field.file.is_empty() {
+                                entry["value"] = Value::Null;
+                            }
                             entry["text"] = json!(text);
                         }
                         entry

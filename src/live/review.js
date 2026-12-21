@@ -215,22 +215,30 @@ function unfinished() {
 }
 function offerOfAgain(item) {
   const fields = frame.choices[item.choice - 1].fields || [];
-  const entry = values => entered(item,values,({label}, text) => labelled(label) + text);
+  const entry = (values, more) => entered(item,values,({name,label}, text) => labelled(label) + text + (more(name) ?? ''));
+  // How many lines a file has doesn't say which month it is.
+  const line = name => item.line?.[name] && ', such as “' + cutTo(120,item.line[name]) + '”';
+  const same = name => name in (item.same ?? {}) ? ', ' + (item.same[name] || 'none') + ' of them the same' : undefined;
+  const [day,time] = item.when?.split('T') ?? [];
+  const then = day ? 'on ' + dayOf(day) + ', ' + time.slice(0,5) : 'earlier';
   // The form may still hold the same entry. Once it is saved, that is done.
-  const finish = () => {
+  const finish = async () => {
+    // The page only knows how long a file was.
+    const {fields:values} = fields.some(({file}) => file) ? await api({op:'entered',number:item.number}) : item;
+    if (!dialog.open) return;
     dialog.close();
     const form = choiceKeys(frame.choices)[item.choice - 1];
     const same = fieldsOf(form).every(input => {
       const field = fields.find(({name}) => name === input.dataset.field);
-      return input.value === typedText(field,item.fields[field.name],input.type !== 'text');
+      return input.value === typedText(field,values[field.name],input.type !== 'text');
     });
-    return change({kind:'choose',choice:item.choice,fields:item.fields},undefined,undefined,same ? form : undefined);
+    return change({kind:'choose',choice:item.choice,fields:values},undefined,undefined,same ? form : undefined);
   };
   const box = el('section','offer',
-    el('p','text',el('strong','',nameOfOffer(item)),item.fault ? ' didn’t work earlier because of a mistake in the app. That is fixed.' :
-      ' was turned away earlier: ' + item.reason + ' The app has changed and now allows it.'),
-    fields.length ? el('p','text',entry(item.fields)) : undefined,
-    item.since && el('p','text','You have done this since, with ' + entry(item.since) + '. Was that the same one?'),
+    el('p','text',el('strong','',nameOfOffer(item)),item.fault ? ' didn’t work ' + then + ' because of a mistake in the app. That is fixed.' :
+      ' was turned away ' + then + ': ' + item.reason + ' The app has changed and now allows it.'),
+    fields.length ? el('p','text',entry(item.fields,line)) : undefined,
+    item.since && el('p','text','You have done this since, with ' + entry(item.since,same) + '. Was that the same one?'),
     el('div','finish',
       button('solid',finish,icon('check'),item.since ? 'Do this one too' : 'Do it now'),
       button('flat',async () => {
@@ -282,7 +290,8 @@ function historyPanel() {
       const item = refusals.shift(), {kind,label,reason,fault} = item;
       const word = fault ? 'Didn’t work · ' : kind === 'approve' ? 'Approval refused · ' : 'Refused · ';
       const copy = el('span','log-copy',el('strong','',word + label),
-        aside(item),el('span','note',fault && tooMuch(reason) ? 'That was too much to do at once.' : reason));
+        aside(item),el('span','note',!fault || !tooMuch(reason) ? reason :
+          tooFull(reason) ? 'There was no room for that on the page.' : 'That was too much to do at once.'));
       list.append(el('li','',el('div','log refused',el('span','num','––'),copy)));
     }
   };

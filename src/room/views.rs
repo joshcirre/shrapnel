@@ -75,6 +75,28 @@ impl Journal {
         self.len() + self.upgrades.len()
     }
 
+    /// What the page of a step is drawn with: the program and the moment that
+    /// people had then, and the rows.
+    pub(super) fn page_at<'a>(
+        &'a self,
+        app: &'a App,
+        room: &str,
+        at: usize,
+        clock: Option<&Clock>,
+    ) -> Result<(&'a App, Option<Clock>, Cow<'a, Snapshot>)> {
+        let snapshot = self.holding(room, at)?.snapshot(at)?;
+        // Show an old checkpoint with the screen people saw at the time.
+        let app = self.app_at(app, snapshot);
+        // The same goes for the moment. The first step has none of its own.
+        let clock = match &snapshot.state.clock {
+            Some(then) if at != self.room(room)?.revision() => Some(then.clone()),
+            _ => app.when(clock)?,
+        };
+        let mut snapshot = snapshot.at(clock.as_ref());
+        snapshot.to_mut().state.limited = true;
+        Ok((app, clock, snapshot))
+    }
+
     pub(super) fn view(
         &self,
         app: &App,
@@ -95,18 +117,9 @@ impl Journal {
         }
         let at = at.unwrap_or(head);
         let held = self.holding(name, at)?;
-        let snapshot = held.snapshot(at)?;
-        // Show an old checkpoint with the screen people saw at the time.
         let current_app = app;
-        let app = self.app_at(app, snapshot);
         let current = at == head;
-        // The same goes for the moment. The first step has none of its own.
-        let clock = match &snapshot.state.clock {
-            Some(then) if !current => Some(then.clone()),
-            _ => app.when(clock)?,
-        };
-        let mut snapshot = snapshot.at(clock.as_ref());
-        snapshot.to_mut().state.limited = true;
+        let (app, clock, mut snapshot) = self.page_at(app, name, at, clock)?;
         let own = snapshot.stamp.as_ref().is_some_and(|it| it.actor == *actor);
         if own && current {
             snapshot.to_mut().state.added = self.added(name, at);
@@ -260,6 +273,9 @@ impl Journal {
         }
         if brief {
             data["evidence"] = json!(view.evidence());
+            if !view.files.is_empty() {
+                data["files"] = view.saves();
+            }
             if !view.decimals.is_empty() {
                 data["decimals"] = json!(view.decimals);
             }
@@ -273,6 +289,9 @@ impl Journal {
             data["elements"] = Value::Array(elements);
             data["rooms"] = Value::Array(rooms);
             data["fingerprint"] = json!(current_app.fingerprint);
+            if !current_app.program.files.is_empty() {
+                data["max_request"] = json!(current_app.max_request());
+            }
             let way = &snapshot.way;
             for (name, found) in [("undo", way.back(actor)), ("redo", way.forth(actor))] {
                 let Some((to, mark)) = found.filter(|_| current) else {

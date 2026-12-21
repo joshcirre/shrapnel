@@ -103,18 +103,58 @@ test('a Worker gives each person the date of where they are, and replays it',asy
   assert.equal(watch.status,200,await watch.text());
 });
 
+// Asks the Worker and the native server the same.
+const twins = (url,post,keys) => async (body,{key} = keys[0]) => {
+  const native = await ask(url,'Bearer ' + key,body);
+  delete native.body.refused;
+  assert.deepEqual(await post(body,key),{status:native.status,body:native.body});
+  return native.body;
+};
+
+test('a Worker gives the same files as the native server',async t => {
+  const keys = members();
+  const app = 'tests/fixtures/pages/payments.shr';
+  const {open,post} = await host(t,app,keys);
+  const {url} = await start(t,{app,keys});
+  open();
+  const both = async (body,{key}) => {
+    const {status,body:reply} = await ask(url,'Bearer ' + key,body);
+    assert.deepEqual(await post(body,key),{status,body:reply});
+    return {status,...reply};
+  };
+  const file = {op:'file',at:0,number:2,file:'payments 3.csv'};
+  for (const key of keys) {
+    assert.ok((await both(file,key)).text.includes('\r\nBAKKER JANSEN;-4,39\r\n'),key.role);
+  }
+  assert.equal((await both({...file,number:1},keys[0])).code,'stale_checkpoint');
+  assert.equal((await both({...file,at:1},keys[0])).status,404);
+  assert.equal((await both({op:'verify'},keys[0])).events,0);
+});
+
+test('a Worker gives the file of the minute that somebody looks at',async t => {
+  const keys = members();
+  const {open,post} = await host(t,'tests/fixtures/pages/shifts.shr',keys);
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-20T14:00:40Z')});
+  open();
+  const send = async body => (await post(body,keys[0].key)).body;
+  for (const [at,name,ends] of [[0,'Ann','14:01'],[1,'Bo','23:58']]) {
+    await send({op:'change',room:'main',at,id:name,action:{kind:'choose',choice:1,fields:{name,ends}}});
+  }
+  const {now} = await send({op:'view'});
+  t.mock.timers.setTime(Date.parse('2026-12-20T14:01:05Z'));
+  const file = {op:'file',at:2,number:1,file:'hours.csv'};
+  assert.equal((await send({...file,now})).text,'\ufeffName,Ends\r\nAnn,14:01\r\n');
+  assert.equal((await send({...file,now:(await send({op:'view'})).now})).text,'\ufeffName,Ends\r\nBo,23:58\r\n');
+  assert.equal((await send({...file,now:'2026-12-20T14:02:00'})).code,'stale_checkpoint');
+});
+
 test('a Worker does and says what the native server does',async t => {
   const keys = members();
   const app = 'tests/fixtures/repairs/repairs.shr';
   const {open,post} = await host(t,app,keys);
   const {url} = await start(t,{app,keys});
   open();
-  const both = async (body,{key} = keys[0]) => {
-    const native = await ask(url,'Bearer ' + key,body);
-    delete native.body.refused;
-    assert.deepEqual(await post(body,key),{status:native.status,body:native.body});
-    return native.body;
-  };
+  const both = twins(url,post,keys);
   let turn = 0;
   const choose = async (label,detail,fields = {}) => {
     const {at,choices} = await both({op:'view'});
@@ -158,4 +198,37 @@ test('a Worker does and says what the native server does',async t => {
   await both({op:'verify'});
   const again = await choose('Take in',undefined,{item:'lamp',owner:'Cleo',due:null,urgent:false});
   assert.deepEqual(again.said,['Write 3 on the lamp.']);
+});
+
+test('a Worker has the same room for a file',async t => {
+  const keys = members();
+  const app = 'tests/fixtures/pages/bank.shr';
+  const {ctx,open,post} = await host(t,app,keys);
+  const {url} = await start(t,{app,keys});
+  open();
+  const both = twins(url,post,keys);
+  const add = async (id,content) => {
+    const {at,choices} = await both({op:'view'});
+    const {number:choice} = choices.find(it => it.action === 'add_file');
+    return both({op:'change',room:'main',at,id,action:{kind:'choose',choice,fields:{content}}});
+  };
+  const year = Array.from({length:2500},(_,i) => '2026-12-01;' + String(i).padEnd(188,'x')).join('\n');
+  assert.deepEqual((await add('year',year)).said,['2500 payments added.']);
+  assert.match((await add('years',year + year)).error,/at most 640 KiB/);
+  assert.equal((await both({op:'view'})).metrics.Payments,2500);
+  // A row in a Durable Object can't have more.
+  const [{size}] = ctx.storage.sql.exec('SELECT MAX(LENGTH(event)) size FROM turns');
+  assert.ok(size > 1_000_000 && size < 2_000_000,String(size));
+
+  // A draft says how long the file is, and then does all of it.
+  const {at,choices} = await both({op:'view'},keys[2]);
+  const {number:choice} = choices.find(it => it.action === 'add_file');
+  const {revision} = await both({op:'propose',at,choice,fields:{content:year}},keys[2]);
+  open();
+  const view = await both({op:'view'});
+  assert.equal(view.reviews[0].fields[0].text,'2500 lines');
+  assert.ok(JSON.stringify(view).length < 40_000);
+  await both({op:'change',room:'main',at:revision,id:'yes',action:{kind:'approve',proposal:revision}});
+  assert.equal((await both({op:'view'})).metrics.Payments,5000);
+  await both({op:'verify'});
 });
