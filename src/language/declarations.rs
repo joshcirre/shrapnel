@@ -291,6 +291,16 @@ impl Parser<'_> {
                     self.module.clear();
                 }
                 "struct" | "enum" | "fn" => self.library_item(&mut p)?,
+                "open" => {
+                    self.take()?;
+                    let name = self.words[(self.pos + 1).min(self.words.len() - 1)].1;
+                    match self.peek() {
+                        "fn" => self.library_item(&mut p)?,
+                        "scenario" => self.scenario(&mut p)?,
+                        _ => bail!("Only a function or a drill can be `open`"),
+                    }
+                    p.open.insert(name.to_owned());
+                }
                 "table" => {
                     self.take()?;
                     let n = self.name()?;

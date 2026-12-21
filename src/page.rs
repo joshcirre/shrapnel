@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{compile_file, read_seed, section_id, site_link, site_path},
+    language::{compile_file, read_drill_seed, read_seed, section_id, site_link, site_path},
     play::Request,
     room::App,
     runtime::Projection,
@@ -214,12 +214,15 @@ fn document(path: &Path, options: &Options) -> Result<(String, usize, usize)> {
         "Write pages to an .html file"
     );
     let program = compile_file(path)?;
-    let state = program.seed(&read_seed(path)?)?;
     let grants = program.grants();
-    let app = App::new(program, state, grants)?;
-    app.scenarios()?;
+    let own = read_drill_seed(path)?;
+    let (app, _) = App::checked(program, grants, &read_seed(path)?, own.as_deref(), None)?;
     let player = app.into_player()?;
-    let tests = player.examples()?.len();
+    // Examples were written for the app's rows, not for a customer's own.
+    let tests = match own {
+        Some(_) => 0,
+        None => player.examples()?.len(),
+    };
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
     );

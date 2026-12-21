@@ -130,6 +130,7 @@ function refresh(next) {
   const intro = nodes[0]?.classList.contains('header') ? nodes.shift() : null;
   byId('intro').replaceChildren(...(intro ? [intro] : []));
   byId('screen').replaceChildren(...nodes);
+  for (const {input} of entries()) input.dataset.initial = input.value;
   renderRail(earlier);
 
   if (earlier) {
@@ -227,17 +228,41 @@ function addRun(run) {
   book.at = run.steps.length;
 }
 
+// Every field on the page, with a name that stays the same when the page is
+// drawn again. A form about another row has other names.
+function entries() {
+  return Array.from(document.querySelectorAll('#intro [data-field],#screen [data-field]'), input => {
+    const {decision,fields} = frame.choices[Number(input.id.split('-')[1])];
+    const suggested = String(fields.find(field => field.name === input.dataset.field).default ?? '');
+    return {input,decision,suggested,key:JSON.stringify([decision,input.dataset.field])};
+  });
+}
+
 function pick(choice, request = {choose:[choice.decision]}) {
+  // Only the form you send starts over. The others keep what you typed, with the
+  // earlier answers around it. Suggestions follow the new page.
+  const all = entries();
+  const touched = new Set(all.filter(({input}) => input.value !== input.dataset.initial).map(({decision}) => decision));
+  touched.delete(choice.decision);
+  const edited = new Map(all
+    .filter(({input,decision,suggested}) => touched.has(decision) &&
+      (input.value !== suggested || input.value !== input.dataset.initial))
+    .map(({input,key}) => [key,input.value]));
   const next = call(1, {run:currentRun(), at:book.at, ...request});
   const fork = book.at < currentRun().steps.length;
+  const notes = [];
   if (fork) {
     addRun(next.run);
-    feedback('Forked at checkpoint ' + (next.run.steps.length - 1) + ' · ' + runTitle(book.selected));
+    notes.push('Forked at checkpoint ' + (next.run.steps.length - 1) + ' · ' + runTitle(book.selected));
   } else {
     book.runs[book.selected] = next.run;
     book.at = next.run.steps.length;
   }
   refresh(next);
+  const kept = entries().filter(({key}) => edited.has(key));
+  for (const {input,key} of kept) input.value = edited.get(key);
+  if (kept.length) notes.push('Review the new evidence before submitting your edits.');
+  if (notes.length) feedback(notes.join('. '));
   changePosition();
 }
 

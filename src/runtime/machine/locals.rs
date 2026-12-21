@@ -6,13 +6,13 @@ use std::collections::HashMap;
 
 /// A row binding holds the exact version seen by `get`. It shares fields
 /// with the table until a write, even when only one column is read.
-pub(super) enum Local {
+pub(in crate::runtime) enum Local {
     Value(Value),
     Record(Record),
 }
 
 #[derive(Default)]
-pub(super) struct Locals<'program, 'input> {
+pub(in crate::runtime) struct Locals<'program, 'input> {
     args: Option<&'input Row>,
     bindings: Vec<(&'program str, Local)>,
     index: Option<HashMap<&'program str, usize>>,
@@ -68,6 +68,19 @@ impl<'program, 'input> Locals<'program, 'input> {
             .rev()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value)
+    }
+
+    /// Everything in scope by name, to show next to an error.
+    pub(in crate::runtime) fn all(&self) -> Row {
+        let mut found = self.args.cloned().unwrap_or_default();
+        for (name, local) in &self.bindings {
+            let value = match local {
+                Local::Value(value) => value.clone(),
+                Local::Record(record) => serde_json::json!(record.fields),
+            };
+            found.insert((*name).to_owned(), value);
+        }
+        found
     }
 
     pub(super) fn read(&self, key: &str) -> Result<Value> {

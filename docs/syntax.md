@@ -21,7 +21,7 @@ page "Inbox":
     Greeting("Maya")
 ```
 
-Run `frag --app postcard.shr page --out postcard.html` and open the HTML file. A `page` describes a screen, a `component` is reusable, and `{name}` inserts a value into text.
+Run `frag --app postcard.shr page --out postcard.html` and open the HTML file. A `page` describes a screen, a `component` is reusable, and `{name}` inserts a value into text. Only a name or a field works between the braces. Name anything else with `let` first.
 
 Try the [counter](../examples/frag/counter.shr) for a working button. Run `frag --app examples/frag/counter.shr pack --out counter.html` and open the file. Each click calls a `spark` that immediately updates one row. Its `pub(web)` declaration makes the button available only through the web player.
 
@@ -102,6 +102,20 @@ page "Outbox":
 ```
 
 Run `frag test examples/frag/outbox.shr` to check the drill. A drill is a scripted test. Its `approve` step runs on a fresh copy of the seed.
+
+Write `open fn` or `open drill` to let [one customer's version](customers.md) of the app replace it.
+
+## What it doesn't have
+
+Know these before you choose it for an app.
+
+- **Deleting a row.** Add a column such as `archived: Bool` and leave those rows off the page.
+- **A clock, dates and random numbers.** An action sees its rows and what somebody entered, which is why it always replays the same way. Enter a date as text or as a number.
+- **Decimals.** Store cents as an `Int`.
+- **The rest of a division.** There is no `%`. Write `a - a / b * b`.
+- **Adding up part of a table.** `count` takes a filter and `sum` doesn't. Keep the total in a row and update it with each change.
+- **Changing a `let` value.** It keeps its first value, so a total can't grow in a loop.
+- **Working on text.** You can join and compare it. There are no functions for capitals, parts or length.
 
 ## Reading older programs
 

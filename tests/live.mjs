@@ -149,6 +149,15 @@ test('keyed clients share a durable room, rotated credentials resume it and retr
   assert.deepEqual(verification.body,JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})));
 });
 
+test('people can go on while several of them check the history',
+  {timeout:15000},async t => {
+    const {url} = await start(t);
+    const check = () => send(url,'Demo lead',{op:'verify'});
+    const checks = Promise.all(Array.from({length:12},check));
+    assert.equal((await send(url,'Demo lead',{op:'view'})).status,200);
+    for (const {status} of await checks) assert.equal(status,200);
+  });
+
 test('an independent responder recounts only a stale draft and leaves the decision to the reviewer',
   {timeout:20000},async t => {
     const {url} = await start(t);

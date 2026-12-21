@@ -1,0 +1,15 @@
+tenant Northwind of refunds
+
+// Northwind wants a second person on anything over $25.
+fn needs_second(dollars: Int) -> Bool:
+    return dollars > 25
+
+drill "A small refund goes straight through":
+    human refund(3, 20)
+    expect "Refunded" == 20
+
+drill "Northwind reviews a $40 refund":
+    human refund(1, 40) expect blocked "A second person must approve this refund. Request it instead."
+    human request(1, 40)
+    approve
+    expect "Refunded" == 40

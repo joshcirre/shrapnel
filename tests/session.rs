@@ -17,6 +17,8 @@ fn image() -> Image {
         source: LIVE.into(),
         seed: SEED.into(),
         grants: compile(LIVE).unwrap().grants(),
+        tenant: None,
+        drill_seed: None,
     }
 }
 fn actor(id: &str, role: Role) -> Actor {
@@ -339,6 +341,8 @@ fn counter(verb: &str, visible: &str) -> Image {
         source,
         seed: r#"{"totals":[{"id":1,"amount":0}],"settings":[{"id":1,"allowed":true,"step":1}]}"#
             .into(),
+        tenant: None,
+        drill_seed: None,
     }
 }
 
@@ -513,6 +517,8 @@ fn scans_reject_reverted_edits_even_on_rows_excluded_by_a_filter() {
         seed:
             r#"{"events":[{"id":1,"count":2,"customer":true},{"id":2,"count":0,"customer":false}]}"#
                 .into(),
+        tenant: None,
+        drill_seed: None,
     };
     let path = dir.path().join("events.sqlite");
     let mut db = Database::open(&path, app).unwrap();

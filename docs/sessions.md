@@ -31,7 +31,7 @@ SHRAPNEL_ROOM=alternate node examples/responder.mjs --live
 
 This copy starts before the late batch. Approve the new draft and switch between rooms. The original reports three customers and the fork reports two. **Verify replay** checks all seven saved decisions across both rooms. No messages leave this simulation.
 
-`frag serve` and `frag worker` include WebSocket updates for shared rooms. The app needs no socket code. Earlier checkpoints stay where you opened them. If new evidence arrives while you type, **Review changes** brings it in and keeps your edits.
+`frag serve` and `frag worker` include WebSocket updates for shared rooms. The app needs no socket code. Earlier checkpoints stay where you opened them. If new evidence arrives while you type, **Review changes** brings it in and keeps your edits. Pressing another button keeps them too, as long as their form is still on the page. Only the form you send starts over.
 
 ### Connect another agent
 
@@ -125,7 +125,7 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 
 | Assertion | What must happen |
 | --- | --- |
-| `expect blocked "reason"` | The immediately preceding `agent` or `human` decision fails validation with exactly this message. The room stays at the same step. |
+| `expect blocked "reason"` | The immediately preceding `agent` or `human` decision fails validation with exactly this message. The room stays at the same step. `frag test` fails if the message is a mistake in the app, such as a division by zero. |
 | `expect pending` | Exactly one draft is still reviewable. |
 | `expect preview Queue.assign(ticket: 43, team: Team.Identity, urgent: true)` | One fresh draft contains exactly one preview of the named effect with these typed arguments. |
 | `expect stale` | An attempt to approve the only draft returns `stale_proposal`. |
@@ -202,7 +202,7 @@ The same endpoint serves the browser. Examples below assume a fresh room and the
 - `reject` takes `proposal` and `reason`. A fork is the only change allowed from a historical checkpoint. A fork inherits the prefix and adds a fork event. A room's step and the global journal sequence can differ.
 - `{"op":"verify"}` requires a reviewer. Replay checks the stored decisions, actor, observations, effects and hash chain against the program and seed.
 - **Download recording** requires [explicit reviewer access](hosting.md#let-a-reviewer-download-a-recording) on keyed hosts. A full browser view advertises `can_export: true` when allowed. After a successful verification with at least one event, send `{"op":"recording","after":0,"through":N,"digest":"HASH"}` with the report's event count and final digest. Each response contains `format`, `fingerprint`, `events`, `digest` and a page of `steps`. Keep the first four fields fixed. Append consecutive steps and set `after` to the last sequence number for each subsequent request until it reaches `N`. Only save the complete object. Preserve exact strings and use compact JSON. [Restore the result](compare.md#bring-a-hosted-session-back-to-your-laptop).
-- On `409 stale_checkpoint`, inspect a new view and make a fresh decision. On `409 stale_proposal`, request a revision. `422 invalid_choice` can identify an offending `field`. An unavailable host may have committed before a reply was lost. Retry the same envelope. Never move an old approval to the newest step automatically.
+- On `409 stale_checkpoint`, inspect a new view and make a fresh decision. On `409 stale_proposal`, request a revision. On `409 session_upgraded`, the session [moved to another version of the app](upgrades.md) and the operator has to restart this host. `422 invalid_choice` can identify an offending `field`. `422 app_fault` is a mistake in the program, such as a division by zero. Don't retry it. [Make a report that runs](desktop.md). An unavailable host may have committed before a reply was lost. Retry the same envelope. Never move an old approval to the newest step automatically.
 
 ## Keep a room
 
@@ -219,6 +219,10 @@ Use `./frag --app tests/fixtures/fire-drill/live.shr serve --demo --db .shrapnel
 
 The demo deliberately allows role switching. Keep it on loopback. A keyed host takes one JSON list in `SHRAPNEL_MEMBERS`, with independent random keys and distinct stable IDs for up to 128 people and agents. One participant must be a reviewer. Never recycle an ID for a different person. All rooms share one membership list. Keys grant access to that entire session. Put a networked deployment behind TLS, appropriate access controls and rate limiting. The native server is intended for small, trusted groups.
 
-There are limits of 16 KiB per request, 128 KiB per resolved event, 2 MiB per program image, 16 pending proposals per room, 32 rooms and 4,096 events or 8 MiB of serialized events per session. Capacity and recovery time also depend on the program and state. The host retains checkpoints in memory and rebuilds them from the journal on restart. The hash chain detects replay drift. A privileged person who can replace the database can replace its hashes too. This prototype provides no encryption, tenant isolation, irreversible-effect rollback or automatic pruning.
+There are limits of 16 KiB per request, 128 KiB per resolved event, 2 MiB per program image, 16 pending proposals per room and 256 rooms per session.
+
+A SQLite session can be as long as you like. The host keeps the last 1,000 steps in memory and reads older ones from the file when somebody opens or forks them. It also saves where each room stands from time to time, so a restart replays only what came after that. The decisions stay the record. `verify-session` ignores the saved standings and replays every decision from the first one. So does **Verify replay**, and others can go on deciding in the meantime. `verify-session`, `upgrade`, `rollout` and `hunt` read the whole history into memory. Postgres, Workers, recordings and browser practice stop at 4,096 events or 8 MiB. A longer session can't move there.
+
+The hash chain detects replay drift. A privileged person who can replace the database can replace its hashes too. This prototype provides no encryption, tenant isolation, irreversible-effect rollback or automatic pruning.
 
 See [Host a shared room](hosting.md) for key generation, deployment and portability tests.

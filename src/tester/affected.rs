@@ -77,9 +77,13 @@ impl Cache {
         hash.update([
             inputs.seed.is_some() as u8,
             inputs.recording.is_some() as u8,
+            inputs.own.is_some() as u8,
         ]);
         if let Some(seed) = &inputs.seed {
             field(&mut hash, seed.as_bytes());
+        }
+        if let Some(rows) = &inputs.own {
+            field(&mut hash, rows.as_bytes());
         }
         if let Some(recording) = &inputs.recording {
             field(&mut hash, recording.as_ref().ok()?);

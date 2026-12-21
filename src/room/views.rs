@@ -43,6 +43,11 @@ impl Projection {
 }
 
 impl Journal {
+    // An upgrade changes every room, so a polling client must see it too.
+    pub(crate) fn cursor(&self) -> usize {
+        self.len() + self.upgrades.len()
+    }
+
     pub(super) fn view(
         &self,
         app: &App,
@@ -54,11 +59,15 @@ impl Journal {
     ) -> Result<Value> {
         let room = self.room(name)?;
         let head = room.revision();
-        if at.is_none() && since == Some(self.len()) {
-            return Ok(json!({"unchanged":true,"revision":head,"cursor":self.len()}));
+        if at.is_none() && since == Some(self.cursor()) {
+            return Ok(json!({"unchanged":true,"revision":head,"cursor":self.cursor()}));
         }
         let at = at.unwrap_or(head);
-        let snapshot = room.snapshot(at)?;
+        let held = self.holding(name, at)?;
+        let snapshot = held.snapshot(at)?;
+        // Show an old checkpoint with the screen people saw at the time.
+        let current_app = app;
+        let app = self.app_at(app, snapshot);
         let view = app.screen(&snapshot.state, actor.role, true)?;
         let current = at == head;
         let choices: Vec<_> = view
@@ -116,15 +125,16 @@ impl Journal {
             .collect();
         // Leave the full journal on the host. Older entries are available by
         // requesting an earlier checkpoint, even for a long-lived room.
-        let start = at.saturating_sub(if brief { 4 } else { 20 });
-        let history: Vec<_> = room.frames[start + 1..=at]
-            .iter()
-            .filter_map(|s| s.stamp.as_ref())
-            .collect();
+        let start = at.saturating_sub(if brief { 4 } else { RECENT });
+        let history = held.stamps(start, at);
         let mut data = json!({"room":name,"workspace":app.program.workspace,"actor":actor,
-            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.len(),
+            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.cursor(),
             "at":at,"revision":head,"current":current,"choices":choices,"reviews":reviews,
             "metrics":view.metrics,"history":history});
+        let refused = self.refused(name, start..=at, actor);
+        if !refused.is_empty() {
+            data["refused"] = Value::Array(refused);
+        }
         if brief {
             data["evidence"] = json!(view.evidence());
             if !view.facts.is_empty() {
@@ -133,7 +143,14 @@ impl Journal {
         } else {
             data["elements"] = Value::Array(view.elements);
             data["rooms"] = Value::Array(rooms);
-            data["fingerprint"] = json!(app.fingerprint);
+            data["fingerprint"] = json!(current_app.fingerprint);
+            #[cfg(feature = "native")]
+            if current {
+                let unfinished = self.unfinished(current_app, actor, name)?;
+                if !unfinished.is_empty() {
+                    data["unfinished"] = Value::Array(unfinished);
+                }
+            }
         }
         Ok(data)
     }

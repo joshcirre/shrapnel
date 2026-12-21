@@ -45,13 +45,16 @@ fn load(path: &Path) -> Result<Value> {
         serde_json::to_vec(&json!({"source":source,"seed":seed}))?.len() <= 4 * 1024 * 1024,
         "Bundled program and seed are too large"
     );
-    let state = program.seed(&seed)?;
+    let own = shrapnel::language::read_drill_seed(path)?;
     let grants = program.grants();
-    let app = shrapnel::room::App::new(program, state, grants)?;
-    app.scenarios()?;
+    let (app, _) = shrapnel::room::App::checked(program, grants, &seed, own.as_deref(), None)?;
     let player = app.into_player()?;
     let frame = player.play(Default::default(), "web")?;
-    let runs = player.examples()?;
+    // Examples were written for the app's rows, not for a customer's own.
+    let runs = match own {
+        Some(_) => Default::default(),
+        None => player.examples()?,
+    };
     Ok(
         json!({"workspace":frame.run.workspace,"title":frame.title,"source":source,"seed":seed,"runs":runs}),
     )

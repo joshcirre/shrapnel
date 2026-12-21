@@ -34,12 +34,16 @@ pub struct Declaration {
     pub name: String,
     pub location: Location,
     pub references: Vec<Reference>,
+    /// The line of every statement in the body, outer ones first.
+    #[serde(skip)]
+    pub steps: Vec<usize>,
 }
 
 #[derive(Default)]
 pub(super) struct Index {
     items: Vec<Declaration>,
     sites: Vec<(usize, Reference)>,
+    steps: Vec<(usize, usize)>,
 }
 
 impl Bundle {
@@ -54,6 +58,14 @@ impl Bundle {
         )?;
         Ok((program, index.items))
     }
+}
+
+/// Declarations of an expanded program, such as one stored in a session.
+#[cfg(feature = "native")]
+pub(crate) fn outline(source: &str) -> Result<Vec<Declaration>> {
+    let mut index = Index::default();
+    parse(source, &[], SourceKind::Application, Some(&mut index))?;
+    Ok(index.items)
 }
 
 impl Index {
@@ -87,6 +99,12 @@ impl Parser<'_> {
         }
     }
 
+    pub(super) fn statement(&mut self, start: usize) {
+        if let Some(index) = &mut self.index {
+            index.steps.push((start, self.words[start].0));
+        }
+    }
+
     // Called once at the end of a complete body. Nested calls can finish
     // before their enclosing expression, so restore lexical order here.
     pub(super) fn declaration(&mut self, start: usize, kind: &'static str, name: &str) {
@@ -98,7 +116,13 @@ impl Parser<'_> {
                 .drain(..)
                 .filter_map(|(position, site)| (position >= start).then_some(site))
                 .collect();
+            let steps = index
+                .steps
+                .drain(..)
+                .filter_map(|(position, line)| (position >= start).then_some(line))
+                .collect();
             index.items.push(Declaration {
+                steps,
                 kind,
                 name: name.to_owned(),
                 location: Location {

@@ -1,11 +1,15 @@
 const verbs = {
   proposed:'Draft submitted', revised:'Draft revised', applied:'Change applied',
-  approved:'Draft approved', rejected:'Draft returned', forked:'Room forked'
+  approved:'Draft approved', rejected:'Draft returned', forked:'Room forked',
+  upgraded:'App upgraded'
 };
 function verb(event) { return verbs[event.kind]; }
 function actionText(stamp) {
-  if (stamp.kind === 'applied' || stamp.kind === 'forked') return stamp.label;
+  if (['applied','forked','upgraded'].includes(stamp.kind)) return stamp.label;
   return verb(stamp) + (stamp.proposal ? ' · #' + stamp.proposal : '');
+}
+function shown(value) {
+  return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
 }
 function modal(title, ...content) {
   byId('dialog-title').textContent = title;
@@ -50,6 +54,7 @@ function reject(review) {
   });
 }
 function fork(start = frame.at) {
+  if (!mayLeave()) return;
   let id = 1;
   while (frame.rooms.some(r => r.name === 'take-' + id)) id++;
   const select = el('select');
@@ -110,7 +115,7 @@ function reviewPanel(review) {
   }
   const fields = el('dl','fields');
   for (const field of review.fields) {
-    const value = typeof field.value === 'boolean' ? (field.value ? 'Yes' : 'No') : String(field.value);
+    const value = shown(field.value);
     fields.append(el('div',value.length > 22 ? 'long' : '',el('dt','',field.label),el('dd','',value)));
   }
   if (fields.childElementCount) card.append(fields);
@@ -168,9 +173,38 @@ function inbox() {
   target.append(card);
 }
 
+// An update can make something possible that failed before. The person still
+// decides. Their rows may have moved on, and so may they.
+function unfinished() {
+  byId('unfinished').replaceChildren(...(frame.unfinished || []).map(item => {
+    const why = item.fault ? ' didn’t work earlier because of a mistake in the app. That is fixed.' :
+      ' was turned away earlier. The app has changed and now allows it.';
+    const fields = frame.choices[item.choice - 1].fields || [];
+    const entry = values => fields.map(({name,label}) => label + (label.endsWith('?') ? ' ' : ': ') + shown(values[name])).join(', ');
+    const typed = entry(item.fields);
+    // The form may still hold the same entry. Once it is saved, that is done.
+    const finish = () => {
+      const form = frame.choices[item.choice - 1].form_id;
+      const same = fieldsOf(form).every(input => input.value === String(item.fields[input.dataset.field]));
+      return change({kind:'choose',choice:item.choice,fields:item.fields},undefined,undefined,same ? form : undefined);
+    };
+    return el('section','notice good',
+      el('p','text',el('strong','',item.label + (typed ? ' · ' + typed : '')),why),
+      item.since && el('p','text','You have done this since, with ' + entry(item.since) + '. Was that the same one?'),
+      el('div','finish',
+        button('solid',finish,icon('check'),item.since ? 'Do this one too' : 'Do it now'),
+        button('flat',() => attempt(async () => {
+          await api({op:'dismiss',number:item.number});
+          frame.unfinished = frame.unfinished.filter(other => other !== item);
+          unfinished();
+        }),'Don’t offer this again')));
+  }));
+}
+
 function historyPanel() {
   const section = byId('history');
-  const heading = el('div','row',el('h2','','Room history'),el('span','label','Step ' + frame.at));
+  const heading = el('div','row',el('h2','',personal ? 'History' : 'Room history'),el('span','label','Step ' + frame.at));
+  const who = actor => personal ? (actor.id === frame.actor.id ? '' : actor.id) : actor.id + ' · ' + actor.role;
   const list = el('ol','history');
   const step = (at, title, detail, note) => {
     const current = at === frame.at;
@@ -180,11 +214,25 @@ function historyPanel() {
     if (current) { item.setAttribute('aria-current','step'); item.disabled = true; }
     list.append(el('li','',item));
   };
+  // An attempt that a rule stopped took no step of its own. It sits after the
+  // step people saw when they tried, and opens nothing.
+  const refusals = [...frame.refused || []].reverse();
+  const tried = at => {
+    while (refusals.length && refusals[0].at >= at) {
+      const {actor,kind,label,reason,fault} = refusals.shift();
+      const word = fault ? 'Didn’t work · ' : kind === 'approve' ? 'Approval refused · ' : 'Refused · ';
+      const copy = el('span','log-copy',el('strong','',word + label),
+        el('span','caption',who(actor)),el('span','note',reason));
+      list.append(el('li','',el('div','log refused',el('span','num','––'),copy)));
+    }
+  };
   for (const stamp of [...frame.history].reverse()) {
-    step(stamp.at,actionText(stamp),stamp.actor.id + ' · ' + stamp.actor.role,stamp.reason);
+    tried(stamp.at);
+    step(stamp.at,actionText(stamp),who(stamp.actor),stamp.reason);
   }
   const previous = (frame.history[0]?.at || 1) - 1;
+  tried(previous);
   if (previous) step(previous,'Earlier steps','Inspect checkpoint ' + previous);
-  step(0,'Initial state','Room opened');
+  step(0,'Initial state',personal ? '' : 'Room opened');
   section.replaceChildren(heading,list);
 }

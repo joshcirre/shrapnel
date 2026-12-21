@@ -13,7 +13,7 @@ struct Compare<'a> {
 // Return one useful leaf instead of dumping an entire entry (which can
 // include thousands of read-only rows). Keys are field names, except for
 // metric labels, which can contain application data.
-fn first_change(mut left: &Value, mut right: &Value, values: bool) -> Value {
+pub(super) fn first_change(mut left: &Value, mut right: &Value, values: bool) -> Value {
     let mut path = Vec::new();
     loop {
         match (left, right) {
@@ -130,8 +130,8 @@ impl Compare<'_> {
         };
         let change = if left.decision != right.decision {
             mismatch("decision", &left.decision, &right.decision, self.values)
-        } else if left.snapshot.stamp.as_ref().map(|s| s.kind)
-            != right.snapshot.stamp.as_ref().map(|s| s.kind)
+        } else if left.snapshot.stamp.as_ref().map(|s| &s.kind)
+            != right.snapshot.stamp.as_ref().map(|s| &s.kind)
         {
             mismatch(
                 "review",
@@ -192,6 +192,7 @@ impl storage::Database {
     /// scenarios. This test is the recorded session itself.
     pub fn compare(path: &Path, candidate: Program, values: bool) -> Result<Value> {
         let (image, original, journal) = Self::recover(path)?;
+        journal.single_version()?;
         let mut report = json!({
             "matches":false,"recording":journal.report(&original),
             "matched_events":0,"first_difference":null

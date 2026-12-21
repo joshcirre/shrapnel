@@ -71,9 +71,10 @@ function showScreen(edited) {
     }
   }
 }
-function paint(view, edited = new Map()) {
+function paint(view, edited = new Map(), sent) {
   const focus = document.activeElement;
   const focusId = focus.getAttribute('aria-label');
+  const {selectionStart,selectionEnd} = focus;
   const previous = frame;
   frame = view;
   offeredCursor = undefined;
@@ -90,20 +91,36 @@ function paint(view, edited = new Map()) {
   byId('workspace').hidden = false;
   byId('sign-in').hidden = true;
   byId('brand').textContent = frame.title;
-  document.title = frame.title + ' · ' + frame.room;
+  document.title = personal ? frame.title : frame.title + ' · ' + frame.room;
   showRooms(view);
   showIdentity();
   showRail();
   showScreen(edited);
+  unfinished();
   inbox();
   historyPanel();
   status(view.current ? 'Live' : 'History');
   byId('storage').replaceChildren(icon('save'),localSession ? 'Practice room · Refresh to reset' :
-    demo ? 'Local demo · Saved on this computer' : 'Shared room · Saved on the host');
-  byId('verify').hidden = frame.actor.role !== 'reviewer';
+    demo ? 'Local demo · Saved on this computer' : personal ? 'Saved on this computer' : 'Shared room · Saved on the host');
+  byId('verify').hidden = personal || frame.actor.role !== 'reviewer';
   if (localSession) byId('open-run').hidden = frame.revision !== 0 || frame.rooms.length > 1 || credential !== 'Demo lead';
-  if (edited.size) toast(dirty ? 'Review the new evidence before submitting your edits.' : 'The original form is no longer available.');
-  if (focusId && !focus.isConnected) {
+  const fields = [...byId('workspace').querySelectorAll('[data-key]')];
+  const gone = [...edited.keys()].some(key => !fields.some(input => input.dataset.key === key));
+  const review = 'Review the new evidence before submitting your edits.';
+  if (gone) toast('The original form is no longer available.' + (dirty ? ' ' + review : ''));
+  else if (edited.size) toast(review);
+  // They moved on to another form and are in the middle of a word. Anything else
+  // they did last, such as selecting the number to replace it, can't be redone
+  // here. Then the cursor goes, as it does in the form that was sent.
+  const held = typing === focus && !focus.isConnected && formOf(focus) !== sent && !focus.validity.badInput &&
+    fields.find(input => input.dataset.key === focus.dataset.key);
+  if (held) {
+    held.focus({preventScroll:true});
+    if (held.matches('textarea')) {
+      const same = held.value === focus.value;
+      held.setSelectionRange(same ? selectionStart : held.value.length,same ? selectionEnd : held.value.length);
+    }
+  } else if (focusId && !focus.isConnected) {
     const next = Array.from(document.querySelectorAll('select')).find(s => s.getAttribute('aria-label') === focusId);
     next?.focus({preventScroll:true});
   }
@@ -145,7 +162,7 @@ function signOut(message = '') {
   frame = undefined;
   if (dialog.open) dialog.close();
   byId('dialog-body').replaceChildren();
-  for (const id of ['identity','rooms','rail','intro','reviews','history','screen','refresh','error','feedback','announce']) {
+  for (const id of ['identity','rooms','rail','intro','unfinished','reviews','history','screen','refresh','error','feedback','announce']) {
     byId(id).replaceChildren();
   }
   byId('rooms').hidden = true;
@@ -183,7 +200,16 @@ async function join(auth) {
     watchRoom();
   }
 }
+// The field that got a character last, if nothing else happened since.
+let typing;
+// A digit belongs to the text that somebody is writing, even if its field was
+// replaced under the cursor. They leave a field by going somewhere else.
+let writing = false;
+const isField = node => Boolean(node.closest?.('[data-field]'));
 function shortcut(event) {
+  typing = undefined;
+  if (['Tab','Escape'].includes(event.key)) writing = false;
+  if (writing) return;
   if (!frame?.current || busy || dialog.open || event.repeat || event.isComposing || event.defaultPrevented ||
     event.altKey || event.metaKey || event.ctrlKey || !/^[1-9]$/.test(event.key) ||
     event.target.closest('input,textarea,select,button,[contenteditable]')) return;
@@ -198,7 +224,9 @@ async function start() {
   byId('source').onclick = () => attempt(source);
   dialog.addEventListener('close',() => dialog.classList.remove('wide'));
   byId('workspace').addEventListener('input',event => {
-    if (event.target.matches('[data-field]')) dirty = true;
+    if (!isField(event.target)) return;
+    dirty = writing = true;
+    typing = event.target;
   });
   byId('join').addEventListener('submit', async event => {
     event.preventDefault();
@@ -207,6 +235,11 @@ async function start() {
     catch (error) { signOut(error.message); }
   });
   document.addEventListener('keydown',shortcut);
+  document.addEventListener('pointerdown',event => {
+    typing = undefined;
+    writing = isField(event.target);
+  });
+  document.addEventListener('focusin',event => { writing ||= isField(event.target); });
   if (localSession) {
     demo = true;
     byId('source').hidden = false;
@@ -238,11 +271,37 @@ async function start() {
   }
   const response = await fetch('/config',{cache:'no-store',redirect:'error'});
   if (!response.ok) throw new Error('Cannot open this room. Reload to reconnect.');
-  demo = (await response.json()).demo === true;
+  const config = await response.json();
+  demo = config.demo === true;
+  personal = config.personal === true;
+  document.body.classList.toggle('personal',personal);
+  byId('past').hidden = !personal;
+  if (config.held) {
+    byId('held').replaceChildren(el('section','notice warning',el('strong','','This update can’t open your data'),
+      el('p','text','You still have the version you had before. Nothing was lost, and you can keep using it.')));
+  }
+  byId('past').onclick = () => {
+    const open = document.body.classList.toggle('past');
+    byId('past').setAttribute('aria-expanded',open);
+    if (open) byId('history').scrollIntoView({block:'nearest'});
+  };
   if (demo) {
     byId('source').hidden = false;
     const role = query.get('as');
     await join('Demo ' + (Object.hasOwn(roles,role) ? role : 'lead'));
+  } else if (personal) {
+    // The key came with the address. Keep it out of history and bookmarks.
+    const opened = new URLSearchParams(location.hash.slice(1));
+    let key = opened.get('key') || sessionStorage.getItem('key');
+    if (opened.has('once')) {
+      const answer = await fetch('/open',{method:'POST',body:opened.get('once'),cache:'no-store',redirect:'error'});
+      // Going back in the browser opens the same address again.
+      if (answer.ok) key = (await answer.json()).key;
+    }
+    if (!key) throw new Error('Open this app again to continue.');
+    sessionStorage.setItem('key',key);
+    history.replaceState(null,'',location.pathname);
+    await join('Bearer ' + key);
   } else signOut();
   window.addEventListener('focus',poll);
   document.addEventListener('visibilitychange',poll);

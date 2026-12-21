@@ -57,6 +57,8 @@ fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result
         source,
         grants: program.grants(),
         seed: language::read_seed(file)?,
+        tenant: None,
+        drill_seed: None,
     };
     let recordings = recordings(&image.compile()?, samples)?;
     let checks = program.scenarios.keys().collect::<Vec<_>>();

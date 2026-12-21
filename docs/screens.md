@@ -126,7 +126,7 @@ form "Post simulated update" -> post {
 }
 ```
 
-Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests an editable value. An optional `default` can be a typed expression. The compact agent view lists editable names, labels, types and suggestions. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. Rewind to a form to edit a prior answer on a fork.
+Each argument appears exactly once. `bind` evaluates an expression in the current screen. `field` requests an editable value. An optional `default` can be a typed expression. The compact agent view lists editable names, labels, types and suggestions. Shrapnel checks them, merges the bound values, and runs the action’s `require` guards. Errors leave the checkpoint unchanged. The browser keeps your entries while you correct them. It also keeps what you typed in other forms when you press a button. If a form is about the row somebody has open, `bind` that row’s ID. Otherwise the text for one row is still there when they open the next. Rewind to a form to edit a prior answer on a fork.
 
 | Shrapnel parameter | Browser control | Agent value |
 | --- | --- | --- |
@@ -157,7 +157,7 @@ Use `--save` and `--from` to continue from another process. The journal records 
 
 For typed values an agent can process directly, declare a struct and add `evidence Account { name: source.account, failures: source.failures, customer: source.customer }` to a screen or component. The agent gets a `facts.Account` array in display order. See [the trial guide](trials.md#make-another-app-testable) for a complete example.
 
-Every button and form creates a choice. Pressing `2` selects the second choice when it is a button. Keyboard shortcuts pause while you type. The runtime resolves a choice immediately to its action and typed arguments. A saved history will never reinterpret the number on a different screen. A text agent receives the visible copy, timing intervals, labeled choices, outcomes, prior decisions and links to earlier checkpoints. It receives no layout instructions in `--brief` mode.
+Every button and form creates a choice. Pressing `2` selects the second choice when it is a button. Keyboard shortcuts pause while you type, and stay off until you click somewhere else, press Tab or press Escape. The runtime resolves a choice immediately to its action and typed arguments. A saved history will never reinterpret the number on a different screen. A text agent receives the visible copy, timing intervals, labeled choices, outcomes, prior decisions and links to earlier checkpoints. It receives no layout instructions in `--brief` mode.
 
 The player filters choices by channel and grants at each step. The full development CLI also has authoring tools like `state`, `call` and `tools`. Those expose lower-level workspace data and actions. Give an evaluated agent the player interface only. Treat button labels, details, bound arguments and anything you render as visible information.
 

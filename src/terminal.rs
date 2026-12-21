@@ -50,6 +50,11 @@ pub fn spelling(kind: &str) -> &str {
     }
 }
 
+/// Reports meant for a person, unless another program is reading.
+pub fn readable(json: bool, text: bool) -> bool {
+    text || (!json && (std::io::stdout().is_terminal() || EMOJI.get() == Some(&true)))
+}
+
 pub enum Output {
     Json,
     JsonLine,

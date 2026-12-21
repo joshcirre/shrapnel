@@ -1,5 +1,6 @@
 //! The local/OCI HTTP adapter for the shared runtime. The static player
 //! stays independent and has no writable API.
+use crate::sentry::{Dsn, Reporter};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -11,8 +12,11 @@ use axum::{
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{Names, compile_file},
-    room::{Access, Image, MAX_REQUEST, Reply, storage::Database},
+    language::{Bundle, Names},
+    room::{
+        Access, Image, MAX_REQUEST, Reply, Role,
+        storage::{Database, MOVED},
+    },
 };
 use std::{
     fs,
@@ -71,6 +75,12 @@ pub struct Options {
     postgres: bool,
     #[arg(long)]
     port: Option<u16>,
+    /// Start a new session with these rows instead of the app's
+    #[arg(long, value_name = "ROWS.json", conflicts_with_all = ["cloud","postgres"])]
+    seed: Option<PathBuf>,
+    /// Send mistakes in the app to this Sentry project, without people's text
+    #[arg(long, value_name = "DSN", conflicts_with_all = ["cloud","postgres"])]
+    sentry: Option<Dsn>,
 }
 
 pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
@@ -85,7 +95,8 @@ pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
         file.extension().is_some_and(|s| s == "shr") || file == Path::new("@embedded"),
         "Use a .shr program or a .sqlite shared session"
     );
-    let p = compile_file(file)?;
+    let bundle = Bundle::read(file)?;
+    let p = bundle.compile()?;
     let mut grants = p.grants();
     if let Some(subset) = allow {
         let subset: Names = subset.into_iter().collect();
@@ -97,7 +108,16 @@ pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
         source: p.source,
         seed,
         grants,
+        tenant: bundle.tenant,
+        drill_seed: shrapnel::language::read_drill_seed(file)?,
     })
+}
+
+/// What its maker calls a program. A session doesn't know.
+pub fn program(file: &Path) -> Option<String> {
+    let source = file.extension().is_some_and(|ext| ext == "shr");
+    let name = file.file_name().filter(|_| source)?;
+    Some(name.to_string_lossy().into_owned())
 }
 
 fn header<'a>(headers: &'a HeaderMap, key: &'static str) -> Option<&'a str> {
@@ -138,12 +158,30 @@ impl Backend {
     }
 }
 
+/// A packaged app that opens in a browser gives it this first. Others on the
+/// computer can see the address it is started with, so the token in it works
+/// once, and only for a short while.
+pub struct Opening {
+    pub token: String,
+    pub key: String,
+    pub until: std::time::Instant,
+}
+
 struct Host {
+    moved: std::sync::Once,
     access: Access,
     demo_source: Option<String>,
     session: Mutex<Backend>,
     updates: watch::Updates,
+    reporter: Option<Reporter>,
     container: bool,
+    /// A packaged app has one person, so it hides everything about sharing.
+    personal: bool,
+    /// An update did not fit this person's data.
+    held: bool,
+    opening: Mutex<Option<Opening>>,
+    /// One at a time verifies the whole session.
+    checking: Arc<tokio::sync::Semaphore>,
     port: u16,
 }
 
@@ -176,9 +214,33 @@ impl Host {
             Backend::Local(db) => db.refresh(),
             #[cfg(feature = "cloud")]
             Backend::Postgres(db) => db.refresh(),
-        }?;
+        }
+        .inspect_err(|error| self.note_move(&error.to_string()))?;
         self.updates.publish(session.cursor());
         Ok(())
+    }
+
+    async fn open(&self, request: Request) -> Response {
+        let body = to_bytes(request.into_body(), 128).await.unwrap_or_default();
+        let opening = self.opening.lock().ok().and_then(|mut opening| {
+            let fits = |opening: &Opening| {
+                opening.token.as_bytes() == &body[..] && std::time::Instant::now() < opening.until
+            };
+            opening.take_if(|opening| fits(opening))
+        });
+        match opening {
+            Some(Opening { key, .. }) => {
+                response(200, "application/json", json!({"key":key}).to_string())
+            }
+            None => response(403, "text/plain", "Open this app again."),
+        }
+    }
+
+    // Whoever runs the host should see why everyone was turned away.
+    fn note_move(&self, reason: &str) {
+        if reason == MOVED {
+            self.moved.call_once(|| eprintln!("{reason}"));
+        }
     }
 
     async fn api(self: Arc<Self>, req: Request) -> Result<Reply> {
@@ -227,20 +289,45 @@ impl Host {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
+        // To replay a long session takes a while. Whoever waits for another
+        // check waits here, where nobody else needs the thread.
+        let checks = matches!(input, shrapnel::room::Request::Verify {});
+        let one = match checks && actor.role == Role::Reviewer {
+            true => Some(self.checking.clone().acquire_owned().await?),
+            false => None,
+        };
+        let host = self;
         // SQLite and the synchronous Postgres client may block. Neither
         // client network I/O nor a socket send holds the transaction lock.
         tokio::task::spawn_blocking(move || {
-            let mut session = self
+            let mut session = host
                 .session
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
-            let reply = match &mut *session {
+            if one.is_some()
+                && let Backend::Local(db) = &*session
+                && let Some(check) = db.check()
+            {
+                // Nobody waits for it but the person who asked.
+                drop(session);
+                return check.run();
+            }
+            let mut reply = match &mut *session {
                 Backend::Local(db) => db.dispatch(&actor, input),
                 #[cfg(feature = "cloud")]
                 Backend::Postgres(db) => db.dispatch(&actor, input),
             }?;
-            self.updates.publish(session.cursor());
-            Ok(self.access.present(&actor, reply))
+            host.note_move(reply.body["error"].as_str().unwrap_or_default());
+            if let Some(reporter) = &host.reporter
+                && let Backend::Local(db) = &*session
+                && reply.body["code"] == "app_fault"
+                && db.kept()
+            {
+                reply.body["reported"] = json!(true);
+                reporter.wake();
+            }
+            host.updates.publish(session.cursor());
+            Ok(host.access.present(&actor, reply))
         })
         .await?
     }
@@ -256,7 +343,12 @@ impl Host {
             (&Method::GET, "/config") => response(
                 200,
                 "application/json",
-                json!({"demo":host.access.demo()}).to_string(),
+                if host.personal {
+                    json!({"demo":false,"personal":true,"held":host.held})
+                } else {
+                    json!({"demo":host.access.demo()})
+                }
+                .to_string(),
             ),
             (&Method::GET, "/source") if host.demo_source.is_some() => response(
                 200,
@@ -273,6 +365,7 @@ impl Host {
                     )
                 }))
             }
+            (&Method::POST, "/open") if host.personal => host.open(request).await,
             (_, "/watch") if request.uri().query().is_some() => {
                 response(400, "text/plain", "Unexpected query")
             }
@@ -301,15 +394,30 @@ fn open_local(
     db: Option<PathBuf>,
     allow: Option<Vec<String>>,
     demo: bool,
+    rows: Option<&Path>,
 ) -> Result<(Backend, String, Option<String>)> {
-    let definition = image(&file, allow)?;
+    let mut definition = image(&file, allow)?;
+    if let Some(rows) = rows {
+        ensure!(
+            file.extension().is_none_or(|s| s != "sqlite"),
+            "This session already has its rows. Omit --seed."
+        );
+        let seed = fs::read_to_string(rows).with_context(|| rows.display().to_string())?;
+        let usual = std::mem::replace(&mut definition.seed, seed);
+        definition.drill_seed.get_or_insert(usual);
+    }
     let path = if file.extension().is_some_and(|s| s == "sqlite") {
         ensure!(db.is_none(), "Omit --db when reopening a session.");
         file
     } else if let Some(path) = db {
         path
     } else {
-        let workspace = shrapnel::language::compile(&definition.source)?.workspace;
+        // Each customer's version gets its own session.
+        let mut workspace = shrapnel::language::compile(&definition.source)?.workspace;
+        if let Some(tenant) = &definition.tenant {
+            workspace.push('-');
+            workspace.push_str(&tenant.name);
+        }
         let suffix = if demo { "demo" } else { "session" };
         PathBuf::from(format!(".shrapnel/{workspace}.{suffix}.sqlite"))
     };
@@ -328,6 +436,8 @@ pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
         cloud: false,
         postgres: false,
         port: Some(port),
+        seed: None,
+        sentry: None,
     };
     serve(
         file.to_owned(),
@@ -351,9 +461,11 @@ pub fn serve(
         Access::local_demo()
     } else {
         let config = std::env::var("SHRAPNEL_MEMBERS")
+            .ok()
             .context("Set SHRAPNEL_MEMBERS or use --demo on loopback.")?;
         Access::keyed(&config)?
     };
+    let program = program(&file);
     let (backend, location, demo_source) = if options.cloud || options.postgres {
         ensure!(
             db.is_none(),
@@ -373,10 +485,11 @@ pub fn serve(
             (Backend::Postgres(Box::new(remote)), "Postgres".into(), None)
         }
     } else {
-        open_local(file, db, allow, options.demo)?
+        open_local(file, db, allow, options.demo, options.seed.as_deref())?
     };
-    let updates = watch::Updates::new(backend.cursor());
-    let session = Mutex::new(backend);
+    let reporter = options
+        .sentry
+        .map(|dsn| Reporter::start(PathBuf::from(&location), dsn, program, None));
     let port = match options.port {
         Some(port) => port,
         None if options.cloud => std::env::var("PORT")
@@ -392,30 +505,73 @@ pub fn serve(
     } else {
         "127.0.0.1"
     };
+    let host = Host {
+        moved: std::sync::Once::new(),
+        access,
+        demo_source,
+        updates: watch::Updates::new(backend.cursor()),
+        session: Mutex::new(backend),
+        reporter,
+        container: options.container || options.cloud,
+        personal: false,
+        held: false,
+        opening: Mutex::new(None),
+        checking: Arc::new(tokio::sync::Semaphore::new(1)),
+        port,
+    };
+    listen(host, bind, |port| {
+        eprintln!("Shared session saved at {location}");
+        eprintln!("Shrapnel is ready at http://127.0.0.1:{port}");
+    })?;
+    Ok(Value::Null)
+}
+
+/// One person's own app, on a port that only this computer can reach.
+pub fn personal(
+    session: Database,
+    access: Access,
+    reporter: Option<Reporter>,
+    opening: Opening,
+    held: bool,
+    ready: std::sync::mpsc::Sender<u16>,
+) -> Result<()> {
+    let host = Host {
+        moved: std::sync::Once::new(),
+        access,
+        demo_source: None,
+        updates: watch::Updates::new(session.cursor()),
+        session: Mutex::new(Backend::Local(Box::new(session))),
+        reporter,
+        container: false,
+        personal: true,
+        held,
+        opening: Mutex::new(Some(opening)),
+        checking: Arc::new(tokio::sync::Semaphore::new(1)),
+        port: 0,
+    };
+    listen(host, "127.0.0.1", move |port| {
+        let _ = ready.send(port);
+    })
+}
+
+fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(4)
         .build()?;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind((bind, port)).await?;
-        let port = listener.local_addr()?.port();
-        let host = Arc::new(Host {
-            access,
-            demo_source,
-            session,
-            updates,
-            container: options.container || options.cloud,
-            port,
-        });
+        let listener = tokio::net::TcpListener::bind((bind, host.port)).await?;
+        host.port = listener.local_addr()?.port();
+        let port = host.port;
+        let host = Arc::new(host);
         let router = Router::new()
             .fallback(Host::respond)
             .with_state(host.clone());
         tokio::spawn(watch::follow(host));
-        eprintln!("Shared session saved at {location}");
-        eprintln!("Shrapnel is ready at http://127.0.0.1:{port}");
+        ready(port);
         axum::serve(listener, router).await
     })?;
-    Ok(Value::Null)
+    Ok(())
 }
 
 pub fn keys(out: &Path, with_export: bool) -> Result<Value> {
@@ -454,4 +610,53 @@ pub fn keys(out: &Path, with_export: bool) -> Result<Value> {
     file.sync_all()?;
     Ok(json!({"file":out,"participants":["Lead","Junior","Viewer"],
         "warning":"Keep this file private. Supply its contents as SHRAPNEL_MEMBERS."}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_address_of_a_packaged_app_opens_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let definition = image(Path::new("examples/tab/tab.shr"), None).unwrap();
+        let session = Database::open(&dir.path().join("app.sqlite"), definition).unwrap();
+        let opening = |seconds| Opening {
+            token: "t".repeat(64),
+            key: "k".repeat(64),
+            until: std::time::Instant::now() + Duration::from_secs(seconds),
+        };
+        let host = Host {
+            moved: std::sync::Once::new(),
+            access: Access::local_demo(),
+            demo_source: None,
+            updates: watch::Updates::new(0),
+            session: Mutex::new(Backend::Local(Box::new(session))),
+            reporter: None,
+            container: false,
+            personal: true,
+            held: false,
+            opening: Mutex::new(Some(opening(60))),
+            checking: Arc::new(tokio::sync::Semaphore::new(1)),
+            port: 1,
+        };
+        let host = Arc::new(host);
+        let ask = async |token: String| {
+            let request = Request::post("/open").header("host", "127.0.0.1:1");
+            let request = request.body(Body::from(token)).unwrap();
+            let reply = Host::respond(State(host.clone()), request).await;
+            (
+                reply.status().as_u16(),
+                to_bytes(reply.into_body(), 999).await.unwrap(),
+            )
+        };
+        assert_eq!(ask("x".repeat(64)).await.0, 403);
+        assert_eq!(ask(String::new()).await.0, 403);
+        let (status, body) = ask("t".repeat(64)).await;
+        assert_eq!(status, 200);
+        assert_eq!(body, json!({"key":"k".repeat(64)}).to_string());
+        assert_eq!(ask("t".repeat(64)).await.0, 403);
+        *host.opening.lock().unwrap() = Some(opening(0));
+        assert_eq!(ask("t".repeat(64)).await.0, 403);
+    }
 }

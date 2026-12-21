@@ -12,6 +12,8 @@ fn fingerprint(source: &str) -> String {
         source: source.into(),
         seed: INPUT.into(),
         grants,
+        tenant: None,
+        drill_seed: None,
     }
     .compile()
     .unwrap()
@@ -145,6 +147,8 @@ fn a_guard_expectation_fails_if_the_decision_was_applied_instead() {
         source: valid,
         seed: INPUT.into(),
         grants: compile(LIVE).unwrap().grants(),
+        tenant: None,
+        drill_seed: None,
     };
     let error = image.compile().err().unwrap();
     assert!(format!("{error:#}").contains("Expected the decision to be blocked"));
@@ -234,6 +238,8 @@ fn preview_assertions_check_the_actual_draft_and_an_exactly_once_effect() {
             grants: compile(LIVE).unwrap().grants(),
             source,
             seed: INPUT.into(),
+            tenant: None,
+            drill_seed: None,
         };
         let error = image.compile().err().expect("a failing assertion");
         assert!(

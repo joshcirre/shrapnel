@@ -1,5 +1,4 @@
 use super::*;
-use crate::runtime::Call;
 
 pub(super) struct Outcome {
     pub snapshot: Snapshot,
@@ -34,7 +33,7 @@ impl Proposal {
         }
     }
 
-    fn check_reads(&self, live: &State) -> Result<()> {
+    pub(super) fn check_reads(&self, live: &State) -> Result<()> {
         self.entry.check_observations(live)?;
         for (name, original) in &self.scans {
             // The membership size is checked above. The common case needs
@@ -75,13 +74,7 @@ impl App {
         self.program.validate_fields(choice, &decision)?;
         // Preserve the logical write identity used during the proposal, as
         // the SQLite workspace does when applying a reviewed fork.
-        let trial = self.program.simulate(
-            state,
-            pending.id as i64 + 1,
-            pending.entry.call.clone(),
-            &self.grants,
-            &[],
-        )?;
+        let trial = self.simulate(state, pending.id as i64 + 1, pending.entry.call.clone())?;
         ensure!(
             trial.wait.is_none() && Proposal::retain(&trial.entry) == pending.entry,
             "This proposal would produce different changes. Request a fresh draft."
@@ -129,11 +122,31 @@ impl App {
         request: &Mutation,
         base: &Snapshot,
     ) -> Result<Outcome> {
+        let next = self.attempt_on(actor, request, base, None)?;
+        let kind = next.snapshot.stamp.as_ref().map(|stamp| &*stamp.kind);
+        if matches!(kind, Some("applied" | "approved")) {
+            // Never advance into a checkpoint whose screen cannot be opened.
+            for role in [Role::Reviewer, Role::Agent, Role::Observer] {
+                self.screen(&next.snapshot.state, role, false)?;
+            }
+        }
+        Ok(next)
+    }
+
+    /// The decision alone, on a screen the caller may already have. Whether
+    /// the next screen opens is still to be checked.
+    pub(super) fn attempt_on(
+        &self,
+        actor: &Actor,
+        request: &Mutation,
+        base: &Snapshot,
+        seen: Option<&Projection>,
+    ) -> Result<Outcome> {
         let mut next = base.clone();
         let mut stamp = Stamp {
             at: request.at + 1,
             actor: actor.clone(),
-            kind: "applied",
+            kind: "applied".into(),
             label: String::new(),
             proposal: None,
             reason: None,
@@ -143,20 +156,21 @@ impl App {
         let mut projected = None;
         match &request.action {
             Operation::Choose { choice, fields } => {
-                let view = self.screen(&base.state, actor.role, false)?;
-                let (option, decision) = self.choose(&view, choice, fields)?;
+                let fresh;
+                let view = match seen {
+                    Some(view) => view,
+                    None => {
+                        fresh = self.screen(&base.state, actor.role, false)?;
+                        &fresh
+                    }
+                };
+                let (option, decision) = self.choose(view, choice, fields)?;
                 let call = Call {
                     channel: actor.role.channel().into(),
                     action: decision.action.clone(),
                     args: decision.args.clone(),
                 };
-                let trial = self.program.simulate(
-                    &base.state,
-                    stamp.at as i64 + 1,
-                    call,
-                    &self.grants,
-                    &[],
-                )?;
+                let trial = self.simulate(&base.state, stamp.at as i64 + 1, call)?;
                 ensure!(
                     trial.wait.is_none(),
                     "Waiting workflows need the SQLite workflow host."
@@ -167,10 +181,10 @@ impl App {
                 if is_proposal {
                     // One draft per participant. A revision replaces its
                     // predecessor but never changes the main records.
-                    stamp.kind = "proposed";
+                    stamp.kind = "proposed".into();
                     if let Some(index) = next.pending.iter().position(|p| p.author == *actor) {
                         stamp.proposal = Some(next.pending.remove(index).id);
-                        stamp.kind = "revised";
+                        stamp.kind = "revised".into();
                     }
                     ensure!(
                         next.pending.len() < MAX_REVIEWS,
@@ -236,14 +250,14 @@ impl App {
                             !reason.trim().is_empty() && reason.chars().count() <= 500,
                             "Give a reason in 1 to 500 characters."
                         );
-                        stamp.kind = "rejected";
+                        stamp.kind = "rejected".into();
                         stamp.reason = Some(reason.trim().to_owned());
                     }
                     _ => {
                         let approved = self
                             .recheck(&pending, &base.state)
                             .map_err(|e| problem(409, "stale_proposal", format!("{e:#}")))?;
-                        stamp.kind = "approved";
+                        stamp.kind = "approved".into();
                         next.state = approved.state;
                         evidence = Some(approved.entry);
                     }
@@ -258,14 +272,8 @@ impl App {
                     ));
                 }
                 next.pending.clear();
-                stamp.kind = "forked";
+                stamp.kind = "forked".into();
                 stamp.label = format!("Forked from {} at step {}", request.room, request.at);
-            }
-        }
-        if matches!(stamp.kind, "applied" | "approved") {
-            // Never advance into a checkpoint whose screen cannot be opened.
-            for role in [Role::Reviewer, Role::Agent, Role::Observer] {
-                self.screen(&next.state, role, false)?;
             }
         }
         next.stamp = Some(stamp);

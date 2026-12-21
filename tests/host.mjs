@@ -18,7 +18,7 @@ export function members({withExport=false} = {}) {
       ...(withExport && id === 'Lead' ? {can_export:true} : {})}));
 }
 
-export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0} = {}) {
+export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0, extra = []} = {}) {
   let temp;
   if (!db && !postgres) {
     temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
@@ -26,7 +26,7 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
   }
   // Only cloud mode reads PORT. Keep local Postgres tests off the demo port.
   const args = postgres ? ['--app',app,'serve',...cloud ? ['--cloud'] : ['--postgres','--port','0']] :
-    ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port',String(port),...keys ? [] : ['--demo']];
+    ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port',String(port),...keys ? [] : ['--demo'],...extra];
   const env = {...process.env,PORT:'0'};
   if (postgres) Object.assign(env,postgres);
   else delete env.DATABASE_URL;
@@ -51,7 +51,7 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
       if (match) { clearTimeout(timeout); resolve(match[1]); }
     });
   });
-  return {url,db,close};
+  return {url,db,close,log:() => log};
 }
 
 export async function send(url,authorization,body,headers = {}) {

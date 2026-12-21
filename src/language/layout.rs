@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 impl Program {
     // Keep compiler suggestions in the same syntax as the source file.
-    pub(super) fn wording(&self, classic: &'static str, indented: &'static str) -> &'static str {
+    pub(crate) fn wording(&self, classic: &'static str, indented: &'static str) -> &'static str {
         if self.uses_layout { indented } else { classic }
     }
 }
@@ -152,6 +152,15 @@ impl<'a> Layout<'a, '_> {
                 contract = false;
                 continue;
             }
+
+            // `open` marks the declaration that follows on the same line.
+            let (line, first) = match line {
+                [word @ (_, "open", _), rest @ ..] if top && !module && !rest.is_empty() => {
+                    self.out.push(*word);
+                    (rest, rest[0])
+                }
+                _ => (line, first),
+            };
 
             // Contracts are checked before any body statements. Move the
             // virtual opening brace past the leading needs/fails clauses.

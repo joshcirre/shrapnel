@@ -9,6 +9,8 @@ COPY docs/syntax.md docs/syntax.md
 COPY examples/browser examples/browser
 COPY examples/frag examples/frag
 COPY examples/on-call examples/on-call
+COPY examples/refunds examples/refunds
+COPY examples/tab examples/tab
 COPY examples/junior-check/review.shrun examples/junior-check/review.shrun
 COPY apps apps
 RUN cargo test --locked

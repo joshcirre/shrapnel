@@ -37,7 +37,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
-./frag test apps examples/frag tests/fixtures src/templates/inbox.shr
+./frag test apps examples/frag examples/refunds examples/tab tests/fixtures src/templates/inbox.shr
 ./frag test --flak
 ./frag dist
 python3 -B release/test_kit.py
@@ -50,7 +50,7 @@ npm ci --prefix integrations/junior
 npm ci --prefix integrations/sentry
 npm ci --prefix integrations/mcp
 npm ci --prefix tests/browser
-node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs
+node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs
 node examples/recover.mjs
 npm test --prefix integrations/junior
 npm test --prefix integrations/sentry

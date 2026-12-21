@@ -1,5 +1,7 @@
 mod assets;
+mod change;
 mod demo;
+mod desktop;
 mod distribution;
 mod drive;
 mod flak;
@@ -8,13 +10,16 @@ mod pack;
 mod page;
 mod project;
 mod query;
+mod report;
 mod search;
+mod sentry;
 mod site;
 mod terminal;
 mod tester;
 mod transfer;
 mod trial;
 mod web;
+mod window;
 mod worker;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -114,6 +119,8 @@ enum Command {
     Trial(trial::Options),
     /// Host a shared room with WebSocket updates, human approvals and replay
     Serve(live::Options),
+    /// Package a program as a desktop app that keeps one person's data
+    Desktop(desktop::Options),
     /// Build a Cloudflare Worker with WebSockets and a SQLite-backed Durable Object
     Worker(worker::Options),
     /// Publish a small screen and its finite button paths as static HTML
@@ -173,6 +180,22 @@ enum Command {
     },
     /// Recheck every event in a saved shared .sqlite session
     VerifySession,
+    /// Move a saved session to a changed program and keep its history
+    Upgrade(change::Upgrade),
+    /// Return a saved session to a program it ran before
+    Revert(change::Revert),
+    /// List the programs a saved session has run
+    Versions(change::Versions),
+    /// Try a new release on every saved session, then move the unaffected ones
+    Rollout(change::Rollout),
+    /// Start a customer's version of an app
+    Customize(change::Customize),
+    /// Look for mistakes in an app, or for a case where two versions differ
+    Hunt(change::Hunt),
+    /// Save what one failed attempt needs to fail again, without people's text
+    Report(report::Make),
+    /// Repeat a failure from its report, and try a fixed program on it
+    Reproduce(report::Reproduce),
     /// Rebuild a downloaded recording as a new, verified SQLite session
     Restore {
         /// Input-only JSON recording downloaded from Verify replay
@@ -393,8 +416,19 @@ fn run(cli: Cli) -> Result<Value> {
     if let Command::Keys { out, with_export } = cli.command {
         return live::keys(&out, with_export);
     }
+    if let Command::Report(options) = cli.command {
+        ensure!(
+            implicit && cli.db.is_none() && cli.allow.is_none(),
+            "Use `frag report SESSION.sqlite NUMBER`. The session holds its program."
+        );
+        return report::make(options);
+    }
     if implicit && app_path == std::path::Path::new("apps/desk.shr") && !app_path.try_exists()? {
         anyhow::bail!("{}", project::NO_PROJECT);
+    }
+    if let Command::Desktop(options) = cli.command {
+        ensure!(cli.db.is_none(), "The app keeps its own data. Omit --db.");
+        return desktop::build(&app_path, cli.allow, options);
     }
     if let Command::Worker(options) = cli.command {
         ensure!(
@@ -450,7 +484,11 @@ fn run(cli: Cli) -> Result<Value> {
                 && out.extension().is_some_and(|s| s == "sqlite"),
             "Record a scenario from source with --out NEW.sqlite. Omit --db."
         );
-        let image = live::image(&app_path, cli.allow)?;
+        let mut image = live::image(&app_path, cli.allow)?;
+        // A drill begins with the rows it was written for.
+        if let Some(rows) = image.drill_seed.take() {
+            image.seed = rows;
+        }
         let journal = image.compile()?.record(&scenario)?;
         let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
         return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
@@ -506,7 +544,8 @@ fn run(cli: Cli) -> Result<Value> {
         );
         return transfer::capture(p, &seed, &root, &out, files);
     }
-    let seed = p.seed(&seed).with_context(|| file.display().to_string())?;
+    let rows = seed;
+    let seed = p.seed(&rows).with_context(|| file.display().to_string())?;
     let mut grants = p.grants();
     if let Some(allow) = cli.allow {
         let subset: Names = allow.into_iter().collect();
@@ -555,10 +594,12 @@ fn run(cli: Cli) -> Result<Value> {
         }
         if p.screen.is_some() && !embedded {
             let shared = p.actions.values().any(|a| a.proposal);
-            let app = shrapnel::room::App::new(p, seed, grants)?;
-            summary["verified_scenarios"] = json!(app.scenarios()?);
+            let own = shrapnel::language::read_drill_seed(&app_path)?;
+            let (app, drills) =
+                shrapnel::room::App::checked(p, grants, &rows, own.as_deref(), None)?;
+            summary["verified_scenarios"] = json!(drills);
             summary["requires_session"] = json!(shared);
-            if !shared {
+            if !shared && own.is_none() {
                 let player = app.into_player()?;
                 player.play(Request::default(), "web")?;
                 summary["verified_examples"] =
@@ -672,7 +713,16 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Playback { .. }
         | Command::Keys { .. }
         | Command::Worker(_)
+        | Command::Desktop(_)
         | Command::VerifySession
+        | Command::Upgrade(_)
+        | Command::Revert(_)
+        | Command::Versions(_)
+        | Command::Rollout(_)
+        | Command::Customize(_)
+        | Command::Hunt(_)
+        | Command::Report(_)
+        | Command::Reproduce(_)
         | Command::Restore { .. }
         | Command::Record { .. }
         | Command::Compare { .. }
@@ -775,6 +825,15 @@ fn diagnostic(e: &anyhow::Error) -> Value {
 }
 
 fn main() -> std::process::ExitCode {
+    if let Some(app) = desktop::packaged() {
+        return match app.and_then(desktop::run) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let cli = Cli::parse();
     terminal::configure(cli.emoji, cli.no_emoji);
     let comparing = matches!(cli.command, Command::Compare { .. });
@@ -815,6 +874,45 @@ fn main() -> std::process::ExitCode {
         query::blast(table, paths, json, cli.app, cli.db, cli.allow)
     } else if let Command::Query(options) = cli.command {
         query::run(options, cli.app, cli.db, cli.allow)
+    } else if let Command::Upgrade(options) = cli.command {
+        change::upgrade(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
+    } else if let Command::Revert(options) = cli.command {
+        change::revert(options, cli.app, cli.db, cli.allow)
+    } else if let Command::Versions(options) = cli.command {
+        change::versions(options, cli.app, cli.db, cli.allow)
+    } else if let Command::Rollout(options) = cli.command {
+        change::rollout(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
+    } else if let Command::Customize(options) = cli.command {
+        change::customize(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
+    } else if let Command::Hunt(options) = cli.command {
+        change::hunt(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
+    } else if let Command::Reproduce(options) = cli.command {
+        report::reproduce(
+            options,
+            cli.app.or_else(project::local_app),
+            cli.db,
+            cli.allow,
+        )
     } else if let Command::Trial(options) = cli.command {
         trial::run(
             options,

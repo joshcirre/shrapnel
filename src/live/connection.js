@@ -4,6 +4,7 @@ const query = new URL(location.href).searchParams;
 const dialog = byId('dialog');
 const roles = {lead:'Lead · Reviewer',teammate:'Maya · Reviewer',agent:'Demo agent',observer:'Observer'};
 let demo = false;
+let personal = false;
 let credential = '';
 let frame;
 let busy = false;
@@ -32,8 +33,8 @@ function showError(error) {
   const node = byId('error');
   node.replaceChildren(el('span','',error.message));
   if (unconfirmed) {
-    node.append(button('line', () => commit(unconfirmed.request, unconfirmed.auth), 'Recover receipt'));
-  } else if (credential) {
+    node.append(button('line', () => commit(unconfirmed.request, unconfirmed.auth, unconfirmed.sent), 'Recover receipt'));
+  } else if (credential && error.code !== 'app_fault' && !(personal && error.code === 'session_upgraded')) {
     node.append(button('flat', () => reload(), icon('back'), 'Refresh'));
   }
   node.scrollIntoView({block:'nearest'});
@@ -42,12 +43,23 @@ async function attempt(operation) {
   if (busy) return;
   try { await operation(); } catch (error) { showError(error); }
 }
+// Nobody can act on "Division by zero". Say whose mistake it is, and that
+// nothing was lost.
+function broken({error,reported}) {
+  return 'This didn’t work because of a mistake in the app. Nothing was changed. ' +
+    (reported ? 'The app’s maker gets a report. It has the numbers involved, but nothing you wrote as text. ' : '') + '(' + error + ')';
+}
+function reason(body) {
+  if (body.code === 'app_fault') return broken(body);
+  if (personal && body.code === 'session_upgraded') return 'This app was updated. Close this window and open the app again.';
+  return body.error || 'This request failed.';
+}
 async function api(data, auth = credential) {
   if (localSession) return localSession.request(data,auth);
   let res, body;
   try {
     res = await fetch('/api', {
-      method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.timeout(10000),
+      method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.timeout(data.op === 'verify' ? 300000 : 10000),
       headers:{'Content-Type':'application/json', Authorization:auth}, body:JSON.stringify(data)
     });
     body = await res.json();
@@ -55,7 +67,7 @@ async function api(data, auth = credential) {
     throw Object.assign(new Error('The room did not respond. Check your connection.'), {transient:true});
   }
   if (!res.ok) {
-    throw Object.assign(new Error(body.error || 'This request failed.'), {
+    throw Object.assign(new Error(reason(body)), {
       code:body.code, field:body.field, transient:res.status >= 500
     });
   }
@@ -70,6 +82,15 @@ function edits() {
     if (input.value !== input.dataset.initial) changed.set(input.dataset.key, input.value);
   }
   return changed;
+}
+const formOf = input => JSON.parse(input.dataset.key)[0];
+function fieldsOf(form) {
+  return [...byId('workspace').querySelectorAll('[data-key]')].filter(input => formOf(input) === form);
+}
+// What it held is saved. Every other form keeps its text.
+function startOver(form) {
+  for (const input of fieldsOf(form)) input.value = input.dataset.initial;
+  dirty = edits().size > 0;
 }
 function offerUpdate(view) {
   byId('refresh').replaceChildren(
@@ -86,12 +107,13 @@ async function read(room, at, since) {
   }
   return view;
 }
-async function reload(room = frame?.room || 'main', at, discard = false) {
+// `sent` is the form that your own change came from.
+async function reload(room = frame?.room || 'main', at, discard = false, sent) {
   const ticket = ++version;
   const data = await read(room, at);
   if (ticket !== version) return;
   const keep = !discard && data.room === frame?.room && data.current && dirty;
-  paint(data, keep ? edits() : new Map());
+  paint(data, keep ? edits() : new Map(), sent);
 }
 
 function stopWatching() {
@@ -148,7 +170,7 @@ async function poll() {
 
 // Keep the entire original envelope for a lost response. Never move an
 // approval to another checkpoint, even if the action looks identical there.
-async function commit(request, auth) {
+async function commit(request, auth, sent) {
   if (busy) throw new Error('Please wait for the current change.');
   if (unconfirmed && request !== unconfirmed.request) {
     throw new Error('Recover the previous receipt before making another change.');
@@ -164,9 +186,9 @@ async function commit(request, auth) {
       receipt = await api(request, auth);
     }
     unconfirmed = undefined;
-    dirty = false;
+    if (sent) startOver(sent);
     if (dialog.open) dialog.close();
-    await reload(receipt.room, undefined, true);
+    await reload(receipt.room, undefined, false, sent);
     announce(receipt.event.actor.id + ' · ' + verb(receipt.event) + ' · Step ' + receipt.revision);
     if (localSession && frame.reviews.some(review => review.status === 'stale')) {
       byId('reviews').focus({preventScroll:true});
@@ -177,7 +199,7 @@ async function commit(request, auth) {
     }
   } catch (error) {
     if (error.transient) {
-      unconfirmed = {request, auth};
+      unconfirmed = {request, auth, sent};
       if (dialog.open) dialog.close();
       status('Disconnected');
       showError(new Error('The result is uncertain. Retry safely using the same request ID.'));
@@ -187,7 +209,7 @@ async function commit(request, auth) {
       if (error.code === 'stale_checkpoint' || error.code === 'stale_proposal') {
         if (dialog.open) dialog.close();
         if (dirty) offerUpdate(await read(request.room));
-        else await reload();
+        else await reload(undefined,undefined,false,sent);
       }
       if (error.code === 'unauthorized') signOut('Your key is no longer valid.');
       throw error;
@@ -196,10 +218,10 @@ async function commit(request, auth) {
     busy = false;
   }
 }
-function change(action, auth = credential, at = frame.at) {
+function change(action, auth = credential, at = frame.at, sent) {
   const id = crypto.randomUUID ? crypto.randomUUID() :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
-  return commit({op:'change',id,room:frame.room,at,action},auth);
+  return commit({op:'change',id,room:frame.room,at,action},auth,sent);
 }
 function choose(item, input) {
   const fields = input?.fields;
@@ -210,7 +232,7 @@ function choose(item, input) {
     }
   }
   if (input?.previewOnly) return previewImpact(item, fields);
-  return change({kind:'choose',choice:item.number,fields});
+  return change({kind:'choose',choice:item.number,fields},undefined,undefined,item.form_id);
 }
 async function previewImpact(item, fields) {
   if (busy) throw new Error('Please wait for the current change.');

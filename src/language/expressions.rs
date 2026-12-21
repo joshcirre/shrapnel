@@ -153,6 +153,7 @@ impl Parser<'_> {
                 ">" | "<" | ">=" | "<=" => 4,
                 "+" | "-" => 5,
                 "*" | "/" => 6,
+                "%" => bail!("There is no `%`. The rest of a division is a - a / b * b."),
                 _ => break,
             };
             if strength < min {
@@ -231,6 +232,12 @@ impl Parser<'_> {
             let mut parts = vec![];
             while let Some((prefix, tail)) = text.split_once('{') {
                 let (key, rest) = tail.split_once('}').context("Unclosed interpolation")?;
+                if !key.split('.').all(bundle::ident) {
+                    self.pos = start;
+                    bail!(
+                        "Only a name or a field can go between braces in text, not `{key}`. Give it a name with `let` first."
+                    );
+                }
                 self.reference(cx, key, start)?;
                 parts.push(Expr::Value(prefix.into()));
                 parts.push(Expr::Ref(key.into()));
@@ -249,6 +256,10 @@ impl Parser<'_> {
             let sign = if self.eat("-") { -1 } else { 1 };
             let n: Value = (sign * self.take()?.parse::<i64>()?).into();
             ensure!(Kind::Int.accepts(cx.program, &n), "Integer out of range");
+            ensure!(
+                self.peek() != ".",
+                "Numbers are whole. Store cents as an Int."
+            );
             return Ok((Expr::Value(n), Kind::Int));
         }
         let start = self.pos;

@@ -640,3 +640,66 @@ fn reused_loop_bindings_preserve_outer_values_local_scopes_and_entry_revisions()
     assert_eq!(after["issues"][&1].fields["attempts"], 12);
     assert_eq!(after["issues"][&2].fields["attempts"], 22);
 }
+
+#[test]
+fn habits_from_other_languages_get_an_answer() {
+    let app = |body: &str, page: &str| {
+        format!(
+            r#"app Hours
+
+table entries {{ id: Int, minutes: Int }}
+
+fn part(minutes: Int) -> Int:
+    return {body}
+
+pub(web) spark add(minutes: Int):
+    needs entries.write
+    entries.insert(id: entries.count() + 1, minutes: minutes)
+
+page "Hours":
+    needs entries.read
+    for e in entries:
+        {page}
+"#
+        )
+    };
+    let fails = |body: &str, page: &str| format!("{:#}", compile(&app(body, page)).unwrap_err());
+    let (body, page) = ("minutes / 60", "text \"{e.minutes}\"");
+    assert!(compile(&app(body, page)).is_ok());
+    for (body, page, line, message) in [
+        ("minutes % 60", page, 6, "There is no `%`"),
+        ("minutes * 1.5", page, 6, "Numbers are whole"),
+        (
+            body,
+            "text \"{e.minutes / 60} h\"",
+            15,
+            "not `e.minutes / 60`",
+        ),
+        (
+            body,
+            "text \"{part(e.minutes)} h\"",
+            15,
+            "not `part(e.minutes)`",
+        ),
+        (body, "text \"{}\"", 15, "Only a name or a field"),
+    ] {
+        let error = fails(body, page);
+        assert!(error.contains(message), "{error}");
+        assert!(error.contains(&format!("Line {line},")), "{error}");
+    }
+    let gone = app(body, page).replace(
+        "entries.insert(id: entries.count() + 1, ",
+        "entries.delete(",
+    );
+    let gone = format!("{:#}", compile(&gone).unwrap_err());
+    assert!(gone.contains("Rows cannot be deleted"), "{gone}");
+    let unread = app(body, page).replace(
+        "    return minutes / 60",
+        "    for e in entries:\n        return e.minutes\n    return minutes / 60",
+    );
+    let unread = format!("{:#}", compile(&unread).unwrap_err());
+    assert!(
+        unread.contains("Must declare entries.read") && unread.contains("`entries`"),
+        "{unread}"
+    );
+}

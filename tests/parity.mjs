@@ -19,10 +19,12 @@ export function transcript(keys) {
       assert.equal(first.status,200);
       assert.equal(first.body.event.kind,'proposed');
     },
-    async run(local,other) {
+    // Only a SQLite session keeps what people tried and couldn't do.
+    async run(local,other,{attempts = false} = {}) {
       async function same(token,data,status = 200,headers) {
         const [a,b] = await Promise.all([local,other].map(url=>send(url,token,data,headers)));
         assert.equal(a.status,status,JSON.stringify(a));
+        if (!attempts) delete a.body.refused;
         assert.deepEqual(b,a);
         return a.body;
       }

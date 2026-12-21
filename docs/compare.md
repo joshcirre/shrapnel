@@ -14,7 +14,7 @@ From a checkout, build with `./frag dist`. The following also works on a machine
 
 Open [Fire Drill](http://127.0.0.1:7316/). Step 1 shows the first draft, step 2 shows the invalidation, step 3 shows the correction and step 4 shows the approval. The server lets you edit this file. Preserve the original if you want to keep it as a fixed test.
 
-A recording can also come from a keyed room, `trial --save`, a [Postgres snapshot](hosting.md#move-a-session-in-either-direction) or a consistent local SQLite backup. It contains the program, seed and accepted decisions. It omits keys, rejected requests and private rehearsals. Use trusted recordings and code. Store them as private application data.
+A recording can also come from a keyed room, `trial --save`, a [Postgres snapshot](hosting.md#move-a-session-in-either-direction) or a consistent local SQLite backup. It contains the program, seed and accepted decisions. It omits keys and private rehearsals. A local `.sqlite` file also keeps [attempts that a rule refused](upgrades.md#read-the-report). A download doesn't. Use trusted recordings and code. Store them as private application data.
 
 ## Bring a hosted session back to your laptop
 
@@ -83,4 +83,4 @@ Run the original program against the same file. All four events match, including
 
 `matches: true` and exit code 0 mean that the tested history agreed. A mismatch produces a JSON report on stdout and exits nonzero. Compilation and recording errors produce a diagnostic on stderr. For a test runner, check the exit status before reading `matched_events`. Compare both old and new behavior on additional inputs using [scenarios](sessions.md#test-a-conversation) and [trials](trials.md).
 
-A match covers only the recorded paths. It does not migrate a session, rewrite a program fingerprint, test a live integration or check unobserved inputs. Keep the original program with the original journal. Start the changed app in a separate room database.
+A match covers only the recorded paths. It does not migrate a session, rewrite a program fingerprint, test a live integration or check unobserved inputs. Keep the original program with the original journal. To move a live session to the changed app, [upgrade it](upgrades.md).

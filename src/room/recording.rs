@@ -5,7 +5,26 @@ use super::*;
 
 const RECORDING: &str = "shrapnel.recording/1";
 
+/// Decisions in one part of a download.
+pub(super) const PAGE: usize = 128;
+
+pub(super) fn too_long() -> anyhow::Error {
+    problem(
+        409,
+        "recording_long",
+        "This history is too long to download. Copy the .sqlite file instead.",
+    )
+}
+
 impl Journal {
+    fn decided(&self, seq: usize) -> Option<&Event> {
+        #[cfg(feature = "native")]
+        if seq <= self.dropped {
+            return self.page.iter().find(|event| event.seq == seq);
+        }
+        self.events.get(seq.checked_sub(self.dropped + 1)?)
+    }
+
     pub(super) fn recording(
         &self,
         app: &App,
@@ -13,18 +32,34 @@ impl Journal {
         through: usize,
         expected: &str,
     ) -> Result<Value> {
+        if !self.upgrades.is_empty() {
+            return Err(problem(
+                409,
+                "recording_upgraded",
+                "This session has been upgraded. A download covers one version of the app. Copy the .sqlite file instead.",
+            ));
+        }
+        // What opens a download holds no more than this.
+        if through > MAX_EVENTS {
+            return Err(too_long());
+        }
         // The journal is append-only. Pinning both the length and digest
         // makes pagination stable even if new proposals arrive mid-download.
-        if after >= through || through > self.len() || self.events[through - 1].digest != expected {
-            return Err(problem(
+        let gone = || {
+            problem(
                 409,
                 "recording_mismatch",
                 "The requested history is unavailable. Verify replay again.",
-            ));
+            )
+        };
+        let last = self.decided(through).ok_or_else(gone)?;
+        if after >= through || last.digest != expected {
+            return Err(gone());
         }
         let mut steps = Vec::new();
         let mut bytes = 0;
-        for event in self.events[after..through].iter().take(128) {
+        for seq in (after + 1..=through).take(PAGE) {
+            let event = self.decided(seq).ok_or_else(gone)?;
             let step = json!({
                 "seq":event.seq, "actor":event.actor,
                 "request":event.request, "digest":event.digest

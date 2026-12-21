@@ -10,7 +10,7 @@ struct Prepared {
 impl Mutation {
     // Same room, checkpoint and typed arguments identify the same intent.
     // Preview and propose use the same envelope, including its size limits.
-    fn agent(room: String, at: usize, choice: Pick, fields: Row) -> Result<Self> {
+    pub(super) fn agent(room: String, at: usize, choice: Pick, fields: Row) -> Result<Self> {
         let action = Operation::Choose { choice, fields };
         let hash = digest(&(&room, at, &action))?;
         Ok(Self {
@@ -21,7 +21,7 @@ impl Mutation {
         })
     }
 
-    fn target(&self) -> &str {
+    pub(super) fn target(&self) -> &str {
         if let Operation::Fork { name } = &self.action {
             name
         } else {
@@ -70,8 +70,14 @@ impl Journal {
             }
             .into());
         }
-        let snapshot = room.snapshot(request.at)?;
-        let outcome = app.transition(actor, request, snapshot)?;
+        let snapshot = self
+            .holding(&request.room, request.at)?
+            .snapshot(request.at)?;
+        // Only a fork can start from a checkpoint of an earlier program.
+        let moved = (snapshot.era < self.past.len())
+            .then(|| self.modernize(app, Some(request.at as i64 + 1), snapshot))
+            .transpose()?;
+        let outcome = app.transition(actor, request, moved.as_ref().unwrap_or(snapshot))?;
         let previous = self.last_hash(app);
         let seq = self.len() + 1;
         let digest = digest(&(
@@ -95,13 +101,6 @@ impl Journal {
             size <= 128 * 1024,
             "The resolved decision exceeded 128 KiB."
         );
-        if self.len() >= MAX_EVENTS || self.bytes + size > MAX_LOG_BYTES {
-            return Err(problem(
-                409,
-                "session_full",
-                "Session history is full. Retain the journal and start a new session.",
-            ));
-        }
         Ok(Prepared {
             event,
             snapshot: outcome.snapshot,
@@ -114,8 +113,15 @@ impl Journal {
         let event = prepared.event;
         let input = &event.request;
         if let Operation::Fork { name } = &input.action {
-            let prefix = self.rooms[&input.room].frames[..=input.at].to_vec();
-            self.rooms.insert(name.clone(), Room { frames: prefix });
+            let mut room = self
+                .holding(&input.room, input.at)
+                .and_then(|room| room.prefix(input.at))
+                .expect("checked room");
+            room.from = Some(Origin {
+                room: input.room.clone(),
+                at: input.at,
+            });
+            self.rooms.insert(name.clone(), room);
         }
         self.rooms
             .get_mut(input.target())
@@ -125,6 +131,11 @@ impl Journal {
         self.ids
             .insert((event.actor.id.clone(), input.id.clone()), self.len());
         self.bytes += prepared.size;
+        self.tip = Some(event.digest.clone());
+        #[cfg(feature = "native")]
+        for offer in self.offers.values_mut().flatten() {
+            offer.settle(&event);
+        }
         self.events.push(event);
     }
 
@@ -191,23 +202,47 @@ impl Journal {
     }
 
     pub fn verify(&self, app: &App) -> Result<Value> {
-        let mut replay = Self::new(app);
-        for record in &self.events {
+        ensure!(self.dropped == 0, "Verify a long session from its file.");
+        let mut replay = Self::new(self.past.first().map_or(app, AsRef::as_ref));
+        let mut start = 0;
+        for (era, upgrade) in self.upgrades.iter().enumerate() {
+            let from = &self.past[era];
+            for record in &self.events[start..upgrade.after] {
+                replay.restore(from, record)?;
+            }
+            let to = self.past.get(era + 1).map_or(app, AsRef::as_ref);
+            replay.upgrade(from.clone(), to, upgrade)?;
+            ensure!(
+                replay.tip.as_ref() == Some(&upgrade.digest),
+                "Replay diverged at upgrade {}",
+                era + 1
+            );
+            start = upgrade.after;
+        }
+        for record in &self.events[start..] {
             replay.restore(app, record)?;
+        }
+        for refusal in &self.refusals {
+            replay.keep(app, refusal.clone())?;
         }
         Ok(replay.report(app))
     }
 
     pub(crate) fn report(&self, app: &App) -> Value {
-        json!({"verified":true,"events":self.len(),"rooms":self.rooms.len(),"bytes":self.bytes,
-            "fingerprint":app.fingerprint,"digest":self.events.last().map(|e|&e.digest)})
+        let mut report = json!({"verified":true,"events":self.len(),"rooms":self.rooms.len(),"bytes":self.bytes,
+            "fingerprint":app.fingerprint,"digest":self.tip});
+        if !self.upgrades.is_empty() {
+            report["upgrades"] = json!(self.upgrades.len());
+        }
+        report
     }
 
     fn receipt(&self, event: &Event, reused: bool) -> Value {
         let request = &event.request;
         let room = request.target();
         let at = request.at + 1;
-        let stamp = &self.rooms[room].frames[at].stamp;
+        let held = self.holding(room, at).and_then(|room| room.snapshot(at));
+        let stamp = held.ok().and_then(|snapshot| snapshot.stamp.as_ref());
         json!({"id":request.id,"room":room,"revision":at,"event":stamp,"reused":reused})
     }
 
@@ -220,8 +255,9 @@ impl Journal {
     ) -> Result<Value> {
         // Check a duplicate BEFORE checking the head. A committed write's
         // receipt must survive both a lost reply and subsequent decisions.
-        if let Some(index) = self.ids.get(&(actor.id.clone(), mutation.id.clone())) {
-            let prior = &self.events[*index];
+        let known = self.ids.get(&(actor.id.clone(), mutation.id.clone()));
+        let known = known.map(|index| &self.events[*index - self.dropped]);
+        if let Some(prior) = known.or(self.recalled.as_ref()) {
             if prior.actor != *actor || prior.request != *mutation {
                 return Err(problem(
                     409,
@@ -231,7 +267,21 @@ impl Journal {
             }
             return Ok(self.receipt(prior, true));
         }
-        let prepared = self.prepare(app, actor, mutation)?;
+        let prepared = match self.prepare(app, actor, mutation) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.stage(app, actor, mutation, &error);
+                return Err(error);
+            }
+        };
+        let full = self.len() >= MAX_EVENTS || self.bytes + prepared.size > MAX_LOG_BYTES;
+        if full && !self.endless {
+            return Err(problem(
+                409,
+                "session_full",
+                "Session history is full. Retain the journal and start a new session.",
+            ));
+        }
         save(&prepared.event).map_err(|_| {
             problem(
                 503,
@@ -298,6 +348,7 @@ impl Journal {
                     self.recording(app, after, through, &digest)
                 }
             }
+            Request::Dismiss { .. } => Err(anyhow::anyhow!("This host has nothing to dismiss.")),
             Request::Verify {} => {
                 if actor.role != Role::Reviewer {
                     Err(problem(

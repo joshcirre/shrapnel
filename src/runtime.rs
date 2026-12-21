@@ -1,10 +1,18 @@
 use crate::language::{Definition, Expr, Fields, Kind, Names, Program, Step};
 use anyhow::{Context, Result, ensure};
+mod halt;
 mod machine;
+mod trace;
+#[cfg(feature = "sessions")]
+pub(crate) use halt::EXHAUSTED;
+pub use halt::Halt;
 pub use machine::screen::{Choice, Decision, Field, Projection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
+#[cfg(feature = "native")]
+pub(crate) use trace::Tally;
+pub(crate) use trace::Trace;
 
 pub type Row = BTreeMap<String, Value>;
 // Retain the original sorted, JSON-compatible tables. Snapshots share
@@ -134,8 +142,9 @@ pub struct Execution {
     pub wait: Option<Wait>,
 }
 
+/// A failure the program declares and raises by name, and where it did.
 #[derive(Debug)]
-pub struct Failure(pub String);
+pub struct Failure(pub String, pub(crate) Box<Halt>);
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)

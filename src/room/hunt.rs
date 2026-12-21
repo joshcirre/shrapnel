@@ -1,0 +1,1350 @@
+//! Look for a case where two programs disagree. The only moves are the app's
+//! own buttons, forms and approvals, so a person could take every path here.
+//! Values come from the code and the rows, starting around the numbers that
+//! changed. Finding nothing proves nothing, so the report says what was tried.
+//! Mistakes in the app turn up on the way. With one program, they are all it
+//! looks for.
+mod drill;
+mod values;
+
+use super::{
+    compare::first_change,
+    report::digitless,
+    rules::{self, Changes},
+    scenarios::cast,
+    storage::Database,
+    upgrade::{Plan, migrate},
+    *,
+};
+use crate::{language::Kind, runtime::Halt};
+use std::{
+    collections::{BTreeSet, HashSet, VecDeque},
+    path::Path,
+    time::{Duration, Instant},
+};
+use values::{Literals, candidates, combine};
+
+pub enum Start<'a> {
+    /// The older program's own starting rows.
+    Seed(&'a Image),
+    /// The rows a session holds now. The file is only read.
+    Session(&'a Path),
+}
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// Decisions to try on both programs.
+    pub tries: usize,
+    /// Decisions in one path.
+    pub steps: usize,
+    /// Stop here even if there is more to try.
+    pub time: Duration,
+    /// Called about once a second with the number of decisions so far.
+    pub tell: fn(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Class {
+    /// Both refuse, for different reasons.
+    Wording,
+    /// Something else on the page.
+    Page,
+    /// A rule stops what used to be a mistake. It goes through on neither.
+    Repaired,
+    /// The same rows behind a different number or a missing button.
+    Shown,
+    /// Rows, outside actions, or whether it goes through at all.
+    Outcome,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Only actions that changed or use a function that did.
+    Changed,
+    /// Every action, with a few likely values.
+    Likely,
+    /// What changed, with an agent's drafts of what a person can also do.
+    /// Somebody can change a row while a draft waits.
+    Drafts,
+    /// Every action, with many values.
+    Wide,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Move {
+    Choose {
+        agent: bool,
+        decision: Decision,
+        /// What the same button did in the older version, if not this.
+        was: Option<Decision>,
+    },
+    Approve,
+    /// Read the page. This ends a path and changes nothing.
+    Look {
+        agent: bool,
+    },
+}
+
+struct Done {
+    next: Snapshot,
+    /// The rows this leads to, which for a draft is after its approval.
+    after: State,
+    kind: Cow<'static, str>,
+    entry: Entry,
+    metrics: BTreeMap<String, i64>,
+}
+
+enum Turn {
+    /// This screen does not offer it.
+    Absent,
+    Refused {
+        reason: String,
+        stale: bool,
+        /// A mistake in the app. No rule of its own said no.
+        fault: Option<Box<Halt>>,
+    },
+    Done(Box<Done>),
+    Seen(Projection),
+}
+
+#[derive(Clone)]
+struct Situation {
+    old: Snapshot,
+    new: Snapshot,
+    path: Vec<Move>,
+    /// Rows that differ from the start, which is enough to tell two
+    /// situations apart without reading whole tables.
+    writes: BTreeMap<(bool, String, i64), Arc<Row>>,
+}
+
+/// One value to pretend that a row has.
+struct Idea {
+    order: (bool, usize, usize),
+    table: String,
+    id: i64,
+    column: String,
+    value: Value,
+}
+
+/// Which of the two programs makes a move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Old,
+    New,
+}
+
+/// Buttons and forms that kept their label and now do something else, as the
+/// old choice and the new one. A person would press them all the same.
+fn relabelled<'a>(old: &'a Projection, new: &'a Projection) -> Vec<(&'a Choice, &'a Choice)> {
+    let only = |these: &'a Projection, those: &Projection| -> Vec<&'a Choice> {
+        let known: HashSet<_> = those.choices.iter().map(|c| &c.decision).collect();
+        let mine = these.choices.iter();
+        mine.filter(|c| !known.contains(&c.decision)).collect()
+    };
+    let (gone, fresh) = (only(old, new), only(new, old));
+    if gone.is_empty() || fresh.is_empty() {
+        return vec![];
+    }
+    // A fixed value that became a field is the same choice with more room.
+    let widened = |a: &Choice, b: &Choice| {
+        let fixed = |from: &Choice, to: &Choice| {
+            let mut fields = to.fields.iter();
+            fields.any(|field| from.decision.args.contains_key(&field.name))
+        };
+        fixed(a, b) || fixed(b, a)
+    };
+    // In a list, every row can have the same label. They belong together if
+    // they are about the same thing, which is another value they share.
+    let related = |a: &Choice, b: &Choice| {
+        let mut args = a.decision.args.iter();
+        a.decision.action == b.decision.action
+            && args.any(|(key, value)| b.decision.args.get(key) == Some(value))
+    };
+    let labelled = |list: &[&'a Choice], label: &str| -> Vec<&'a Choice> {
+        let named = list.iter().copied();
+        named.filter(|choice| choice.label == label).collect()
+    };
+    let mut pairs = vec![];
+    for now in &fresh {
+        let (before, after) = (labelled(&gone, &now.label), labelled(&fresh, &now.label));
+        let was = match (&before[..], after.len()) {
+            ([was], 1) => Some(*was),
+            _ => {
+                let mut close = before.iter().filter(|was| related(was, now));
+                let first = close.next().filter(|_| close.next().is_none());
+                first.copied().filter(|was| {
+                    let rivals = after.iter().filter(|other| related(was, other));
+                    rivals.count() == 1
+                })
+            }
+        };
+        if let Some(was) = was.filter(|was| !widened(was, now)) {
+            pairs.push((was, *now));
+        }
+    }
+    pairs
+}
+
+/// What each side offers in one situation, to a person and to an agent.
+struct Views {
+    old: [Projection; 2],
+    new: [Projection; 2],
+}
+
+/// A mistake in the new program, and the shortest way to it so far.
+struct Fault {
+    halt: Box<Halt>,
+    path: Vec<Move>,
+    /// How the old program failed there, if it did.
+    was: Option<Box<Halt>>,
+}
+
+/// What went wrong, and the statement it went wrong at.
+type Spot = (String, Vec<usize>);
+
+/// Mistakes that one program makes, each once.
+type Faults = BTreeMap<Spot, Fault>;
+
+/// The outcome of a provisional move.
+enum Glance {
+    /// Both did the same. Carry on from here if nobody has been there.
+    Agree(Option<Box<Situation>>),
+    /// Make the move again with every check.
+    Unsure,
+}
+
+struct Case {
+    class: Class,
+    path: Vec<Move>,
+    detail: Value,
+}
+
+#[derive(Default)]
+struct Tally {
+    tries: usize,
+    situations: usize,
+    deepest: usize,
+    sampled: bool,
+    ran_out: bool,
+    late: bool,
+}
+
+struct Hunt<'a> {
+    from: &'a App,
+    to: &'a App,
+    start: Situation,
+    /// The checkpoint the first decision is made at.
+    at: usize,
+    limits: Limits,
+    began: Instant,
+    /// When this part of the search has to stop, counted from the beginning.
+    until: Duration,
+    told: u64,
+    changes: Changes,
+    near: Literals,
+    far: Literals,
+    tally: Tally,
+    best: Option<Case>,
+    /// A change to one row that the start only pretends to have.
+    supposing: Option<Value>,
+    /// Both are the same program, so there is no difference to look for.
+    alone: bool,
+    faults: Faults,
+    /// Mistakes in the old program, to tell which of those are new.
+    known: Faults,
+}
+
+impl App {
+    fn look(&self, base: &Snapshot, role: Role) -> Projection {
+        self.screen(&base.state, role, false).unwrap_or_default()
+    }
+
+    /// Find the same decision on this app's screen. A form can gain or lose a
+    /// field between versions, so fill in a plausible value for a new one.
+    fn fit(&self, view: &Projection, decision: &Decision) -> Option<(usize, Decision)> {
+        let whole = |choice: &Choice| {
+            let mut fields = choice.fields.iter();
+            choice.matches(decision) && fields.all(|f| decision.args.contains_key(&f.name))
+        };
+        if let Some(index) = view.choices.iter().position(whole) {
+            return Some((index, decision.clone()));
+        }
+        let (index, choice) =
+            view.choices.iter().enumerate().find(|(_, choice)| {
+                choice.decision.action == decision.action
+                    && choice.decision.args.iter().all(|(key, value)| {
+                        decision.args.get(key).is_none_or(|known| known == value)
+                    })
+            })?;
+        let mut args = choice.decision.args.clone();
+        for field in &choice.fields {
+            let none = Literals::default();
+            let value = decision.args.get(&field.name).cloned().or_else(|| {
+                candidates(field, &none, &none, &State::new(), true)
+                    .into_iter()
+                    .next()
+            })?;
+            args.insert(field.name.clone(), value);
+        }
+        // Nothing to adapt means the older choice is simply gone.
+        (args != decision.args).then(|| {
+            (
+                index,
+                Decision {
+                    action: decision.action.clone(),
+                    args,
+                },
+            )
+        })
+    }
+
+    /// Make one move. With `views` the result is provisional: nobody has
+    /// opened the page it leads to, and it has no metrics.
+    fn take(
+        &self,
+        side: Side,
+        base: &Snapshot,
+        at: usize,
+        act: &Move,
+        views: Option<&[Projection; 2]>,
+    ) -> Turn {
+        let cast = cast();
+        let mut seen = None;
+        let (actor, action) = match act {
+            Move::Look { agent } => {
+                let role = if *agent { Role::Agent } else { Role::Reviewer };
+                return match self.screen(&base.state, role, true) {
+                    Ok(view) => Turn::Seen(view),
+                    Err(error) => Turn::refused(error, false),
+                };
+            }
+            Move::Approve => {
+                let Some(draft) = base.pending.first() else {
+                    return Turn::Absent;
+                };
+                (&cast.reviewer, Operation::Approve { proposal: draft.id })
+            }
+            Move::Choose {
+                agent,
+                decision,
+                was,
+            } => {
+                let was = was.as_ref().filter(|_| side == Side::Old);
+                let decision = was.unwrap_or(decision);
+                let actor = if *agent { &cast.agent } else { &cast.human };
+                seen = views.map(|views| &views[usize::from(*agent)]);
+                let fresh = match seen {
+                    Some(_) => Projection::default(),
+                    None => self.look(base, actor.role),
+                };
+                let view = seen.unwrap_or(&fresh);
+                let Some((index, decision)) = self.fit(view, decision) else {
+                    return Turn::Absent;
+                };
+                let fields = view.choices[index]
+                    .fields
+                    .iter()
+                    .filter_map(|f| Some((f.name.clone(), decision.args.get(&f.name)?.clone())))
+                    .collect();
+                let choice = Pick::Number(index + 1);
+                (actor, Operation::Choose { choice, fields })
+            }
+        };
+        let request = Mutation {
+            room: main_room(),
+            at,
+            id: "hunt".into(),
+            action,
+        };
+        let outcome = match views {
+            Some(_) => self.attempt_on(actor, &request, base, seen),
+            None => self.transition(actor, &request, base),
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let stale = error
+                    .downcast_ref::<Problem>()
+                    .is_some_and(|problem| problem.code == "stale_proposal");
+                return Turn::refused(error, stale);
+            }
+        };
+        let (Some(stamp), Some(entry)) = (&outcome.snapshot.stamp, outcome.evidence) else {
+            return Turn::Absent;
+        };
+        let kind = if stamp.kind == "revised" {
+            "proposed".into()
+        } else {
+            stamp.kind.clone()
+        };
+        let after = outcome
+            .projected
+            .unwrap_or_else(|| outcome.snapshot.state.clone());
+        let metrics = match views {
+            Some(_) => BTreeMap::new(),
+            None => self
+                .screen(&after, Role::Reviewer, false)
+                .map(|view| view.metrics)
+                .unwrap_or_default(),
+        };
+        Turn::Done(Box::new(Done {
+            next: outcome.snapshot,
+            after,
+            kind,
+            entry,
+            metrics,
+        }))
+    }
+}
+
+impl Projection {
+    /// The first thing that reads differently, and the form or button it is in.
+    fn difference(&self, other: &Self) -> Option<(Option<String>, Value, Value)> {
+        let leaf = |a: &Value, b: &Value| {
+            let mut leaf = first_change(a, b, true);
+            (leaf["recorded"].take(), leaf["candidate"].take())
+        };
+        if self.elements != other.elements {
+            let (old, new) = leaf(&json!(self.elements), &json!(other.elements));
+            return Some((None, old, new));
+        }
+        let pairs = self.choices.iter().zip(&other.choices);
+        let (a, b) = pairs.into_iter().find(|(a, b)| a != b)?;
+        let (old, new) = leaf(&json!(a), &json!(b));
+        Some((Some(a.label.clone()), old, new))
+    }
+}
+
+impl App {
+    /// Two rows can hit the same mistake. Where it stopped for having too much
+    /// to do depends on how much there was, so only the action counts then.
+    fn spot(&self, halt: &Halt) -> Spot {
+        if halt.exhausted() {
+            let place = self.place(halt).unwrap_or_default();
+            return (json!(place.last().map(|at| &at["in"])).to_string(), vec![]);
+        }
+        (digitless(&halt.plain), halt.steps.clone())
+    }
+
+    /// The same for two programs, where each statement has another address.
+    /// A helper that both have can fail in an action that only one has, so
+    /// this takes in the whole way there.
+    fn cause(&self, halt: &Halt) -> Result<(String, Vec<(Value, Value)>)> {
+        let mut trail = self.trail(halt)?;
+        if halt.exhausted() {
+            let action = trail.pop().map(|(action, _)| (action, Value::Null));
+            trail = action.into_iter().collect();
+        }
+        Ok((digitless(&halt.plain), trail))
+    }
+}
+
+impl Turn {
+    fn refused(error: anyhow::Error, stale: bool) -> Self {
+        Self::Refused {
+            reason: format!("{error:#}"),
+            stale,
+            fault: Halt::of(error).filter(|halt| !halt.rule).map(Box::new),
+        }
+    }
+
+    fn fault(&self) -> Option<&Halt> {
+        match self {
+            Self::Refused { fault, .. } => fault.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn done(&self) -> Option<&Done> {
+        match self {
+            Self::Done(done) => Some(done),
+            _ => None,
+        }
+    }
+
+    fn report(&self) -> Value {
+        match self {
+            Self::Absent => json!({"result":"not_offered"}),
+            Self::Seen(_) => json!({"result":"shows"}),
+            Self::Refused {
+                reason,
+                fault: Some(_),
+                ..
+            } => json!({"result":"fails","reason":reason}),
+            Self::Refused {
+                reason,
+                stale: false,
+                ..
+            } => json!({"result":"refused","reason":reason}),
+            Self::Refused { reason, .. } => json!({"result":"stale","reason":reason}),
+            Self::Done(done) => {
+                json!({"result":if done.kind == "proposed" {"waits"} else {"goes_through"},
+                    "effects":done.entry.effects})
+            }
+        }
+    }
+}
+
+impl Hunt<'_> {
+    fn shared(&self) -> impl Iterator<Item = (&String, Vec<&String>)> {
+        self.from
+            .program
+            .tables
+            .iter()
+            .filter_map(|(table, fields)| {
+                let kept = self.to.program.tables.get(table)?;
+                let names = fields
+                    .iter()
+                    .filter(|f| kept.contains(f))
+                    .map(|(name, _)| name);
+                Some((table, names.collect()))
+            })
+    }
+
+    /// Rows that end up different, on the columns both programs have.
+    fn rows(&self, was: &State, now: &State) -> Vec<Value> {
+        let mut changes = vec![];
+        for (table, columns) in self.shared() {
+            if was[table].ptr_eq(&now[table]) {
+                continue;
+            }
+            let ids: BTreeSet<_> = was[table].keys().chain(now[table].keys()).collect();
+            for id in ids {
+                let cell = |state: &State, column: &str| {
+                    state[table]
+                        .get(id)
+                        .and_then(|row| row.fields.get(column).cloned())
+                };
+                for column in &columns {
+                    let (old, new) = (cell(was, column), cell(now, column));
+                    if old != new {
+                        changes.push(
+                            json!({"table":table,"id":id,"column":column,"old":old,"new":new}),
+                        );
+                    }
+                }
+            }
+        }
+        changes
+    }
+
+    /// What two turns from the same situation disagree about, if anything.
+    fn compare(&self, here: &Situation, old: &Turn, new: &Turn) -> Option<(Class, Value)> {
+        let class = match (old, new) {
+            (Turn::Refused { fault: None, .. }, Turn::Refused { fault: Some(_), .. }) => {
+                Class::Outcome
+            }
+            (Turn::Refused { fault: Some(_), .. }, Turn::Refused { fault: None, .. }) => {
+                Class::Repaired
+            }
+            (Turn::Refused { reason: a, .. }, Turn::Refused { reason: b, .. }) if a != b => {
+                Class::Wording
+            }
+            (Turn::Done(_), Turn::Refused { .. }) | (Turn::Refused { .. }, Turn::Done(_)) => {
+                Class::Outcome
+            }
+            (Turn::Done(_), Turn::Absent) | (Turn::Absent, Turn::Done(_)) => Class::Shown,
+            (Turn::Seen(a), Turn::Seen(b)) => {
+                return a.difference(b).map(|(place, old, new)| {
+                    let shows = |value| json!({"result":"shows","value":value});
+                    let detail = json!({"in":place,"old":shows(old),"new":shows(new)});
+                    (Class::Page, detail)
+                });
+            }
+            (Turn::Done(a), Turn::Done(b)) => {
+                let written = |done: &Done| {
+                    let rows = done.entry.records.iter().filter(|row| row.after.is_some());
+                    rows.map(|r| ((r.table.clone(), r.id), r.after.clone()))
+                        .collect::<BTreeMap<_, _>>()
+                };
+                let moved = written(a) != written(b) && !self.rows(&a.after, &b.after).is_empty();
+                if moved || a.kind != b.kind || a.entry.effects != b.entry.effects {
+                    Class::Outcome
+                } else if a
+                    .metrics
+                    .iter()
+                    .any(|(k, v)| b.metrics.get(k).is_some_and(|w| w != v))
+                {
+                    Class::Shown
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
+        };
+        let mut detail = json!({"old":old.report(),"new":new.report()});
+        if class != Class::Wording {
+            let after = |turn: &Turn, app: &App, base: &Snapshot| match turn.done() {
+                Some(done) => (done.after.clone(), done.metrics.clone()),
+                None => (base.state.clone(), app.look(base, Role::Reviewer).metrics),
+            };
+            let (left, was) = after(old, self.from, &here.old);
+            let (right, now) = after(new, self.to, &here.new);
+            detail["rows"] = json!(self.rows(&left, &right));
+            detail["metrics"] = was
+                .iter()
+                .filter_map(|(name, a)| {
+                    let b = now.get(name)?;
+                    (a != b).then(|| json!({"metric":name,"old":a,"new":b}))
+                })
+                .collect();
+        }
+        Some((class, detail))
+    }
+
+    fn act(&self, here: &Situation, act: &Move) -> (Turn, Turn) {
+        let at = self.at + here.path.len();
+        (
+            self.from.take(Side::Old, &here.old, at, act, None),
+            self.to.take(Side::New, &here.new, at, act, None),
+        )
+    }
+
+    fn views(&self, here: &Situation) -> Views {
+        let both = |app: &App, base| [Role::Reviewer, Role::Agent].map(|role| app.look(base, role));
+        Views {
+            old: both(self.from, &here.old),
+            new: both(self.to, &here.new),
+        }
+    }
+
+    /// Whether an agent's draft of this can only lead where a person's does.
+    /// That takes a draft either way, open to the same people in both.
+    fn same_draft(&self, action: &str) -> bool {
+        let find = |app: &'_ App| {
+            app.program
+                .actions
+                .get(action)
+                .map(|a| (a.proposal, a.channels.clone()))
+        };
+        let (old, new) = (find(self.from), find(self.to));
+        old == new && old.is_some_and(|(proposal, _)| proposal)
+    }
+
+    /// Everything a person or an agent could do next, likely moves first.
+    fn moves(&mut self, here: &Situation, views: &Views, reach: Reach) -> Vec<Move> {
+        let wide = reach == Reach::Wide;
+        let mut found: Vec<((bool, usize, usize), Move)> = vec![];
+        let mut seen = HashSet::new();
+        let mut human = Names::new();
+        if here.old.pending.len() == 1 || here.new.pending.len() == 1 {
+            found.push(((false, 0, 0), Move::Approve));
+        }
+        for agent in [false, true] {
+            let side = usize::from(agent);
+            let (old, new) = (&views.old[side], &views.new[side]);
+            let mut groups: BTreeMap<&str, Vec<&Choice>> = BTreeMap::new();
+            let pairs = relabelled(old, new);
+            for choice in old.choices.iter().chain(&new.choices) {
+                // The new one of a pair stands for both.
+                if pairs.iter().any(|(was, _)| std::ptr::eq(*was, choice)) {
+                    continue;
+                }
+                // An agent's draft mostly leads to what the same choice does
+                // for a person, so leave those copies for later.
+                let action = &choice.decision.action;
+                if !agent {
+                    human.insert(action.clone());
+                } else if human.contains(action)
+                    && (reach != Reach::Drafts || self.same_draft(action))
+                {
+                    continue;
+                }
+                let group = groups.entry(&choice.decision.action).or_default();
+                if !group.contains(&choice) {
+                    group.push(choice);
+                }
+            }
+            for (action, choices) in groups {
+                let quiet = !self.changes.touches(action);
+                if quiet && reach == Reach::Changed {
+                    continue;
+                }
+                // Rows in a long list mostly behave alike. Take those the
+                // code names, and different others in each situation.
+                let most = if wide { 32 } else { 12 };
+                self.tally.sampled |= choices.len() > most;
+                let stride = choices.len().div_ceil(most).max(1);
+                let skip = self.tally.situations.saturating_sub(1) % stride;
+                let named = choices.iter().filter(|choice| {
+                    let mut fixed = choice.decision.args.values().filter_map(Value::as_i64);
+                    stride > 1 && fixed.any(|value| self.near.ints.contains(&value))
+                });
+                let picked = named
+                    .take(4)
+                    .chain(choices.iter().skip(skip).step_by(stride));
+                for (index, choice) in picked.enumerate() {
+                    let options: Vec<_> = choice
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            candidates(field, &self.near, &self.far, &here.old.state, wide)
+                        })
+                        .collect();
+                    for (distance, fields) in
+                        combine(&choice.fields, &options, if wide { 120 } else { 24 })
+                    {
+                        let mut decision = choice.decision.clone();
+                        let was = pairs.iter().find(|(_, now)| std::ptr::eq(*now, *choice));
+                        let was = was.map(|(was, _)| {
+                            let mut was = was.decision.clone();
+                            was.args.extend(fields.clone());
+                            was
+                        });
+                        decision.args.extend(fields);
+                        // Say it the way the new version would hear it.
+                        if let Some((_, fitted)) = self.to.fit(new, &decision) {
+                            decision = fitted;
+                        }
+                        if seen.insert((agent, decision.clone())) {
+                            let act = Move::Choose {
+                                agent,
+                                decision,
+                                was,
+                            };
+                            found.push(((quiet, distance, index), act));
+                        }
+                    }
+                }
+            }
+        }
+        found.sort_by_key(|(order, _)| *order);
+        found.into_iter().map(|(_, act)| act).collect()
+    }
+
+    /// The situation after a decision both programs agreed on.
+    fn advance(&self, here: &Situation, act: &Move, old: &Done, new: &Done) -> Option<Situation> {
+        // A drill can only review the one draft that is waiting.
+        if old.next.pending.len() > 1 || new.next.pending.len() > 1 {
+            return None;
+        }
+        let mut next = Situation {
+            old: old.next.clone(),
+            new: new.next.clone(),
+            path: here.path.clone(),
+            writes: here.writes.clone(),
+        };
+        next.path.push(act.clone());
+        for (side, done, start) in [(false, old, &self.start.old), (true, new, &self.start.new)] {
+            if done.kind == "proposed" {
+                continue;
+            }
+            for row in &done.entry.records {
+                let Some(after) = &row.after else { continue };
+                let key = (side, row.table.clone(), row.id);
+                if start.state[&row.table]
+                    .get(&row.id)
+                    .is_some_and(|r| r.fields == *after)
+                {
+                    next.writes.remove(&key);
+                } else {
+                    next.writes.insert(key, after.clone());
+                }
+            }
+        }
+        Some(next)
+    }
+
+    /// What tells one situation from another. Two ways to the same rows and
+    /// the same waiting draft need only one look.
+    fn key(next: &Situation) -> Result<String> {
+        let pending = |side: &Snapshot| {
+            let draft = side.pending.first()?;
+            let fresh = draft.check_reads(&side.state).is_ok();
+            let by = draft.author.role;
+            Some((
+                draft.entry.call.clone(),
+                draft.entry.effects.clone(),
+                by,
+                fresh,
+            ))
+        };
+        let writes: Vec<_> = next.writes.iter().collect();
+        digest(&(writes, pending(&next.old), pending(&next.new)))
+    }
+
+    /// Judge a provisional move, opening as few pages as possible. Most moves
+    /// agree and end somewhere the search has already been.
+    fn glance(
+        &self,
+        here: &Situation,
+        act: &Move,
+        (old, new): (&Turn, &Turn),
+        seen: &mut HashSet<String>,
+    ) -> Result<Glance> {
+        let (a, b) = match (old, new) {
+            (Turn::Absent, Turn::Absent) => return Ok(Glance::Agree(None)),
+            (Turn::Refused { reason: a, .. }, Turn::Refused { reason: b, .. }) => {
+                let best = self.best.as_ref().map(|best| best.class);
+                let known = match (old.fault().is_some(), new.fault().is_some()) {
+                    (false, true) => false,
+                    (true, false) => best >= Some(Class::Repaired),
+                    _ => a == b || best.is_some(),
+                };
+                return Ok(if known {
+                    Glance::Agree(None)
+                } else {
+                    Glance::Unsure
+                });
+            }
+            (Turn::Done(a), Turn::Done(b)) => (a, b),
+            _ => return Ok(Glance::Unsure),
+        };
+        if self.compare(here, old, new).is_some() {
+            return Ok(Glance::Unsure);
+        }
+        let next = self.advance(here, act, a, b);
+        let key = match &next {
+            Some(next) => Self::key(next)?,
+            // A second draft. What it does depends only on the rows.
+            None => digest(&(
+                "aside",
+                here.writes.iter().collect::<Vec<_>>(),
+                &a.entry.call,
+                &b.entry.call,
+            ))?,
+        };
+        if !seen.insert(key) {
+            return Ok(Glance::Agree(None));
+        }
+        let numbers = |app: &App, done: &Done| {
+            let view = app.screen(&done.after, Role::Reviewer, false);
+            view.map(|view| view.metrics).ok()
+        };
+        let (Some(was), Some(now)) = (numbers(self.from, a), numbers(self.to, b)) else {
+            return Ok(Glance::Unsure);
+        };
+        let differ = was.iter().any(|(k, v)| now.get(k).is_some_and(|w| w != v));
+        Ok(if differ {
+            Glance::Unsure
+        } else {
+            Glance::Agree(next.map(Box::new))
+        })
+    }
+
+    /// Whether everyone can open the page here, on both sides. Moves are
+    /// judged on the reviewer's page alone, to keep them quick.
+    fn opens(&self, here: &Situation) -> bool {
+        [(self.from, &here.old), (self.to, &here.new)]
+            .iter()
+            .all(|(app, base)| {
+                [Role::Agent, Role::Observer]
+                    .iter()
+                    .all(|role| app.screen(&base.state, *role, false).is_ok())
+            })
+    }
+
+    /// Remember a mistake. One that both programs make is no difference, so
+    /// `compare` has nothing to say about it.
+    fn note(&mut self, side: Side, path: &[Move], halt: &Halt, was: Option<&Halt>) {
+        let (app, faults) = match side {
+            Side::Old => (self.from, &mut self.known),
+            Side::New => (self.to, &mut self.faults),
+        };
+        let fault = || Fault {
+            halt: Box::new(halt.clone()),
+            path: path.to_vec(),
+            was: was.cloned().map(Box::new),
+        };
+        let found = faults.entry(app.spot(halt)).or_insert_with(fault);
+        if path.len() < found.path.len() {
+            *found = fault();
+        }
+    }
+
+    fn notice(&mut self, here: &Situation, act: &Move, old: &Turn, new: &Turn) {
+        for (side, turn) in [(Side::Old, old), (Side::New, new)] {
+            if let Some(halt) = turn.fault() {
+                let path = [&here.path[..], std::slice::from_ref(act)].concat();
+                self.note(side, &path, halt, old.fault());
+            }
+        }
+    }
+
+    /// Walk a path until this program makes a mistake.
+    fn trip(&self, side: Side, path: &[Move]) -> Option<(usize, Box<Halt>)> {
+        let mut here = self.start.clone();
+        for (index, act) in path.iter().enumerate() {
+            let (old, new) = self.act(&here, act);
+            let turn = if side == Side::Old { &old } else { &new };
+            if let Some(halt) = turn.fault() {
+                return Some((index + 1, Box::new(halt.clone())));
+            }
+            here = self.advance(&here, act, old.done()?, new.done()?)?;
+        }
+        None
+    }
+
+    fn out_of_time(&mut self) -> bool {
+        let spent = self.began.elapsed();
+        if spent.as_secs() > self.told {
+            self.told = spent.as_secs();
+            (self.limits.tell)(self.tally.tries);
+        }
+        let late = spent >= self.until;
+        self.tally.late |= late;
+        late
+    }
+
+    fn search(&mut self, reach: Reach, tries: usize) -> Result<()> {
+        let stop = self.tally.tries + tries;
+        let mut seen = HashSet::new();
+        let mut queue = VecDeque::from([self.start.clone()]);
+        while let Some(here) = queue.pop_front() {
+            self.tally.situations += 1;
+            if !here.path.is_empty() && !self.opens(&here) {
+                // The decision that led here fails on one side, or on both.
+                for side in [Side::Old, Side::New] {
+                    if let Some((steps, halt)) = self.trip(side, &here.path) {
+                        self.note(side, &here.path[..steps], &halt, None);
+                    }
+                }
+                if let Some((case, ..)) = self.walk(&here.path, Class::Outcome) {
+                    self.best = Some(case);
+                    return Ok(());
+                }
+                continue;
+            }
+            for agent in [false, true] {
+                if self.best.is_none() {
+                    let look = Move::Look { agent };
+                    let (old, new) = self.act(&here, &look);
+                    self.notice(&here, &look, &old, &new);
+                    self.best = self.compare(&here, &old, &new).map(|(class, mut detail)| {
+                        detail["to_agent"] = json!(agent);
+                        Case {
+                            class,
+                            path: [&here.path[..], &[look]].concat(),
+                            detail,
+                        }
+                    });
+                }
+            }
+            let at = self.at + here.path.len();
+            let views = self.views(&here);
+            for act in self.moves(&here, &views, reach) {
+                if self.tally.tries >= stop || self.out_of_time() {
+                    self.tally.ran_out = true;
+                    return Ok(());
+                }
+                self.tally.tries += 1;
+                self.tally.deepest = self.tally.deepest.max(here.path.len() + 1);
+                let old = (self.from).take(Side::Old, &here.old, at, &act, Some(&views.old));
+                let new = (self.to).take(Side::New, &here.new, at, &act, Some(&views.new));
+                self.notice(&here, &act, &old, &new);
+                let deeper = here.path.len() + 1 < self.limits.steps;
+                if let Glance::Agree(next) = self.glance(&here, &act, (&old, &new), &mut seen)? {
+                    queue.extend(next.filter(|_| deeper).map(|next| *next));
+                    continue;
+                }
+                let (old, new) = self.act(&here, &act);
+                self.notice(&here, &act, &old, &new);
+                let found = self.compare(&here, &old, &new);
+                let class = found.as_ref().map(|(class, _)| *class);
+                if let Some((class, detail)) = found
+                    && self.best.as_ref().is_none_or(|best| best.class < class)
+                {
+                    let path = [&here.path[..], std::slice::from_ref(&act)].concat();
+                    self.best = Some(Case {
+                        class,
+                        path,
+                        detail,
+                    });
+                }
+                if class == Some(Class::Outcome) {
+                    return Ok(());
+                }
+                if deeper
+                    && let (Some(old), Some(new)) = (old.done(), new.done())
+                    && let Some(next) = self.advance(&here, &act, old, new)
+                {
+                    queue.push_back(next);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn settled(&self) -> bool {
+        self.best
+            .as_ref()
+            .is_some_and(|best| best.class == Class::Outcome)
+    }
+
+    /// Change one value in one row to something the changed code cares about,
+    /// and look again from there. Such a row may not be possible in practice.
+    fn suppose(&mut self, plan: &Plan) -> Result<()> {
+        let start = self.start.clone();
+        let mut fallback = None;
+        for idea in self.ideas() {
+            let Idea {
+                table,
+                id,
+                column,
+                value,
+                ..
+            } = idea;
+            let left = self.limits.tries.saturating_sub(self.tally.tries);
+            if left == 0 || self.out_of_time() {
+                break;
+            }
+            let mut state = start.old.state.clone();
+            let Some(mut record) = state[&table].get(&id).cloned() else {
+                continue;
+            };
+            let was = record.fields_mut().insert(column.clone(), value.clone());
+            if let Some(rows) = state.get_mut(&table) {
+                rows.insert_mut(id, record);
+            }
+            // A row the page cannot show is not worth looking at.
+            let next = migrate(self.from, self.to, plan, &state, None)?;
+            if self.from.screen(&state, Role::Reviewer, false).is_err()
+                || self.to.screen(&next, Role::Reviewer, false).is_err()
+            {
+                continue;
+            }
+            self.start.old.state = state;
+            self.start.new.state = next;
+            let known = self.best.take();
+            self.search(Reach::Likely, left.min(600))?;
+            let change = json!({"table":table,"id":id,"column":column,"was":was,"value":value});
+            if self.settled() {
+                self.supposing = Some(change);
+                return Ok(());
+            }
+            let case = std::mem::replace(&mut self.best, known);
+            if let Some(case) = case
+                && fallback.is_none()
+            {
+                fallback = Some((case, self.start.clone(), change));
+            }
+        }
+        self.start = start;
+        if self.best.is_none()
+            && let Some((case, start, change)) = fallback
+        {
+            self.best = Some(case);
+            self.start = start;
+            self.supposing = Some(change);
+        }
+        Ok(())
+    }
+
+    /// Values to pretend a row has, those named in the changed code first.
+    fn ideas(&self) -> Vec<Idea> {
+        let code = json!(self.changes.code).to_string();
+        let mut ideas = vec![];
+        for (table, columns) in self.shared() {
+            let rows = &self.start.old.state[table];
+            let stride = rows.size().div_ceil(8).max(1);
+            for (name, kind) in &self.from.program.tables[table] {
+                if name == "id" || !columns.contains(&name) {
+                    continue;
+                }
+                let texts = self.near.texts.iter().map(|text| json!(text));
+                let values: Vec<Value> = match kind {
+                    Kind::Int => {
+                        let near = self.near.ints.iter();
+                        near.flat_map(|n| [*n, n + 1, n - 1])
+                            .map(Value::from)
+                            .collect()
+                    }
+                    Kind::Bool => vec![json!(true), json!(false)],
+                    Kind::Text => texts.collect(),
+                    Kind::Named(_) => texts
+                        .filter(|value| kind.accepts(&self.from.program, value))
+                        .collect(),
+                    _ => continue,
+                };
+                let named = code.contains(&format!(".{name}\""));
+                for (index, (id, row)) in rows.iter().step_by(stride).enumerate() {
+                    for (distance, value) in values.iter().enumerate() {
+                        if row.fields[name] != *value {
+                            ideas.push(Idea {
+                                order: (!named, distance, index),
+                                table: table.clone(),
+                                id: *id,
+                                column: name.clone(),
+                                value: value.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        ideas.sort_by_key(|idea| idea.order);
+        ideas
+    }
+
+    /// Walk a path again. Returns the first disagreement of this class.
+    fn walk(&self, path: &[Move], class: Class) -> Option<(Case, Situation, Turn, Turn)> {
+        let mut here = self.start.clone();
+        for act in path {
+            let (old, new) = self.act(&here, act);
+            if let Some((found, detail)) = self.compare(&here, &old, &new)
+                && found == class
+            {
+                let path = [&here.path[..], std::slice::from_ref(act)].concat();
+                return Some((
+                    Case {
+                        class,
+                        path,
+                        detail,
+                    },
+                    here,
+                    old,
+                    new,
+                ));
+            }
+            here = self.advance(&here, act, old.done()?, new.done()?)?;
+        }
+        None
+    }
+
+    /// Leave out every step that does not matter.
+    fn shorten(&self, mut case: Case) -> Case {
+        let mut index = 0;
+        while index + 1 < case.path.len() {
+            let mut path = case.path.clone();
+            path.remove(index);
+            match self.walk(&path, case.class) {
+                Some((shorter, ..)) => case = shorter,
+                None => index += 1,
+            }
+        }
+        case
+    }
+
+    /// The mistakes it came across, those with the shortest way first.
+    fn mistakes(&mut self) -> Result<Vec<Value>> {
+        let known = self.known.values();
+        let known: Vec<_> = known
+            .map(|fault| self.from.cause(&fault.halt))
+            .collect::<Result<_>>()?;
+        // Somebody can edit the statement and not fix it.
+        let alike = |(a, old): &(String, Vec<(Value, Value)>), (b, new): &(String, Vec<_>)| {
+            let names = |trail: &[(Value, Value)]| {
+                let mut names: Vec<_> = trail.iter().map(|(name, _)| name.clone()).collect();
+                names.dedup();
+                names
+            };
+            a == b && names(old) == names(new)
+        };
+        let mut found = vec![];
+        for (spot, mut fault) in std::mem::take(&mut self.faults) {
+            let mut index = 0;
+            while index + 1 < fault.path.len() && self.began.elapsed() < self.until {
+                let mut path = fault.path.clone();
+                path.remove(index);
+                match self.trip(Side::New, &path) {
+                    Some((steps, halt)) if self.to.spot(&halt) == spot => {
+                        path.truncate(steps);
+                        (fault.halt, fault.path) = (halt, path);
+                    }
+                    _ => index += 1,
+                }
+            }
+            let cause = self.to.cause(&fault.halt)?;
+            let was = fault.was.map(|was| self.from.cause(&was)).transpose()?;
+            let both = known.contains(&cause) || was.is_some_and(|was| alike(&was, &cause));
+            found.push(
+                json!({"error":fault.halt.message,"place":self.to.place(&fault.halt)?,
+                "both":both && !self.alone,"steps":self.steps(&fault.path)}),
+            );
+        }
+        found.sort_by_key(|fault| fault["steps"].as_array().map(Vec::len));
+        Ok(found)
+    }
+
+    fn describe(&self, case: &Case) -> Value {
+        let mut report = json!({"class":case.class,"steps":self.steps(&case.path)});
+        for (key, value) in case.detail.as_object().into_iter().flatten() {
+            report[key] = value.clone();
+        }
+        report
+    }
+
+    fn steps(&self, path: &[Move]) -> Vec<Value> {
+        let cast = cast();
+        let mut author = None;
+        path.iter()
+            .map(|act| match act {
+                Move::Look { agent } => {
+                    let actor = if *agent { &cast.agent } else { &cast.human };
+                    json!({"actor":actor.id,"action":null})
+                }
+                Move::Choose {
+                    agent,
+                    decision,
+                    was,
+                } => {
+                    let actor = if *agent {
+                        &cast.agent.id
+                    } else {
+                        &cast.human.id
+                    };
+                    let action = self.to.program.actions.get(&decision.action);
+                    if *agent || action.is_some_and(|action| action.proposal) {
+                        author = Some((actor, decision));
+                    }
+                    let mut step =
+                        json!({"actor":actor,"action":decision.action,"args":decision.args});
+                    if let Some(was) = was {
+                        step["was"] = json!(was);
+                    }
+                    step
+                }
+                Move::Approve => {
+                    let (by, decision) =
+                        author.map_or((&cast.human.id, None), |(a, d)| (a, Some(d)));
+                    json!({"actor":cast.reviewer.id,"drafted_by":by,
+                        "action":decision.map(|d| &d.action),"args":decision.map(|d| &d.args)})
+                }
+            })
+            .collect()
+    }
+}
+
+impl Database {
+    /// Try the same decisions on both programs until they disagree. If both
+    /// are the same program, look for mistakes in it instead.
+    pub fn hunt(start: &Start<'_>, image: &Image, plan: &Plan, limits: Limits) -> Result<Value> {
+        let mut to = image.compile()?;
+        let (from, state, at) = match start {
+            Start::Seed(old) => {
+                let app = old.compile()?;
+                let state = app.seed.clone();
+                (app, state, 0)
+            }
+            Start::Session(path) => {
+                let (_, app, journal) = Self::recover(path)?;
+                let room = journal.room("main")?;
+                let at = room.revision();
+                let state = room.snapshot(at)?.state.clone();
+                (app, state, at)
+            }
+        };
+        ensure!(
+            from.program.workspace == to.program.workspace,
+            "The new program is a different app."
+        );
+        let alone = from.fingerprint == to.fingerprint;
+        plan.check(&from.program, &to.program)?;
+        to.trace = Some(Trace::watching(rules::changed_functions(&from, &to)?));
+        let era = |state| Snapshot {
+            state,
+            pending: vec![],
+            stamp: None,
+            era: 0,
+        };
+        let start_rows = migrate(&from, &to, plan, &state, None)?;
+        let changes = rules::changes(&from, &to)?;
+        let (mut near, mut far) = (Literals::default(), Literals::default());
+        near.read(&Value::Array(changes.code.clone()), false);
+        far.read(&Value::Array(rules::every_statement(&from)?), false);
+        far.read(&Value::Array(rules::every_statement(&to)?), false);
+        if alone {
+            // Nothing changed, so no statement matters more than another.
+            near.read(&Value::Array(rules::every_statement(&to)?), false);
+            near.ints.insert(0);
+        }
+        let mut hunt = Hunt {
+            from: &from,
+            to: &to,
+            start: Situation {
+                old: era(state),
+                new: era(start_rows),
+                path: vec![],
+                writes: BTreeMap::new(),
+            },
+            at,
+            limits,
+            began: Instant::now(),
+            until: limits.time,
+            told: 0,
+            changes,
+            near,
+            far,
+            tally: Tally::default(),
+            best: None,
+            supposing: None,
+            alone,
+            faults: Faults::new(),
+            known: Faults::new(),
+        };
+        // Go deep on what changed, then across the app, then try many values.
+        // Only then suppose that a row holds a value nobody has entered yet.
+        // Each takes its part of what is left, so a short one helps the rest.
+        let order = [
+            (Reach::Changed, 8),
+            (Reach::Likely, 3),
+            (Reach::Drafts, 2),
+            (Reach::Wide, 3),
+        ];
+        // One program has no changes, and nothing to suppose at the end.
+        let order = if alone { &order[1..] } else { &order[..] };
+        let whole: u32 = if alone { 8 } else { 20 };
+        // Keep some time to find the shortest way to each mistake.
+        let clock = f64::from(whole + 1);
+        let mut parts = whole;
+        for &(reach, part) in order {
+            let left = limits.tries.saturating_sub(hunt.tally.tries);
+            let share = (left * part as usize).div_ceil(parts as usize);
+            parts -= part;
+            hunt.until = limits.time.mul_f64(f64::from(whole - parts) / clock);
+            if !hunt.settled() && share > 0 {
+                hunt.search(reach, share)?;
+            }
+        }
+        let ran_out = hunt.tally.ran_out;
+        // A mistake on rows that it makes up may never happen.
+        hunt.until = limits.time.mul_f64(f64::from(whole + 1 - parts) / clock);
+        let mistakes = hunt.mistakes()?;
+        hunt.until = limits.time;
+        if !hunt.settled() && !alone {
+            hunt.suppose(plan)?;
+        }
+        let case = hunt.best.take().map(|case| hunt.shorten(case));
+        let mut report = json!({
+            "workspace":to.program.workspace, "from":from.fingerprint, "to":to.fingerprint,
+            "start":match start { Start::Seed(_) => "seed", Start::Session(_) => "session" },
+            "tried":hunt.tally.tries, "situations":hunt.tally.situations,
+            "longest_path":hunt.tally.deepest, "sampled":hunt.tally.sampled,
+            "ran_out":ran_out, "out_of_time":hunt.tally.late, "found":case.is_some(),
+            "alone":alone, "mistakes":mistakes,
+        });
+        if let Some(case) = &case {
+            report["case"] = hunt.describe(case);
+            let own_rows = match start {
+                Start::Seed(old) => old.drill_seed.is_some() || image.drill_seed.is_some(),
+                Start::Session(_) => true,
+            };
+            let case_report = &mut report["case"];
+            if let Some(change) = &hunt.supposing {
+                case_report["supposing"] = change.clone();
+                case_report["no_drill"] =
+                    json!("No row has that value yet, so no drill can start from it.");
+            } else if own_rows {
+                case_report["no_drill"] =
+                    json!("Drills start from the app's rows, and this one starts from others.");
+            } else {
+                match hunt.drill(case) {
+                    Some(drill::Proof::New(drill)) => case_report["drill"] = json!(drill),
+                    // Pasting it in does not stop the two versions differing.
+                    Some(drill::Proof::Known(title)) => case_report["covered_by"] = json!(title),
+                    None if case_report["new"]["result"] == "fails" => {
+                        case_report["no_drill"] = json!("The new version makes a mistake here.");
+                    }
+                    None => {
+                        case_report["no_drill"] = json!("A drill cannot check this difference.");
+                    }
+                }
+            }
+        }
+        if !alone && case.is_none_or(|case| case.class != Class::Outcome) {
+            report["never_reached"] = json!(rules::untested(&from, &to)?);
+        }
+        Ok(report)
+    }
+}

@@ -257,3 +257,48 @@ fn manual_replies_and_external_writes_are_outside_the_portable_host() {
     assert_eq!(done["effects"][0]["preview"], true);
     assert_eq!(done["committed"], false);
 }
+
+#[test]
+fn a_run_opens_after_its_last_write_was_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, cut) = (
+        dir.path().join("live.sqlite"),
+        dir.path().join("cut.sqlite"),
+    );
+    drop(begin(&live, SOURCE));
+    // Force an unfinished write out to the file, and keep both files as they are.
+    let writer = rusqlite::Connection::open(&live).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA cache_size=1; BEGIN IMMEDIATE; UPDATE runs SET data='{}';
+             CREATE TABLE junk(x);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200)
+             INSERT INTO junk SELECT randomblob(4000) FROM n;",
+        )
+        .unwrap();
+    let journal = |path: &std::path::Path| path.with_extension("sqlite-journal");
+    std::fs::copy(&live, &cut).unwrap();
+    std::fs::copy(journal(&live), journal(&cut)).unwrap();
+    drop(writer);
+    let runs = |path: &std::path::Path| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_frag"))
+            .args(["--app", path.to_str().unwrap(), "runs", "1"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{said}");
+        output.stdout
+    };
+    // The file alone is enough. Nobody has to find the program again.
+    assert_eq!(runs(&cut), runs(&live));
+    assert!(!journal(&cut).exists());
+
+    let other = dir.path().join("notes.sqlite");
+    std::fs::write(
+        &other,
+        "Not a database, but long enough to look like one. ".repeat(40),
+    )
+    .unwrap();
+    let error = shrapnel::store::Store::source(&other).unwrap_err();
+    assert!(format!("{error:#}").starts_with("Expected a Shrapnel SQLite workspace"));
+}

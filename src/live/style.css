@@ -12,7 +12,8 @@
 #screen .choice:disabled { opacity:.62 }
 #screen .caption { margin-top:-5px }
 #screen .heading + .caption { margin:0 }
-#refresh:not(:empty), #error:not(:empty) { margin-bottom:18px }
+#refresh:not(:empty), #error:not(:empty), #held:not(:empty), #unfinished:not(:empty) { margin-bottom:18px }
+.finish { display:flex; gap:10px; margin-top:6px }
 #error:not(:empty) { display:flex; justify-content:space-between; align-items:center; gap:8px; border-radius:12px; padding:8px 14px; font-size:14px; color:var(--red); background:#ffe9e3; overflow-wrap:anywhere }
 #sign-in { width:min(100%,408px); margin:6vh auto }
 #sign-in h1 { font-size:26px }
@@ -86,6 +87,7 @@ dd { font-size:18px; font-weight:590; margin-top:3px; letter-spacing:-.02em; whi
 .log-copy { display:grid; flex:1; gap:2px; font-size:14px; font-weight:450; min-width:0; overflow-wrap:anywhere }
 .log strong { letter-spacing:-.01em; font-weight:570 }
 .log .caption { font-size:13px }
+.log.refused { display:flex; color:var(--muted) }
 .log .icon { color:var(--muted); width:14px }
 .log:disabled .icon { visibility:hidden }
 .note { white-space:pre-wrap; font-weight:440; color:#555950 }
@@ -100,6 +102,12 @@ footer .flat { font-size:13px }
 .recording .solid { justify-content:center }
 .recording .caption:empty { display:none }
 .recording .code { display:block; margin-top:8px; padding:10px; background:var(--subtle); border-radius:8px; overflow-wrap:anywhere; user-select:all; color:var(--ink) }
+/* A packaged app has one person and a window of its own. */
+.personal .topbar, .personal .fork, .personal #reviews:not(:has(.review)) { display:none }
+.personal #rail:not(:has(.badge)), .personal:not(.past) #history { display:none }
+.personal .caption:empty { display:none }
+.personal #layout { grid-template-columns:minmax(0,1fr) }
+.personal main { max-width:760px; padding-top:24px }
 @media (hover:hover) {
   .select-wrap select:hover, .log:enabled:hover { background:#f2f3ee }
   .inbox .demo:hover { background:#8f2c0d }

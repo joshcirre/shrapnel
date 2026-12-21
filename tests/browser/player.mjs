@@ -243,3 +243,39 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   assert.equal(await team.inputValue(),'Payments');
   assert.equal(await urgent.inputValue(),'false');
 });
+
+test('a button in a standalone page keeps what you typed in another form',async t => {
+  const tmp = await mkdtemp(join(tmpdir(),'shrapnel-typed-'));
+  t.after(() => rm(tmp,{force:true,recursive:true}));
+  const raw = await readFile(playerFile(),'utf8');
+  const [wasm,path] = [join(tmp,'offline.wasm'),join(tmp,'tab.html')];
+  await writeFile(wasm,Buffer.from(raw.split('id="runtime">')[1].split('</script>')[0],'base64'));
+  execFileSync(join(root,'target/debug/frag'),['--app','examples/tab/tab.shr','pack','--wasm',wasm,'--out',path],{cwd:root});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path).href);
+  const field = name => page.getByLabel(name,{exact:true});
+  const typed = async () => [await field('What was it for?').inputValue(),await field('Dollars').inputValue()];
+  const press = name => page.getByRole('button',{name,exact:true}).click();
+  await field('Name').fill('Priya');
+  await field('What was it for?').fill('Rent');
+  await field('Dollars').fill('900');
+  await press('Add a person');
+  await press('Priya is away');
+  await page.getByRole('button',{name:'Priya is back'}).waitFor();
+  assert.equal(await field('Name').inputValue(),'');
+  assert.deepEqual(await typed(),['Rent','900']);
+  await press('Add a bill');
+  await page.getByRole('button',{name:'Split Rent'}).waitFor();
+  assert.deepEqual(await typed(),['','']);
+  // Going back fills the form with the earlier answers. They belong together.
+  await press('Rewind one checkpoint');
+  assert.deepEqual(await typed(),['Rent','900']);
+  await field('Dollars').fill('950');
+  await press('Priya is back');
+  await page.getByRole('button',{name:'Priya is away',exact:true}).waitFor();
+  assert.deepEqual(await typed(),['Rent','950']);
+  assert.match(await page.locator('#feedback').textContent(),/^Forked at checkpoint 2 · Run 02\. Review the new evidence/);
+});

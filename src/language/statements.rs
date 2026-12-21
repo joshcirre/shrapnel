@@ -7,6 +7,7 @@ impl Parser<'_> {
         let no = if !self.eat("else") {
             vec![]
         } else if self.eat("if") {
+            self.statement(self.pos - 1);
             vec![self.nested(|parser| parser.conditional(cx))?]
         } else {
             self.block(cx.program, cx.contract, Cow::Borrowed(&cx.scope))?
@@ -37,6 +38,7 @@ impl Parser<'_> {
         };
         let mut body = vec![];
         while !self.eat("}") {
+            self.statement(self.pos);
             let step = if self.eat("let") {
                 let binding = self.name()?;
                 ensure!(
@@ -103,7 +105,9 @@ impl Parser<'_> {
                         contract: c,
                         scope: Cow::Borrowed(&cx.scope),
                     };
-                    nested.bind_row(&table, &binding)?;
+                    let start = self.pos - 1;
+                    let bound = nested.bind_row(&table, &binding);
+                    bound.inspect_err(|_| self.pos = start)?;
                     Step::ForRows(binding, table, self.block(p, c, nested.scope)?)
                 } else {
                     let (items, ty) = self.infer(&cx, 0)?;
@@ -154,6 +158,11 @@ impl Parser<'_> {
                 ensure!(c.needs.contains(&name), "Must declare {name}");
                 Step::Emit(name, self.args(&cx, signature)?)
             } else {
+                ensure!(
+                    !self.next_is("=") || !cx.scope.contains_key(self.peek()),
+                    "{} keeps its first value. Store a running total in a row.",
+                    self.peek()
+                );
                 ensure!(c.returns.is_none(), "Functions cannot write tables");
                 let start = self.pos;
                 let table = self.name()?;
@@ -177,6 +186,10 @@ impl Parser<'_> {
                     &table,
                 );
                 if !insert {
+                    ensure!(
+                        !matches!(self.peek(), "delete" | "remove"),
+                        "Rows cannot be deleted. Add a Bool column that hides them."
+                    );
                     self.expect("update")?;
                 }
                 self.expect("(")?;

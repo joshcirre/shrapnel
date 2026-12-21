@@ -125,9 +125,10 @@ impl Store {
     }
 
     pub fn source(path: &Path) -> Result<String> {
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        const WRONG: &str = "Expected a Shrapnel SQLite workspace";
+        let db = crate::room::storage::look(path).context(WRONG)?;
         db.query_row("SELECT source FROM app WHERE id=1", [], |r| r.get(0))
-            .context("Expected a Shrapnel SQLite workspace")
+            .context(WRONG)
     }
 
     pub fn open(path: &Path, program: Program, seed: State, grants: Names) -> Result<Self> {

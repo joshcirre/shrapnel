@@ -1,0 +1,58 @@
+app Refunds
+
+table orders { id: Int, buyer: Text, paid: Int, refunded: Int }
+
+signal Card.refund(order: Int, dollars: Int)
+wire Card.refund = preview
+
+// A customer can bring their own answer. See northwind.shr.
+open fn needs_second(dollars: Int) -> Bool:
+    return dollars > 100
+
+pub(web) spark refund(order: Int, dollars: Int):
+    needs orders.write, Card.refund
+    let o = orders.get(order)
+    require dollars > 0 else "Refund at least one dollar."
+    require o.refunded + dollars <= o.paid else "That is more than {o.buyer} paid."
+    require not needs_second(dollars) else "A second person must approve this refund. Request it instead."
+    emit Card.refund(order, dollars)
+    orders.update(order, refunded: o.refunded + dollars)
+
+pub(web, agent) draft request(order: Int, dollars: Int):
+    needs orders.write, Card.refund
+    let o = orders.get(order)
+    require dollars > 0 else "Refund at least one dollar."
+    require o.refunded + dollars <= o.paid else "That is more than {o.buyer} paid."
+    emit Card.refund(order, dollars)
+    orders.update(order, refunded: o.refunded + dollars)
+
+open drill "A small refund goes straight through":
+    human refund(1, 40)
+    expect "Refunded" == 40
+
+drill "A large refund waits for a second person":
+    human refund(2, 180) expect blocked "A second person must approve this refund. Request it instead."
+    human request(2, 180)
+    expect pending
+    approve
+    expect "Refunded" == 180
+
+drill "Nobody gets back more than they paid":
+    human request(3, 20)
+    approve
+    human request(3, 20) expect blocked "That is more than Priya paid."
+
+page "Refunds":
+    needs orders.read
+    title "Refunds"
+    metric "Refunded" orders.sum(refunded)
+    for o in orders:
+        panel:
+            heading o.buyer
+            text "Paid ${o.paid}. Refunded ${o.refunded}."
+            form "Refund {o.buyer}" -> refund:
+                bind order = o.id
+                field dollars "Dollars" default o.paid
+            form "Request a refund for {o.buyer}" -> request:
+                bind order = o.id
+                field dollars "Dollars" default o.paid

@@ -1,6 +1,25 @@
 use super::*;
 use crate::language::ScenarioStep;
 
+/// The people in a drill. A reviewer must not be the author.
+pub(super) struct Cast {
+    pub human: Actor,
+    pub reviewer: Actor,
+    pub agent: Actor,
+}
+
+pub(super) fn cast() -> Cast {
+    let actor = |id: &str, role| Actor {
+        id: id.into(),
+        role,
+    };
+    Cast {
+        human: actor("Human", Role::Reviewer),
+        reviewer: actor("Reviewer", Role::Reviewer),
+        agent: actor("Agent", Role::Agent),
+    }
+}
+
 impl App {
     /// Each scenario starts with its own seed and takes the public decision
     /// path, including field checks, role checks, stale detection and replay.
@@ -17,6 +36,22 @@ impl App {
         self.record(title).map(|_| ())
     }
 
+    /// Run a drill as a test. It may not count on a mistake in the app. Loading
+    /// a program doesn't ask for that, so a saved session with such a drill
+    /// still opens.
+    #[cfg(feature = "native")]
+    pub fn test(&self, title: &str) -> Result<()> {
+        let journal = self.record(title)?;
+        let mut tries = journal.refusals.iter();
+        if let Some(fault) = tries.find(|tried| tried.code == refusals::FAULT) {
+            bail!(
+                "It expects {:?}. That is a mistake in the app, not a rule that blocked it.",
+                fault.reason
+            );
+        }
+        Ok(())
+    }
+
     /// Return the verified session behind a successful regression test.
     /// Rejected attempts and assertions are not committed events.
     pub fn record(&self, title: &str) -> Result<Journal> {
@@ -28,7 +63,10 @@ impl App {
         let mut journal = Journal::new(self);
         for (i, (location, step)) in steps.iter().enumerate() {
             self.run_step(&mut journal, step)
-                .with_context(|| format!("Scenario {title}, step {}", i + 1))
+                .with_context(|| {
+                    let kind = self.program.wording("Scenario", "Drill");
+                    format!("{kind} {title}, step {}", i + 1)
+                })
                 .with_context(|| location.clone())?;
         }
         journal.verify(self)?;
@@ -47,18 +85,11 @@ impl App {
             );
             Ok(&base.pending[0])
         };
-        let human = Actor {
-            id: "Human".into(),
-            role: Role::Reviewer,
-        };
-        let reviewer = Actor {
-            id: "Reviewer".into(),
-            role: Role::Reviewer,
-        };
-        let agent = Actor {
-            id: "Agent".into(),
-            role: Role::Agent,
-        };
+        let Cast {
+            human,
+            reviewer,
+            agent,
+        } = cast();
         let (actor, action) = match step {
             ScenarioStep::Choose {
                 agent: as_agent,
@@ -165,6 +196,9 @@ impl App {
                 let result = journal.dispatch(self, &reviewer, Request::Change(input), |_| {
                     bail!("Unexpected commit")
                 });
+                if let Some(refusal) = journal.refused.take() {
+                    journal.keep(self, refusal)?;
+                }
                 ensure!(
                     result.body["code"] == "stale_proposal",
                     "Expected approval to be stale"
@@ -195,6 +229,9 @@ impl App {
             action,
         };
         let result = journal.dispatch(self, actor, Request::Change(input), |_| Ok(()));
+        if let Some(refusal) = journal.refused.take() {
+            journal.keep(self, refusal)?;
+        }
         if let ScenarioStep::Choose {
             blocked: Some(reason),
             ..
@@ -210,7 +247,11 @@ impl App {
                 "Blocked decision changed the room"
             );
         } else {
-            ensure!(result.status == 200, "{}", result.body);
+            ensure!(
+                result.status == 200,
+                "{}",
+                result.body["error"].as_str().unwrap_or("This was refused.")
+            );
         }
         Ok(())
     }

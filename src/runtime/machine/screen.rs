@@ -227,13 +227,14 @@ impl<'a> Machine<'a> {
             Display::Metric(label, value, origin, tone) => {
                 let text = self.text(label, vars)?;
                 let value = self.number(value, vars)?;
-                ensure!(
-                    self.projection
-                        .metrics
-                        .insert(text.clone(), value)
-                        .is_none(),
-                    "Duplicate metric {text}"
-                );
+                if self
+                    .projection
+                    .metrics
+                    .insert(text.clone(), value)
+                    .is_some()
+                {
+                    return Err(halt::Quoting("Duplicate metric", text).into());
+                }
                 if let Some(origin) = origin {
                     let revision = self.number(origin, vars)?;
                     self.projection.revisions.insert(text.clone(), revision);
@@ -367,7 +368,7 @@ impl Program {
     /// The downloadable site is a web projection with offline copy and links.
     #[cfg(feature = "native")]
     pub fn offline_screen(&self, state: &State, grants: &Names) -> Result<Projection> {
-        self.project_target(state, grants, "web", true, true)
+        self.project_target(state, grants, "web", true, true, None)
     }
     #[cfg(feature = "sessions")]
     pub(crate) fn scenario_values(
@@ -425,16 +426,17 @@ impl Program {
         channel: &str,
         paint: bool,
     ) -> Result<Projection> {
-        self.project_target(state, grants, channel, paint, false)
+        self.project_target(state, grants, channel, paint, false, None)
     }
 
-    fn project_target(
+    pub(crate) fn project_target(
         &self,
         state: &State,
         grants: &Names,
         channel: &str,
         paint: bool,
         offline: bool,
+        trace: Option<&Trace>,
     ) -> Result<Projection> {
         let screen = self
             .screen
@@ -446,9 +448,20 @@ impl Program {
         let mut m = Machine::new(self, Cow::Borrowed(state), 0, &[], grants, channel);
         m.paint = paint;
         m.offline = offline;
-        m.block(&screen.body, &mut Locals::default())
-            .with_context(|| format!("Rendering {}", screen.title))?;
-        m.projection.validate_choices()?;
+        m.trace = trace;
+        let drawn = m.block(&screen.body, &mut Locals::default());
+        drawn
+            .with_context(|| format!("Rendering {}", screen.title))
+            .and_then(|_| m.projection.validate_choices())
+            .map_err(|error| {
+                let mut halt = Halt::from(error);
+                // A page can look at all of what it may read.
+                let tables = screen.needs.iter();
+                halt.reads = tables
+                    .filter_map(|need| Some((need.strip_suffix(".read")?.to_owned(), None)))
+                    .collect();
+                halt
+            })?;
         Ok(m.projection)
     }
 }

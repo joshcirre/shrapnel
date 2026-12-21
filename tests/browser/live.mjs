@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
@@ -293,6 +294,203 @@ test('keyed observer has no write controls, key or hidden evidence in the docume
   assert.equal(await page.getByText('Exports are failing').count(),0);
   await page.reload();
   await visible(page,'Join a shared room');
+});
+
+test('pressing a button keeps what you typed in another form, and only the form you send starts over',async t => {
+  const {url} = await start(t,{app:'examples/tab/tab.shr'});
+  const page = await (await open(t))(url);
+  const field = name => page.getByLabel(name,{exact:true});
+  const typed = async () => [await field('What was it for?').inputValue(),await field('Dollars').inputValue()];
+  await field('What was it for?').fill('Rent for May');
+  await field('Dollars').fill('900');
+  await field('Name').fill('Priya');
+  await click(page,'Add a person');
+  await page.getByRole('button',{name:'Priya is away'}).waitFor();
+  assert.equal(await field('Name').inputValue(),'');
+  assert.deepEqual(await typed(),['Rent for May','900']);
+  await click(page,'Priya is away');
+  await page.getByRole('button',{name:'Priya is back'}).waitFor();
+  assert.deepEqual(await typed(),['Rent for May','900']);
+  // The page moved on under what they typed, so it says so.
+  assert.match(await page.locator('#feedback').textContent(),/^Review the new evidence/);
+  // A copy of the room has its own page, and their text would be gone.
+  page.once('dialog',dialog => dialog.dismiss());
+  await click(page,'Fork room');
+  assert.deepEqual(await typed(),['Rent for May','900']);
+
+  // The form that was sent starts over, also after a reply that never arrived.
+  let tries = 0;
+  await page.route('**/api',async route => {
+    if (route.request().postDataJSON().op !== 'change' || tries > 1) return route.continue();
+    tries += 1;
+    assert.equal((await route.fetch()).status(),200);
+    await route.abort('failed');
+  });
+  await field('Name').fill('Tom');
+  await click(page,'Add a bill');
+  await page.getByRole('button',{name:'Recover receipt'}).waitFor();
+  await field('Dollars').fill('9000');
+  await click(page,'Recover receipt');
+  await page.getByRole('button',{name:'Split Rent for May'}).waitFor();
+  assert.deepEqual(await typed(),['','']);
+  assert.equal(await field('Name').inputValue(),'Tom');
+  assert.equal(await page.locator('.step').textContent(),'Step 03');
+});
+
+for (const [name,engine] of Object.entries({chromium,firefox,webkit})) {
+  test(name+' · somebody can type on while an earlier change is being saved',async t => {
+    const {url} = await start(t,{app:'examples/tab/tab.shr'});
+    const page = await (await open(t,engine))(url);
+    const field = name => page.getByLabel(name,{exact:true});
+    const step = async number => {
+      await page.waitForFunction(text => document.querySelector('.step').textContent === text,'Step 0' + number);
+    };
+    // Hold each reply until they have typed something more.
+    let arrive;
+    await page.route('**/api',async route => {
+      if (route.request().postDataJSON().op !== 'change') return route.continue();
+      const response = await route.fetch();
+      await new Promise(resolve => { arrive = resolve; });
+      await route.fulfill({response});
+    });
+    const meanwhile = async (act,keys,number) => {
+      arrive = undefined;
+      await act();
+      if (keys) await page.keyboard.type(keys);
+      while (!arrive) await page.waitForTimeout(10);
+      arrive();
+      await step(number);
+    };
+    await field('Name').fill('Priya');
+    await meanwhile(async () => {
+      await click(page,'Add a person');
+      await field('Dollars').click();
+    },'91',1);
+    // A digit that misses the field would press the first button instead.
+    await page.keyboard.type('12');
+    assert.equal(await field('Dollars').inputValue(),'9112');
+    await field('What was it for?').fill('Rent');
+    await field('What was it for?').evaluate(input => input.setSelectionRange(0,0));
+    // Press it without moving the cursor.
+    const away = page.getByRole('button',{name:'Priya is away'});
+    await meanwhile(() => away.evaluate(button => button.click()),'May ',2);
+    await page.keyboard.type('and June ');
+    assert.equal(await field('What was it for?').inputValue(),'May and June Rent');
+
+    // A minus sign alone has no value that could be kept. Losing it must not
+    // turn -5 into 5.
+    await field('What was it for?').fill('Refund');
+    await meanwhile(async () => {
+      await page.getByRole('button',{name:'Priya is back'}).evaluate(button => button.click());
+      await field('Dollars').fill('');
+      await field('Dollars').click();
+    },'-',3);
+    await page.keyboard.type('5');
+    assert.equal(await field('Dollars').inputValue(),'');
+    assert.equal(await field('What was it for?').inputValue(),'Refund');
+    // Back in the form that is being saved, for the next bill.
+    await field('Dollars').fill('900');
+    await meanwhile(async () => {
+      await click(page,'Add a bill');
+      await field('What was it for?').click();
+    },'',4);
+    await page.keyboard.type('12 eggs');
+    await page.waitForTimeout(300);
+    await step(4);
+  });
+
+  test(name+' · a form that was sent is not sent again by the next key',async t => {
+    const {url} = await start(t,{app:'examples/refunds/refunds.shr'});
+    const launch = await open(t,engine);
+    const [page,other] = [await launch(url),await launch(url+'?as=teammate')];
+    const dollars = page => page.getByLabel('Dollars',{exact:true});
+    const step = page => page.locator('.step').textContent();
+    const suggested = await dollars(page).first().inputValue();
+    assert.ok(Number(suggested) > 5);
+    await dollars(page).first().fill('5');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.step').textContent === 'Step 01');
+    // It suggests a value again. A second Enter would send that, and a digit
+    // would press a button.
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('12');
+    await page.waitForTimeout(400);
+    assert.equal(await step(page),'Step 01');
+
+    // Somebody selects the next value to replace it while this one is saved.
+    let arrive;
+    await page.route('**/api',async route => {
+      if (route.request().postDataJSON().op !== 'change') return route.continue();
+      const response = await route.fetch();
+      await new Promise(resolve => { arrive = resolve; });
+      await route.fulfill({response});
+    });
+    await dollars(page).first().fill('3');
+    await page.keyboard.press('Enter');
+    await dollars(page).last().press('ControlOrMeta+a');
+    const next = await dollars(page).last().inputValue();
+    while (!arrive) await page.waitForTimeout(10);
+    arrive();
+    await page.waitForFunction(() => document.querySelector('.step').textContent === 'Step 02');
+    await page.keyboard.type('6');
+    assert.equal(await dollars(page).last().inputValue(),next);
+    await page.unroute('**/api');
+
+    // Somebody about to replace a value keeps their place when others act.
+    await dollars(page).first().click();
+    await dollars(page).first().press('ControlOrMeta+a');
+    await dollars(other).last().fill('6');
+    await dollars(other).last().press('Enter');
+    await page.getByRole('button',{name:'Review changes'}).waitFor();
+    await page.keyboard.type('7');
+    assert.equal(await dollars(page).first().inputValue(),'7');
+
+    // Enter is too late when the room has moved. A second one must not send the
+    // suggestion to a page they have not read.
+    const refunds = await launch(url);
+    await dollars(refunds).first().click();
+    const before = await step(refunds);
+    await dollars(other).last().fill('2');
+    await dollars(other).last().press('Enter');
+    await refunds.getByRole('button',{name:'Review changes'}).waitFor();
+    await refunds.keyboard.press('Enter');
+    await refunds.waitForFunction(text => document.querySelector('.step').textContent !== text,before);
+    const after = await step(refunds);
+    await refunds.keyboard.press('Enter');
+    await refunds.waitForTimeout(300);
+    assert.equal(await step(refunds),after);
+  });
+}
+
+test('an entry that an update made possible is saved once',async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-finish-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const source = await readFile(join(root,'examples/tab/tab.shr'),'utf8');
+  const [insert,drills] = [/dollars: dollars, each: 0/,/^drill[^]*?(?=^page)/m];
+  const app = join(dir,'tab.shr');
+  const fixed = source.replace(drills,'');
+  await writeFile(join(dir,'tab.seed.json'),'{"people":[],"bills":[]}');
+  await writeFile(app,fixed.replace(insert,'dollars: dollars, each: dollars / bills.count()'));
+  const db = join(dir,'room.sqlite');
+  const before = await start(t,{app,db});
+  const page = await (await open(t))(before.url);
+  const field = name => page.getByLabel(name,{exact:true});
+  const typed = async () => [await field('What was it for?').inputValue(),await field('Dollars').inputValue()];
+  await field('What was it for?').fill('Rent');
+  await field('Dollars').fill('900');
+  await click(page,'Add a bill');
+  await page.getByText('a mistake in the app').first().waitFor();
+  assert.deepEqual(await typed(),['Rent','900']);
+  await before.close();
+  await writeFile(app,fixed);
+  const upgrade = (...more) => JSON.parse(execFileSync(bin,['--app',app,'upgrade',db,'--by','Ana','--json',...more]));
+  assert.ok(upgrade('--approve',upgrade().approve).applied);
+  await start(t,{db,restart:true,port:Number(new URL(before.url).port)});
+  await page.getByRole('button',{name:'Review changes'}).click({timeout:20000});
+  assert.deepEqual(await typed(),['Rent','900']);
+  await click(page,'Do it now');
+  await page.getByRole('button',{name:'Split Rent'}).waitFor();
+  assert.deepEqual(await typed(),['','']);
 });
 
 test('two identically labelled forms retain only edits for the same record', async t => {

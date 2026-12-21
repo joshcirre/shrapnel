@@ -1,6 +1,5 @@
 pub mod browser;
 mod bundle;
-pub use bundle::Bundle;
 use bundle::identifier_token;
 mod declarations;
 mod expressions;
@@ -11,10 +10,14 @@ mod scenarios;
 mod screens;
 pub use scenarios::ScenarioStep;
 mod statements;
+mod tenant;
 pub use screens::{Component, Display, Example, Screen, Tone};
+#[cfg(feature = "native")]
+pub(crate) use tenant::drill_body;
+pub use tenant::{Tenant, starter};
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -104,7 +107,7 @@ impl Parser<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Text,
     Int,
@@ -114,7 +117,7 @@ pub enum Kind {
     Vector(Box<Kind>),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Definition {
     Struct(Fields),
     Enum(Names),
@@ -146,6 +149,9 @@ type Scope = BTreeMap<String, Kind>;
 pub struct Program {
     #[serde(skip)]
     pub source: String,
+    /// Where each line came from, when more than one file made this program.
+    #[serde(skip)]
+    pub lines: Vec<(String, usize)>,
     // The source travels with a checkpoint. Its spelling is a reader
     // requirement, never part of the executable program's fingerprint.
     #[serde(skip)]
@@ -181,6 +187,10 @@ pub struct Program {
     pub examples: BTreeMap<String, Example>,
     #[serde(skip)]
     pub scenarios: BTreeMap<String, Vec<(Location, ScenarioStep)>>,
+    // What a customer's version may replace. A promise about future source,
+    // not a difference in what this program does.
+    #[serde(skip)]
+    pub open: Names,
 }
 
 #[derive(Debug, Serialize)]
@@ -433,6 +443,7 @@ fn parse(
         index.remap(locate);
     }
     program.source = source.to_owned();
+    program.lines = lines.to_vec();
     Ok(program)
 }
 
@@ -630,6 +641,15 @@ pub fn compile_file(path: &std::path::Path) -> Result<Program> {
     Bundle::read(path)?.compile()
 }
 
+/// A program with its imports expanded, and where each line came from.
+pub struct Bundle {
+    source: String,
+    lines: Vec<(String, usize)>,
+    /// Set when this is a customer's version of another app.
+    pub tenant: Option<Tenant>,
+    kind: SourceKind,
+}
+
 impl Bundle {
     /// Freeze imports and diagnostic paths together. A test fingerprint and
     /// a later compilation must see the same bytes, even during an edit.
@@ -639,9 +659,33 @@ impl Bundle {
             return Ok(Self {
                 source: include_str!(concat!(env!("OUT_DIR"), "/embedded.shr")).into(),
                 lines: vec![],
+                tenant: None,
+                kind: SourceKind::Application,
             });
         }
-        bundle::read(path)
+        let text = std::fs::read_to_string(path)?;
+        if let Some(header) = tenant::header(&text) {
+            let (_, base) = tenant::names(header).with_context(|| path.display().to_string())?;
+            let base = Self::app(&path.with_file_name(format!("{base}.shr")))
+                .with_context(|| format!("Cannot load the base app {base}.shr"))?;
+            let file = path.display().to_string();
+            let bundle = tenant::apply(&text, &file, &base)?;
+            if let Some(tenant) = &bundle.tenant {
+                tenant.no_copies().with_context(|| file)?;
+            }
+            return Ok(bundle);
+        }
+        Self::app(path)
+    }
+
+    fn app(path: &std::path::Path) -> Result<Self> {
+        let bundle::Files { source, lines } = bundle::read(path)?;
+        Ok(Self {
+            source,
+            lines,
+            tenant: None,
+            kind: SourceKind::Application,
+        })
     }
 
     pub fn source(&self) -> &str {
@@ -649,13 +693,24 @@ impl Bundle {
     }
 
     pub fn compile(&self) -> Result<Program> {
-        compile_mapped(&self.source, &self.lines, SourceKind::Application)
+        compile_mapped(&self.source, &self.lines, self.kind)
     }
 }
 
 #[cfg(feature = "native")]
 pub fn read_seed(path: &std::path::Path) -> Result<String> {
     Ok(optional_seed(path)?.unwrap_or_else(|| "{}".into()))
+}
+
+/// The rows that drills and examples begin with, when a customer's file has
+/// starting rows of its own. They were written for the base app's rows.
+#[cfg(feature = "native")]
+pub fn read_drill_seed(path: &std::path::Path) -> Result<Option<String>> {
+    let own = path.with_extension("seed.json").try_exists()?;
+    match tenant::base_path(path) {
+        Some(base) if own => Ok(Some(read_seed(&base)?)),
+        _ => Ok(None),
+    }
 }
 
 #[cfg(feature = "native")]
@@ -671,6 +726,8 @@ pub fn optional_seed(path: &std::path::Path) -> Result<Option<String>> {
     let seed = path.with_extension("seed.json");
     if seed.try_exists()? {
         Ok(Some(std::fs::read_to_string(seed)?))
+    } else if let Some(base) = tenant::base_path(path) {
+        optional_seed(&base)
     } else {
         Ok(None)
     }
