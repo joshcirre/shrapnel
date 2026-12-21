@@ -54,6 +54,7 @@ fn main() {
             fields: [("minutes".into(), json!(5 + at % 10))]
                 .into_iter()
                 .collect(),
+            offer: None,
         };
         let reply = history.dispatch(&app, &agent, request, |_| Ok(()));
         assert_eq!(reply.status, 200, "{}", reply.body);

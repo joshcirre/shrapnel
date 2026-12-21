@@ -1,0 +1,13 @@
+app Letters
+
+table letters { id: Int, text: Text, sent: Bool = false }
+
+pub(agent) draft post(id: Int):
+    needs letters.write
+    letters.update(id, sent: true)
+
+page "Letters":
+    needs letters.read
+    title "Letters"
+    for l in letters where not l.sent by id:
+        button "Post" detail l.text -> post(l.id)

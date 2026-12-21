@@ -1,0 +1,38 @@
+app LendingDesk
+
+table friends { id: Int, name: Text }
+table loans {
+    id: Int, item: Text, friend: Int
+    due: Date?, back_by: Time, note: Text?, value: Int
+}
+
+pub(web, agent) spark lend(item: Text, friend: Int, due: Date?, back_by: Time, note: Text?, value: Int):
+    needs loans.write
+    require due == none or due >= today() else "That day is over."
+    loans.insert(item: item, friend: friend, due: due, back_by: back_by, note: note, value: value)
+
+pub(web, agent) spark hand_on(id: Int, friend: Int):
+    needs loans.write
+    loans.update(id, friend: friend)
+
+pub(web, agent) spark give_back(id: Int):
+    needs loans.write
+    loans.delete(id)
+
+page "Lending desk":
+    needs loans.read, friends.read
+    title "Lent out"
+    metric "Worth out there" loans.sum(value) decimals 2
+    for loan in loans where loan.due != none and loan.due < today():
+        button "{loan.item} is back" confirm "Is it in one piece?" -> give_back(loan.id)
+    for loan in loans by item:
+        form "Hand on {loan.item}" -> hand_on:
+            bind id = loan.id
+            field friend "Who has it now" from friends show name
+    form "Lend something" -> lend:
+        field item "What"
+        field friend "Who" from friends show name
+        field due "Due back" default today() + 14
+        field back_by "Not after" default 18:00
+        field note "Note"
+        field value "Worth" decimals 2

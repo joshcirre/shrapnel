@@ -82,7 +82,9 @@ pub(super) fn create(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let metadata = path.metadata()?;
+    let metadata = path
+        .metadata()
+        .with_context(|| path.display().to_string())?;
     ensure!(
         metadata.is_file() && metadata.len() <= limit as u64,
         "Expected a regular file up to {limit} bytes"

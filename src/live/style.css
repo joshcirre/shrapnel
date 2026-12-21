@@ -1,20 +1,32 @@
 /* The room is a host shell. The screen inside uses the portable player styles. */
-[hidden] { display:none !important }
 #layout { display:grid; grid-template-columns:minmax(0,1.18fr) minmax(0,1fr); gap:24px; align-items:start }
 #layout > * { min-width:0 }
 #intro, #reviews, #screen { scroll-margin-block-start:16px }
 #screen .stack > .metric { background:transparent; padding:0 5px; align-items:center; flex-direction:row; gap:10px }
 #screen .stack > .metric .value { font-size:15px }
-#screen .panel { gap:14px }
+#screen .panel:not(.listed) { gap:14px }
 #screen .panel.interactive { gap:12px; padding:24px 26px 26px }
 #screen .interactive > .heading { font-size:24px; margin-bottom:4px }
 #screen .choice { padding:14px }
 #screen .choice:disabled { opacity:.62 }
 #screen .caption { margin-top:-5px }
-#screen .heading + .caption { margin:0 }
-#refresh:not(:empty), #error:not(:empty), #held:not(:empty), #unfinished:not(:empty) { margin-bottom:18px }
-.finish { display:flex; gap:10px; margin-top:6px }
-#error:not(:empty) { display:flex; justify-content:space-between; align-items:center; gap:8px; border-radius:12px; padding:8px 14px; font-size:14px; color:var(--red); background:#ffe9e3; overflow-wrap:anywhere }
+#screen :is(.heading + .caption, .listed > .caption) { margin-top:0 }
+#held:not(:empty) { margin-bottom:18px }
+/* One thing to act on at a time, and each stays until they did. Nothing that waits
+   can be saved before they have seen what changed. */
+#error:has(p) ~ :is(#lost,#waiting,#refresh), #lost:has(p) ~ :is(#waiting,#refresh), #waiting:has(~ #refresh p) { display:none }
+:is(#said,#error,#lost):has(p) ~ #waiting:not(:has(button)) { display:none }
+:is(#said,#error,#lost,#waiting,#refresh):has(p) ~ #unfinished { display:none }
+.offer { display:grid; gap:8px; overflow-wrap:anywhere }
+.offer + .offer { margin-top:24px }
+.finish { display:flex; flex-wrap:wrap; gap:10px; margin-top:6px }
+#error .words { color:#ffb9a6 }
+/* What they just did says something too. Both together take no more room than one. */
+#notices:has(#said p):has(:is(#error,#lost,#refresh) p,#waiting button) .words { max-height:15dvh }
+/* A quick answer comes before anybody has read this. */
+#notices:not(:has(button)) { animation:late .1s .4s backwards }
+@keyframes late { from { opacity:0 } }
+.shown:focus-within { box-shadow:0 0 0 3px #eb542c66 }
 #sign-in { width:min(100%,408px); margin:6vh auto }
 #sign-in h1 { font-size:26px }
 #connection { display:flex; align-items:center; gap:8px; font-weight:530; color:var(--muted); font-size:13px }
@@ -75,7 +87,7 @@ dd { font-size:18px; font-weight:590; margin-top:3px; letter-spacing:-.02em; whi
 .preview pre { margin-top:6px; color:var(--ink); padding:12px; border:1px solid var(--edge); border-radius:9px; overflow-wrap:anywhere }
 .actions { gap:10px }
 .actions button { flex:1 }
-.actions .solid { background:var(--green) }
+.actions .solid:not(.danger) { background:var(--green) }
 .actions .solid:disabled { background:var(--subtle); color:#686c64; box-shadow:none }
 #history { gap:12px; padding-bottom:14px }
 #history h2 { font-size:18px }
@@ -87,14 +99,18 @@ dd { font-size:18px; font-weight:590; margin-top:3px; letter-spacing:-.02em; whi
 .log-copy { display:grid; flex:1; gap:2px; font-size:14px; font-weight:450; min-width:0; overflow-wrap:anywhere }
 .log strong { letter-spacing:-.01em; font-weight:570 }
 .log .caption { font-size:13px }
+.log time { white-space:nowrap }
 .log.refused { display:flex; color:var(--muted) }
 .log .icon { color:var(--muted); width:14px }
 .log:disabled .icon { visibility:hidden }
 .note { white-space:pre-wrap; font-weight:440; color:#555950 }
 footer { margin-top:22px; border-top:1px solid var(--edge) }
 footer .flat { font-size:13px }
-.footer-tools { display:flex; align-items:center; gap:10px }
-#dialog-body .entry, .verification { padding:0 8px 8px }
+.footer-tools { display:flex; align-items:center; gap:10px; min-width:0 }
+#dialog-body .entry, .verification, .handed { padding:0 8px 8px }
+.handed, .copy-state { display:grid; gap:14px; overflow-wrap:anywhere }
+.copy-state:empty, .handed .entry-error:empty { display:none }
+.copy-state .code { user-select:all }
 .verification summary { font-size:14px; font-weight:550; cursor:pointer; padding-block:8px }
 .proof { display:grid; gap:10px; overflow-wrap:anywhere; margin-top:8px }
 .proof .code { user-select:all }
@@ -107,11 +123,32 @@ footer .flat { font-size:13px }
 .personal #rail:not(:has(.badge)), .personal:not(.past) #history { display:none }
 .personal .caption:empty { display:none }
 .personal #layout { grid-template-columns:minmax(0,1fr) }
-.personal main { max-width:760px; padding-top:24px }
+.personal main { display:flex; flex-direction:column; max-width:760px; min-height:100dvh; padding-block:24px 0 }
+.personal #workspace { display:flex; flex-direction:column; flex:1 }
+/* The bar is always at the bottom, so the way back stays in the same place and
+   doesn't move with the list that it brings something back to. What the page says
+   takes the place of “Saved”, and a long one only makes the bar grow upwards. */
+.personal footer { position:sticky; bottom:var(--keyboard, 0px); z-index:1; flex-wrap:wrap; align-items:end; gap:1px 8px; margin:auto -8px 0; padding:5px 8px; background:var(--canvas) }
+.personal #layout { margin-bottom:22px }
+.personal footer > :is(#storage,#notices) { flex:1; min-width:0; min-height:30px }
+.personal footer > #notices { position:static; max-width:none; margin:0; box-shadow:none }
+.personal footer > #notices > * { padding:0 5px 0 10px }
+.personal #notices:has(p) + #storage { display:none }
+.personal footer .flat { min-height:30px; padding-block:0 }
+.personal .footer-tools { margin:0 -8px 0 auto }
+/* “Saved” is not true yet, where that takes longer than usual. */
+.personal.saving #storage { visibility:hidden; transition:visibility 0s 1s }
+/* Each has its own half, however long the names are. */
+#ways { display:grid; grid-template-columns:1fr 1fr; min-width:0 }
+.personal #ways { flex:1 0 100%; margin-inline:-8px }
+#rail #ways { flex:0 1 390px }
+.undo { min-width:0; justify-content:flex-start; color:var(--rust) }
+.undo[aria-disabled=true] { opacity:.4; cursor:default }
+.undo-what { color:var(--muted); font-weight:450; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 @media (hover:hover) {
   .select-wrap select:hover, .log:enabled:hover { background:#f2f3ee }
   .inbox .demo:hover { background:#8f2c0d }
-  .actions .solid:enabled:hover { background:#105239 }
+  .actions .solid:not(.danger):enabled:hover { background:#105239 }
 }
 @media (min-width:801px) {
   main { padding-top:34px }
@@ -122,6 +159,8 @@ footer .flat { font-size:13px }
   .jump { display:flex; margin-left:auto }
   .jump + .fork { margin-left:0 }
   .latest { display:none }
+  #rail #ways:not([hidden]) { margin-left:auto }
+  #rail #ways:not([hidden]) ~ .jump { margin-left:0 }
   .select-wrap select { min-height:44px }
   .nav { flex-wrap:wrap; padding-block:8px }
 }
@@ -140,6 +179,10 @@ footer .flat { font-size:13px }
   #rail { gap:4px; min-height:54px; flex-wrap:wrap }
   #rail .flat { font-size:13px; gap:5px; padding-inline:7px }
   #rail .badge { display:none }
+  /* Only their icons, and a screen reader still says what they do. */
+  #rail #ways { flex:none }
+  #rail .undo { position:relative; padding-inline:13px }
+  #rail .undo span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .fork { margin-right:-5px }
   #reviews .panel { gap:13px }
   .inbox h2, .review h2 { font-size:22px }
@@ -149,6 +192,26 @@ footer .flat { font-size:13px }
   footer #storage { font-size:12px }
   footer .flat { padding:0 3px }
   footer { flex-wrap:wrap; justify-content:center }
-  footer #storage { width:100%; justify-content:center }
+  body:not(.personal) #storage { width:100%; justify-content:center }
   footer #source { margin-right:0 }
+  .personal .footer-tools { margin-right:-3px }
+  .personal #ways { margin-inline:-3px }
+}
+/* A message that doesn't fit beside them gets a line above them. In a low
+   window it would otherwise be cut off sooner. */
+@media (max-width:540px), (max-width:680px) and (max-height:500px) {
+  .personal footer > #notices { flex-basis:auto }
+  .personal footer .words { flex-basis:10ch }
+}
+@media (max-width:359px) {
+  .personal #storage .icon { display:none }
+}
+@media (pointer:coarse) {
+  .personal footer :is(.flat,#storage) { min-height:44px }
+}
+@media print {
+  #held, #layout > aside { display:none }
+  #layout, .personal :is(main,#workspace) { display:block }
+  .personal main { min-height:0 }
+  #screen .caption { margin-top:4px }
 }

@@ -52,7 +52,7 @@ Provide `{source, seed, settings}` to the adapter. Source is one trusted, self-c
 const settings={action:'hit',players:2,duration_ms:5000,min_gap_ms:125};
 ```
 
-Use an effect-free program, a page with a form, and a `pub(web, agent) spark`. This first version accepts integer fields only. Include `player: Int` and `ms: Int` in the spark and form. Use `require` for application bounds. Publish numeric scores as metrics and structured observations as evidence. The player can only submit fields the app currently offers.
+Use an effect-free program, a page with a form, and a `pub(web, agent) spark`. This first version accepts integer fields only, so a seat can't send a date. A program that asks for the date or rolls dice needs a `clock` in its settings, such as `{now:'2026-07-31T14:05:00',seed:7}`. Every seat has that same moment for the whole round. Include `player: Int` and `ms: Int` in the spark and form. Use `require` for application bounds. Publish numeric scores as metrics and structured observations as evidence. The player can only submit fields the app currently offers.
 
 A host may assign 2–8 seats. Each gets an equal share of 128 accepted inputs. Inputs have nondecreasing timestamps. Simultaneous arrivals from different seats keep their receipt order. The host accepts a maximum of 20 messages per second per seat, 768 characters per message, and 1,024 encoded bytes per accepted decision. An ordinary CLI replay validates the app's rules. Use the realtime timeline to also enforce the host's clock and per-seat policy. Keep the settings with the application release.
 

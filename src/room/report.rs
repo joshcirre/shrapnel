@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     language::{Definition, Kind},
-    runtime::{Halt, Table},
+    runtime::{HEAVY, Halt, Table, calendar, lifted, state::LAST, too_much},
 };
 use std::{
     collections::HashSet,
@@ -29,6 +29,21 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const FAITHFUL: [usize; 3] = [200, 20, 0];
 /// What is left of a report for everything besides rows and the program.
 const MARGIN: usize = 64 * 1024;
+/// How much a report can weigh in memory, where a short row takes hundreds of
+/// times its size in the file. This many are 100,000 rows or 400,000 lists.
+const MAX_WEIGHT: usize = 400_000;
+
+/// Why something that failed in an earlier version of Frag doesn't in this one.
+/// A newer runtime needs fewer steps for the same thing, or allows it.
+fn outgrown(error: &str) -> Option<&'static str> {
+    if too_much(error) {
+        return Some(
+            "This had too much to do in an earlier version of Frag. This version gets further with it.",
+        );
+    }
+    lifted(error).then_some("This stopped an earlier version of Frag, and works in this one.")
+}
+
 const EVERYONE: [Role; 3] = [Role::Reviewer, Role::Agent, Role::Observer];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +53,9 @@ pub struct Attempt {
     /// Present when the draft was fine and approving it was not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drafted_by: Option<Role>,
+    /// The moment of that draft, if the program asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafted_at: Option<Clock>,
     pub action: String,
     pub args: Row,
 }
@@ -57,6 +75,7 @@ impl Earlier {
             (_, Some(decision)) => (decision.action.as_str(), decision.args.clone()),
             (Operation::Approve { .. }, _) => ("approve", Row::new()),
             (Operation::Reject { .. }, _) => ("reject", Row::new()),
+            (Operation::Undo { .. }, _) => ("undo", Row::new()),
             _ => ("fork", Row::new()),
         };
         Self {
@@ -90,6 +109,12 @@ pub struct Report {
     /// The revision of each row that was written more than once.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub revisions: BTreeMap<String, BTreeMap<i64, i64>>,
+    /// Where a table goes on counting after its last rows were deleted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_ids: BTreeMap<String, i64>,
+    /// When it happened, for a program that asks for the date or rolls dice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
     /// How many rows of a table made no difference and stayed behind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub left_out: BTreeMap<String, usize>,
@@ -176,7 +201,10 @@ impl App {
             Some(role) => Act::Approve {
                 author: person("Author", role),
                 id: 1,
-                drafted: rows.clone(),
+                drafted: match &attempt.drafted_at {
+                    Some(clock) => rows.at(Some(clock.clone())),
+                    None => rows.clone(),
+                },
                 decision,
             },
         };
@@ -198,6 +226,7 @@ impl App {
     /// The same attempt with the same program, whatever the buttons were called.
     fn attempted_by(&self, base: &Snapshot, refusal: &Refusal) -> Result<Attempt> {
         let role = refusal.actor.role;
+        let mut drafted_at = None;
         let (decision, drafted_by) = match &refusal.request.action {
             Operation::Choose { choice, fields } => {
                 let view = self.screen(&base.state, role, false)?;
@@ -207,6 +236,7 @@ impl App {
                 let mut pending = base.pending.iter();
                 let draft = pending.find(|draft| draft.id == *proposal);
                 let draft = draft.context("That draft is gone.")?;
+                drafted_at.clone_from(&draft.entry.clock);
                 (draft.decision(), Some(draft.author.role))
             }
             _ => anyhow::bail!("Only a choice or an approval can be reported."),
@@ -214,19 +244,66 @@ impl App {
         Ok(Attempt {
             role,
             drafted_by,
+            drafted_at,
             action: decision.action,
             args: decision.args,
         })
     }
 }
 
-/// Whether two failures are the same one.
-fn same(was: &Halt, now: &Halt) -> bool {
-    (was.rule, &was.plain) == (now.rule, &now.plain) && (was.exhausted() || was.steps == now.steps)
+/// Whether two failures are the same one. One `require` can give several
+/// answers, so what a rule said counts too. `names` has the stand-in of each
+/// text in the second one. Capitals, spaces and numbers can differ.
+fn same(was: &Halt, now: &Halt, names: &BTreeMap<String, String>) -> bool {
+    let words = |text: &str| -> String {
+        let kept = text.chars().filter(|c| !c.is_whitespace());
+        kept.filter(|c| !c.is_ascii_digit()).collect()
+    };
+    let said = || {
+        let mut said = now.message.to_lowercase();
+        let mut names: Vec<_> = names.iter().collect();
+        // One of them can begin with another.
+        names.sort_by_key(|(_, mask)| std::cmp::Reverse(mask.len()));
+        for (text, mask) in names {
+            said = said.replace(&mask.to_lowercase(), &text.to_lowercase());
+        }
+        said
+    };
+    (was.rule, &was.plain) == (now.rule, &now.plain)
+        && (was.exhausted() || was.steps == now.steps)
+        && (!was.rule || words(&was.message.to_lowercase()) == words(&said()))
+}
+
+/// Tables where a new row gets the next ID, whatever rows are left.
+fn counted(app: &App) -> Result<Names> {
+    fn walk(code: &Value, found: &mut Names) {
+        let parts = match code {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(map) => {
+                let (table, values) = match (&code["Insert"], &code["Added"]) {
+                    (Value::Null, added) => (&added[1], &added[2]),
+                    (insert, _) => (&insert[0], &insert[1]),
+                };
+                let mut values = values.as_array().into_iter().flatten();
+                if let Some(table) = table.as_str()
+                    && !values.any(|value| value[0] == "id")
+                {
+                    found.insert(table.into());
+                }
+                map.values().collect()
+            }
+            _ => vec![],
+        };
+        parts.into_iter().for_each(|part| walk(part, found));
+    }
+    let mut found = Names::new();
+    walk(&Value::Array(rules::every_statement(app)?), &mut found);
+    Ok(found)
 }
 
 struct Shrink<'a> {
     app: &'a App,
+    counted: Names,
     halt: Halt,
     ahead: Ahead,
     at: usize,
@@ -236,9 +313,14 @@ struct Shrink<'a> {
 }
 
 impl Shrink<'_> {
-    fn fails(&self, rows: &State, attempt: Option<&Attempt>) -> bool {
+    fn fails(
+        &self,
+        rows: &State,
+        attempt: Option<&Attempt>,
+        names: &BTreeMap<String, String>,
+    ) -> bool {
         let now = self.app.halt(rows, self.at, attempt);
-        now.is_some_and(|now| same(&self.halt, &now))
+        now.is_some_and(|now| same(&self.halt, &now, names))
             && self.opens.iter().all(|role| self.app.opens(rows, *role))
     }
 
@@ -276,9 +358,14 @@ impl Shrink<'_> {
                 }
                 let mut less = rows.clone();
                 for (name, id) in part {
-                    less.get_mut(name).expect("own table").remove_mut(id);
+                    let table = less.get_mut(name).expect("own table");
+                    if self.counted.contains(name) {
+                        table.delete(*id);
+                    } else {
+                        table.remove_mut(id);
+                    }
                 }
-                if self.fails(&less, attempt) {
+                if self.fails(&less, attempt, &BTreeMap::new()) {
                     rows = less;
                     fewer = true;
                 }
@@ -318,6 +405,7 @@ impl<'a> Mask<'a> {
 
     fn hide(&mut self, kind: &Kind, value: &mut Value) {
         match (kind, value) {
+            (Kind::Optional(kind), value) => self.hide(kind, value),
             (Kind::Text, Value::String(text)) if !text.is_empty() && !self.own.contains(text) => {
                 let next = self.names.len() + 1;
                 let size = text.len();
@@ -385,13 +473,16 @@ impl<'a> Mask<'a> {
     fn all(&mut self, rows: &State, attempt: Option<&Attempt>) -> (State, Option<Attempt>) {
         let app = self.app;
         let mut rows = rows.clone();
-        for (name, table) in &mut rows {
+        for (name, table) in rows.iter_mut() {
             let mut next = Table::new_sync();
             for (id, record) in &*table {
                 let mut record = record.clone();
-                self.fields(name, &app.program.tables[name], record.fields_mut());
+                let mut cells = Row::from(&*record.fields);
+                self.fields(name, &app.program.tables[name], &mut cells);
+                record.fields = Arc::new(cells.into());
                 next.insert_mut(*id, record);
             }
+            next.resume(table.last());
             *table = next;
         }
         let mut attempt = attempt.cloned();
@@ -419,12 +510,19 @@ fn places(app: &App, attempt: Option<&Attempt>) -> Names {
     fn written(app: &App, kind: &Kind) -> bool {
         match kind {
             Kind::Text => true,
-            Kind::Vector(item) => written(app, item),
+            Kind::Vector(item) | Kind::Optional(item) => written(app, item),
             Kind::Named(name) => match app.program.types.get(name) {
                 Some(Definition::Struct(fields)) => fields.iter().any(|(_, k)| written(app, k)),
                 _ => false,
             },
-            _ => false,
+            Kind::Int
+            | Kind::Bool
+            | Kind::Revision
+            | Kind::Date
+            | Kind::Time
+            | Kind::DateTime
+            | Kind::Row(_)
+            | Kind::Nothing => false,
         }
     }
     let action = attempt.and_then(|attempt| {
@@ -442,12 +540,45 @@ fn places(app: &App, attempt: Option<&Attempt>) -> Names {
 
 /// Two rows can hit the same mistake, and its message can name the row.
 pub(super) fn digitless(text: &str) -> String {
-    text.chars().filter(|c| !c.is_ascii_digit()).collect()
+    let mut plain = String::new();
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        let minus = c == '-' && rest.peek().is_some_and(char::is_ascii_digit);
+        if !minus && !c.is_ascii_digit() {
+            plain.push(c);
+        }
+    }
+    plain
+}
+
+/// A number in an error can be one that somebody typed as text.
+fn numberless(text: &str) -> String {
+    let mut plain = String::new();
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            plain.push(c);
+        } else if !plain.ends_with('…') {
+            plain.push('…');
+        }
+    }
+    plain
+}
+
+fn weight(json: &[u8]) -> usize {
+    let weights = json.iter().map(|byte| match byte {
+        b'{' => 4,
+        b'[' => 1,
+        _ => 0,
+    });
+    weights.sum()
 }
 
 /// One mistake, however many people run into it with however many rows.
 fn identity(app: &str, halt: &Halt, place: &[Value]) -> Result<String> {
-    let error = digitless(&halt.plain);
+    named(app, halt, place, digitless(&halt.plain))
+}
+
+fn named(app: &str, halt: &Halt, place: &[Value], error: String) -> Result<String> {
     let spot = if halt.exhausted() {
         place.last().map(|at| (&at["in"], &Value::Null))
     } else {
@@ -473,10 +604,18 @@ fn brief(values: &Row) -> Row {
 fn listed(rows: &State) -> BTreeMap<String, Vec<Row>> {
     let full = rows.iter().filter(|(_, table)| table.size() > 0);
     full.map(|(name, table)| {
-        let rows = table.values().map(|row| row.fields.as_ref().clone());
+        let rows = table.values().map(|row| Row::from(&*row.fields));
         (name.clone(), rows.collect())
     })
     .collect()
+}
+
+/// The highest ID of every table whose last row is gone.
+fn last_ids(rows: &State) -> BTreeMap<String, i64> {
+    let tables = rows.iter();
+    tables
+        .filter_map(|(name, table)| Some((name.clone(), table.last()?)))
+        .collect()
 }
 
 fn revisions(rows: &State) -> BTreeMap<String, BTreeMap<i64, i64>> {
@@ -497,6 +636,8 @@ fn restored(
     app: &App,
     rows: &BTreeMap<String, Vec<Row>>,
     revisions: &BTreeMap<String, BTreeMap<i64, i64>>,
+    last_ids: &BTreeMap<String, i64>,
+    clock: Option<&Clock>,
 ) -> Result<State> {
     let mut state = app.program.seed(&serde_json::to_string(rows)?)?;
     for (name, later) in revisions {
@@ -512,6 +653,17 @@ fn restored(
             table.insert_mut(*id, row);
         }
     }
+    for (name, last) in last_ids {
+        ensure!(
+            Kind::Int.accepts(&app.program, &json!(last)) && *last > 0,
+            "The ID of a deleted row is out of range."
+        );
+        let table = state
+            .get_mut(name)
+            .context("A deleted row belongs to no table.")?;
+        table.resume(Some(*last));
+    }
+    state.clock = app.when(clock)?;
     Ok(state)
 }
 
@@ -526,8 +678,10 @@ impl Report {
         mut before: Vec<Earlier>,
         text: bool,
     ) -> Result<Self> {
-        let rows = restored(app, &listed(rows), &revisions(rows))
+        let (clock, limited) = (rows.clock.as_ref(), rows.limited);
+        let mut rows = restored(app, &listed(rows), &revisions(rows), &last_ids(rows), clock)
             .context("These rows cannot be reported.")?;
+        rows.limited = limited;
         let at = latest(&rows);
         let halt = app
             .halt(&rows, at, attempt.as_ref())
@@ -540,6 +694,7 @@ impl Report {
         let place = app.place(&halt)?;
         let shrink = Shrink {
             app,
+            counted: counted(app)?,
             ahead: Ahead::of(app, &halt, &place, attempt.as_ref()),
             halt,
             at,
@@ -560,14 +715,19 @@ impl Report {
         // With fewer rows there is less to do, and then a fix that only helps
         // a little would do.
         let all = shrink.halt.exhausted().then_some(usize::MAX);
-        let space = MAX_REPORT - MARGIN - serde_json::to_vec(&image)?.len();
+        let program = serde_json::to_vec(&image)?;
+        let space = MAX_REPORT - MARGIN - program.len();
+        let light = |rows: &[u8]| weight(rows) + weight(&program) + MARGIN <= MAX_WEIGHT;
         for floor in all.into_iter().chain(FAITHFUL) {
             rows = shrink.rows(rows, attempt.as_ref(), floor);
             // A stand-in can be longer than what it replaces.
             let (masked, _) = Mask::new(app, &own, &none).all(&rows, attempt.as_ref());
             let real = if text { &rows } else { &masked };
-            let size = |rows| Ok::<_, anyhow::Error>(serde_json::to_vec(&listed(rows))?.len());
-            if size(real)?.max(size(&masked)?) <= space {
+            let fits = |rows| {
+                let rows = serde_json::to_vec(&listed(rows))?;
+                Ok::<_, anyhow::Error>(rows.len() <= space && light(&rows))
+            };
+            if fits(real)? && fits(&masked)? {
                 break;
             }
         }
@@ -577,8 +737,9 @@ impl Report {
             .filter_map(|(gone, name)| (gone > 0).then_some((name, gone)))
             .collect();
         let fails = |real: &Names| {
-            let (rows, attempt) = Mask::new(app, &own, real).all(&rows, attempt.as_ref());
-            shrink.fails(&rows, attempt.as_ref())
+            let mut mask = Mask::new(app, &own, real);
+            let (rows, attempt) = mask.all(&rows, attempt.as_ref());
+            shrink.fails(&rows, attempt.as_ref(), &mask.names)
         };
         let mut real = Names::new();
         if !fails(&real) {
@@ -598,7 +759,7 @@ impl Report {
         before.iter_mut().for_each(|step| mask.earlier(step));
         let (error, values) = match app.halt(&rows, at, attempt.as_ref()).filter(|_| runs) {
             Some(halt) => (halt.message, brief(&halt.values)),
-            None => (shrink.halt.plain.clone(), Row::new()),
+            None => (numberless(&shrink.halt.plain), Row::new()),
         };
         let workspace = &app.program.workspace;
         let report = Self {
@@ -614,14 +775,17 @@ impl Report {
             before,
             rows: listed(&rows),
             revisions: revisions(&rows),
+            last_ids: last_ids(&rows),
+            clock: rows.clock.clone(),
             left_out,
             has_text: text && !real.is_empty(),
             needs_text: real.into_iter().collect(),
             replaced,
             image,
         };
+        let made = serde_json::to_vec(&report)?;
         ensure!(
-            serde_json::to_vec(&report)?.len() <= MAX_REPORT,
+            made.len() <= MAX_REPORT && weight(&made) <= MAX_WEIGHT,
             "This needs more than 4 MiB of rows to fail the same way."
         );
         Ok(report)
@@ -629,12 +793,36 @@ impl Report {
 
     pub fn read(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX_REPORT, "A report has at most 4 MiB.");
+        ensure!(
+            weight(bytes) <= MAX_WEIGHT,
+            "This report has more rows and lists than a report can have."
+        );
         let report: Self = serde_json::from_slice(bytes).context("Expected a Shrapnel report.")?;
         ensure!(
             report.format == FORMAT,
             "This report is from another version of Shrapnel."
         );
         Ok(report)
+    }
+
+    /// When it happened, if the program asks for that: `24 December 2026 at
+    /// 09:00`, and how to type it.
+    pub fn moment(&self) -> Option<(String, &str)> {
+        let now = &self.clock.as_ref()?.now;
+        let [day, time] = ["D MMMM YYYY", "HH:mm"].map(|it| calendar::format(now, it));
+        Some((
+            format!("{} at {}", day.ok()?, time.ok()?),
+            calendar::typed(now)?,
+        ))
+    }
+
+    /// Whether its program rolls dice. Only the report has the same ones.
+    pub fn rolls(&self) -> bool {
+        let program = crate::language::compile(&self.image.source);
+        let code = program
+            .ok()
+            .and_then(|program| serde_json::to_string(&program).ok());
+        code.is_some_and(|code| code.contains(r#"{"Call":["random""#))
     }
 
     /// Whether it holds everything that made this fail.
@@ -650,12 +838,15 @@ impl Report {
         if let Some(tenant) = &self.image.tenant {
             tenant.check_candidate().context(why)?;
         }
-        self.image.compile()
+        self.image.still()
     }
 
     fn rows(&self, app: &App) -> Result<State> {
-        restored(app, &self.rows, &self.revisions)
-            .context("The rows in this report do not fit its own program.")
+        let clock = self.clock.as_ref();
+        let mut rows = restored(app, &self.rows, &self.revisions, &self.last_ids, clock)
+            .context("The rows in this report do not fit its own program.")?;
+        rows.limited = true;
+        Ok(rows)
     }
 
     /// Fail again, with the program it happened in.
@@ -669,10 +860,21 @@ impl Report {
         let (outcome, halt) = self.outcome(&app, &self.rows(&app)?)?;
         let same = match &halt {
             Some(halt) => {
-                halt.rule == self.rule && identity(&self.app, halt, &app.place(halt)?)? == self.id
+                let place = app.place(halt)?;
+                // A report from before kept the minus of a number.
+                let signed = halt.plain.chars().filter(|c| !c.is_ascii_digit()).collect();
+                halt.rule == self.rule
+                    && (identity(&self.app, halt, &place)? == self.id
+                        || named(&self.app, halt, &place, signed)? == self.id)
             }
             None => false,
         };
+        if let Some(why) = outgrown(&self.error).filter(|_| !same) {
+            bail!(why);
+        }
+        // From before there were limits. Nobody knows what else is in it.
+        let heavy = halt.is_some_and(|halt| halt.message == HEAVY);
+        ensure!(same || !heavy, "This report cannot be run again. {HEAVY}");
         ensure!(
             same,
             "This report does not fail the way it says. Its program, rows or attempt were edited."
@@ -691,13 +893,17 @@ impl Report {
         // Reports can come from several versions, and each lacks something else.
         let plan = plan.needed(from, to)?;
         plan.check(&from.program, &to.program)?;
-        let rows = migrate(from, to, &plan, &self.rows(from)?, None)?;
+        let mut rows = migrate(from, to, &plan, &self.rows(from)?, None)?;
+        rows.limited = true;
         Ok((rows, plan))
     }
 
-    /// Make the same attempt with another program.
+    /// Make the same attempt with another program. A customer's part of that one
+    /// can come from the report too.
     pub fn with(&self, image: &Image, plan: &Plan) -> Result<Value> {
-        let (from, mut to) = (self.program()?, image.compile()?);
+        let (mut from, mut to) = (self.program()?, image.still()?);
+        // The fix can ask for the date where the program before it didn't.
+        to.moment = self.clock.clone().or(Some(Clock::noon()?));
         let (rows, plan) = self.moved(&from, &to, plan)?;
         to.trace = self.replaced.then(Trace::comparing);
         let (mut outcome, halt) = self.outcome(&to, &rows)?;
@@ -718,6 +924,13 @@ impl Report {
             let mut new = trace.met();
             new.retain(|text| !known.contains(text));
             outcome["compares"] = json!(new);
+            // What it goes by now and did not when it failed.
+            let taken = trace.taken();
+            from.trace = Some(Trace::comparing());
+            self.outcome(&from, &self.rows(&from)?)?;
+            let before = from.trace.as_ref().map(Trace::taken).unwrap_or_default();
+            let takes: Names = (taken.difference(&before).map(|it| it.0.into())).collect();
+            outcome["takes"] = json!(takes);
         }
         if let Some(attempt) = self
             .attempt
@@ -798,13 +1011,18 @@ impl Report {
             self.attempt.is_some(),
             "The page itself fails to open here, so there is no step before it."
         );
-        let (image, rows) = match image {
+        let (image, mut rows, last) = match image {
             Some(image) => {
-                let (rows, _) = self.moved(&self.program()?, &image.compile()?, plan)?;
-                (image, listed(&rows))
+                let (rows, _) = self.moved(&self.program()?, &image.still()?, plan)?;
+                (image, listed(&rows), last_ids(&rows))
             }
-            None => (self.image.clone(), self.rows.clone()),
+            None => (self.image.clone(), self.rows.clone(), self.last_ids.clone()),
         };
+        // A new row gets the ID it got there, also after rows were deleted.
+        for (name, last) in last {
+            let table = rows.entry(name).or_default();
+            table.push(Row::from([(LAST.to_owned(), last.into())]));
+        }
         Ok(Image {
             seed: serde_json::to_string(&rows)?,
             drill_seed: Some(image.drill_seed.unwrap_or(image.seed)),
@@ -824,19 +1042,27 @@ pub(super) struct Offer {
     /// The fields they filled in themselves.
     typed: Names,
     done: bool,
+    /// How many decisions they made since.
+    later: usize,
     /// What they entered when they did the same since, in other words.
     since: Option<Row>,
 }
+
+/// Nobody remembers what they tried longer ago than this, in decisions of their
+/// own and in days.
+pub(super) const RECENT: usize = 50;
+const RECENT_DAYS: i64 = 30;
 
 impl Offer {
     /// Somebody can also do it without being asked. If they entered something
     /// else that time, only they know whether that was the same thing.
     pub fn settle(&mut self, event: &Event) {
-        let Some(decision) = event.decision.as_ref().filter(|decision| {
-            event.actor.id == self.actor
-                && event.request.room == self.room
-                && decision.action == self.decision.action
-        }) else {
+        if event.actor.id != self.actor || event.request.room != self.room {
+            return;
+        }
+        self.later += 1;
+        let same = |decision: &&Decision| decision.action == self.decision.action;
+        let Some(decision) = event.decision.as_ref().filter(same) else {
             return;
         };
         self.done |= *decision == self.decision;
@@ -852,8 +1078,9 @@ impl Offer {
 }
 
 impl Journal {
-    /// The last attempts of one person in a room from before an update. What
-    /// the app got wrong comes first.
+    /// The last attempts of one person in a room from before an update that can
+    /// still matter to them: what the app got wrong lately, and what a rule
+    /// turned away if they tried nothing after it.
     fn earlier_tries(&self, actor: &Actor, name: &str) -> Vec<usize> {
         let Some(update) = self.upgrades.last() else {
             return vec![];
@@ -861,11 +1088,46 @@ impl Journal {
         let mine = self.refusals.iter().enumerate().rev().filter(|(_, item)| {
             item.actor == *actor && item.request.room == name && item.after <= update.after
         });
+        let mine: Vec<_> = mine.take(50).collect();
+        let last = mine.first().map(|(index, _)| *index);
         // Earlier versions didn't say whose mistake it was.
-        let (faults, rules): (Vec<_>, Vec<_>) =
-            mine.partition(|(_, item)| item.code == refusals::FAULT || item.label.is_empty());
-        let last = faults.iter().take(50).chain(rules.iter().take(50));
-        last.map(|(index, _)| *index).collect()
+        let tries = mine.into_iter().filter(|(index, item)| {
+            self.lately(item)
+                && (item.code == refusals::FAULT || item.label.is_empty() || Some(*index) == last)
+        });
+        tries.map(|(index, _)| index).collect()
+    }
+
+    /// Whether the person made this attempt in the last few weeks, if the app
+    /// asks for the date.
+    fn lately(&self, item: &Refusal) -> bool {
+        let day = |clock: &Option<Clock>| calendar::read_date(clock.as_ref()?.day());
+        match (day(&item.clock), day(&self.moment)) {
+            (Some(then), Some(now)) => now - then <= RECENT_DAYS,
+            _ => true,
+        }
+    }
+
+    /// Whether a rule turned it away, and they went on with something else after
+    /// that. `later` says if they decided anything before the update.
+    pub(super) fn left_behind(
+        &self,
+        actor: &Actor,
+        index: usize,
+        later: impl Fn(usize, usize) -> bool,
+    ) -> bool {
+        let item = &self.refusals[index];
+        let update = self.upgrades.last().map_or(0, |update| update.after);
+        let more = || {
+            self.refusals[index + 1..].iter().any(|next| {
+                next.actor == *actor
+                    && next.request.room == item.request.room
+                    && next.after <= update
+            })
+        };
+        item.code != refusals::FAULT
+            && !item.label.is_empty()
+            && (more() || later(item.after, update))
     }
 
     /// The ones nobody has looked at since the update, with the step each was
@@ -886,11 +1148,18 @@ impl Journal {
         let name = &refusal.request.room;
         let base = self.holding(name, refusal.request.at).ok()?;
         let base = base.snapshot(refusal.request.at).ok()?;
-        let attempt = self.app_at(app, base).attempted_by(base, refusal).ok()?;
+        let era = self.app_at(app, base);
+        // It can be about the day it was made on, so try it on that day.
+        let then = refusal.clock.as_ref().or(self.moment.as_ref());
+        let clock = app.when(then).ok()?.or(refusal.clock.clone());
+        let base = refusal.on(base);
+        let base = &*base.at(clock.as_ref());
+        let attempt = era.attempted_by(base, refusal).ok()?;
         if attempt.drafted_by.is_some() {
             return None;
         }
-        let then = self.modernize(app, None, base).ok()?;
+        let mut then = self.modernize(app, None, base).ok()?;
+        then.state.limited = true;
         let at = refusal.request.at;
         let next = app.run(&then.state, at, Some(&attempt)).ok()??;
         // It can go through by doing nothing, and that finishes nothing.
@@ -903,8 +1172,10 @@ impl Journal {
             args: attempt.args,
         };
         let view = app.screen(&then.state, attempt.role, false).ok()?;
-        let mut choices = view.choices.into_iter();
-        let choice = choices.find(|choice| choice.matches(&decision))?;
+        let choices = || view.choices.iter().filter(|it| it.matches(&decision));
+        // Two buttons can do the same. They pressed the one with these words.
+        let pressed = choices().find(|it| it.label == refusal.label);
+        let choice = pressed.or_else(|| choices().next())?.clone();
         Some(Offer {
             actor: refusal.actor.id.clone(),
             room: name.clone(),
@@ -912,14 +1183,21 @@ impl Journal {
             words: (choice.label, choice.detail),
             typed: choice.fields.into_iter().map(|it| it.name).collect(),
             done: false,
+            later: 0,
             since: None,
         })
     }
 
     /// What this person tried before an update, could not do, and can do now.
-    pub(super) fn unfinished(&self, app: &App, actor: &Actor, name: &str) -> Result<Vec<Value>> {
+    /// `now` has the rows of the last step.
+    pub(super) fn unfinished(
+        &self,
+        app: &App,
+        actor: &Actor,
+        name: &str,
+        now: &State,
+    ) -> Result<Vec<Value>> {
         let room = self.room(name)?;
-        let now = room.snapshot(room.revision())?;
         let mut view = None;
         let mut found: Vec<(&Decision, Value)> = vec![];
         for index in self.earlier_tries(actor, name) {
@@ -927,31 +1205,33 @@ impl Journal {
                 continue;
             };
             let decision = &offer.decision;
-            if offer.done || found.iter().any(|(known, _)| *known == decision) {
+            if offer.done
+                || offer.later > RECENT
+                || found.iter().any(|(known, _)| *known == decision)
+            {
                 continue;
             }
             if view.is_none() {
-                view = Some(app.screen(&now.state, actor.role, false)?);
+                view = Some(app.screen(now, actor.role, false)?);
             }
-            let mut choices = view.iter().flat_map(|view| &view.choices).enumerate();
-            let Some((number, choice)) = choices.find(|(_, item)| item.matches(decision)) else {
-                continue;
-            };
             // Pressing it must still do what the button said at the time. The
             // words change with the rows: the same cart can hold other things.
-            if (&offer.words.0, &offer.words.1) != (&choice.label, &choice.detail) {
+            let same = |item: &Choice| {
+                let words = (&offer.words.0, &offer.words.1) == (&item.label, &item.detail);
+                words && item.matches(decision)
+            };
+            let mut choices = view.iter().flat_map(|view| &view.choices).enumerate();
+            let Some((number, choice)) = choices.find(|(_, item)| same(item)) else {
                 continue;
-            }
+            };
             let attempt = Attempt {
                 role: actor.role,
                 drafted_by: None,
+                drafted_at: None,
                 action: decision.action.clone(),
                 args: decision.args.clone(),
             };
-            if app
-                .run(&now.state, room.revision(), Some(&attempt))
-                .is_err()
-            {
+            if app.run(now, room.revision(), Some(&attempt)).is_err() {
                 continue;
             }
             let fields = choice.fields.iter();
@@ -978,6 +1258,10 @@ impl Journal {
     ) -> Result<Report> {
         let (app, base, attempt) = self.made_on(app, number)?;
         let before = before.iter().map(Earlier::of).collect();
+        if let Some(why) = outgrown(&self.attempt(number)?.reason) {
+            let halt = app.halt(&base.state, latest(&base.state), Some(&attempt));
+            ensure!(halt.is_some(), why);
+        }
         Report::new(app, image, &base.state, Some(attempt), before, text)
     }
 
@@ -986,7 +1270,7 @@ impl Journal {
         &'a self,
         app: &'a App,
         number: usize,
-    ) -> Result<(&'a App, &'a Snapshot, Attempt)> {
+    ) -> Result<(&'a App, Cow<'a, Snapshot>, Attempt)> {
         let refusal = self.attempt(number)?;
         ensure!(
             refusal.code != "stale_proposal",
@@ -995,7 +1279,9 @@ impl Journal {
         let input = &refusal.request;
         let base = self.holding(&input.room, input.at)?.snapshot(input.at)?;
         let app = self.app_at(app, base);
-        Ok((app, base, app.attempted_by(base, refusal)?))
+        let base = refusal.on(base);
+        let attempt = app.attempted_by(&base, refusal)?;
+        Ok((app, base, attempt))
     }
 
     /// Its error and its place, without anything that came from a row.
@@ -1006,7 +1292,7 @@ impl Journal {
         let halt = halt.context("This no longer fails.")?;
         Ok(
             json!({"app":app.program.workspace,"version":app.fingerprint,
-            "action":attempt.action,"error":halt.plain,"place":app.place(&halt)?}),
+            "action":attempt.action,"error":numberless(&halt.plain),"place":app.place(&halt)?}),
         )
     }
 
@@ -1015,5 +1301,55 @@ impl Journal {
         index
             .and_then(|index| self.refusals.get(index))
             .with_context(|| format!("There is no attempt {number} in this session."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOTES: &str = r#"app Notes
+
+table notes { id: Int, text: Text }
+
+pub(web) spark double(count: Int):
+    needs notes.write
+    var text = "0123456789abcdef"
+    for i in 1 to 16:
+        text = text + text
+    var list = [text]
+    for i in 1 to count:
+        list = list + list
+    notes.insert(text: "{len(list)} texts")
+
+page "Notes":
+    needs notes.read
+    form "Double" -> double:
+        field count "Count"
+"#;
+
+    /// Sixteen million letters are nothing for a computer. Somebody who tries
+    /// more could take all its memory, and an update looks at that by itself.
+    #[test]
+    fn an_update_does_not_try_what_takes_too_much() {
+        let program = crate::language::compile(NOTES).unwrap();
+        let grants = program.grants();
+        let app = App::new(program, State::default(), grants).unwrap();
+        let person = Actor {
+            id: "Ada".into(),
+            role: Role::Reviewer,
+        };
+        let mut journal = Journal::new(&app);
+        let press = json!({"op":"change","room":"main","at":0,"id":"1",
+            "action":{"kind":"choose","choice":1,"fields":{"count":4}}});
+        let press = serde_json::from_value(press).unwrap();
+        assert_eq!(
+            journal.dispatch(&app, &person, press, |_| Ok(())).status,
+            422
+        );
+        let refusal = journal.refused.take().unwrap();
+        assert_eq!(refusal.reason, HEAVY);
+        journal.keep(&app, refusal).unwrap();
+        assert!(journal.offer(&app, 0).is_none());
     }
 }

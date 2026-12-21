@@ -1,20 +1,26 @@
 const verbs = {
   proposed:'Draft submitted', revised:'Draft revised', applied:'Change applied',
   approved:'Draft approved', rejected:'Draft returned', forked:'Room forked',
-  upgraded:'App upgraded'
+  undone:'Change undone', redone:'Change redone'
 };
 function verb(event) { return verbs[event.kind]; }
 function actionText(stamp) {
   if (['applied','forked','upgraded'].includes(stamp.kind)) return stamp.label;
+  if (stamp.kind === 'undone') return 'Undid: ' + stamp.label;
+  if (stamp.kind === 'redone') return 'Redid: ' + stamp.label;
   return verb(stamp) + (stamp.proposal ? ' · #' + stamp.proposal : '');
 }
-function shown(value) {
-  return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value);
+// `text` is how people read it, for an amount or a row of a list.
+function shown(value, text) {
+  if (text !== undefined) return text;
+  if (value === null || value === '') return 'Left empty';
+  return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d):00$/,'$1 $2');
 }
 function modal(title, ...content) {
   byId('dialog-title').textContent = title;
-  byId('dialog-body').replaceChildren(...content);
+  byId('dialog-body').replaceChildren(...content.filter(Boolean));
   dialog.showModal();
+  stir();
   dialog.querySelector('input,textarea,select')?.focus();
 }
 function promptFor({title,description,label,value,submit,perform,options}) {
@@ -53,8 +59,8 @@ function reject(review) {
     perform:reason => change({kind:'reject',proposal:review.id,reason})
   });
 }
-function fork(start = frame.at) {
-  if (!mayLeave()) return;
+async function fork(start = frame.at) {
+  if (!await mayLeave()) return;
   let id = 1;
   while (frame.rooms.some(r => r.name === 'take-' + id)) id++;
   const select = el('select');
@@ -75,9 +81,10 @@ function fork(start = frame.at) {
 function showImpact(card, review, expanded = false) {
   if (review.changes.length) {
     const box = el('div','changes',el('span','label','If approved'));
-    for (const {metric,from,to} of review.changes) {
-      box.append(el('div','delta',el('span','',metric),el('span','before',String(from ?? '—')),
-        icon('arrow'),el('span','sr-only',' changes to '),el('strong','',String(to ?? '—'))));
+    for (const {metric,from,to,decimals,unit} of review.changes) {
+      const number = value => value === null || value === undefined ? '—' : decimals || unit ? measured(value,decimals,unit) : String(value);
+      box.append(el('div','delta',el('span','',metric),el('span','before',number(from)),
+        icon('arrow'),el('span','sr-only',' changes to '),el('strong','',number(to))));
     }
     card.append(box);
   }
@@ -107,6 +114,7 @@ function reviewPanel(review) {
     el('div','row',el('span','label','Draft #' + review.id + ' · ' + review.author.id),
       el('span','badge ' + (stale ? 'danger' : 'good'),status)),
     el('h2','',localSession ? review.label : review.previews.map(e => e.effect).join(' · ') || review.label));
+  card.dataset.about = review.id;
   const comparison = stale && localSession?.comparison(review,frame.sample);
   if (comparison) card.append(...comparison);
   else {
@@ -115,7 +123,7 @@ function reviewPanel(review) {
   }
   const fields = el('dl','fields');
   for (const field of review.fields) {
-    const value = shown(field.value);
+    const value = shown(field.value,field.text);
     fields.append(el('div',value.length > 22 ? 'long' : '',el('dt','',field.label),el('dd','',value)));
   }
   if (fields.childElementCount) card.append(fields);
@@ -174,41 +182,83 @@ function inbox() {
 }
 
 // An update can make something possible that failed before. The person still
-// decides. Their rows may have moved on, and so may they.
+// decides. Their rows may have moved on, and so may they. One line says so until
+// they close it, and what they entered is behind that.
+const notNow = new Set();
+let offered;
+const offers = () => (frame.unfinished || []).filter(({number}) => !notNow.has(number));
+// The values that go with it, in the words of the page.
+function entered(item, values, say) {
+  const said = (field, value) => field.choices === undefined && !field.decimals ? shown(value,nameOf(field,value)) : reading(field,value,frame.lists);
+  return (frame.choices[item.choice - 1].fields || []).map(field => say(field.label) + said(field,values[field.name])).join(', ');
+}
+function nameOfOffer(item) {
+  const about = frame.choices[item.choice - 1].detail ?? entered(item,item.fields,() => '');
+  return '“' + cutTo(60,[item.label,about].filter(Boolean).join(' · ')) + '”';
+}
 function unfinished() {
-  byId('unfinished').replaceChildren(...(frame.unfinished || []).map(item => {
-    const why = item.fault ? ' didn’t work earlier because of a mistake in the app. That is fixed.' :
-      ' was turned away earlier. The app has changed and now allows it.';
-    const fields = frame.choices[item.choice - 1].fields || [];
-    const entry = values => fields.map(({name,label}) => label + (label.endsWith('?') ? ' ' : ': ') + shown(values[name])).join(', ');
-    const typed = entry(item.fields);
-    // The form may still hold the same entry. Once it is saved, that is done.
-    const finish = () => {
-      const form = frame.choices[item.choice - 1].form_id;
-      const same = fieldsOf(form).every(input => input.value === String(item.fields[input.dataset.field]));
-      return change({kind:'choose',choice:item.choice,fields:item.fields},undefined,undefined,same ? form : undefined);
-    };
-    return el('section','notice good',
-      el('p','text',el('strong','',item.label + (typed ? ' · ' + typed : '')),why),
-      item.since && el('p','text','You have done this since, with ' + entry(item.since) + '. Was that the same one?'),
-      el('div','finish',
-        button('solid',finish,icon('check'),item.since ? 'Do this one too' : 'Do it now'),
-        button('flat',() => attempt(async () => {
-          await api({op:'dismiss',number:item.number});
-          frame.unfinished = frame.unfinished.filter(other => other !== item);
-          unfinished();
-        }),'Don’t offer this again')));
+  const [item,...more] = offers();
+  const words = item && nameOfOffer(item) + (more.length ? ' and ' + more.length + ' more didn’t work earlier. Now they do.' :
+    item.fault ? ' didn’t work earlier because of a mistake in the app. Now it does.' : ' was turned away earlier. Now the app allows it.');
+  if (words && words !== offered) announce(words);
+  offered = words;
+  fill(byId('unfinished'),item ? [words] : [],plainButton('line',() =>
+    modal(more.length ? 'These can be done now' : 'This can be done now',...offers().map(offerOfAgain)),'Show'),closeButton(() => {
+    for (const {number} of offers()) notNow.add(number);
+    unfinished();
   }));
 }
+function offerOfAgain(item) {
+  const fields = frame.choices[item.choice - 1].fields || [];
+  const entry = values => entered(item,values,labelled);
+  // The form may still hold the same entry. Once it is saved, that is done.
+  const finish = () => {
+    dialog.close();
+    const form = choiceKeys(frame.choices)[item.choice - 1];
+    const same = fieldsOf(form).every(input => {
+      const field = fields.find(({name}) => name === input.dataset.field);
+      return input.value === typedText(field,item.fields[field.name],input.type !== 'text');
+    });
+    return change({kind:'choose',choice:item.choice,fields:item.fields},undefined,undefined,same ? form : undefined);
+  };
+  const box = el('section','offer',
+    el('p','text',el('strong','',nameOfOffer(item)),item.fault ? ' didn’t work earlier because of a mistake in the app. That is fixed.' :
+      ' was turned away earlier: ' + item.reason + ' The app has changed and now allows it.'),
+    fields.length ? el('p','text',entry(item.fields)) : undefined,
+    item.since && el('p','text','You have done this since, with ' + entry(item.since) + '. Was that the same one?'),
+    el('div','finish',
+      button('solid',finish,icon('check'),item.since ? 'Do this one too' : 'Do it now'),
+      button('flat',async () => {
+        await api({op:'dismiss',number:item.number});
+        frame.unfinished = frame.unfinished.filter(other => other !== item);
+        unfinished();
+        box.remove();
+        if (!dialog.querySelector('.offer')) dialog.close();
+      },'Don’t offer this again')));
+  return box;
+}
 
+// The same words as an app uses, without another time zone in between.
+function dated(when) {
+  const [day,time] = when.split('T');
+  const year = frame.current && frame.now?.slice(0,4) || String(new Date().getFullYear());
+  const words = new Date(day).toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'long',year:day.startsWith(year) ? undefined : 'numeric'});
+  return Object.assign(el('time','',words + ', ' + time.slice(0,5)),{dateTime:when});
+}
+// Ten lines that all say “Paid” are told apart by what stood with the button.
+function aside(item, label) {
+  const who = personal && (item.actor.id === frame.actor.id || item.kind === 'upgraded') ? '' :
+    item.actor.id + (personal ? '' : ' · ' + item.actor.role);
+  const words = [label,item.detail,item.filled,who].filter(Boolean).join(' · ');
+  return el('span','caption',words && item.when ? words + ' · ' : words,item.when && dated(item.when));
+}
 function historyPanel() {
   const section = byId('history');
-  const heading = el('div','row',el('h2','',personal ? 'History' : 'Room history'),el('span','label','Step ' + frame.at));
-  const who = actor => personal ? (actor.id === frame.actor.id ? '' : actor.id) : actor.id + ' · ' + actor.role;
+  const heading = el('div','row',el('h2','',personal ? 'History' : 'Room history'),personal ? undefined : el('span','label','Step ' + frame.at));
   const list = el('ol','history');
   const step = (at, title, detail, note) => {
     const current = at === frame.at;
-    const copy = el('span','log-copy',el('strong','',title),el('span','caption',detail));
+    const copy = el('span','log-copy',el('strong','',title),detail);
     if (note) copy.append(el('span','note',note));
     const item = button('log',() => navigate(frame.room,at), el('span','num',padded(at)),copy,icon('right'));
     if (current) { item.setAttribute('aria-current','step'); item.disabled = true; }
@@ -219,20 +269,21 @@ function historyPanel() {
   const refusals = [...frame.refused || []].reverse();
   const tried = at => {
     while (refusals.length && refusals[0].at >= at) {
-      const {actor,kind,label,reason,fault} = refusals.shift();
+      const item = refusals.shift(), {kind,label,reason,fault} = item;
       const word = fault ? 'Didn’t work · ' : kind === 'approve' ? 'Approval refused · ' : 'Refused · ';
       const copy = el('span','log-copy',el('strong','',word + label),
-        el('span','caption',who(actor)),el('span','note',reason));
+        aside(item),el('span','note',fault && tooMuch(reason) ? 'That was too much to do at once.' : reason));
       list.append(el('li','',el('div','log refused',el('span','num','––'),copy)));
     }
   };
   for (const stamp of [...frame.history].reverse()) {
     tried(stamp.at);
-    step(stamp.at,actionText(stamp),who(stamp.actor),stamp.reason);
+    const title = actionText(stamp);
+    step(stamp.at,title,aside(stamp,stamp.proposal && stamp.label),stamp.reason);
   }
   const previous = (frame.history[0]?.at || 1) - 1;
   tried(previous);
-  if (previous) step(previous,'Earlier steps','Inspect checkpoint ' + previous);
-  step(0,'Initial state',personal ? '' : 'Room opened');
+  if (previous) step(previous,'Show earlier ' + (personal ? 'changes' : 'steps'));
+  step(0,'The start',el('span','caption','Before the first change'));
   section.replaceChildren(heading,list);
 }

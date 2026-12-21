@@ -82,7 +82,7 @@ For a form, pass only the fields named in the selected choice. The interpreter s
 {"exercise":"Impact","picks":[1,1],"fields":{"accounts":2,"minutes":10,"message":"Two customers affected. Checking recovery."}}
 ```
 
-For a sequence of forms, send `submissions` instead of `fields`. Supply one object per new pick, with `{}` for a button. Send booleans as `true` or `false` and enum variants as the exact strings in `options`. When the program declares [typed evidence](../../docs/trials.md#make-another-app-testable), the tool also returns a `facts` object keyed by struct name.
+For a sequence of forms, send `submissions` instead of `fields`. Supply one object per new pick, with `{}` for a button. Send booleans as `true` or `false` and enum variants as the exact strings in `options`. Write dates and times as `2026-07-31`, `14:05` and `2026-07-31T14:05:00`. A field with `decimals` takes an amount without its point, so 12.50 is `1250`. A field with `choices` takes the `value` of one of them, and an `optional` field takes `null`. When the program declares [typed evidence](../../docs/trials.md#make-another-app-testable), the tool also returns a `facts` object keyed by struct name.
 
 Use the previous `runJson` and one new pick to continue a run after a form. Submitted text is part of the history. Keep private information out of it.
 
@@ -109,7 +109,7 @@ export const plugins = defineJuniorPlugins([
 
 Give the plugin one agent key. Configure the trusted HTTPS origin and room in the host. For a local `./frag --app tests/fixtures/fire-drill/live.shr serve --demo` demo only, pass `{url:"http://127.0.0.1:7316", demo:true}`. The server's demo participant is shared by everyone who selects that role. Use a distinct agent identity for each independent responder on a keyed host.
 
-The plugin supplies `observe`, `preview` and `propose`. Observe first, copy the returned `at` and choice number and fill the named fields. Preview shows the projected metrics and declared effect previews without changing the room. Propose with that same input to request review. Propose again with identical input after a lost response. After `stale_checkpoint`, observe the new evidence before deciding whether to submit another proposal. A human must approve or return the draft. All events are simulated.
+The plugin supplies `observe`, `preview` and `propose`. Observe first, copy the returned `at` and choice number and fill the named fields. Preview shows the projected metrics and declared effect previews without changing the room. Propose with that same input to request review. In a room with a clock every choice has an `offer`. Send it along, because the same number can stand for something else a day later. Propose again with identical input after a lost response. After `stale_checkpoint`, observe the new evidence before deciding whether to submit another proposal. A human must approve or return the draft. All events are simulated.
 
 The installer controls the destination. The tool input cannot switch rooms, choose an identity or approve. The client refuses redirects and cleartext connections outside loopback. Private result summaries include counts, checkpoints and receipt status. Review data and text still reach the model and the shared journal. Choose a deployment and model appropriate for the data.
 

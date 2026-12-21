@@ -226,6 +226,11 @@ fn malformed_layout_is_diagnosed_at_the_physical_line() {
         ),
         ("app Bad\npage \"Demo\":\n    text fn(1]", 3, "Unmatched"),
         ("app Bad\npage \"Demo\":\n    text fn(1", 3, "Unclosed"),
+        (
+            "app Bad\npage \"Demo\":\n    text \"{max(1, 7 // 2)}\"\n    metric \"Half\" max(1, 7 // 2)",
+            4,
+            "To divide, write `/`",
+        ),
     ] {
         let e = compile(source).unwrap_err();
         assert_eq!(e.downcast_ref::<Location>().unwrap().line, line, "{e:#}");

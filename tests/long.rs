@@ -8,7 +8,7 @@ use shrapnel::{
         upgrade::Plan,
     },
 };
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 const COUNTER: &str = r#"app Counter
 
@@ -68,6 +68,24 @@ fn add(db: &mut Database, room: &str, from: usize, through: usize) {
 fn total(db: &mut Database, room: &str, at: Option<usize>) -> Value {
     let view = send(db, json!({"op":"view","room":room,"at":at}), 200);
     view["metrics"]["Total"].clone()
+}
+/// What an earlier version would have saved after the first 1,000 decisions.
+fn saved_before(path: &Path, change: impl Fn(&mut serde_json::Map<String, Value>)) {
+    use sha2::{Digest, Sha256};
+    let edit = rusqlite::Connection::open(path).unwrap();
+    let query = "SELECT after,data FROM standings";
+    let (after, data): (usize, Vec<u8>) = edit
+        .query_row(query, [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    assert_eq!(after, 1000);
+    let text = miniz_oxide::inflate::decompress_to_vec(&data).unwrap();
+    let mut saved: Value = serde_json::from_slice(&text).unwrap();
+    change(saved["rooms"]["main"].as_object_mut().unwrap());
+    let data = miniz_oxide::deflate::compress_to_vec(saved.to_string().as_bytes(), 6);
+    let hash = Sha256::digest(&data);
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    edit.execute("UPDATE standings SET data=?1,hash=?2", (data, hash))
+        .unwrap();
 }
 fn sql(path: &Path, query: &str) -> i64 {
     let db = rusqlite::Connection::open(path).unwrap();
@@ -168,6 +186,93 @@ fn a_full_check_reads_what_opening_skips() {
 }
 
 #[test]
+fn a_copy_to_take_along_has_everything_and_ends_where_the_app_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let mut db = open(&path);
+    // Nobody has done anything yet.
+    Database::whole(&path).unwrap();
+    add(&mut db, "main", 0, 1200);
+    drop(db);
+    Database::whole(&path).unwrap();
+    let copies = std::cell::Cell::new(0);
+    let wrong = |edit: &str| {
+        copies.set(copies.get() + 1);
+        let copy = dir.path().join(format!("{}.sqlite", copies.get()));
+        Database::copy(&path, &copy).unwrap();
+        let db = rusqlite::Connection::open(&copy).unwrap();
+        // The lookup would notice some of these on its own.
+        db.execute_batch("DROP INDEX turns_request").unwrap();
+        db.execute_batch(edit).unwrap();
+        drop(db);
+        let found = Database::whole(&copy).err();
+        assert!(Database::verify(&copy).is_err(), "{edit}");
+        found.map(|error| format!("{error:#}")).unwrap_or_default()
+    };
+    let swap = |seq: usize, from: &str, to: &str| {
+        format!("UPDATE turns SET event=replace(event,'{from}','{to}') WHERE seq={seq}")
+    };
+    let lost = "Session journal is incomplete.";
+    for (edit, says) in [
+        // A decision from long ago is gone, or somebody can't read it.
+        ("DELETE FROM turns WHERE seq=5".into(), lost),
+        (
+            "UPDATE turns SET event='{' WHERE seq=5".into(),
+            "Invalid session event 5",
+        ),
+        (
+            swap(5, "\"seq\":5", "\"seq\":6"),
+            "Event sequence mismatch at 5",
+        ),
+        (swap(5, "main-4", "main-3"), lost),
+        // The latest ones are made again, so they have to come out the same.
+        (
+            swap(1190, "\"by\":1", "\"by\":2"),
+            "Replay diverged at event 1190",
+        ),
+        ("DELETE FROM turns WHERE seq=1200".into(), lost),
+        ("UPDATE session SET head=1199".into(), "length mismatch"),
+        (
+            "DELETE FROM turns WHERE seq>1190; UPDATE session SET head=1190".into(),
+            lost,
+        ),
+    ] {
+        let found = wrong(&edit);
+        assert!(found.contains(says), "{edit}: {found}");
+    }
+    // That an old one says something else now takes the whole check to see.
+    assert_eq!(wrong(&swap(5, "\"by\":1", "\"by\":2")), "");
+    // A page of the file that the disk lost.
+    let torn = dir.path().join("torn.sqlite");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let place = bytes.windows(9).position(|at| at == b"\"main-600").unwrap();
+    bytes[place & !4095..][..4096].fill(7);
+    std::fs::write(&torn, bytes).unwrap();
+    assert!(Database::whole(&torn).is_err());
+
+    // An estimate of its size is close to what it is.
+    let pack = |text: &[u8]| miniz_oxide::deflate::compress_to_vec(text, 6).len();
+    let edit = rusqlite::Connection::open(&path).unwrap();
+    for left in ["after>0", "after<0"] {
+        edit.execute(&format!("DELETE FROM standings WHERE NOT {left}"), [])
+            .unwrap();
+        let copy = dir
+            .path()
+            .join(format!("{}.sqlite", left.len() + copies.get()));
+        edit.execute("DROP INDEX IF EXISTS turns_request", [])
+            .unwrap();
+        Database::copy(&path, &copy).unwrap();
+        let real = pack(&std::fs::read(&copy).unwrap());
+        let guess = Database::packed(&path, pack).unwrap();
+        assert!(
+            guess < real * 3 / 2 && real < guess * 3 / 2,
+            "{guess} for {real}"
+        );
+        copies.set(copies.get() + 1);
+    }
+}
+
+#[test]
 fn a_new_version_keeps_a_long_history() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("long.sqlite");
@@ -241,7 +346,7 @@ fn wiping(works: bool) -> Image {
 }
 
 #[test]
-fn what_failed_long_ago_is_offered_once() {
+fn what_failed_is_offered_until_they_made_fifty_decisions() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("long.sqlite");
     let mut db = Database::open(&path, wiping(false)).unwrap();
@@ -333,8 +438,8 @@ fn what_failed_long_ago_is_offered_once() {
     // Looking at other steps in between makes no difference.
     send(&mut db, json!({"op":"view","at":3}), 200);
     assert_eq!(offers(&mut db), ["Wipe"]);
-    add(&mut db, 1021, 3100);
-    assert_eq!(offers(&mut db), ["Wipe"]);
+    // They made thirty of them before the update.
+    add(&mut db, 1021, 1041);
     let mut other = open();
     assert_eq!(offers(&mut other), ["Wipe"]);
     // The file still has it as an earlier version wrote it, and the program
@@ -350,15 +455,142 @@ fn what_failed_long_ago_is_offered_once() {
     std::fs::write(&torn, bytes).unwrap();
     let mut found = Database::open(&torn, wiping(true)).unwrap();
     assert_eq!(offers(&mut found), ["Wipe"]);
-    press(&mut db, 3100, "again", 200);
-    for db in [&mut db, &mut other] {
-        assert!(offers(db).is_empty());
-    }
-    // It stays done once nobody remembers doing it.
-    add(&mut db, 3101, 5300);
+    press(&mut db, 1041, "again", 200);
     for db in [&mut db, &mut other, &mut open()] {
         assert!(offers(db).is_empty());
     }
+    // One more, and it is too long ago to do without doing it.
+    add(&mut found, 1041, 1042);
+    drop(found);
+    let mut again = Database::open(&torn, wiping(true)).unwrap();
+    assert!(offers(&mut again).is_empty());
+}
+
+#[test]
+fn a_session_that_opens_from_a_standing_still_says_which_row_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let source = COUNTER.replace(
+        "form \"Add\" -> add { field id \"Counter\" field by \"How many\" }",
+        "button \"One more\" detail \"Now {counts.sum(n)}\" -> add(1, 1)",
+    );
+    let mut db = Database::open(&path, image(&source)).unwrap();
+    for at in 0..2005 {
+        let body = json!({"op":"change","room":"main","at":at,"id":format!("{at}"),
+            "action":{"kind":"choose","choice":1}});
+        send(&mut db, body, 200);
+    }
+    drop(db);
+    let edit = rusqlite::Connection::open(&path).unwrap();
+    assert!(sql(&path, "SELECT COUNT(*) FROM standings") > 0);
+    for from_the_first in [false, true] {
+        if from_the_first {
+            edit.execute("DELETE FROM standings", []).unwrap();
+        }
+        let mut db = Database::reopen(&path).unwrap();
+        let view = send(&mut db, json!({"op":"view"}), 200);
+        let history = view["history"].as_array().unwrap();
+        assert_eq!(history.len(), 20);
+        for line in history {
+            let before = line["at"].as_u64().unwrap() - 1;
+            assert_eq!(line["detail"], format!("Now {before}"), "{line}");
+        }
+    }
+}
+
+/// A page doesn't wait for words that take long to find. On a computer with a
+/// lot to do they can be there only when somebody opens the app again.
+fn in_the_end<T: PartialEq + std::fmt::Debug>(expected: &T, look: impl Fn() -> T) {
+    let found = (0..40).map(|_| look()).find(|found| found == expected);
+    assert_eq!(found.unwrap_or_else(look), *expected);
+}
+
+/// An earlier version saved where a session stood without what stood with the
+/// buttons, and nothing kept that for an attempt that a rule turned away.
+#[test]
+fn old_steps_and_attempts_say_which_row_it_was_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let source = COUNTER.replace(
+        "form \"Add\" -> add { field id \"Counter\" field by \"How many\" }",
+        "button \"One more\" detail \"Now {counts.sum(n)}\" -> add(1, 1)
+    button \"One less\" detail \"Then {counts.sum(n) - 1}\" -> add(1, 0 - 1)",
+    );
+    let press = |db: &mut Database, at: usize, choice: u8, expected: u16| {
+        let body = json!({"op":"change","room":"main","at":at,"id":format!("{at}-{choice}"),
+            "action":{"kind":"choose","choice":choice}});
+        send(db, body, expected);
+    };
+    let mut db = Database::open(&path, image(&source)).unwrap();
+    for at in 0..1030 {
+        if [3, 990, 1025].contains(&at) {
+            press(&mut db, at, 2, 422);
+        }
+        press(&mut db, at, 1, 200);
+    }
+    // How many steps don't say it, and what each attempt says.
+    let told = |db: &mut Database, at: Option<usize>| {
+        let view = send(db, json!({"op":"view","at":at}), 200);
+        let steps = view["history"].as_array().unwrap().iter();
+        let silent = steps.filter(|line| {
+            let before = line["at"].as_u64().unwrap() - 1;
+            line["detail"] != format!("Now {before}")
+        });
+        let refused = view["refused"].as_array().cloned().unwrap_or_default();
+        let shown = refused.iter().map(|item| {
+            assert_eq!(item["label"], "One less");
+            item["detail"].as_str().unwrap_or_default().to_owned()
+        });
+        (silent.count(), shown.collect::<Vec<_>>())
+    };
+    let expected = [
+        (None, "Then 1024"),
+        (Some(1005), "Then 989"),
+        (Some(1000), "Then 989"),
+        (Some(12), "Then 2"),
+    ]
+    .map(|(at, refused)| (at, (0, vec![refused.to_owned()])));
+    let brief = send(&mut db, json!({"op":"view","brief":true}), 200);
+    let db = std::cell::RefCell::new(db);
+    for (at, all) in &expected {
+        in_the_end(all, || told(&mut db.borrow_mut(), *at));
+    }
+    // The short version for an agent stays short.
+    assert_eq!(brief["refused"][0].get("detail"), None);
+    drop(db);
+
+    saved_before(&path, |room| {
+        assert_eq!(room.remove("notes").unwrap().as_array().unwrap().len(), 20);
+        room.remove("untold").unwrap();
+    });
+
+    for (at, all) in &expected {
+        in_the_end(all, || told(&mut Database::reopen(&path).unwrap(), *at));
+    }
+}
+
+/// An earlier version didn't say what was filled in either.
+#[test]
+fn old_steps_say_what_was_filled_in_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    add(&mut open(&path), "main", 0, 1010);
+    let told = || {
+        let view = send(&mut open(&path), json!({"op":"view"}), 200);
+        let lines = view["history"].as_array().unwrap().iter();
+        assert_eq!(view["undo"]["filled"], "Counter: 1 · How many: 1");
+        lines
+            .filter(|line| line["filled"] == "Counter: 1 · How many: 1")
+            .count()
+    };
+    in_the_end(&20, told);
+    saved_before(&path, |room| {
+        assert_eq!(room.remove("filled"), Some(json!(true)));
+        for note in room["notes"].as_array_mut().unwrap() {
+            assert!(note.as_object_mut().unwrap().remove("filled").is_some());
+        }
+    });
+    in_the_end(&20, told);
 }
 
 #[test]
@@ -398,6 +630,39 @@ fn a_damaged_standing_keeps_nobody_out() {
     assert_eq!(total(&mut db, "main", Some(1500)), 1500);
     add(&mut db, "main", 2010, 2012);
     assert_ne!(Database::verify(&path).unwrap(), whole);
+}
+
+/// What the disk lost here can be worked out again.
+#[test]
+fn a_copy_has_every_decision_without_the_standings_and_the_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, copy) = (dir.path().join("long.sqlite"), dir.path().join("copy"));
+    let mut db = open(&path);
+    add(&mut db, "main", 0, 1200);
+    drop(db);
+    let proof = Database::verify(&path).unwrap();
+    let size = sql(&path, "PRAGMA page_size") as usize;
+    let bytes = std::fs::read(&path).unwrap();
+    for lost in ["standings", "turns_request"] {
+        let find = format!("SELECT rootpage FROM sqlite_schema WHERE name='{lost}'");
+        let root = sql(&path, &find) as usize;
+        let mut torn = bytes.clone();
+        torn[(root - 1) * size..root * size].fill(0);
+        std::fs::write(&path, torn).unwrap();
+        Database::rescue(&path, &copy).unwrap();
+        Database::whole(&copy).unwrap();
+        assert_eq!(Database::verify(&copy).unwrap(), proof, "{lost}");
+        assert_eq!(total(&mut open(&copy), "main", None), 1200);
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    // A decision that isn't even text anymore comes along, and doesn't pass.
+    let edit = rusqlite::Connection::open(&path).unwrap();
+    let torn = "UPDATE turns SET event=CAST(x'7bff' AS TEXT) WHERE seq=5";
+    edit.execute_batch(&format!("DROP INDEX turns_request; {torn}"))
+        .unwrap();
+    Database::rescue(&path, &copy).unwrap();
+    assert!(Database::whole(&copy).is_err());
 }
 
 #[test]
@@ -568,6 +833,49 @@ fn a_long_session_can_be_downloaded_as_far_as_one_opens() {
 }
 
 #[test]
+fn slow_decisions_are_not_repeated_at_each_start() {
+    let each = "for a in counts:\n        for b in counts:\n            for c in counts:";
+    let work = format!("    var work = 0\n    {each}\n                work += a.n\n");
+    let source = COUNTER.replacen("    let c =", &(work + "    let c ="), 1);
+    let rows: Vec<Value> = (1..=30).map(|id| json!({"id":id,"n":0})).collect();
+    let mut image = image(&source);
+    image.seed = json!({ "counts": rows }).to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let mut db = Database::open(&path, image).unwrap();
+    // As many as take this computer a while. The rows of a session with only a
+    // few decisions would take more space than those do, so nothing saves them.
+    let (began, mut many) = (Instant::now(), 0);
+    while many < 12 || began.elapsed().as_millis() < 1500 {
+        send(&mut db, turn("main", many, 2), 200);
+        many += 1;
+    }
+    let digest = Database::verify(&path).unwrap()["digest"].clone();
+    let start = || {
+        let before = Instant::now();
+        let mut db = open(&path);
+        let took = before.elapsed();
+        assert_eq!(total(&mut db, "main", None), many * 2);
+        let tables = "SELECT COUNT(*) FROM sqlite_schema WHERE name='standings'";
+        assert_eq!(sql(&path, tables), 1, "{took:?}");
+        let saved = "SELECT MAX(after) FROM standings";
+        assert_eq!(sql(&path, saved), many as i64, "{took:?}");
+        took
+    };
+    let (slow, quick) = (start(), start());
+    assert!(quick * 3 < slow, "{slow:?}, then {quick:?}");
+    assert_eq!(total(&mut open(&path), "main", Some(1)), 2);
+    assert_eq!(Database::verify(&path).unwrap()["digest"], digest);
+
+    // Quick decisions don't need it.
+    let path = dir.path().join("quick.sqlite");
+    add(&mut open(&path), "main", 0, 12);
+    open(&path);
+    let tables = "SELECT COUNT(*) FROM sqlite_schema WHERE name='standings'";
+    assert_eq!(sql(&path, tables), 0);
+}
+
+#[test]
 fn saved_standings_take_no_more_space_than_the_decisions() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("long.sqlite");
@@ -614,4 +922,104 @@ fn a_session_can_be_checked_while_people_use_it() {
     let events = worker.join().unwrap().body["events"].as_u64().unwrap() as usize;
     assert!((600..=at).contains(&events), "{events} of {at}");
     assert_eq!(Database::versions(&path).unwrap().len(), 1);
+}
+
+#[test]
+fn the_step_before_an_undo_comes_back_from_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let undo = |at: usize, to: usize| json!({"op":"change","room":"main","at":at,"id":format!("undo-{at}"),"action":{"kind":"undo","to":to}});
+    let mut db = open(&path);
+    add(&mut db, "main", 0, 1000);
+    drop(db);
+    assert_eq!(sql(&path, "SELECT MAX(after) FROM standings"), 1000);
+
+    // Whoever opens it now holds one step, and goes back to the one before.
+    let mut db = open(&path);
+    let mut other = open(&path);
+    let view = send(&mut db, json!({"op":"view"}), 200);
+    assert_eq!(view["undo"]["to"], 999, "{view}");
+    send(&mut db, undo(1000, 999), 200);
+    assert_eq!(total(&mut db, "main", None), 999);
+    // The saved standing is older than the undo, so the next one who opens it
+    // needs that step too. So does who was here all along.
+    for db in [&mut other, &mut open(&path)] {
+        assert_eq!(total(db, "main", None), 999);
+        assert_eq!(total(db, "main", Some(1000)), 1000);
+        assert_eq!(send(db, undo(1000, 999), 200)["reused"], true);
+    }
+    send(&mut db, undo(1001, 1000), 200);
+    assert_eq!(total(&mut db, "main", None), 1000);
+
+    // Far behind, in the middle of what a host lets go of.
+    add(&mut db, "main", 1002, 2500);
+    send(&mut db, undo(2500, 2499), 200);
+    add(&mut db, "main", 2501, 5200);
+    assert_eq!(total(&mut db, "main", None), 5200 - 4);
+    for db in [&mut db, &mut open(&path)] {
+        assert_eq!(total(db, "main", Some(2501)), 2497);
+        assert_eq!(send(db, undo(2500, 2499), 200)["reused"], true);
+        let fork = json!({"op":"change","room":"main","at":2500,"id":"fork","action":{"kind":"fork","name":"fork"}});
+        send(db, fork, 200);
+        assert_eq!(total(db, "fork", None), 2498);
+    }
+    // All the way back, with hosts that come and go, and forward again.
+    let mut walk = |way: &str, from: usize, presses: usize| {
+        for at in from..from + presses {
+            if at % 30 == 0 {
+                db = open(&path);
+            }
+            let to = send(&mut db, json!({"op":"view"}), 200)[way]["to"]
+                .as_u64()
+                .unwrap();
+            send(&mut db, undo(at, to as usize), 200);
+        }
+        let view = send(&mut db, json!({"op":"view"}), 200);
+        (view[way].clone(), view["metrics"]["Total"].clone())
+    };
+    assert_eq!(walk("undo", 5200, 100), (Value::Null, json!(5096)));
+    assert_eq!(walk("redo", 5300, 100), (Value::Null, json!(5196)));
+    let edit = rusqlite::Connection::open(&path).unwrap();
+    edit.execute("DELETE FROM standings", []).unwrap();
+    assert_eq!(total(&mut open(&path), "main", None), 5196);
+    assert_eq!(Database::verify(&path).unwrap()["events"], 5401);
+}
+
+/// What an earlier version saved doesn't say what can be taken back. Then it
+/// starts with the decisions after that, and a check from the first step agrees.
+#[test]
+fn an_older_standing_knows_nothing_to_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let mut db = open(&path);
+    add(&mut db, "main", 0, 1000);
+    drop(db);
+    saved_before(&path, |room| {
+        let last = room["last"].as_object_mut().unwrap();
+        let way = last.remove("way").unwrap();
+        assert_eq!(way["done"].as_array().unwrap().len(), 100);
+    });
+    let mut db = open(&path);
+    let ways = |db: &mut Database| {
+        let view = send(db, json!({"op":"view"}), 200);
+        ["undo", "redo"].map(|way| view[way]["to"].as_u64())
+    };
+    let go = |db: &mut Database, at: usize, to: usize, expected: u16| {
+        let action = json!({"kind":"undo","to":to});
+        let id = format!("go-{at}-{to}");
+        let body = json!({"op":"change","room":"main","at":at,"id":id,"action":action});
+        send(db, body, expected);
+    };
+    assert_eq!(ways(&mut db), [None, None]);
+    go(&mut db, 1000, 999, 409);
+    add(&mut db, "main", 1000, 1002);
+    assert_eq!(ways(&mut db), [Some(1001), None]);
+    go(&mut db, 1002, 1001, 200);
+    go(&mut db, 1003, 1000, 200);
+    assert_eq!(ways(&mut db), [None, Some(1001)]);
+    go(&mut db, 1004, 999, 409);
+    go(&mut db, 1004, 1001, 200);
+    assert_eq!(total(&mut db, "main", None), 1001);
+    drop(db);
+    assert_eq!(Database::verify(&path).unwrap()["events"], 1005);
 }

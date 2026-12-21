@@ -1,0 +1,18 @@
+app Marks
+
+table marks { id: Int, name: Text }
+
+pub(web) spark mark(name: Text):
+    needs marks.write
+    marks.insert(name: name)
+
+page "Marks":
+    needs marks.read
+    title "Marks"
+    for mark in marks:
+        text mark.name
+    panel:
+        heading "Which one?"
+        button "Red" -> mark("red")
+        button "Green" -> mark("green")
+        button "Blue" -> mark("blue")

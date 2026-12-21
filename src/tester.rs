@@ -36,6 +36,8 @@ struct Suite {
     #[serde(skip)]
     uses_layout: bool,
     tests: Vec<Case>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 struct Inputs {
@@ -68,7 +70,8 @@ impl Inputs {
 
 fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite> {
     let program = inputs.bundle.compile()?;
-    let state = program.seed(inputs.seed.as_deref().unwrap_or("{}"))?;
+    let mut state = program.seed(inputs.seed.as_deref().unwrap_or("{}"))?;
+    state.limited = true;
     let mut grants = program.grants();
     if let Some(subset) = allow {
         ensure!(
@@ -82,6 +85,7 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
         workspace: Some(program.workspace.clone()),
         uses_layout: program.uses_layout,
         tests: vec![],
+        notes: program.notes(),
     };
     if let Some(recording) = inputs.recording {
         let check = || -> Result<()> {
@@ -99,6 +103,9 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
         let examples = program.examples.keys().cloned().collect::<Vec<_>>();
         let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
         let app = App::new(program, state, grants)?;
+        let empty = app.opens_empty();
+        let empty = empty.unwrap_or_else(|error| Some(format!("{error:#}")));
+        result.notes.extend(empty);
         for name in scenarios {
             let outcome = app.test(&name);
             let outcome = match &inputs.bundle.tenant {
@@ -171,6 +178,7 @@ pub fn run(
                 workspace: None,
                 uses_layout: false,
                 tests: vec![Case::run("check", "Load workspace", Err(error))],
+                notes: vec![],
             });
         if let (Some(cache), Some(key)) = (&mut cache, key)
             && result.tests.iter().all(|test| test.passed)
@@ -207,6 +215,9 @@ pub fn run(
             println!("{}  {}", suite.path.display(), name);
             if suite.tests.is_empty() {
                 println!("  checked  program and seed");
+            }
+            for note in &suite.notes {
+                println!("  note  {note}");
             }
             for test in &suite.tests {
                 println!(

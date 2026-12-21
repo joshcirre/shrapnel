@@ -1,5 +1,7 @@
 //! Point at changed rules that a recorded history says nothing about. A replay
 //! that finds no difference proves little if it never reached the new code.
+mod spell;
+
 use super::*;
 use crate::{
     language::{
@@ -27,19 +29,52 @@ struct Body<'a> {
 
 fn bodies(display: &Display) -> Vec<(&'static str, &[Step])> {
     match display {
-        Display::Audience(_, body) | Display::Group(_, _, body) | Display::Section(_, body) => {
-            vec![("in", body)]
-        }
-        _ => vec![],
+        Display::Audience(_, body)
+        | Display::Group(_, _, body)
+        | Display::Section(_, body)
+        | Display::Table(_, body)
+        | Display::Row(_, _, body)
+        | Display::Named(_, _, body) => vec![("in", body)],
+        Display::Copy(..)
+        | Display::Link(..)
+        | Display::Address(..)
+        | Display::Image(..)
+        | Display::Rule
+        | Display::Fact(..)
+        | Display::Evidence(..)
+        | Display::Metric(..)
+        | Display::Amount { .. }
+        | Display::Bar { .. }
+        | Display::Clip(..)
+        | Display::Button { .. }
+        | Display::Use(..) => vec![],
     }
 }
 
-fn nested(step: &Step) -> Vec<(&'static str, &[Step])> {
+/// Lines are paired with statements by their order alone, so a body that is
+/// missing here would shift every later one. A new statement has to be named.
+pub(super) fn nested(step: &Step) -> Vec<(&'static str, &[Step])> {
     match step {
         Step::If(_, yes, no) => vec![("then", yes), ("else", no)],
         Step::For(_, _, body) | Step::ForRows(_, _, body) => vec![("each", body)],
+        Step::Each(each) => vec![("each", &each.body)],
         Step::Render(display) => bodies(display),
-        _ => vec![],
+        Step::Bind(..)
+        | Step::Set(..)
+        | Step::Fail(_)
+        | Step::Return(_)
+        | Step::Break
+        | Step::Continue
+        | Step::Await(..)
+        | Step::Get(..)
+        | Step::Require(..)
+        | Step::Update(..)
+        | Step::Insert(..)
+        | Step::Added(..)
+        | Step::Delete(..)
+        | Step::Emit(..)
+        | Step::Do(_)
+        | Step::Say(_) => vec![],
     }
 }
 
@@ -48,10 +83,14 @@ fn shape(step: &Step, place: &str) -> Result<String> {
         Step::If(condition, _, _) => json!(["if", condition]),
         Step::For(name, items, _) => json!(["for", name, items]),
         Step::ForRows(name, table, _) => json!(["rows", name, table]),
+        Step::Each(it) => json!(["rows", it.name, it.table, it.filter, it.by, it.limit]),
         Step::Render(display) => match display.as_ref() {
             Display::Audience(channel, _) => json!(["audience", channel]),
             Display::Group(kind, tone, _) => json!(["group", kind, tone]),
             Display::Section(id, _) => json!(["section", id]),
+            Display::Named(kind, name, _) => json!([kind, name]),
+            Display::Table(columns, _) => json!(["table", columns]),
+            Display::Row(cells, tone, _) => json!(["row", cells, tone]),
             other => json!(other),
         },
         other => json!(other),
@@ -107,7 +146,9 @@ impl App {
                 _ => continue,
             };
             let mut rules = vec![];
+            let written = steps.len();
             flatten(body, "", 0, &mut steps.into_iter(), &mut rules)?;
+            debug_assert_eq!(rules.len(), written, "{kind} {name} has a line too many");
             let word = if program.uses_layout { layout } else { kind };
             // There is one page. A new title is not a new page.
             let key = if class == "screen" {
@@ -125,7 +166,7 @@ impl App {
     /// Where something stopped: the statement, then one line for each call
     /// that led there.
     pub(super) fn place(&self, halt: &Halt) -> Result<Vec<Value>> {
-        let mut found = self.cited(halt)?;
+        let mut found = self.cited(&halt.steps)?;
         found.dedup_by(|next, last| next["in"] == last["in"]);
         Ok(found)
     }
@@ -133,13 +174,19 @@ impl App {
     /// The code of every statement it was in. Line numbers move when somebody
     /// edits the program, so this leaves them out.
     pub(super) fn trail(&self, halt: &Halt) -> Result<Vec<(Value, Value)>> {
-        let each = self.cited(halt)?.into_iter();
+        let each = self.cited(&halt.steps)?.into_iter();
         Ok(each
             .map(|mut at| (at["in"].take(), at["code"].take()))
             .collect())
     }
 
-    fn cited(&self, halt: &Halt) -> Result<Vec<Value>> {
+    pub(super) fn cited(&self, steps: &[usize]) -> Result<Vec<Value>> {
+        let stops = self.stops(steps)?.into_iter();
+        Ok(stops.map(|(title, line)| self.cite(&title, line)).collect())
+    }
+
+    /// The same as lines of the whole program, the innermost first.
+    pub(super) fn stops(&self, steps: &[usize]) -> Result<Vec<(String, usize)>> {
         let bodies = self.bodies()?;
         let mut lines = BTreeMap::new();
         for body in bodies.values() {
@@ -147,9 +194,9 @@ impl App {
                 lines.insert(std::ptr::from_ref(rule.step) as usize, (body, rule.line));
             }
         }
-        let steps = halt.steps.iter().filter_map(|step| lines.get(step));
-        Ok(steps
-            .map(|(body, line)| self.cite(&body.title, *line))
+        let found = steps.iter().filter_map(|step| lines.get(step));
+        Ok(found
+            .map(|(body, line)| (body.title.clone(), *line))
             .collect())
     }
 
@@ -216,6 +263,7 @@ fn added(left: &[Rule<'_>], right: &[Rule<'_>]) -> Vec<usize> {
 fn condition(step: &Step) -> Option<&Expr> {
     match step {
         Step::Require(condition, _) | Step::If(condition, _, _) => Some(condition),
+        Step::Each(each) => each.filter.as_ref(),
         _ => None,
     }
 }
@@ -228,47 +276,19 @@ fn parts(condition: &Expr) -> Vec<&Expr> {
     }
 }
 
-fn spell(expr: &Expr) -> String {
-    let call = |name: &str, args: &crate::language::Assignments| {
-        let args: Vec<_> = args.iter().map(|(_, value)| spell(value)).collect();
-        format!("{name}({})", args.join(", "))
-    };
-    match expr {
-        Expr::Value(value) => value.to_string(),
-        Expr::Ref(name) => name.clone(),
-        Expr::Compare(a, equal, b) => {
-            format!(
-                "{} {} {}",
-                spell(a),
-                if *equal { "==" } else { "!=" },
-                spell(b)
-            )
-        }
-        Expr::Binary(a, op, b) => format!("{} {op} {}", spell(a), spell(b)),
-        Expr::Not(value) => format!("not {}", spell(value)),
-        Expr::Invoke(name, args) => call(name, args),
-        Expr::Logic(a, and, b) => {
-            format!(
-                "{} {} {}",
-                spell(a),
-                if *and { "and" } else { "or" },
-                spell(b)
-            )
-        }
-        Expr::Count(table, _) => format!("{table}.count(…)"),
-        Expr::Sum(table, field) => format!("{table}.sum({field})"),
-        _ => "…".into(),
-    }
-}
-
 fn one_way(step: &Step, tally: Tally) -> Option<&'static str> {
-    let refuses = matches!(step, Step::Require(..));
-    match (condition(step).is_some(), tally.runs, tally.yes, tally.no) {
-        (_, 0, _, _) => Some("never ran"),
-        (true, _, 0, _) if refuses => Some("always refused"),
-        (true, _, _, 0) if refuses => Some("never refused anyone"),
-        (true, _, 0, _) => Some("always false"),
-        (true, _, _, 0) => Some("always true"),
+    if tally.runs == 0 {
+        return Some("never ran");
+    }
+    condition(step)?;
+    let (no, yes) = match step {
+        Step::Require(..) => ("always refused", "never refused anyone"),
+        Step::Each(_) => ("never found a row", "never left a row out"),
+        _ => ("always false", "always true"),
+    };
+    match (tally.yes, tally.no) {
+        (0, _) => Some(no),
+        (_, 0) => Some(yes),
         _ => None,
     }
 }
@@ -294,7 +314,7 @@ impl Changes {
     }
 }
 
-fn calls(code: &Value, found: &mut Names) {
+pub(super) fn calls(code: &Value, found: &mut Names) {
     match code {
         Value::Array(items) => items.iter().for_each(|item| calls(item, found)),
         Value::Object(map) => {
@@ -370,9 +390,17 @@ pub(super) fn changes(from: &App, to: &App) -> Result<Changes> {
 }
 
 /// Functions in both programs whose body changed. Their inputs and result must
-/// match, so that one set of recorded arguments can be put to both.
+/// match, so that one set of recorded arguments can be put to both. The rows
+/// are those of the new program, so the old one has to find its columns there.
 pub(super) fn changed_functions(from: &App, to: &App) -> Result<Names> {
     let (old, new) = (from.bodies()?, to.bodies()?);
+    let reads = |need: &String| {
+        let table = need.split('.').next().unwrap_or_default();
+        let now = to.program.tables.get(table);
+        let was = from.program.tables.get(table).into_iter().flatten();
+        was.into_iter()
+            .all(|it| now.is_some_and(|now| now.contains(it)))
+    };
     Ok(new
         .iter()
         .filter(|((class, name), body)| {
@@ -382,11 +410,21 @@ pub(super) fn changed_functions(from: &App, to: &App) -> Result<Names> {
                     .is_some_and(|before| !same(before, body))
                 && {
                     let (a, b) = (&from.program.functions[name], &to.program.functions[name]);
-                    a.params == b.params && a.output == b.output
+                    a.params == b.params && a.output == b.output && a.needs.iter().all(reads)
                 }
         })
         .map(|((_, name), _)| name.clone())
         .collect())
+}
+
+/// Whether a function left the same rows behind in both programs.
+fn alike(a: &State, b: &State) -> bool {
+    let same = |a: &Table, b: &Table| {
+        let mut both = a.values().zip(b.values());
+        a.ptr_eq(b) || a.size() == b.size() && both.all(|(a, b)| a.fields == b.fields)
+    };
+    let mut tables = a.iter();
+    tables.all(|(name, rows)| b.get(name).is_some_and(|other| same(rows, other)))
 }
 
 /// Changed code the replay never reached, or only ever saw go one way.
@@ -408,14 +446,22 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
                         .answer(&key.1, &call.args, &call.state, &app.grants)
                         .map_err(|error| format!("{error:#}"))
                 };
-                ask(from) != ask(to)
+                match (ask(from), ask(to)) {
+                    (Ok((a, before, says)), Ok((b, after, said))) => {
+                        a != b || says != said || !alike(&before, &after)
+                    }
+                    (a, b) => a.err() != b.err(),
+                }
             });
             if !calls.is_empty() && !differ {
                 let line = fresh
                     .first()
                     .map_or(body.line, |index| body.rules[*index].line);
                 let mut gap = to.cite(&body.title, line);
-                gap["seen"] = json!("same answer as before every time");
+                gap["seen"] = json!(match to.program.functions[&key.1].writes {
+                    true => "did the same as before every time",
+                    false => "same answer as before every time",
+                });
                 gap["calls"] = json!(calls.len());
                 gaps.push(gap);
                 continue;
@@ -476,7 +522,7 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
                     (_, _, 0) => "always true",
                     _ => continue,
                 };
-                report(format!("`{}` was {seen}", spell(part)));
+                report(format!("`{}` was {seen}", spell::spell(&to.program, part)));
             }
         }
     }

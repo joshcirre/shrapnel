@@ -82,10 +82,10 @@ const localSession = (() => {
       return run(4,new Uint8Array(await file.arrayBuffer()));
     },
     request(data,role) {
-      const response = run(2,{body:JSON.stringify(data),authorization:'Bearer '+keys.get(role),json:true});
+      const response = run(2,{body:JSON.stringify(data),authorization:'Bearer '+keys.get(role),json:true,clock:moment()});
       if (response.verify) return run(5,{});
       const {status,body} = response.reply;
-      if (status >= 400) throw Object.assign(new Error(body.error),{code:body.code,field:body.field});
+      if (status >= 400) throw Object.assign(new Error(body.error),{code:body.code,field:body.field,current:body.revision});
       return body;
     }
   };

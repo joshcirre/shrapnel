@@ -10,6 +10,28 @@ use std::collections::{BTreeMap, BTreeSet};
 type Seen = BTreeMap<String, Option<BTreeSet<i64>>>;
 
 pub(crate) const EXHAUSTED: &str = "Instruction budget exhausted";
+pub(crate) const HEAVY: &str =
+    "Too much text, or too many items in lists. Keep them shorter, or do less at once.";
+
+/// Whether it had too much to do. Another version of Frag can get further.
+#[cfg(feature = "sessions")]
+pub(crate) fn too_much(reason: &str) -> bool {
+    reason.ends_with(EXHAUSTED) || reason.ends_with(HEAVY)
+}
+
+/// Whether this stopped an earlier version of Frag, and doesn't stop this one:
+/// two buttons that do the same, also where somebody names their action, and a
+/// `bar` outside of its ends.
+#[cfg(feature = "sessions")]
+pub(crate) fn lifted(reason: &str) -> bool {
+    [
+        "Two choices offer the same decision for ",
+        "More than one choice calls ",
+        "A bar must satisfy 0 <= from <= to <= of",
+    ]
+    .iter()
+    .any(|known| reason.contains(known))
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Halt {
@@ -69,10 +91,19 @@ impl Halt {
         }
     }
 
+    /// A mistake whose message names something from a row.
+    pub(super) fn quoting(plain: String, message: String) -> Self {
+        Self {
+            message,
+            plain,
+            ..Self::default()
+        }
+    }
+
     /// It had too much to do. Where it stopped depends on how much there was.
     #[cfg(feature = "native")]
     pub(crate) fn exhausted(&self) -> bool {
-        self.plain == EXHAUSTED
+        too_much(&self.plain)
     }
 
     /// Where the program stopped, if that is what went wrong.

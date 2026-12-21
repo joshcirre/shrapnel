@@ -1,5 +1,10 @@
-use super::*;
-use crate::language::{Display, Example};
+use super::{
+    limits::{CHOICE, FIELD, PART},
+    *,
+};
+use crate::address::{Part, address};
+use crate::language::{Display, Example, Input, Order, Source, Tone, Toned};
+use std::sync::Arc;
 
 /// The portable journal only stores these invocations. A recorded decision
 /// must match an actual button or form at that exact checkpoint.
@@ -19,21 +24,119 @@ pub struct Field {
     pub kind: Kind,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// What people read for some of the options.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
+    /// It can stay empty. That is `null`, or `""` where the type is Text.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    /// People type 12.50 for a value of 1250.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    /// The rows to pick from. The value is the ID of one of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Arc<Vec<Listed>>>,
+}
+
+impl Field {
+    /// What an entry stands for. A blank can arrive as `null` or as `""`, and
+    /// a client can't see which of the two the type has.
+    pub(crate) fn entered(&self, value: &Value) -> Value {
+        match (&self.kind, value) {
+            (Kind::Text, Value::Null) if self.optional => json!(""),
+            (Kind::Optional(kind), Value::String(text))
+                if **kind == Kind::Text && text.is_empty() =>
+            {
+                Value::Null
+            }
+            _ => value.clone(),
+        }
+    }
+
+    /// The same value the way people read it, where that is something else.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn reads(&self, value: &Value) -> Option<String> {
+        if let Some(word) = value.as_str() {
+            return self.names.get(word).cloned();
+        }
+        let number = value.as_i64()?;
+        if let Some(digits) = self.decimals {
+            return Some(crate::runtime::decimal(number, digits));
+        }
+        let row = self.choices.iter().flat_map(|list| list.iter());
+        let mut row = row.filter(|row| row.value == number);
+        row.next().map(|row| row.label.clone())
+    }
+
+    /// The same as one short line. None if it stayed empty.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn says(&self, value: &Value) -> Option<String> {
+        let text = match (self.reads(value), value) {
+            (Some(text), _) => text,
+            (_, Value::Null) => return None,
+            (_, Value::Bool(yes)) => if *yes { "Yes" } else { "No" }.into(),
+            (_, Value::String(text)) => match self.kind.inner() {
+                Kind::DateTime => text.get(..16).unwrap_or(text).replace('T', " "),
+                Kind::Named(_) => apart(text),
+                _ => text.clone(),
+            },
+            _ => value.to_string(),
+        };
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            if line.chars().count() > LONG {
+                break;
+            }
+            line.extend((!line.is_empty()).then_some(' '));
+            line.push_str(word);
+        }
+        if let Some((end, _)) = line.char_indices().nth(LONG) {
+            line.truncate(end);
+            line.push('…');
+        }
+        (!line.is_empty()).then_some(line)
+    }
+}
+
+/// How much of one value a history shows.
+#[cfg(feature = "sessions")]
+const LONG: usize = 60;
+
+/// `DvdBox` is `Dvd Box` where somebody picks it.
+#[cfg(feature = "sessions")]
+fn apart(word: &str) -> String {
+    let mut text = String::new();
+    for letter in word.chars() {
+        let after = text.chars().last();
+        if letter.is_ascii_uppercase() && after.is_some_and(|last| last.is_ascii_lowercase()) {
+            text.push(' ');
+        }
+        text.push(if letter == '_' { ' ' } else { letter });
+    }
+    text
+}
+
+/// A row that somebody can pick, in the words that name it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Listed {
+    pub value: i64,
+    pub label: String,
 }
 
 // Keep the full declared type for validation. Clients only need a control
 // type and the legal wire values, even for enums defined in a module.
 fn field_kind<S: serde::Serializer>(kind: &Kind, out: S) -> std::result::Result<S::Ok, S::Error> {
-    if matches!(kind, Kind::Named(_)) {
-        out.serialize_str("Enum")
-    } else {
-        kind.serialize(out)
+    match kind.inner() {
+        Kind::Named(_) => out.serialize_str("Enum"),
+        kind => kind.serialize(out),
     }
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Choice {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,9 +144,88 @@ pub struct Choice {
     pub decision: Decision,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    /// What to ask before doing it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    /// The arguments that ask for the time. They differ each second.
+    #[serde(skip)]
+    pub(crate) timed: Names,
+    /// The arguments that are a day or an hour.
+    #[serde(skip)]
+    pub(crate) dated: Names,
+    /// Whether its tone comes and goes.
+    #[serde(skip)]
+    pub(crate) shifts: bool,
 }
 
 impl Choice {
+    /// What a page calls this choice. It is the same wherever the choice stands
+    /// and whatever a form suggests. "Clock in" is also the same button a
+    /// moment later, although it passes on another time.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn offer(&self) -> Result<String> {
+        if self.timed.is_empty() {
+            return crate::digest(&self.decision);
+        }
+        let mut lasting = self.decision.clone();
+        for name in &self.timed {
+            lasting.args.insert(name.clone(), Value::Null);
+        }
+        // Without the time, only its words tell "Now" from "In an hour".
+        crate::digest(&(&self.label, lasting))
+    }
+
+    /// What somebody looked at: the day, this choice, and its words.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn seen(&self, day: &str) -> Result<String> {
+        let words = crate::digest(&(&self.label, &self.detail, &self.confirm))?;
+        Ok(format!("{day}.{}.{words}", self.offer()?))
+    }
+
+    /// Whether pressing it still means what it said when they looked. A button
+    /// can count the minutes, but on another day its words have to be the same.
+    /// Clients from before that send only the name of the choice, and the
+    /// first ones had the time in it.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn holds(&self, seen: &str, day: &str) -> Result<bool> {
+        let name = self.offer()?;
+        Ok(match seen.split_once('.') {
+            Some((then, rest)) if then == day => rest.split('.').next() == Some(&name),
+            Some((then, _)) => self.seen(then)? == seen,
+            None => seen == name || seen == crate::digest(&self.decision)?,
+        })
+    }
+
+    /// What this choice is about, whatever the day. "Write about today" is the
+    /// same one tomorrow. A form for another row is not.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn about(&self) -> Result<String> {
+        let mut lasting = self.decision.clone();
+        for name in self.dated.iter().chain(&self.timed) {
+            lasting.args.insert(name.clone(), Value::Null);
+        }
+        crate::digest(&lasting)
+    }
+
+    /// What a draft was made on. Another client to pick from doesn't change
+    /// the form, and neither does the order that options are shown in, what
+    /// they are called or a button that turns red.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn seal(&self) -> Result<String> {
+        let mut plain = self.clone();
+        for field in &mut plain.fields {
+            field.options.sort();
+            field.names.clear();
+            field.choices = None;
+        }
+        if self.shifts {
+            plain.tone = None;
+        }
+        crate::digest(&plain)
+    }
+
     pub(crate) fn matches(&self, decision: &Decision) -> bool {
         self.decision.action == decision.action
             && self
@@ -56,8 +238,16 @@ impl Choice {
             })
     }
 
-    // Every possible submission needs one unambiguous label on replay. Two
-    // forms for the same action must disagree on a fixed argument.
+    /// Whether it makes no difference which of the two somebody takes: the same
+    /// button or form a second time, or two buttons that do the same. Each of
+    /// those keeps its own words.
+    pub(crate) fn stands_for(&self, other: &Self) -> bool {
+        let plain = self.fields.is_empty() && other.fields.is_empty();
+        self == other || plain && self.decision == other.decision
+    }
+
+    // Nobody could tell which form an entry came from. Two forms for the same
+    // action must disagree on a fixed argument.
     fn overlaps(&self, other: &Self) -> bool {
         self.decision.action == other.decision.action
             && self
@@ -65,6 +255,28 @@ impl Choice {
                 .args
                 .iter()
                 .all(|(key, value)| other.decision.args.get(key).is_none_or(|v| v == value))
+    }
+
+    /// Two that send the same, in the words on them. Those can hold what
+    /// somebody typed, so the part that may leave the computer has none.
+    fn same_as(&self, other: &Self) -> Halt {
+        let action = &self.decision.action;
+        let plain =
+            format!("Two choices offer the same decision for {action}. Bind different arguments.");
+        let named = |choice: &Self| match &choice.detail {
+            Some(detail) => format!("“{} · {detail}”", choice.label),
+            None => format!("“{}”", choice.label),
+        };
+        let (one, two) = (named(other), named(self));
+        let both = if one == two {
+            format!("{one} is there twice")
+        } else {
+            format!("{one} and {two}")
+        };
+        let message = format!(
+            "Two choices offer the same decision for {action}: {both}. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, or leave one out."
+        );
+        Halt::quoting(plain, message)
     }
 }
 
@@ -77,36 +289,79 @@ pub struct Projection {
     pub facts: BTreeMap<String, Vec<Value>>,
     #[serde(skip)]
     pub(crate) revisions: BTreeMap<String, i64>,
+    /// Metrics that people read as 12.50.
+    #[serde(skip)]
+    pub(crate) decimals: BTreeMap<String, u32>,
+    /// And what they count, such as EUR.
+    #[serde(skip)]
+    pub(crate) units: BTreeMap<String, String>,
+    /// Whether it looks different tomorrow, or a minute from now.
+    #[serde(skip)]
+    pub(crate) daily: bool,
+    #[serde(skip)]
+    pub(crate) ticking: bool,
+    /// What a loop drew each choice for, such as a row, and empty for one that
+    /// stands on its own. Nobody presses the button of another row by going on
+    /// in the same place.
+    #[serde(skip)]
+    pub rows: Vec<String>,
+    /// Which of the [`CHANNELS`] have a page that goes another way somewhere.
+    /// Everybody else has this very one.
+    #[serde(skip)]
+    apart: [bool; CHANNELS.len()],
 }
 
+/// Those that a page can be for.
+const CHANNELS: [&str; 3] = ["web", "agent", "observer"];
+
 impl Projection {
+    /// Whether this is the page for somebody on another channel too.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn is_for(&self, channel: &str) -> bool {
+        let all = CHANNELS.iter().zip(self.apart);
+        all.into_iter()
+            .any(|(reader, apart)| *reader == channel && !apart)
+    }
+
+    /// Leave only what says whose page this is, and for how long.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn forget(&mut self) {
+        *self = Self {
+            daily: self.daily,
+            ticking: self.ticking,
+            apart: self.apart,
+            ..Self::default()
+        };
+    }
+
     fn validate_choices(&self) -> Result<()> {
         // In small screens the direct check avoids allocating an index.
         // In a long list the common case is many buttons (or identical
         // forms) with different record IDs. Hash borrowed decisions once.
-        fn unique(choice: &Choice, valid: bool) -> Result<()> {
-            ensure!(
-                valid,
-                "Two choices offer the same decision for {}. Bind different arguments.",
-                choice.decision.action
-            );
-            Ok(())
+        fn unique(choice: &Choice, other: Option<&Choice>) -> Result<()> {
+            match other.filter(|other| !other.stands_for(choice)) {
+                Some(other) => Err(choice.same_as(other).into()),
+                None => Ok(()),
+            }
         }
         let choices = &self.choices;
         if choices.len() <= 12 {
             for (index, choice) in choices.iter().enumerate() {
-                unique(
-                    choice,
-                    !choices[..index].iter().any(|other| other.overlaps(choice)),
-                )?;
+                let mut earlier = choices[..index].iter();
+                let other =
+                    earlier.find(|other| other.overlaps(choice) && !other.stands_for(choice));
+                unique(choice, other)?;
             }
             return Ok(());
         }
-        let mut exact = std::collections::HashSet::with_capacity(choices.len());
+        let mut exact = std::collections::HashMap::with_capacity(choices.len());
         let forms = choices.iter().any(|c| !c.fields.is_empty());
         let mut by_action: BTreeMap<&str, Vec<Vec<&Choice>>> = BTreeMap::new();
         for choice in choices {
-            unique(choice, exact.insert(&choice.decision))?;
+            if let Some(other) = exact.insert(&choice.decision, choice) {
+                unique(choice, Some(other))?;
+                continue;
+            }
             if !forms {
                 continue;
             }
@@ -123,7 +378,8 @@ impl Projection {
                 {
                     matching = Some(i);
                 } else {
-                    unique(choice, !group.iter().any(|other| other.overlaps(choice)))?;
+                    let mut group = group.iter().copied();
+                    unique(choice, group.find(|other| other.overlaps(choice)))?;
                 }
             }
             match matching {
@@ -135,12 +391,79 @@ impl Projection {
     }
 }
 
+/// The words for a value in a list of rows.
+fn shown(app: &Program, value: &Value, kind: &Kind) -> Option<String> {
+    if let Kind::Named(kind) = kind.inner()
+        && let Some(name) = app.called(kind, value)
+    {
+        return Some(name.to_owned());
+    }
+    Some(match value {
+        Value::Null => return None,
+        // As `readable` has it in a text.
+        Value::String(text) if *kind.inner() == Kind::DateTime => {
+            text.get(..16).unwrap_or(text).replace('T', " ")
+        }
+        Value::String(text) => text.trim().to_owned(),
+        Value::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
+        value => value.to_string(),
+    })
+}
+
 impl<'a> Machine<'a> {
+    /// The choices since `start` are for this round of a loop.
+    pub(super) fn belong(&mut self, start: usize, round: impl Serialize) -> Result<()> {
+        let Projection { choices, rows, .. } = &mut self.projection;
+        if !self.paint || start == choices.len() {
+            return Ok(());
+        }
+        rows.resize(choices.len(), String::new());
+        for row in &mut rows[start..] {
+            *row = crate::digest(&(&round, &*row))?;
+            row.truncate(12);
+        }
+        Ok(())
+    }
+
+    /// Words on the page.
     fn text(&mut self, expr: &Expr, vars: &Locals<'_, '_>) -> Result<String> {
-        match self.eval(expr, vars)? {
-            Value::String(s) => Ok(s),
+        match self.eval(expr, vars)?.into_owned() {
+            Value::String(s) => {
+                self.keep(|| s.len() as u64)?;
+                Ok(s)
+            }
             _ => bail!("Expected text"),
         }
+    }
+
+    fn texts(&mut self, list: &[Expr], vars: &Locals<'_, '_>) -> Result<Vec<String>> {
+        list.iter().map(|text| self.text(text, vars)).collect()
+    }
+
+    fn address(&mut self, to: &Expr, vars: &Locals<'_, '_>) -> Result<Option<String>> {
+        let Expr::Template(pieces) = to else {
+            return Ok(address(&[Part::Value(self.text(to, vars)?)]));
+        };
+        let mut parts = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let value = self.eval(piece, vars)?.into_owned();
+            self.keep(|| weight(&value))?;
+            parts.push(match (piece, value) {
+                (Expr::Value(Value::String(text)), _) if text.is_empty() => continue,
+                (Expr::Value(Value::String(text)), _) => Part::Fixed(text.clone()),
+                (_, Value::String(text)) => Part::Value(text),
+                (_, value) => Part::Value(value.to_string()),
+            });
+        }
+        Ok(address(&parts))
+    }
+
+    fn toned(&mut self, toned: &Toned, vars: &Locals<'_, '_>) -> Result<Tone> {
+        Ok(match toned {
+            Toned::Always(tone) => *tone,
+            Toned::When(tone, condition) if *self.eval(condition, vars)? == true => *tone,
+            Toned::When(..) => Tone::Normal,
+        })
     }
 
     fn number(&mut self, expr: &Expr, vars: &Locals<'_, '_>) -> Result<i64> {
@@ -149,50 +472,245 @@ impl<'a> Machine<'a> {
             .context("Expected an integer")
     }
 
-    pub(super) fn render(&mut self, display: &'a Display, vars: &mut Locals<'a, '_>) -> Result<()> {
+    /// The rows of a `from`. A page can have the same list in every row of a
+    /// table, so it is made once.
+    fn listed(&mut self, source: &'a Source, vars: &Locals<'_, '_>) -> Result<Arc<Vec<Listed>>> {
+        let wanted: Vec<_> = source
+            .filters
+            .iter()
+            .map(|filter| self.eval(&filter.value, vars).map(Cow::into_owned))
+            .collect::<Result<_>>()?;
+        let known = self
+            .lists
+            .iter()
+            .find(|(other, values, _)| std::ptr::eq(*other, source) && *values == wanted);
+        if let Some((.., list)) = known {
+            return Ok(list.clone());
+        }
+        let trace = self.trace;
+        let rows = self.filtered(&source.table, &source.filters, &wanted)?;
+        let mut found = vec![];
+        for row in rows.iter() {
+            let fits = source.filters.iter().zip(&wanted).map(|(filter, value)| {
+                let cell = &row.fields[&filter.column];
+                if let Some(trace) = trace {
+                    trace.compared(cell, value);
+                }
+                filter.fits(cell, value)
+            });
+            if fits
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .all(|fits| fits)
+            {
+                found.push(row);
+            }
+        }
+        self.spend(found.len())?;
+        let order: Vec<_> = source
+            .show
+            .iter()
+            .map(|column| {
+                let among = self.app.variants(&source.table, column).to_vec();
+                Order::new(column.clone(), false, among)
+            })
+            .collect();
+        self.handle(|| builtins::keys(&found, &order))?;
+        builtins::sort(&mut found, &order);
+        let list = found.into_iter().map(|row| listed(self.app, source, row));
+        let list = Arc::new(list.collect::<Result<Vec<_>>>()?);
+        self.keep(|| words(&list) + wanted.iter().map(weight).sum::<u64>())?;
+        self.lists.push((source, wanted, list.clone()));
+        Ok(list)
+    }
+
+    /// One field of a form, with what people can enter in it.
+    fn field(
+        &mut self,
+        (name, kind, label): &'a (String, Kind, Expr),
+        input: Option<&'a Input>,
+        default: Option<Value>,
+        vars: &Locals<'_, '_>,
+    ) -> Result<Field> {
+        let label = self.text(label, vars)?;
+        ensure!(!label.trim().is_empty(), "Empty label for {name}");
+        let mut field = Field {
+            name: name.clone(),
+            label,
+            kind: kind.clone(),
+            options: match kind.inner() {
+                Kind::Named(name) => self.app.variants[name].clone(),
+                _ => Vec::new(),
+            },
+            names: match kind.inner() {
+                Kind::Named(name) => self.app.names.get(name).cloned().unwrap_or_default(),
+                _ => BTreeMap::new(),
+            },
+            // Nothing at all is what a field shows without a default.
+            default: default.filter(|value| !value.is_null()),
+            optional: kind.optional() || input.is_some_and(|input| input.optional),
+            decimals: input.and_then(|input| input.decimals),
+            lines: input.and_then(|input| input.lines),
+            choices: None,
+        };
+        // Each form has a copy of every value, and of what people read for it.
+        self.keep(|| {
+            let words = field.options.iter().chain(field.names.values());
+            FIELD + words.map(|it| it.len() as u64).sum::<u64>()
+        })?;
+        if let Some(source) = input.and_then(|input| input.from.as_ref()) {
+            let mut list = self.listed(source, vars)?;
+            // An old invoice keeps its client, also after that client left
+            // the list. A row that is gone can't be picked again.
+            let now = field.default.as_ref().and_then(Value::as_i64);
+            let gone = now.filter(|id| !list.iter().any(|row| row.value == *id));
+            if let Some(id) = gone {
+                match self.state[&source.table].get(&id) {
+                    Some(row) => Arc::make_mut(&mut list).push(listed(self.app, source, row)?),
+                    None => field.default = None,
+                }
+            }
+            // The page has a long list once, unless this form changed it.
+            if gone.is_some() || list.len() <= 8 {
+                self.keep(|| words(&list))?;
+            }
+            field.choices = Some(list);
+        }
+        Ok(field)
+    }
+
+    /// Whether a part is there for who reads this page. Others can differ.
+    fn shows(&mut self, to: impl Fn(&str) -> bool) -> bool {
+        let here = to(self.channel);
+        for (reader, apart) in CHANNELS.iter().zip(&mut self.projection.apart) {
+            *apart = *apart || to(reader) != here;
+        }
+        here
+    }
+
+    /// `flow` is for what a `break` in a panel does to the loop around it.
+    pub(super) fn render(
+        &mut self,
+        display: &'a Display,
+        vars: &mut Locals<'a, '_>,
+        flow: &mut Flow,
+    ) -> Result<()> {
         // Replaying an intermediate checkpoint still evaluates expressions,
         // validates ranges and collects choices. Only the final projection
         // needs a JSON tree for the renderer.
+        self.keep(|| PART)?;
         let node = match display {
             Display::Audience(channel, body) => {
-                if self.channel == channel
-                    || self.channel == "web"
-                        && (channel == "offline" && self.offline
-                            || channel == "online" && !self.offline)
-                {
-                    self.nested(body, vars)?;
+                let offline = self.offline;
+                if self.shows(|reader| {
+                    reader == channel
+                        || reader == "web"
+                            && (channel == "offline" && offline || channel == "online" && !offline)
+                }) {
+                    *flow = self.nested(body, vars)?;
                 }
                 return Ok(());
             }
-            Display::Section(_, body) | Display::Group(_, _, body) => {
+            Display::Section(_, body) | Display::Group(_, _, body) | Display::Named(_, _, body) => {
+                let name = match display {
+                    Display::Named(kind, label, _) => {
+                        let text = self.text(label, vars)?;
+                        ensure!(!text.trim().is_empty(), "Empty name for {kind}");
+                        text
+                    }
+                    _ => String::new(),
+                };
+                let tone = match display {
+                    Display::Group(_, toned, _) => self.toned(toned, vars)?,
+                    _ => Tone::Normal,
+                };
                 let start = self.projection.elements.len();
-                self.nested(body, vars)?;
+                *flow = self.nested(body, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
                 let children = self.projection.elements.split_off(start);
                 let mut node = match display {
                     Display::Section(id, _) => json!({"kind":"section","id":id}),
-                    Display::Group(kind, tone, _) => json!({"kind":kind, "tone":tone}),
+                    Display::Group(kind, ..) => json!({"kind":kind, "tone":tone}),
+                    Display::Named(kind, ..) => json!({"kind":kind, "text":name}),
                     _ => unreachable!(),
                 };
                 node["children"] = Value::Array(children);
                 node
             }
+            Display::Table(columns, body) => {
+                let columns = self.texts(columns, vars)?;
+                let start = self.projection.elements.len();
+                *flow = self.nested(body, vars)?;
+                let rows = self.projection.elements.split_off(start);
+                // Without a row, only the names of the columns would be left.
+                if !self.paint || rows.is_empty() {
+                    return Ok(());
+                }
+                let right = columns::right(columns.len(), &rows);
+                let mut node = json!({"kind":"table", "columns":columns});
+                if !right.is_empty() {
+                    node["right"] = json!(right);
+                }
+                node["children"] = Value::Array(rows);
+                node
+            }
+            Display::Row(cells, tone, tools) => {
+                let cells = self.texts(cells, vars)?;
+                let tone = self.toned(tone, vars)?;
+                let start = self.projection.elements.len();
+                *flow = self.nested(tools, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                let tools = self.projection.elements.split_off(start);
+                let mut node = json!({"kind":"row", "tone":tone, "cells":cells});
+                if !tools.is_empty() {
+                    node["children"] = Value::Array(tools);
+                }
+                node
+            }
             Display::Copy(kind, expr, tone) => {
                 let text = self.text(expr, vars)?;
+                let tone = self.toned(tone, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
                 json!({"kind":kind, "tone":tone, "text":text})
             }
+            Display::Clip(name, text) => {
+                let name = self.text(name, vars)?;
+                ensure!(!name.trim().is_empty(), "Empty name for copy");
+                let text = self.text(text, vars)?;
+                if !self.paint {
+                    return Ok(());
+                }
+                json!({"kind":"copy", "text":name, "value":text})
+            }
             Display::Link(label, path, tone) => {
                 let text = self.text(label, vars)?;
                 ensure!(!text.trim().is_empty(), "Include a link label.");
+                let tone = self.toned(tone, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
                 json!({"kind":"link", "tone":tone, "text":text, "href":path})
+            }
+            Display::Address(label, to, tone) => {
+                let text = self.text(label, vars)?;
+                let to = self.address(to, vars)?;
+                let tone = self.toned(tone, vars)?;
+                // Not everybody has an email address to show.
+                if !self.paint || text.trim().is_empty() {
+                    return Ok(());
+                }
+                let mut node = json!({"kind":"link", "tone":tone, "text":text});
+                // Without an address only the words are left.
+                if let Some(to) = to {
+                    node["href"] = json!(to);
+                }
+                node
             }
             Display::Image(path, alt) => {
                 let text = self.text(alt, vars)?;
@@ -204,8 +722,9 @@ impl<'a> Machine<'a> {
             Display::Rule if !self.paint => return Ok(()),
             Display::Rule => json!({"kind":"rule"}),
             Display::Evidence(name, expr) => {
-                if self.channel == "agent" {
-                    let value = self.eval(expr, vars)?;
+                if self.shows(|reader| reader == "agent") {
+                    let value = self.eval(expr, vars)?.into_owned();
+                    self.keep(|| weight(&value))?;
                     if self.paint {
                         self.projection
                             .facts
@@ -219,12 +738,20 @@ impl<'a> Machine<'a> {
             Display::Fact(label, value, tone) => {
                 let text = self.text(label, vars)?;
                 let value = self.text(value, vars)?;
+                let tone = self.toned(tone, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
                 json!({"kind":"fact", "tone":tone, "text":text, "value":value})
             }
-            Display::Metric(label, value, origin, tone) => {
+            Display::Metric(label, value, origin, tone)
+            | Display::Amount {
+                name: label,
+                value,
+                origin,
+                tone,
+                ..
+            } => {
                 let text = self.text(label, vars)?;
                 let value = self.number(value, vars)?;
                 if self
@@ -239,10 +766,26 @@ impl<'a> Machine<'a> {
                     let revision = self.number(origin, vars)?;
                     self.projection.revisions.insert(text.clone(), revision);
                 }
+                let tone = self.toned(tone, vars)?;
+                let mut node = json!({"kind":"metric", "tone":tone, "text":text, "value":value});
+                if let Display::Amount { decimals, unit, .. } = display {
+                    if let Some(decimals) = decimals {
+                        node["decimals"] = json!(decimals);
+                        self.projection.decimals.insert(text.clone(), *decimals);
+                    }
+                    if let Some(unit) = unit {
+                        let unit = self.text(unit, vars)?.trim().to_owned();
+                        // One that is calculated can have nothing to say.
+                        if !unit.is_empty() {
+                            node["unit"] = json!(unit);
+                            self.projection.units.insert(text, unit);
+                        }
+                    }
+                }
                 if !self.paint {
                     return Ok(());
                 }
-                json!({"kind":"metric", "tone":tone, "text":text, "value":value})
+                node
             }
             Display::Bar {
                 name,
@@ -251,24 +794,26 @@ impl<'a> Machine<'a> {
                 of,
                 unit,
                 tone,
+                decimals,
             } => {
                 let from = self.number(from, vars)?;
                 let to = self.number(to, vars)?;
                 let of = self.number(of, vars)?;
-                ensure!(
-                    of > 0 && 0 <= from && from <= to && to <= of,
-                    "A bar must satisfy 0 <= from <= to <= of, with of > 0"
-                );
                 let unit = unit
                     .as_ref()
                     .map(|u| self.text(u, vars))
                     .transpose()?
                     .unwrap_or_default();
                 let text = self.text(name, vars)?;
+                let tone = self.toned(tone, vars)?;
                 if !self.paint {
                     return Ok(());
                 }
-                json!({"kind":"bar","text":text, "tone":tone, "from":from,"to":to,"of":of,"unit":unit})
+                let mut node = json!({"kind":"bar","text":text, "tone":tone, "from":from,"to":to,"of":of,"unit":unit});
+                if let Some(decimals) = decimals {
+                    node["decimals"] = json!(decimals);
+                }
+                node
             }
             Display::Button {
                 label,
@@ -277,41 +822,70 @@ impl<'a> Machine<'a> {
                 args,
                 fields,
                 defaults,
+                confirm,
+                tone,
+                inputs,
             } => {
                 let def = &self.app.actions[action];
-                if !def.channels.contains(self.channel) || !def.needs.is_subset(self.grants) {
+                if !def.needs.is_subset(self.grants)
+                    || !self.shows(|reader| def.channels.contains(reader))
+                {
                     return Ok(());
                 }
-                let decision = Decision {
+                let mut decision = Decision {
                     action: action.clone(),
-                    args: self.values(args, vars)?,
+                    args: Row::new(),
                 };
+                let mut timed = Names::new();
+                let ticking = self.projection.ticking;
+                for (name, value) in args {
+                    self.projection.ticking = false;
+                    let value = self.eval(value, vars)?.into_owned();
+                    decision.args.insert(name.clone(), value);
+                    if self.projection.ticking {
+                        timed.insert(name.clone());
+                    }
+                }
+                self.projection.ticking = ticking || !timed.is_empty();
                 let mut defaults = self.values(defaults, vars)?;
+                let passed = decision.args.values().chain(defaults.values());
+                self.keep(|| CHOICE + passed.map(weight).sum::<u64>())?;
+                let dated = def
+                    .params
+                    .iter()
+                    .filter(|(name, kind)| kind.dated() && decision.args.contains_key(name))
+                    .map(|(name, _)| name.clone())
+                    .collect();
                 let choice = Choice {
                     label: self.text(label, vars)?,
                     detail: detail.as_ref().map(|d| self.text(d, vars)).transpose()?,
                     decision,
                     fields: fields
                         .iter()
-                        .map(|(name, kind, label)| {
-                            let label = self.text(label, vars)?;
-                            ensure!(!label.trim().is_empty(), "Empty label for {name}");
-                            Ok(Field {
-                                name: name.clone(),
-                                kind: kind.clone(),
-                                options: if let Kind::Named(ty) = kind
-                                    && let Definition::Enum(values) = &self.app.types[ty]
-                                {
-                                    values.iter().cloned().collect()
-                                } else {
-                                    Vec::new()
-                                },
-                                label,
-                                default: defaults.remove(name),
-                            })
+                        .map(|field| {
+                            let (name, default) = (&field.0, defaults.remove(&field.0));
+                            self.field(field, inputs.get(name), default, vars)
                         })
                         .collect::<Result<_>>()?,
+                    confirm: confirm.as_ref().map(|c| self.text(c, vars)).transpose()?,
+                    tone: match tone {
+                        Some(toned @ Toned::When(..)) => {
+                            Some(self.toned(toned, vars)?).filter(|tone| *tone != Tone::Normal)
+                        }
+                        Some(Toned::Always(tone)) => Some(*tone),
+                        None => None,
+                    },
+                    timed,
+                    dated,
+                    shifts: matches!(tone, Some(Toned::When(..))),
                 };
+                ensure!(
+                    choice
+                        .confirm
+                        .as_ref()
+                        .is_none_or(|text| !text.trim().is_empty()),
+                    "Say what {action} asks before it goes ahead"
+                );
                 ensure!(!choice.label.trim().is_empty(), "Empty button for {action}");
                 let index = self.projection.choices.len();
                 let kind = if choice.fields.is_empty() {
@@ -326,12 +900,10 @@ impl<'a> Machine<'a> {
                 json!({"kind":kind, "index":index})
             }
             Display::Use(name, args) => {
-                let args = self.values(args, vars)?;
-                self.block(
-                    &self.app.components[name].body,
-                    &mut Locals::with_args(&args),
-                )
-                .with_context(|| format!("Rendering {name}"))?;
+                let component = &self.app.components[name];
+                let mut inputs = self.inputs(&component.params, args, vars)?;
+                self.block(&component.body, &mut inputs)
+                    .with_context(|| format!("Rendering {name}"))?;
                 return Ok(());
             }
         };
@@ -340,7 +912,48 @@ impl<'a> Machine<'a> {
     }
 }
 
+fn words(list: &[Listed]) -> u64 {
+    list.iter().map(|row| FIELD + row.label.len() as u64).sum()
+}
+
+fn listed(app: &Program, source: &Source, row: &Record) -> Result<Listed> {
+    let shows = |column: &String| {
+        let mut fields = app.tables[&source.table].iter();
+        let (_, kind) = fields.find(|(name, _)| name == column)?;
+        shown(app, &row.fields[column], kind)
+    };
+    let words = source.show.iter().filter_map(shows);
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    let value = row.fields["id"].as_i64().context("Invalid row ID")?;
+    Ok(Listed {
+        value,
+        label: if words.is_empty() {
+            format!("#{value}")
+        } else {
+            words.join(" · ")
+        },
+    })
+}
+
 impl Program {
+    /// What people read for this value of an enum, if that is another word.
+    pub(crate) fn called(&self, kind: &str, value: &Value) -> Option<&str> {
+        let name = self.names.get(kind)?.get(value.as_str()?)?;
+        Some(name)
+    }
+
+    /// The values of an enum column in the order they were written.
+    pub(crate) fn variants(&self, table: &str, column: &str) -> &[String] {
+        let mut fields = self.tables[table].iter();
+        match fields
+            .find(|(name, _)| name == column)
+            .map(|(_, kind)| kind.inner())
+        {
+            Some(Kind::Named(name)) => self.variants.get(name).map_or(&[], Vec::as_slice),
+            _ => &[],
+        }
+    }
+
     /// Typed, pure components for a public recording. No table access or
     /// action invocation is granted to presentation code by the site builder.
     #[cfg(feature = "native")]
@@ -445,7 +1058,11 @@ impl Program {
         if let Some(need) = screen.needs.difference(grants).next() {
             bail!("Missing grant {need} for screen");
         }
-        let mut m = Machine::new(self, Cow::Borrowed(state), 0, &[], grants, channel);
+        let state = match &state.clock {
+            Some(clock) => Cow::Owned(state.at(Some(clock.minute()))),
+            None => Cow::Borrowed(state),
+        };
+        let mut m = Machine::new(self, state, 0, &[], grants, channel);
         m.paint = paint;
         m.offline = offline;
         m.trace = trace;
@@ -463,6 +1080,45 @@ impl Program {
                 halt
             })?;
         Ok(m.projection)
+    }
+
+    /// How much of what a page may do it takes to open this one, and how long
+    /// it is. Both grow with the rows, so it is good to know before it stops.
+    /// A page that takes too much has no length, but goes on here for a while,
+    /// to see what takes so much.
+    #[cfg(feature = "native")]
+    pub(crate) fn page_size(
+        &self,
+        state: &State,
+        grants: &Names,
+        channel: &str,
+        meter: Meter,
+    ) -> Result<(Value, Meter)> {
+        let page = match self.project(state, grants, channel) {
+            Ok(page) => Some(page),
+            Err(error) if format!("{error:#}").ends_with(halt::EXHAUSTED) => None,
+            Err(error) => return Err(error),
+        };
+        let now = state.clock.as_ref().map(Clock::minute);
+        let mut state = state.at(now);
+        // It may take more steps here, but not more memory.
+        state.limited |= page.is_none();
+        let mut machine = Machine::new(self, Cow::Owned(state), 0, &[], grants, channel);
+        let all = if page.is_some() { BUDGET } else { BUDGET * 10 };
+        machine.budget = all;
+        machine.meter = Some(meter);
+        machine.paint = page.is_some();
+        if let Some(screen) = &self.screen {
+            let drawn = machine.block(&screen.body, &mut Locals::default());
+            if page.is_some() {
+                drawn?;
+            }
+        }
+        let mut size = json!({"steps":all - machine.budget,"limit":BUDGET});
+        if let Some(page) = page {
+            size["bytes"] = json!(serde_json::to_vec(&page)?.len());
+        }
+        Ok((size, machine.meter.unwrap_or_default()))
     }
 }
 
@@ -497,13 +1153,23 @@ mod tests {
                                 label: name.into(),
                                 kind: Kind::Int,
                                 options: Vec::new(),
+                                names: BTreeMap::new(),
                                 default: None,
+                                optional: false,
+                                decimals: None,
+                                lines: None,
+                                choices: None,
                             });
                         }
                     }
                     projection.choices.push(Choice {
                         label: format!("Test {i}"),
                         detail: None,
+                        confirm: None,
+                        tone: None,
+                        timed: Names::new(),
+                        dated: Names::new(),
+                        shifts: false,
                         fields,
                         decision: Decision {
                             action: format!("act{}", i % (variation % 3 + 1)),
@@ -514,7 +1180,7 @@ mod tests {
                 let expected = projection.choices.iter().enumerate().all(|(i, choice)| {
                     !projection.choices[..i]
                         .iter()
-                        .any(|earlier| earlier.overlaps(choice))
+                        .any(|earlier| earlier.overlaps(choice) && !earlier.stands_for(choice))
                 });
                 assert_eq!(
                     projection.validate_choices().is_ok(),

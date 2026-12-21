@@ -10,14 +10,17 @@ const shrapnelWords=new Set(('app import module table struct enum signal wire mo
   'editor replay recovery simulate omit digest download timeline benchmark history shortcut '+
   'step change fork answer replace with restore example compare original alternative prefix '+
   'explain retest prompt task include voxels instrument beats demo rewind sound '+
-  'approve reject pending stale clear layer from show').split(' '));
-const syntaxParts=/(?:\/\/.*)|"(?:[^"\\]|\\.)*"?|<-|->|==|!=|<=|>=|[A-Za-z_][A-Za-z_0-9]*|\d+|\s+|./gu;
+  'approve reject pending stale clear layer from show var where by desc limit delete tabs tab details '+
+  'search print copy confirm optional decimals unit lines today now undo redo random say says break continue').split(' '));
+// A value between braces can have quotes of its own. Dates are one word.
+const syntaxParts=/(?:\/\/.*)|raw\s+"(?:[^"\\]|\\.)*"?|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"?|<-|->|==|!=|<=|>=|\+=|-=|[A-Za-z_][A-Za-z_0-9]*|\d{4}-\d\d-\d\d(?:T\d\d:\d\d)?|\d\d:\d\d|\d+|\s+|./gu;
 const syntaxNames=/^[a-zA-Z_]/;
 // Preserve the public styling hooks used by existing browser programs.
 const syntaxHooks={keyword:'keyword',type:'type',string:'string',comment:'comment',literal:'number',arrow:'keyword'};
 
 function syntaxLine(line) {
-  const tokens=line.match(syntaxParts)??[];
+  // A raw text ends at its own quote. Its braces are nobody's.
+  const tokens=(line.match(syntaxParts)??[]).flatMap(part=>/^(raw)(\s+)(".*)$/.exec(part)?.slice(1)??part);
   const nodes=[];
   function add(kind,value) {
     if(!kind){nodes.push(value);return;}
@@ -35,7 +38,7 @@ function syntaxLine(line) {
       // Raw literals contain e.g. JavaScript blocks, not template expressions.
       if(raw)add('string',word);
       else {
-        const braces=/\{[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\}/g;
+        const braces=/\{(?:[^"{}]|"(?:[^"\\]|\\.)*")+\}/g;
         let offset=0;
         for(const match of word.matchAll(braces)) {
           add('string',word.slice(offset,match.index));
@@ -45,11 +48,11 @@ function syntaxLine(line) {
         add('string',word.slice(offset));
       }
     } else if(word==='<-' || word==='->')add('arrow',word);
-    else if(/^(?:==|!=|<=|>=|[=+*/<>-])$/.test(word))add('operator',word);
-    else if(/^\d/.test(word) || word==='true' || word==='false')add('literal',word);
+    else if(/^(?:==|!=|<=|>=|\+=|-=|[=+*/%<>-])$/.test(word))add('operator',word);
+    else if(/^\d/.test(word) || ['true','false','none'].includes(word))add('literal',word);
     else if(syntaxNames.test(word)) {
       if(prev==='.')add(next==='('?'call':'property',word);
-      else if(prev==='let' || next==='<-')add('binding',word);
+      else if(prev==='let' || prev==='var' || next==='<-')add('binding',word);
       else if(shrapnelWords.has(word))add('keyword',word);
       else if(next==='(')add('call',word);
       else if(/^[A-Z]/.test(word))add('type',word);

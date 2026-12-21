@@ -1,0 +1,24 @@
+// Somebody can save more than the goal, or take out more than there is.
+app Goals
+
+table goals { id: Int, name: Text, cents: Int, saved: Int }
+
+pub(web) spark put_aside(goal: Int, cents: Int):
+    needs goals.write
+    let found = goals.get(goal)
+    goals.update(goal, saved: found.saved + cents)
+
+page "Goals":
+    needs goals.read
+    for g in goals by id:
+        bar g.name from 0 to g.saved of g.cents decimals 2 unit "€"
+    for g in goals by id:
+        form "Put aside for {g.name}" -> put_aside:
+            bind goal = g.id
+            field cents "How much" decimals 2
+
+drill "more than the goal":
+    human put_aside(1, 30000)
+    expect "Bike" == 120000
+    human put_aside(2, -5000)
+    expect "Trip" == -5000

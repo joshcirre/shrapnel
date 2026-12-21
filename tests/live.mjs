@@ -80,7 +80,13 @@ test('local practice is loopback only and the API enforces its transport contrac
     assert.equal(res.headers.get('cache-control'),'no-store');
     assert.match(res.headers.get('content-security-policy'),/frame-ancestors 'none'/);
     assert.doesNotMatch(res.headers.get('content-security-policy'),/script-src [^;]*'unsafe/);
-    await res.text();
+    const text = await res.text();
+    if (path !== '/app.js') continue;
+    // It is several files in one, so a name can only be in one of them.
+    const checked = spawnSync(process.execPath,['--check','--input-type=module','-'],{input:text,encoding:'utf8'});
+    assert.equal(checked.status,0,checked.stderr);
+    const names = [...text.matchAll(/^(?:async )?function (\w+)/gm)].map(found => found[1]);
+    assert.deepEqual(names.filter((name,at) => names.indexOf(name) < at),[]);
   }
   assert.equal((await fetch(url+'/api')).status,404);
   for (const [auth,payload,headers,status] of [
@@ -88,7 +94,7 @@ test('local practice is loopback only and the API enforces its transport contrac
     ['Demo lead',view,{origin:'https://example.org'},403],
     ['Demo lead',view,{'content-type':'text/plain'},415],
     ['Demo lead','{',{},400],
-    ['Demo lead',' '.repeat(16385),{},413],
+    ['Demo lead',' '.repeat(60 * 1024 + 1),{},413],
     ['Demo lead',{op:'view',actor:'Lead'}, {},400],
     ['Demo lead',{op:'verify',role:'agent'}, {},400],
     ['Demo agent',change(0,'try',{kind:'fork',name:'sneaky'}),{},403],

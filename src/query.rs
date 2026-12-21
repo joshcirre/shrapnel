@@ -34,7 +34,7 @@ pub struct Options {
     /// Reads a table directly or through functions or components
     #[arg(long)]
     reads: Option<String>,
-    /// Inserts or updates rows in a table
+    /// Inserts, updates or deletes rows in a table, itself or through functions
     #[arg(long)]
     writes: Option<String>,
     /// Direct callers, including handlers, UI choices and test steps
@@ -94,19 +94,19 @@ impl Options {
 
 fn inspect(path: &Path, options: &Options, results: &mut Vec<Finding>) -> Result<()> {
     let (program, items) = Bundle::read(path)?.index()?;
-    // All helpers are declared before use. Propagate reads once, in source
-    // order. Offering a button does not execute the action behind it.
-    let mut helpers = BTreeMap::<(&str, String), Names>::new();
+    // All helpers are declared before use. Propagate what they do once, in
+    // source order. Offering a button does not execute the action behind it.
+    let mut helpers = BTreeMap::<(&str, String), (Names, Names)>::new();
     for item in items {
         let mut row = Finding::new(path, &program, item);
         for site in &row.item.references {
             use Operation::*;
             let target = &site.target;
             match site.op {
-                Get | Count | Sum | Scan => {
+                Get | Count | Sum | Min | Max | Scan => {
                     row.reads.insert(target.clone());
                 }
-                Update | Insert => {
+                Update | Insert | Delete => {
                     row.writes.insert(target.clone());
                 }
                 Await | Emit => {
@@ -134,8 +134,9 @@ fn inspect(path: &Path, options: &Options, results: &mut Vec<Finding>) -> Result
                     } else {
                         "component"
                     };
-                    let reads = &helpers[&(kind, target.clone())];
+                    let (reads, writes) = &helpers[&(kind, target.clone())];
                     row.reads.extend(reads.iter().cloned());
+                    row.writes.extend(writes.iter().cloned());
                     row.calls.insert(target.clone());
                 }
                 Offer | Choose => {
@@ -144,7 +145,8 @@ fn inspect(path: &Path, options: &Options, results: &mut Vec<Finding>) -> Result
             }
         }
         if matches!(row.item.kind, "fn" | "component") {
-            helpers.insert((row.item.kind, row.item.name.clone()), row.reads.clone());
+            let does = (row.reads.clone(), row.writes.clone());
+            helpers.insert((row.item.kind, row.item.name.clone()), does);
         }
         if options.matches(&row) {
             results.push(row);

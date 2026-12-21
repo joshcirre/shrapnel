@@ -52,7 +52,6 @@ sha2 = "0.11"
 subtle = { version = "2.6", optional = true }
 tempfile = { version = "3", optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
-rpds = { version = "1.2.1", features = ["serde"] }
 # Account for already-queued connections when dispatching a keep-alive burst.
 tiny_http_dh = { version = "=0.12.4", optional = true }
 miniz_oxide = { version = "0.8.9", optional = true }

@@ -124,6 +124,7 @@ pub fn run(mut options: Options) -> Result<bool> {
         action: "investigate".into(),
         args: serde_json::from_value(json!({"target":target,"literal":literal,"symbol":symbol}))?,
         seed: None,
+        clock: None,
     };
     let pending: Pending = serde_json::from_value(start.execute()?)?;
     let (pending, text) = pending.read(

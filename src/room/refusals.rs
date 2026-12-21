@@ -3,6 +3,7 @@
 //! chain. Each one can be checked by making the same attempt again. A missing
 //! one cannot be detected.
 use super::*;
+use crate::runtime::HEAVY;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,9 +17,26 @@ pub(super) struct Refusal {
     /// What they pressed, in the words they saw.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// When it was, for a program that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
+    /// What stood with the button. The step it was on says so, if that is at
+    /// hand, so nobody has to keep it. The outer `None` is for one that isn't.
+    #[serde(skip)]
+    pub detail: Option<Option<String>>,
 }
 
 impl Refusal {
+    /// The step it was made on, at the moment it was. What was too much then is
+    /// never worked out in full now, only to say so again.
+    pub(super) fn on<'a>(&self, step: &'a Snapshot) -> Cow<'a, Snapshot> {
+        let mut base = step.at(self.clock.as_ref());
+        if self.reason.ends_with(HEAVY) {
+            base.to_mut().state.limited = true;
+        }
+        base
+    }
+
     // The same person trying the same thing again adds nothing.
     fn repeats(&self, other: &Self) -> bool {
         self.actor == other.actor
@@ -63,22 +81,32 @@ impl Journal {
         let (room, at) = (&refusal.request.room, refusal.request.at);
         let base = self.holding(room, at)?.snapshot(at)?;
         // A newer runtime can allow more.
-        if refusal.reason.ends_with(crate::runtime::EXHAUSTED) {
+        if crate::runtime::too_much(&refusal.reason) {
             return Ok(FAULT);
         }
-        let error = self
-            .app_at(app, base)
-            .transition(&refusal.actor, &refusal.request, base)
-            .err()
-            .context("A refused attempt is now accepted by the same program.")?;
+        let app = self.app_at(app, base);
+        let clock = app.when(refusal.clock.as_ref())?;
+        ensure!(clock == refusal.clock, "Invalid refused attempt.");
+        let was = if refusal.code == FAULT {
+            FAULT
+        } else {
+            REFUSED
+        };
+        let lifted = crate::runtime::lifted(&refusal.reason).then_some(was);
+        let tried = app.transition(&refusal.actor, &refusal.request, &base.at(clock.as_ref()));
+        let Some(error) = tried.err() else {
+            return lifted.context("A refused attempt is now accepted by the same program.");
+        };
         let code = ruling(&error).unwrap_or_default();
         // Mistakes in the app had no code of their own before.
         let known = code == refusal.code || (code == FAULT && refusal.code == REFUSED);
-        ensure!(
-            known && format!("{error:#}") == refusal.reason,
-            "A refused attempt does not match its recorded reason."
-        );
-        Ok(code)
+        // And they said less about two buttons that are the same.
+        let halt = error.downcast_ref::<crate::runtime::Halt>();
+        let before = halt.is_some_and(|halt| halt.plain == refusal.reason);
+        match known && (before || format!("{error:#}") == refusal.reason) {
+            true => Ok(code),
+            false => lifted.context("A refused attempt does not match its recorded reason."),
+        }
     }
 
     /// Take one from a session that somebody opens to use it. Attempts changed
@@ -89,7 +117,9 @@ impl Journal {
         if self.keep(app, refusal.clone()).is_err() {
             ensure!(self.refusals.len() < MAX_REFUSALS, TOO_MANY);
             let mut refusal = refusal.clone();
-            refusal.label = self.attempted(app, &refusal).unwrap_or_default();
+            let (label, detail) = self.attempted(app, &refusal).unwrap_or_default();
+            refusal.label = label;
+            refusal.detail = Some(detail);
             self.refusals.push(refusal);
         }
         Ok(())
@@ -100,6 +130,7 @@ impl Journal {
         app: &App,
         actor: &Actor,
         request: &Mutation,
+        clock: Option<&Clock>,
         error: &anyhow::Error,
     ) {
         self.refused = None;
@@ -112,6 +143,8 @@ impl Journal {
             code: code.into(),
             reason: format!("{error:#}"),
             label: String::new(),
+            detail: None,
+            clock: clock.filter(|_| app.program.uses_clock).cloned(),
         };
         let head = self.room(&request.room).map(Room::revision).ok();
         self.known = self.refusals.iter().any(|known| known.repeats(&refusal));
@@ -140,31 +173,43 @@ impl Journal {
             .confirm(app, &refusal)
             .with_context(|| format!("Refused attempt {number}"))?;
         refusal.code = code.into();
-        let label = self.attempted(app, &refusal)?;
+        let (label, detail) = self.attempted(app, &refusal)?;
         ensure!(
             refusal.label.is_empty() || refusal.label == label,
             "Refused attempt {number} was made on a different button."
         );
         refusal.label = label;
+        refusal.detail = Some(detail);
         self.refusals.push(refusal);
         Ok(())
     }
 
-    /// Earlier versions kept neither the words on the button nor whose mistake
-    /// it was. Both take the step the attempt was made on.
+    /// What the attempt itself doesn't say. Earlier versions kept neither the
+    /// words on the button nor whose mistake it was. All of it takes the step
+    /// the attempt was made on.
     #[cfg(feature = "native")]
     pub(super) fn describe(&mut self, app: &App, index: usize) {
         let refusal = &self.refusals[index];
         let (room, at) = (&refusal.request.room, refusal.request.at);
         let held = self.holding(room, at).is_ok_and(|room| room.holds(at));
-        if !refusal.label.is_empty() || !held {
+        let old = refusal.label.is_empty();
+        if refusal.detail.is_some() || !held {
+            // It took too long once, and it would again.
+            if !old {
+                self.refusals[index].detail.get_or_insert_default();
+            }
             return;
         }
-        let code = self.confirm(app, refusal);
-        let label = self.attempted(app, refusal);
-        if let (Ok(code), Ok(label)) = (code, label) {
-            self.refusals[index].code = code.into();
-            self.refusals[index].label = label;
+        let code = old.then(|| self.confirm(app, refusal)).transpose();
+        let found = self.attempted(app, refusal);
+        let refusal = &mut self.refusals[index];
+        refusal.detail = Some(None);
+        if let (Ok(code), Ok((label, detail))) = (code, found) {
+            if let Some(code) = code {
+                refusal.code = code.into();
+                refusal.label = label;
+            }
+            refusal.detail = Some(detail);
         }
     }
 
@@ -178,7 +223,7 @@ impl Journal {
         let at = at.unwrap_or(room.revision());
         let steps = at.saturating_sub(RECENT)..=at;
         let found = self.refusals.iter().enumerate().rev().filter(|(_, item)| {
-            item.label.is_empty() && item.request.room == name && steps.contains(&item.request.at)
+            item.detail.is_none() && item.request.room == name && steps.contains(&item.request.at)
         });
         found
             .map(|(index, item)| (index, item.request.at))
@@ -192,6 +237,7 @@ impl Journal {
         room: &str,
         steps: std::ops::RangeInclusive<usize>,
         viewer: &Actor,
+        brief: bool,
     ) -> Vec<Value> {
         self.refusals
             .iter()
@@ -210,13 +256,19 @@ impl Journal {
                 if refusal.code == FAULT {
                     item["fault"] = json!(true);
                 }
+                if let Some(Some(detail)) = refusal.detail.as_ref().filter(|_| !brief) {
+                    item["detail"] = json!(detail);
+                }
+                if let Some(clock) = refusal.clock.as_ref().filter(|_| !brief) {
+                    item["when"] = json!(clock.now);
+                }
                 item
             })
             .collect()
     }
 
-    /// What the person pressed, in the words they saw.
-    pub(super) fn attempted(&self, app: &App, refusal: &Refusal) -> Result<String> {
+    /// What the person pressed, in the words they saw, and what stood with it.
+    fn attempted(&self, app: &App, refusal: &Refusal) -> Result<(String, Option<String>)> {
         let input = &refusal.request;
         let base = self.holding(&input.room, input.at)?.snapshot(input.at)?;
         Ok(match &refusal.request.action {
@@ -224,21 +276,25 @@ impl Journal {
                 .pending
                 .iter()
                 .find(|draft| draft.id == *proposal)
-                .map_or_else(|| format!("#{proposal}"), |draft| draft.label.clone()),
+                .map_or_else(
+                    || (format!("#{proposal}"), None),
+                    |draft| (draft.label.clone(), draft.detail.clone()),
+                ),
             Operation::Choose { choice, .. } => {
                 let app = self.app_at(app, base);
+                let base = refusal.on(base);
                 let view = app.screen(&base.state, refusal.actor.role, false)?;
                 let found = match choice {
                     Pick::Number(number) => number.checked_sub(1).and_then(|i| view.choices.get(i)),
                     Pick::Name(name) => view.choices.iter().find(|c| c.decision.action == *name),
                 };
                 match (found, choice) {
-                    (Some(found), _) => found.label.clone(),
-                    (None, Pick::Name(name)) => name.clone(),
-                    (None, Pick::Number(number)) => format!("Choice {number}"),
+                    (Some(found), _) => (found.label.clone(), found.detail.clone()),
+                    (None, Pick::Name(name)) => (name.clone(), None),
+                    (None, Pick::Number(number)) => (format!("Choice {number}"), None),
                 }
             }
-            _ => String::new(),
+            _ => Default::default(),
         })
     }
 }

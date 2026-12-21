@@ -1,0 +1,43 @@
+app Party
+
+table guests { id: Int, name: Text, seats: Int, note: Text? }
+
+pub(web) spark invite(name: Text, seats: Int, note: Text?):
+    needs guests.read, guests.write
+    require guests.count(name: name) == 0 else "{name} is already on the list."
+    guests.insert(name: name, seats: seats, note: note)
+
+pub(web) spark rename(id: Int, name: Text):
+    needs guests.write
+    guests.update(id, name: name)
+
+pub(web) spark empty():
+    needs guests.read, guests.write
+    for guest in guests:
+        guests.delete(guest.id)
+
+pub(web) spark close_list(reason: Text):
+    needs guests.read, guests.write
+    for guest in guests:
+        guests.update(guest.id, note: reason)
+
+page "Party":
+    needs guests.read
+    metric "Guests" guests.count()
+    if guests.count() < 8:
+        form "Invite" -> invite:
+            field name "Name"
+            field seats "Seats" default 2
+            field note "Note"
+    for guest in guests:
+        panel:
+            heading "{guest.name} · {guest.seats}"
+            if guest.note != none:
+                text guest.note
+            details "Rename":
+                form "Rename" detail guest.name -> rename:
+                    bind id = guest.id
+                    field name "New name" default guest.name
+    form "Write to all" confirm "Write this to everybody?" -> close_list:
+        field reason "Message"
+    button "Start again" tone danger -> empty()

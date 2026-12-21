@@ -34,6 +34,29 @@ function record(source, observed, id = observed.id) {
   return { checkpoint: step.checkpoint, digest: step.checkpoint.digest };
 }
 
+test('a run that asks for the date gets its moment from the host and keeps it', () => {
+  const source = `workspace Reminder {
+  struct Note { text: Text }
+  effect Model.write(due: Date) -> Note
+  effect Chat.remind(on: Date, text: Text)
+  provide { Model.write: model "Write one short reminder.", Chat.remind: preview }
+  expose cli
+  workflow remind(days: Int) needs { Model.write, Chat.remind } {
+    let note = await Model.write(today() + days)
+    emit Chat.remind(on: today() + days, text: note.text)
+  }
+}`;
+  const begin = (clock) => host.start(source, 'remind', { days: 7 }, undefined, clock);
+  assert.throws(() => begin(), /Pass a clock/);
+  const start = begin({ now: '2026-12-28T09:00:00' });
+  assert.deepEqual(start.wait.args, { due: '2027-01-04' });
+  const saved = { checkpoint: start.checkpoint, digest: start.checkpoint.digest };
+  const { effects } = host.resume(saved, start.wait, { text: 'Bring it back' });
+  assert.deepEqual(effects[0].args, { on: '2027-01-04', text: 'Bring it back' });
+  const plain = () => host.start(original, 'retry', { id: 7 }, seed(7, 1), { now: '2026-12-28T09:00:00' });
+  assert.throws(plain, /Leave out the clock/);
+});
+
 const eventId = 'a'.repeat(32);
 const runId = 'b'.repeat(32);
 const captured = { id: 7, cents: 4800, status: 'Captured' };

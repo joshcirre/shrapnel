@@ -4,8 +4,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {bin,root} from './host.mjs';
@@ -60,8 +61,10 @@ function pack(out,program,...extra) {
   return out;
 }
 
-async function open(t,program,data) {
-  const child = spawn(program,['--data',data,'--no-window'],{stdio:['ignore','pipe','pipe']});
+// Without a folder it uses its own, in the home of whoever runs it.
+async function open(t,program,data,home) {
+  const child = spawn(program,[...data ? ['--data',data] : [],'--no-window'],
+    {stdio:['ignore','pipe','pipe'],env:{...process.env,...home && {HOME:home,APPDATA:home,XDG_DATA_HOME:home}}});
   const close = async () => {
     if (child.exitCode === null && child.signalCode === null && child.kill()) await once(child,'exit');
   };
@@ -88,7 +91,11 @@ async function open(t,program,data) {
       action:{kind:'choose',choice:choice.number,fields}});
   };
   const config = async () => (await fetch(url + '/config')).json();
-  return {ask,view,choose,config,close,log:() => log};
+  const hand = async (authorization = 'Bearer ' + key) => {
+    const response = await fetch(url + '/copy',{method:'POST',headers:{authorization},signal:AbortSignal.timeout(20000)});
+    return {status:response.status,body:await response.json()};
+  };
+  return {ask,view,choose,config,close,hand,log:() => log};
 }
 
 async function until(check) {
@@ -132,6 +139,8 @@ test('a mistake on one computer becomes a report that runs, and the fix finishes
       for (const private_ of ['Priya','Raman','Elm']) assert(!text.includes(private_),private_);
     }
     const shown = JSON.parse(event);
+    const version = spawnSync(first,['--version'],{encoding:'utf8'}).stdout;
+    assert.equal(version,`${shown.release} (${shown.dist})\n`);
     assert.equal(shown.exception.values[0].type,'Division by zero');
     assert.equal(shown.exception.values[0].stacktrace.frames.at(-1).vars.people,0);
 
@@ -298,8 +307,36 @@ test('a release knows what people on every earlier one need',
     const third = pack(file('three'),three,...rename);
     const made = JSON.parse(frag('--app',three,'desktop','--out',file('again'),...rename).stdout);
     assert.match(made.data_folder,/Ours$/);
+    assert.equal(made.version,3);
+    assert.deepEqual(made.left_behind,{'people.floor':'Copied to people.level.'});
+    const blank = ['--after',second,'--fill','people.level=0','--drop','people.floor'];
+    const lost = JSON.parse(frag('--app',three,'desktop','--out',file('blank'),...blank).stdout);
+    assert.deepEqual(lost.left_behind,
+      {'people.floor':'Not copied. The new version doesn\'t show what people entered here.'});
+    // It says so when only some rows or only older ones get something.
+    const spare = source.replace('home: Bool }','home: Bool, spare: Text, nick: Text? }')
+      .replace('home: true)','home: true, spare: name)');
+    const before = pack(file('spare'),await write('spare.shr',spare),'--id','Ours');
+    let count = 0;
+    const behind = async (text,...args) => {
+      const out = file('next ' + count++);
+      return JSON.parse(frag('--app',await write('next.shr',text),'desktop','--after',before,'--out',out,...args).stdout).left_behind;
+    };
+    const filled = spare.replace('spare: Text, nick: Text?','nick: Text').replace('spare: name','nick: name');
+    assert.deepEqual(await behind(filled,'--fill','people.nick=@spare','--drop','people.spare'),
+      {'people.spare':'Copied to people.nick where that was empty. Where it wasn\'t, nobody sees this value anymore.'});
+    // A column that stays as it is needs no answer, so this one goes nowhere.
+    const same = filled.replace('nick: Text }','nick: Text? }');
+    assert.deepEqual(await behind(same,'--fill','people.nick=@spare','--drop','people.spare'),
+      {'people.spare':'Not copied. The new version doesn\'t show what people entered here.'});
+    assert.deepEqual(await behind(spare,'--fill','people.spare="none"','--drop','people.spare'),
+      {'people.spare':'Everybody keeps their own value. This answer is only for rows from before the last release.'});
     const version = spawnSync(third,['--version'],{encoding:'utf8'});
-    assert.equal(version.stdout.trim(),made.release);
+    // Another package of the same program. Only the number tells them apart.
+    const [,release,build] = version.stdout.match(/^(\S+) \((\d+)\)\n$/);
+    assert.equal(release,made.release);
+    assert.equal(lost.release,made.release);
+    assert(Number(build) < made.build && made.build < lost.build);
 
     const seen = {};
     for (const [name,path] of Object.entries({skipped:[first,third],all:[first,second,third],late:[second,third]})) {
@@ -310,11 +347,14 @@ test('a release knows what people on every earlier one need',
         const view = await tab.view();
         if (program === third) {
           seen[name] = JSON.stringify(view.elements).match(/Ana \d/)[0];
+          assert.equal(view.history.at(-1).label,'The app was updated to version 3');
           assert.equal(view.unfinished[0].label,'Split Rent');
         }
         await tab.close();
       }
       assert.equal(frag('--app',join(file(name),'app.sqlite'),'verify-session').status,0);
+      const told = frag('history',file(name),'--text').stdout.match(/Update · .*/g);
+      assert.deepEqual(told,(name === 'all' ? [2,3] : [3]).map(n => 'Update · The app was updated to version ' + n));
     }
     assert.deepEqual(seen,{skipped:'Ana 1',all:'Ana 1',late:'Ana 2'});
 
@@ -330,6 +370,10 @@ test('a release knows what people on every earlier one need',
     const preview = frag('--app',three,'upgrade',join(file('own'),'app.sqlite'),...rename,'--json');
     assert.equal(preview.status,0,preview.stderr);
     assert.deepEqual(JSON.parse(preview.stdout).filled,{'people.level':{value:1}});
+    // So does a search for mistakes that begins with them.
+    const hunt = (...args) => frag('--app',three,'hunt',file('own'),'--tries','50','--json',...args);
+    assert.match(hunt('--fill','people.level=@floor').stderr,/people has no column floor to copy/);
+    assert.equal(JSON.parse(hunt(...rename).stdout).start,'session');
 
     // It hears about a missing answer before anybody else does.
     const refused = (pattern,program,...args) => {
@@ -342,6 +386,46 @@ test('a release knows what people on every earlier one need',
     refused(/not missing from the new program/,three,...rename,'--drop','people.home');
     refused(/was not made by frag desktop/,three,'--after',bin);
     refused(/is Tab, another app/,await write('pad.shr',source.replace('app Tab','app Pad')),'--after',second);
+  });
+
+test('a release is tried on the rows that somebody has before anybody gets it',
+  {timeout:60000},async t => {
+    const dir = await folder(t), file = name => join(dir,name);
+    const first = pack(file('one'),app);
+    const tab = await open(t,first,file('data'));
+    await tab.choose('Add a bill',{what:'Quokka food',dollars:900});
+    const source = await readFile(join(root,fixed),'utf8');
+    const button = '            button "Split {b.what}" -> split(b.id)\n';
+    // It only fails for somebody with a bill of this name.
+    const wrong = source.replace(button,button + '            if b.what == "Quokka food":\n                form "Split the gas" -> split:\n                    field bill "Bill"\n');
+    await writeFile(file('two.shr'),wrong);
+    const make = (program,...args) => frag('--app',program,'desktop','--after',first,'--out',file('two'),...args);
+    const before = await readFile(file('data/app.sqlite'));
+    const refused = make(file('two.shr'),'--try',file('data'));
+    assert.equal(refused.status,1);
+    assert.match(JSON.parse(refused.stderr).error,
+      /data would stay on the earlier version\. The new page cannot open these rows\. Two choices offer the same decision/);
+    assert.deepEqual((await readdir(dir)).sort(),['data','one','two.shr']);
+    for (const [args,reason] of [
+      [['--try',dir],/has no data of an app/],
+      [['--try',file('gone')],/Cannot find/],
+      [['--try',file('two.shr')],/With the rows in .*two\.shr/],
+    ]) assert.match(make(join(root,fixed),...args).stderr,reason);
+    assert.match(frag('--app',fixed,'desktop','--out',file('two'),'--try',file('data')).stderr,/--after/);
+
+    // It can stay open, and nothing happens to it.
+    const made = make(join(root,fixed),'--try',file('data'),'--try',file('data/app.sqlite'));
+    assert.equal(made.status,0,made.stderr);
+    assert.deepEqual(JSON.parse(made.stdout).opens,[file('data'),file('data/app.sqlite')]);
+    assert.deepEqual(await readFile(file('data/app.sqlite')),before);
+    assert(!(await readFile(file('two'))).includes('Quokka'));
+    await tab.close();
+    const next = await open(t,file('two'),file('data'));
+    assert.equal(next.log(),'');
+    await next.close();
+    // The folder of an app will do to look further from there.
+    const hunt = frag('--app',file('data'),'hunt','--tries','200','--json');
+    assert.equal(JSON.parse(hunt.stdout).start,'session',hunt.stderr);
   });
 
 test('the first start happens once, in a folder of its own',
@@ -371,6 +455,63 @@ test('the first start happens once, in a folder of its own',
     const help = start('--help');
     assert.equal(help.status,0);
     assert.match(help.stdout,/--data DIR/);
+  });
+
+// A drill that fails by now shows whether anybody still runs it. The rest of
+// the program stays the same, and so does its fingerprint.
+test('the drills run once for each package that opens somebody\'s rows',
+  {timeout:60000},async t => {
+    const dir = await folder(t), data = join(dir,'data'), source = join(dir,'notes.shr');
+    await writeFile(source,`app Notes
+
+table notes { id: Int, what: Text }
+
+pub(web) spark add(what: Text):
+    needs notes.write
+    notes.insert(what: what)
+
+drill "One more":
+    human add("Tea")
+    expect "Notes" == 1
+
+page "Notes":
+    needs notes.read
+    metric "Notes" notes.count()
+    form "Add" -> add:
+        field what "What"
+`);
+    const first = pack(join(dir,'Notes'),source), made = await readFile(first);
+    const begun = await open(t,first,data);
+    assert.equal((await begun.choose('Add',{what:'Salt'})).status,200);
+    await begun.close();
+    const right = '\\"Notes\\" == 1', wrong = '\\"Notes\\" == 2';
+    const db = new DatabaseSync(join(data,'app.sqlite'));
+    assert.equal(db.prepare('UPDATE session SET image=replace(image,?,?)').run(right,wrong).changes,1);
+    db.close();
+    // What takes the place of something is as long, so the rest stays where it is.
+    const patch = (old,now) => {
+      const at = made.lastIndexOf(old);
+      assert(at > 0 && old.length === now.length,old);
+      made.write(now,at);
+    };
+    patch(right,wrong);
+    const same = join(dir,'Same'), next = join(dir,'Next');
+    await writeFile(same,made,{mode:0o755});
+    for (let start = 0; start < 2; start++) {
+      const again = await open(t,same,data);
+      assert.equal((await again.view()).metrics.Notes,1);
+      await again.close();
+    }
+    // Another package can have another Frag, so it runs them, and each time
+    // until they pass.
+    const [,number] = /"released":(\d+)/.exec(made.toString('latin1',made.lastIndexOf('"released":')));
+    patch(`"released":${number}`,`"released":${+number + 1}`);
+    await writeFile(next,made,{mode:0o755});
+    for (let start = 0; start < 2; start++) {
+      await assert.rejects(open(t,next,data),/Drill One more, step 2/);
+    }
+    // The rows are still there for the one that passed.
+    await (await open(t,same,data)).close();
   });
 
 // The check is on both sides. A package made earlier opens newer data, and it
@@ -485,9 +626,22 @@ test('an update that does not fit leaves the person on the version they had and 
     // It names the version they still have, not only the one that didn't fit.
     assert.match(told.tags.from,/^tab@/);
     assert.notEqual(told.tags.from,told.release);
+    assert.equal(told.dist,told.tags.update);
     assert.equal((await tab.config()).held,true);
     assert(!maker.events[0].event.includes('Priya'));
     await tab.close();
+
+    // A copy of it stays on that version too, and its rows move on with the rest.
+    const copy = join(dir,'Copy'), beside = join(dir,'beside');
+    assert.equal(spawnSync(join(dir,'two'),['--data',data,'--copy',copy],{encoding:'utf8'}).status,0);
+    let other = await open(t,copy,beside);
+    assert.equal((await other.view()).at,2);
+    assert.equal((await other.config()).held,true);
+    await other.close();
+    other = await open(t,pack(join(dir,'next'),wider,'--fill','people.floor=1'),beside);
+    assert.equal((await other.view()).at,3);
+    assert.equal((await other.config()).held,false);
+    await other.close();
 
     tab = await open(t,pack(join(dir,'three'),wider,'--fill','people.floor=1'),data);
     const view = await tab.view();
@@ -524,6 +678,204 @@ test('one file can carry an app with everything that happened in it',
     assert.equal(frag('--app',join(dir,'other','app.sqlite'),'verify-session').status,0);
   });
 
+test('an app can make a copy of itself with everything in it',
+  {timeout:60000},async t => {
+    const dir = await folder(t), maker = await sentry(t), ana = join(dir,'ana'), ben = join(dir,'ben');
+    for (const home of [ana,ben]) await mkdir(join(home,'Downloads'),{recursive:true});
+    const first = pack(join(dir,'Tab'),app,'--sentry',maker.dsn);
+    const early = spawnSync(first,['--data',join(dir,'new'),'--copy',join(dir,'Early')],{encoding:'utf8'});
+    assert.match(early.stderr,/nothing to copy yet/);
+
+    let tab = await open(t,first,null,ana);
+    await tab.choose('Add a person',{name:'Ana'});
+    await tab.choose('Add a bill',{what:'Gas',dollars:30});
+    assert.equal((await tab.hand('Bearer wrong')).status,401);
+    const [one,two] = [await tab.hand(),await tab.hand()].map(({body}) => body.file.replace('~',ana));
+    assert.equal(one,join(ana,'Downloads','Tab copy'));
+    assert.equal(two,join(ana,'Downloads','Tab copy 2'));
+    await tab.choose('Split Gas');
+
+    // Somebody who never had the app goes on from there, in its usual place.
+    let there = await open(t,one,null,ben);
+    assert.equal((await there.view()).at,2);
+    await there.choose('Add a bill',{what:'Rent',dollars:900});
+    await there.close();
+    there = await open(t,one,null,ben);
+    assert.equal((await there.view()).at,3);
+    await there.close();
+    // So the maker's next release reaches them.
+    const second = pack(join(dir,'two','Tab'),fixed,'--after',first,'--sentry',maker.dsn);
+    there = await open(t,second,null,ben);
+    // The update is a step of its own.
+    assert.equal((await there.view()).at,4);
+    assert.equal((await there.view()).metrics['Split so far'],0);
+    // A copy of the copy has what happened since.
+    const third = (await there.hand()).body.file.replace('~',ben);
+    await there.close();
+
+    // It never opens or replaces rows that were here already, its own or another copy's.
+    for (const [file,at] of [[two,2],[third,4]]) {
+      const beside = await open(t,file,null,ana);
+      assert.equal((await beside.view()).at,at,file);
+      await beside.choose('Add a person',{name:'Cy'});
+      await beside.close();
+      const again = await open(t,file,null,ana);
+      assert.equal((await again.view()).at,at + 1,file);
+      await again.close();
+    }
+    assert.equal((await tab.view()).at,3);
+    await tab.close();
+
+    const run = (program,...args) => spawnSync(program,args,{encoding:'utf8',env:{...process.env,HOME:ana,APPDATA:ana,XDG_DATA_HOME:ana}});
+    const made = spawnSync(first,['--copy',join(dir,'Last')],{encoding:'utf8',env:{...process.env,HOME:ana,APPDATA:ana,XDG_DATA_HOME:ana}});
+    assert.match(made.stdout,/has everything that is in Tab now/);
+    const last = await open(t,join(dir,'Last'),join(dir,'final'));
+    assert.equal((await last.view()).metrics['Split so far'],30);
+    await last.close();
+
+    // Names that a person chooses, and one that is taken.
+    const odd = join(dir,"It's a \"Tab\" of 2.5");
+    assert.equal(run(first,'--copy',odd).status,0);
+    for (const program of [odd,join(dir,'Again')]) {
+      const there = await open(t,program,join(dir,'odd'));
+      assert.equal((await there.view()).at,3);
+      await there.close();
+      if (program === odd) assert.equal(run(odd,'--data',join(dir,'odd'),'--copy',join(dir,'Again')).status,0);
+    }
+    const before = await stat(odd);
+    assert.match(run(first,'--copy',odd).stderr,/already exists. Move it away first/);
+    assert.equal((await stat(odd)).mtimeMs,before.mtimeMs);
+    assert.match(run(first,'--copy',join(dir,'a:b')).stderr,/Give the copy a name/);
+
+    // It stays where it began, also when what it stood beside is gone or damaged.
+    const place = (await readdir(ana,{recursive:true})).find(path => path.endsWith(join('Tab','app.sqlite')));
+    for (const gone of [true,false]) {
+      if (gone) await rm(join(ana,place,'..'),{recursive:true});
+      else {
+        await mkdir(join(ana,place,'..'));
+        await writeFile(join(ana,place),'no rows here');
+      }
+      for (const file of [two,gone ? third : join(dir,'Last')]) {
+        const still = await open(t,file,null,ana);
+        assert.equal((await still.view()).at,{[two]:3,[third]:5}[file] ?? 3,file);
+        await still.close();
+      }
+    }
+    assert.equal(await readFile(join(ana,place),'utf8'),'no rows here');
+    assert.equal(maker.events.length,0);
+  });
+
+test('a copy does without what the disk lost and nobody needs, and says if somebody does',
+  {timeout:60000},async t => {
+    const dir = await folder(t), first = pack(join(dir,'Tab'),app), file = join(dir,'data','app.sqlite');
+    const tab = await open(t,first,join(dir,'data'));
+    await tab.choose('Add a person',{name:'Ana'});
+    await tab.choose('Add a bill',{what:'Gas',dollars:30});
+    assert.equal((await tab.choose('Add a bill',{what:'Nothing',dollars:0})).status,422);
+    await tab.close();
+    const db = new DatabaseSync(file), page = name => db.prepare('SELECT rootpage FROM sqlite_schema WHERE name=?').get(name).rootpage;
+    const size = db.prepare('PRAGMA page_size').get().page_size, [own,decisions] = [page('refusals'),page('turns')];
+    db.close();
+    const lose = async at => writeFile(file,(await readFile(file)).fill(0,(at - 1) * size,at * size));
+    const copy = (name,env) => spawnSync(first,['--data',join(dir,'data'),'--copy',join(dir,name)],{encoding:'utf8',env:{...process.env,...env}});
+
+    const gone = join(dir,'gone'), nowhere = copy('Nowhere',{TMPDIR:gone,TMP:gone,TEMP:gone});
+    assert.equal(nowhere.status,1);
+    assert.doesNotMatch(nowhere.stderr,/can't be read anymore/);
+    await lose(own);
+    const made = copy('Copy');
+    assert.equal(made.status,0,made.stderr);
+    const there = await open(t,join(dir,'Copy'),join(dir,'there'));
+    assert.equal((await there.view()).at,2);
+    await there.close();
+    await lose(decisions);
+    const none = copy('None');
+    assert.equal(none.status,1);
+    assert.match(none.stderr,/Some of what this app saved can't be read anymore, so there is no copy\. Keep .*app\.sqlite, because everything else is in there\.\n$/);
+    await assert.rejects(stat(join(dir,'None')));
+  });
+
+test('a copy of a copy counts on, and one that can\'t be in Downloads is beside it',
+  {timeout:60000,skip:process.platform === 'win32'},async t => {
+    const dir = await folder(t), home = join(dir,'home'), downloads = join(home,'Downloads');
+    await mkdir(downloads,{recursive:true});
+    let program = pack(join(dir,'Tab'),app);
+    for (const [at,name] of ['Tab copy','Tab copy 2','Tab copy 3'].entries()) {
+      const tab = await open(t,program,null,home);
+      assert.equal((await tab.view()).at,at);
+      await tab.choose('Add a person',{name:'Ana ' + at});
+      const {status,body} = await tab.hand();
+      assert.equal(status,200);
+      assert.equal(body.file,'~/Downloads/' + name);
+      assert.equal(body.can_show,process.platform === 'darwin' ? true : undefined);
+      await tab.close();
+      program = join(downloads,name);
+    }
+    const tab = await open(t,program,null,home);
+    await chmod(downloads,0o500);
+    const own = await tab.hand();
+    await chmod(home,0o500);
+    const nowhere = await tab.hand();
+    for (const folder of [home,downloads]) await chmod(folder,0o700);
+    assert.equal(own.body.file,'~/Tab copy');
+    assert.equal(nowhere.status,500);
+    assert.match(nowhere.body.error,/^Nothing can be saved in /);
+    // It left nothing half done, and goes on.
+    assert.deepEqual((await readdir(home)).filter(name => name.startsWith('.frag')),[]);
+    assert.equal((await tab.choose('Add a person',{name:'Cy'})).status,200);
+    await tab.close();
+  });
+
+test('copies made while somebody works each have one moment of it',
+  {timeout:60000},async t => {
+    const dir = await folder(t), home = join(dir,'home');
+    await mkdir(join(home,'Downloads'),{recursive:true});
+    const tab = await open(t,pack(join(dir,'Tab'),app),join(dir,'data'),home);
+    let done = false;
+    const working = (async () => {
+      for (let n = 0; !done; n++) assert.equal((await tab.choose('Add a person',{name:'Ana ' + n})).status,200);
+    })();
+    const files = [];
+    while (files.length < 3) files.push((await tab.hand()).body.file.replace('~',home));
+    done = true;
+    await working;
+    let last = -1;
+    for (const [n,file] of files.entries()) {
+      const copy = await open(t,file,join(dir,'copy' + n));
+      const {at} = await copy.view();
+      assert(at >= last,at + ' after ' + last);
+      last = at;
+      await copy.close();
+    }
+    assert(last <= (await tab.view()).at);
+    await tab.close();
+  });
+
+test('an old copy of the app says when only a newer one can read the rows',
+  {timeout:30000},async t => {
+    const dir = await folder(t), program = pack(join(dir,'Tab'),app), data = join(dir,'data'), file = join(data,'app.sqlite');
+    const first = await open(t,program,data);
+    await first.choose('Add a person',{name:'Ana'});
+    await first.close();
+    const kept = await readFile(file);
+    const edits = {
+      program:`UPDATE session SET image=replace(image,'page \\"Tab\\"','widget \\"Tab\\"')`,
+      event:`UPDATE turns SET event=replace(event,'{"seq"','{"mood":1,"seq"')`,
+    };
+    for (const edit of Object.values(edits)) {
+      const db = new DatabaseSync(file);
+      assert.equal(db.prepare(edit).run().changes,1);
+      db.close();
+      const before = await readFile(file);
+      await assert.rejects(open(t,program,data),/A newer version of this app was open here before.*Open the newer one again/);
+      assert.deepEqual(await readFile(file),before);
+      await writeFile(file,kept);
+    }
+    // Damage is something else.
+    await writeFile(file,kept.subarray(0,kept.length / 2));
+    await assert.rejects(open(t,program,data),error => /malformed/.test(error) && !/newer/.test(error));
+  });
+
 test('a macOS app carries its program as a signed resource',
   {timeout:30000,skip:process.platform !== 'darwin'},async t => {
     const dir = await folder(t);
@@ -533,5 +885,170 @@ test('a macOS app carries its program as a signed resource',
     const tab = await open(t,join(made,'Contents/MacOS/Tab'),join(dir,'data'));
     assert.equal((await tab.choose('Add a person',{name:'Ana'})).status,200);
     await tab.close();
+    const copy = join(dir,'Copy.app');
+    const handed = spawnSync(join(made,'Contents/MacOS/Tab'),['--data',join(dir,'data'),'--copy',copy],{encoding:'utf8'});
+    assert.equal(handed.status,0,handed.stderr);
+    assert.equal(spawnSync('codesign',['--verify','--strict',copy]).status,0);
+    const there = await open(t,join(copy,'Contents/MacOS/Copy'),join(dir,'there'));
+    assert.equal((await there.view()).at,1);
+    await there.close();
     assert.equal(frag('--app',app,'desktop','--out',made).status === 0,false);
+  });
+
+test('an app that asks for the date gets its update the next day, finishes the work and can go back',
+  {timeout:60000},async t => {
+    t.after(() => delete process.env.SHRAPNEL_NOW);
+    const on = day => { process.env.SHRAPNEL_NOW = day; };
+    const dir = await folder(t), data = join(dir,'data'), session = join(data,'app.sqlite');
+    const source = await readFile(join(root,'tests/fixtures/lending/lending.shr'),'utf8');
+    const write = async (name,text) => { await writeFile(join(dir,name),text); return join(dir,name); };
+    const later = 'max(loan.due, today()) + days';
+    assert(source.includes(later));
+    // It fails on the day that something is due, and on no other.
+    const one = await write('one.shr',source.replace(later,'today() + days + 10 / (loan.due - today()) * 0'));
+    const two = await write('two.shr',source.replace('note: Text?, value: Int\n','note: Text?, value: Int, reminded: Date?\n'));
+    const first = pack(join(dir,'first'),one);
+    on('2026-12-24');
+    let desk = await open(t,first,data);
+    assert.equal((await desk.view()).now,'2026-12-24T09:00:00');
+    await desk.choose('Add a friend',{name:'Ana'});
+    const lend = item => desk.choose('Lend something',
+      {item,kind:'Tool',friend:1,since:'2026-12-01',due:'2026-12-24',note:null,value:8900});
+    for (const item of ['Saw','Drill']) assert.equal((await lend(item)).status,200);
+    await desk.choose('Delete Saw');
+    const failed = await desk.choose('More time for Drill',{days:7});
+    assert.equal(failed.body.code,'app_fault',JSON.stringify(failed.body));
+    assert.equal((await desk.view()).metrics.Overdue,0);
+    await desk.close();
+
+    on('2026-12-25');
+    const report = join(dir,'report.json');
+    assert.equal(frag('report',session,'1','--out',report).status,0);
+    assert.match(frag('reproduce',report,'--text').stdout,/It happened on 24 December 2026 at 09:00/);
+    assert.equal(frag('--app',two,'reproduce',report,'--json').status,0);
+
+    // Nobody has to say that a new date is none.
+    const second = pack(join(dir,'second'),two,'--after',first);
+    desk = await open(t,second,data);
+    assert.equal(desk.log(),'');
+    let view = await desk.view();
+    assert.equal(view.now,'2026-12-25T09:00:00');
+    assert.equal(view.history.at(-1).kind,'upgraded');
+    assert.deepEqual(view.metrics,{'Out now':1,Overdue:1,'Worth out there':8900});
+    const [offer] = view.unfinished;
+    assert.deepEqual([offer.label,offer.fields],['More time for Drill',{days:7}]);
+    const choice = view.choices[offer.choice - 1];
+    const done = await desk.ask({op:'change',id:'again',room:'main',at:view.at,offer:choice.offer,
+      action:{kind:'choose',choice:offer.choice,fields:offer.fields}});
+    assert.equal(done.status,200,JSON.stringify(done.body));
+    // A row that went away keeps its ID to itself.
+    await lend('Ladder');
+    view = await desk.view();
+    assert.deepEqual([view.metrics.Overdue,view.unfinished],[1,undefined]);
+    await desk.close();
+
+    on('2026-12-26');
+    const back = ['revert',session,'--drop','loans.reminded'];
+    const preview = JSON.parse(frag(...back,'--json').stdout);
+    const reverted = frag(...back,'--approve',preview.approve,'--json');
+    assert.equal(reverted.status,0,reverted.stderr + reverted.stdout);
+    desk = await open(t,first,data);
+    assert.equal(desk.log(),'');
+    view = await desk.view();
+    assert.equal(view.now,'2026-12-26T09:00:00');
+    assert.deepEqual(view.metrics,{'Out now':2,Overdue:1,'Worth out there':17800});
+    assert.equal((await desk.choose('Delete Drill')).status,200);
+    await desk.close();
+    const rows = JSON.parse(frag('versions',session,'--json').stdout);
+    assert.equal(rows.versions.length,3,JSON.stringify(rows));
+    assert.equal(frag('--app',session,'verify-session').status,0);
+  });
+
+test('a date that used to be optional gets a value where somebody had none, also for who skips a release',
+  {timeout:60000},async t => {
+    const dir = await folder(t);
+    const write = async (name,kind,shown) => {
+      const file = join(dir,name + '.shr');
+      await writeFile(file,`app Bills
+
+table bills { id: Int, what: Text, due: ${kind} }
+
+pub(web) spark add(what: Text, due: ${kind}):
+    needs bills.write
+    bills.insert(what: what, due: due)
+
+page "Bills":
+    needs bills.read
+    for bill in bills:
+        text "${shown}"
+    form "Add a bill" -> add:
+        field what "What"
+        field due "Due"
+`);
+      return file;
+    };
+    const first = pack(join(dir,'first'),await write('one','Date?','{bill.what}'));
+    const two = await write('two','Date','{bill.due}');
+    const unsaid = frag('--app',two,'desktop','--out',join(dir,'no'),'--after',first);
+    assert.notEqual(unsaid.status,0);
+    assert.match(unsaid.stderr,/Somebody can have none in bills.due.*--fill 'bills.due=2026-01-31'/);
+    const second = pack(join(dir,'second'),two,'--after',first,'--fill','bills.due=2026-05-05');
+    const third = pack(join(dir,'third'),await write('three','Date','Due {bill.due}'),'--after',second);
+    for (const [name,path] of [['one by one',[first,second,third]],['skipped',[first,third]]]) {
+      const data = join(dir,name);
+      for (const program of path) {
+        const bills = await open(t,program,data);
+        if (program === first) {
+          await bills.choose('Add a bill',{what:'Rent',due:'2026-03-01'});
+          await bills.choose('Add a bill',{what:'Gas',due:null});
+        }
+        assert.equal(bills.log(),'',name);
+        if (program === third) {
+          const texts = (await bills.view()).elements.slice(0,2).map(it => it.text);
+          assert.deepEqual(texts,['Due 2026-03-01','Due 2026-05-05'],name);
+        }
+        await bills.close();
+      }
+      assert.equal(frag('--app',join(data,'app.sqlite'),'verify-session').status,0);
+    }
+  });
+
+test('the first app in the docs goes from an empty folder to its second version',
+  {timeout:60000},async t => {
+    const dir = await folder(t), program = join(dir,'app.shr');
+    const name = process.platform === 'darwin' ? 'Plants.app/Contents/MacOS/Plants' : 'Plants';
+    const page = (await readFile(join(root,'docs/first-app.md'),'utf8')).split('Plants.app/Contents/MacOS/Plants').join(name);
+    const guide = process.platform === 'darwin' ? page : page.replaceAll('.app','');
+    const blocks = kind => [...guide.matchAll(new RegExp('```' + kind + '\\n([^]*?)```','g'))].map(found => found[1].trimEnd());
+    // The commands as they are written, with the frag of this build.
+    const run = line => {
+      const done = spawnSync('sh',['-c','frag() { "$FRAG" "$@"; }\n' + line],{cwd:dir,encoding:'utf8',env:{...process.env,FRAG:bin}});
+      assert.equal(done.status,0,line + '\n' + done.stderr);
+      return done.stdout;
+    };
+    const [first] = blocks('shrapnel'), [changes] = blocks('text');
+    const [make,,renew] = blocks('sh').map(block => block.split('\n'));
+    await writeFile(program,first);
+    run('frag test');
+    run(make[0]);
+    assert.equal(make[1],name + ' --data try');
+    let plants = await open(t,join(dir,name),join(dir,'try'));
+    assert.equal((await plants.choose('Add a plant',{name:'Fern',every:7})).status,200);
+    await plants.close();
+
+    run(renew[0]);
+    const added = changes.split('\n').at(-1);
+    const second = changes.split('\n').slice(0,-1).reduce((text,line) => {
+      const begins = line.slice(0,line.search(/[({]/) + 1);
+      assert.equal(text.split('\n' + begins).length,2,begins);
+      return text.split('\n').map(old => old.startsWith(begins) ? line : old).join('\n');
+    },first).replace(/\n( +text .*)/,(_,text) => '\n' + text + '\n' + added);
+    await writeFile(program,second);
+    run('frag test');
+    assert.deepEqual(JSON.parse(run(renew[1])).differences,[]);
+    run(renew[2]);
+    plants = await open(t,join(dir,name),join(dir,'try'));
+    assert.equal((await plants.choose('Watered')).status,200);
+    assert.match(JSON.stringify((await plants.view()).elements),/Fern.*Watered so far: 1/);
+    await plants.close();
   });

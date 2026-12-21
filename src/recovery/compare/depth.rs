@@ -50,7 +50,13 @@ impl<'a> Walk<'a> {
         let next = depth + 1;
         for step in steps {
             match step {
-                Step::Bind(_, e) | Step::Get(_, _, e) | Step::Return(e) => self.expr(e, next)?,
+                Step::Bind(_, e)
+                | Step::Set(_, e)
+                | Step::Get(_, _, e)
+                | Step::Delete(_, e)
+                | Step::Do(e)
+                | Step::Say(e)
+                | Step::Return(e) => self.expr(e, next)?,
                 Step::Require(a, b) => {
                     self.expr(a, next)?;
                     self.expr(b, next)?;
@@ -65,6 +71,12 @@ impl<'a> Walk<'a> {
                     self.block(body, next)?;
                 }
                 Step::ForRows(_, _, body) => self.block(body, next)?,
+                Step::Each(each) => {
+                    for part in [&each.filter, &each.limit].into_iter().flatten() {
+                        self.expr(part, next)?;
+                    }
+                    self.block(&each.body, next)?;
+                }
                 Step::Await(_, name, args) => {
                     self.args(args, next)?;
                     self.call(self.program.provider(name), next)?;
@@ -73,8 +85,10 @@ impl<'a> Walk<'a> {
                     self.expr(key, next)?;
                     self.args(args, next)?;
                 }
-                Step::Insert(_, args) | Step::Emit(_, args) => self.args(args, next)?,
-                Step::Fail(_) | Step::Render(_) => {}
+                Step::Insert(_, args) | Step::Added(_, _, args) | Step::Emit(_, args) => {
+                    self.args(args, next)?;
+                }
+                Step::Fail(_) | Step::Break | Step::Continue | Step::Render(_) => {}
             }
         }
         Ok(())
@@ -88,12 +102,19 @@ impl<'a> Walk<'a> {
         let next = depth + 1;
         match expr {
             Expr::Value(_) | Expr::Ref(_) | Expr::Sum(..) | Expr::Count(_, None) => {}
-            Expr::Not(x) | Expr::Len(x) | Expr::Grouped(x) | Expr::Count(_, Some((_, x))) => {
-                self.expr(x, next)?
-            }
+            Expr::Not(x)
+            | Expr::Len(x)
+            | Expr::Grouped(x)
+            | Expr::Part(x, _)
+            | Expr::Named(x, _)
+            | Expr::Count(_, Some((_, x))) => self.expr(x, next)?,
             Expr::Compare(a, _, b)
             | Expr::Logic(a, _, b)
             | Expr::Binary(a, _, b)
+            | Expr::Dated(a, _, b)
+            | Expr::Item(a, b)
+            | Expr::Otherwise(a, b)
+            | Expr::Range(a, b)
             | Expr::Join(a, b) => {
                 self.expr(a, next)?;
                 self.expr(b, next)?;
@@ -103,12 +124,17 @@ impl<'a> Walk<'a> {
                 self.expr(b, next)?;
                 self.expr(c, next)?;
             }
-            Expr::List(items) | Expr::Template(items) => {
+            Expr::Among(_, _, filters) | Expr::Extreme(_, _, _, filters) => {
+                for filter in filters {
+                    self.expr(&filter.value, next)?;
+                }
+            }
+            Expr::List(items) | Expr::Template(items) | Expr::Call(_, items) => {
                 for item in items {
                     self.expr(item, next)?;
                 }
             }
-            Expr::Record(args) => self.args(args, next)?,
+            Expr::Record(args) | Expr::Insert(_, args) => self.args(args, next)?,
             Expr::Invoke(name, args) => {
                 self.args(args, next)?;
                 self.call(name, next)?;

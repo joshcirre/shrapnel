@@ -9,6 +9,7 @@ mod values;
 
 use super::{
     compare::first_change,
+    rehearse::with_digits,
     report::digitless,
     rules::{self, Changes},
     scenarios::cast,
@@ -16,13 +17,16 @@ use super::{
     upgrade::{Plan, migrate},
     *,
 };
-use crate::{language::Kind, runtime::Halt};
+use crate::{
+    language::Kind,
+    runtime::{Cells, Halt, weight},
+};
 use std::{
-    collections::{BTreeSet, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     path::Path,
     time::{Duration, Instant},
 };
-use values::{Literals, candidates, combine};
+use values::{Literals, candidates, combine, moments};
 
 pub enum Start<'a> {
     /// The older program's own starting rows.
@@ -105,7 +109,7 @@ enum Turn {
         fault: Option<Box<Halt>>,
     },
     Done(Box<Done>),
-    Seen(Projection),
+    Seen(Arc<Projection>),
 }
 
 #[derive(Clone)]
@@ -115,7 +119,7 @@ struct Situation {
     path: Vec<Move>,
     /// Rows that differ from the start, which is enough to tell two
     /// situations apart without reading whole tables.
-    writes: BTreeMap<(bool, String, i64), Arc<Row>>,
+    writes: BTreeMap<(bool, String, i64), Option<Arc<Cells>>>,
 }
 
 /// One value to pretend that a row has.
@@ -188,8 +192,8 @@ fn relabelled<'a>(old: &'a Projection, new: &'a Projection) -> Vec<(&'a Choice, 
 
 /// What each side offers in one situation, to a person and to an agent.
 struct Views {
-    old: [Projection; 2],
-    new: [Projection; 2],
+    old: [Arc<Projection>; 2],
+    new: [Arc<Projection>; 2],
 }
 
 /// A mistake in the new program, and the shortest way to it so far.
@@ -228,7 +232,12 @@ struct Tally {
     sampled: bool,
     ran_out: bool,
     late: bool,
+    /// Some situations were left out, because they take too much memory.
+    full: bool,
 }
+
+/// How much all the situations in one search may take, in bytes.
+const ROOM: u64 = 128 << 20;
 
 struct Hunt<'a> {
     from: &'a App,
@@ -256,7 +265,7 @@ struct Hunt<'a> {
 }
 
 impl App {
-    fn look(&self, base: &Snapshot, role: Role) -> Projection {
+    fn look(&self, base: &Snapshot, role: Role) -> Arc<Projection> {
         self.screen(&base.state, role, false).unwrap_or_default()
     }
 
@@ -281,9 +290,15 @@ impl App {
         for field in &choice.fields {
             let none = Literals::default();
             let value = decision.args.get(&field.name).cloned().or_else(|| {
-                candidates(field, &none, &none, &State::new(), true)
-                    .into_iter()
-                    .next()
+                candidates(
+                    field,
+                    &none,
+                    &none,
+                    &State::new().at(self.moment.clone()),
+                    true,
+                )
+                .into_iter()
+                .next()
             })?;
             args.insert(field.name.clone(), value);
         }
@@ -307,7 +322,7 @@ impl App {
         base: &Snapshot,
         at: usize,
         act: &Move,
-        views: Option<&[Projection; 2]>,
+        views: Option<&[Arc<Projection>; 2]>,
     ) -> Turn {
         let cast = cast();
         let mut seen = None;
@@ -335,7 +350,7 @@ impl App {
                 let actor = if *agent { &cast.agent } else { &cast.human };
                 seen = views.map(|views| &views[usize::from(*agent)]);
                 let fresh = match seen {
-                    Some(_) => Projection::default(),
+                    Some(_) => Arc::default(),
                     None => self.look(base, actor.role),
                 };
                 let view = seen.unwrap_or(&fresh);
@@ -355,10 +370,11 @@ impl App {
             room: main_room(),
             at,
             id: "hunt".into(),
+            offer: None,
             action,
         };
         let outcome = match views {
-            Some(_) => self.attempt_on(actor, &request, base, seen),
+            Some(_) => self.attempt_on(actor, &request, base, seen.map(AsRef::as_ref)),
             None => self.transition(actor, &request, base),
         };
         let outcome = match outcome {
@@ -385,7 +401,7 @@ impl App {
             Some(_) => BTreeMap::new(),
             None => self
                 .screen(&after, Role::Reviewer, false)
-                .map(|view| view.metrics)
+                .map(|view| view.metrics.clone())
                 .unwrap_or_default(),
         };
         Turn::Done(Box::new(Done {
@@ -400,19 +416,27 @@ impl App {
 
 impl Projection {
     /// The first thing that reads differently, and the form or button it is in.
-    fn difference(&self, other: &Self) -> Option<(Option<String>, Value, Value)> {
-        let leaf = |a: &Value, b: &Value| {
+    fn difference(&self, other: &Self) -> Option<Value> {
+        let leaf = |place: Option<&String>, a: &Value, b: &Value| {
             let mut leaf = first_change(a, b, true);
-            (leaf["recorded"].take(), leaf["candidate"].take())
+            let path = leaf["path"].as_array().into_iter().flatten();
+            let steps = path.map(|step| step.as_str().map_or(step.to_string(), str::to_owned));
+            let path: String = steps.map(|step| format!("/{step}")).collect();
+            let within = path
+                .rsplit_once('/')
+                .and_then(|(within, _)| b.pointer(within));
+            let digits = within.and_then(|part| part["decimals"].as_u64());
+            let digits = digits.filter(|_| leaf["candidate"].is_i64());
+            let mut shows = |side: &str| json!({"result":"shows","value":leaf[side].take()});
+            let found = json!({"in":place,"old":shows("recorded"),"new":shows("candidate")});
+            with_digits(found, digits.map(|digits| digits as u32))
         };
         if self.elements != other.elements {
-            let (old, new) = leaf(&json!(self.elements), &json!(other.elements));
-            return Some((None, old, new));
+            return Some(leaf(None, &json!(self.elements), &json!(other.elements)));
         }
-        let pairs = self.choices.iter().zip(&other.choices);
-        let (a, b) = pairs.into_iter().find(|(a, b)| a != b)?;
-        let (old, new) = leaf(&json!(a), &json!(b));
-        Some((Some(a.label.clone()), old, new))
+        let mut pairs = self.choices.iter().zip(&other.choices);
+        let (a, b) = pairs.find(|(a, b)| a != b)?;
+        Some(leaf(Some(&a.label), &json!(a), &json!(b)))
     }
 }
 
@@ -506,14 +530,10 @@ impl Hunt<'_> {
     fn rows(&self, was: &State, now: &State) -> Vec<Value> {
         let mut changes = vec![];
         for (table, columns) in self.shared() {
-            if was[table].ptr_eq(&now[table]) {
-                continue;
-            }
-            let ids: BTreeSet<_> = was[table].keys().chain(now[table].keys()).collect();
-            for id in ids {
+            for id in was[table].apart(&now[table]) {
                 let cell = |state: &State, column: &str| {
                     state[table]
-                        .get(id)
+                        .get(&id)
                         .and_then(|row| row.fields.get(column).cloned())
                 };
                 for column in &columns {
@@ -546,15 +566,11 @@ impl Hunt<'_> {
             }
             (Turn::Done(_), Turn::Absent) | (Turn::Absent, Turn::Done(_)) => Class::Shown,
             (Turn::Seen(a), Turn::Seen(b)) => {
-                return a.difference(b).map(|(place, old, new)| {
-                    let shows = |value| json!({"result":"shows","value":value});
-                    let detail = json!({"in":place,"old":shows(old),"new":shows(new)});
-                    (Class::Page, detail)
-                });
+                return a.difference(b).map(|detail| (Class::Page, detail));
             }
             (Turn::Done(a), Turn::Done(b)) => {
                 let written = |done: &Done| {
-                    let rows = done.entry.records.iter().filter(|row| row.after.is_some());
+                    let rows = done.entry.records.iter().filter(|row| row.wrote());
                     rows.map(|r| ((r.table.clone(), r.id), r.after.clone()))
                         .collect::<BTreeMap<_, _>>()
                 };
@@ -577,16 +593,22 @@ impl Hunt<'_> {
         if class != Class::Wording {
             let after = |turn: &Turn, app: &App, base: &Snapshot| match turn.done() {
                 Some(done) => (done.after.clone(), done.metrics.clone()),
-                None => (base.state.clone(), app.look(base, Role::Reviewer).metrics),
+                None => {
+                    let metrics = app.look(base, Role::Reviewer).metrics.clone();
+                    (base.state.clone(), metrics)
+                }
             };
             let (left, was) = after(old, self.from, &here.old);
             let (right, now) = after(new, self.to, &here.new);
             detail["rows"] = json!(self.rows(&left, &right));
+            let page = self.to.screen(&right, Role::Reviewer, false);
+            let digits = page.map(|page| page.decimals.clone()).unwrap_or_default();
             detail["metrics"] = was
                 .iter()
                 .filter_map(|(name, a)| {
                     let b = now.get(name)?;
-                    (a != b).then(|| json!({"metric":name,"old":a,"new":b}))
+                    let change = || json!({"metric":name,"old":a,"new":b});
+                    (a != b).then(|| with_digits(change(), digits.get(name).copied()))
                 })
                 .collect();
         }
@@ -731,12 +753,13 @@ impl Hunt<'_> {
                 continue;
             }
             for row in &done.entry.records {
-                let Some(after) = &row.after else { continue };
+                if !row.wrote() {
+                    continue;
+                }
+                let after = &row.after;
                 let key = (side, row.table.clone(), row.id);
-                if start.state[&row.table]
-                    .get(&row.id)
-                    .is_some_and(|r| r.fields == *after)
-                {
+                let before = start.state[&row.table].get(&row.id);
+                if before.map(|row| &row.fields) == after.as_ref() {
                     next.writes.remove(&key);
                 } else {
                     next.writes.insert(key, after.clone());
@@ -760,8 +783,15 @@ impl Hunt<'_> {
                 fresh,
             ))
         };
+        // The next row of a table gets another ID after its last one went.
+        let last = |side: &Snapshot| -> Vec<(String, i64)> {
+            let tables = side.state.iter();
+            let tables = tables.filter_map(|(name, table)| Some((name.clone(), table.last()?)));
+            tables.collect()
+        };
         let writes: Vec<_> = next.writes.iter().collect();
-        digest(&(writes, pending(&next.old), pending(&next.new)))
+        let last = (last(&next.old), last(&next.new));
+        digest(&(writes, pending(&next.old), pending(&next.new), last))
     }
 
     /// Judge a provisional move, opening as few pages as possible. Most moves
@@ -810,7 +840,7 @@ impl Hunt<'_> {
         }
         let numbers = |app: &App, done: &Done| {
             let view = app.screen(&done.after, Role::Reviewer, false);
-            view.map(|view| view.metrics).ok()
+            view.map(|view| view.metrics.clone()).ok()
         };
         let (Some(was), Some(now)) = (numbers(self.from, a), numbers(self.to, b)) else {
             return Ok(Glance::Unsure);
@@ -876,6 +906,23 @@ impl Hunt<'_> {
         None
     }
 
+    /// Whether there is room to remember where a decision led. The rows it
+    /// wrote are new, and so is the list of all that differs from the start.
+    fn fits(&mut self, room: &mut u64, next: &Situation, turns: [&Turn; 2]) -> bool {
+        let entries = || turns.iter().filter_map(|turn| Some(&turn.done()?.entry));
+        let rows = entries().flat_map(|entry| entry.records.iter().filter(|row| row.wrote()));
+        let rows = rows.filter_map(|row| row.after.as_deref());
+        let rows = rows.map(|row| row.values().map(weight).sum::<u64>());
+        let sent = entries().flat_map(|entry| &entry.effects);
+        let sent = sent.map(|effect| effect.args.values().map(weight).sum());
+        let sizes = rows.chain(sent).map(|size| 512 + size);
+        let size = 256 * next.writes.len() as u64 + sizes.sum::<u64>();
+        let left = room.checked_sub(size);
+        *room = left.unwrap_or(*room);
+        self.tally.full |= left.is_none();
+        left.is_some()
+    }
+
     fn out_of_time(&mut self) -> bool {
         let spent = self.began.elapsed();
         if spent.as_secs() > self.told {
@@ -891,6 +938,7 @@ impl Hunt<'_> {
         let stop = self.tally.tries + tries;
         let mut seen = HashSet::new();
         let mut queue = VecDeque::from([self.start.clone()]);
+        let mut room = ROOM;
         while let Some(here) = queue.pop_front() {
             self.tally.situations += 1;
             if !here.path.is_empty() && !self.opens(&here) {
@@ -935,7 +983,11 @@ impl Hunt<'_> {
                 self.notice(&here, &act, &old, &new);
                 let deeper = here.path.len() + 1 < self.limits.steps;
                 if let Glance::Agree(next) = self.glance(&here, &act, (&old, &new), &mut seen)? {
-                    queue.extend(next.filter(|_| deeper).map(|next| *next));
+                    if let Some(next) = next.filter(|_| deeper)
+                        && self.fits(&mut room, &next, [&old, &new])
+                    {
+                        queue.push_back(*next);
+                    }
                     continue;
                 }
                 let (old, new) = self.act(&here, &act);
@@ -956,8 +1008,9 @@ impl Hunt<'_> {
                     return Ok(());
                 }
                 if deeper
-                    && let (Some(old), Some(new)) = (old.done(), new.done())
-                    && let Some(next) = self.advance(&here, &act, old, new)
+                    && let (Some(a), Some(b)) = (old.done(), new.done())
+                    && let Some(next) = self.advance(&here, &act, a, b)
+                    && self.fits(&mut room, &next, [&old, &new])
                 {
                     queue.push_back(next);
                 }
@@ -998,7 +1051,8 @@ impl Hunt<'_> {
                 rows.insert_mut(id, record);
             }
             // A row the page cannot show is not worth looking at.
-            let next = migrate(self.from, self.to, plan, &state, None)?;
+            let mut next = migrate(self.from, self.to, plan, &state, None)?;
+            next.limited = true;
             if self.from.screen(&state, Role::Reviewer, false).is_err()
                 || self.to.screen(&next, Role::Reviewer, false).is_err()
             {
@@ -1043,7 +1097,7 @@ impl Hunt<'_> {
                     continue;
                 }
                 let texts = self.near.texts.iter().map(|text| json!(text));
-                let values: Vec<Value> = match kind {
+                let mut values: Vec<Value> = match kind.inner() {
                     Kind::Int => {
                         let near = self.near.ints.iter();
                         near.flat_map(|n| [*n, n + 1, n - 1])
@@ -1055,8 +1109,18 @@ impl Hunt<'_> {
                     Kind::Named(_) => texts
                         .filter(|value| kind.accepts(&self.from.program, value))
                         .collect(),
+                    dated if dated.dated() => {
+                        let around = moments(dated, self.from.moment.as_ref());
+                        texts
+                            .filter(|value| dated.accepts(&self.from.program, value))
+                            .chain(around)
+                            .collect()
+                    }
                     _ => continue,
                 };
+                if kind.optional() {
+                    values.push(Value::Null);
+                }
                 let named = code.contains(&format!(".{name}\""));
                 for (index, (id, row)) in rows.iter().step_by(stride).enumerate() {
                     for (distance, value) in values.iter().enumerate() {
@@ -1153,7 +1217,15 @@ impl Hunt<'_> {
                 "both":both && !self.alone,"steps":self.steps(&fault.path)}),
             );
         }
-        found.sort_by_key(|fault| fault["steps"].as_array().map(Vec::len));
+        // Then in the order of the program. `faults` has them by address.
+        found.sort_by_cached_key(|fault| {
+            let places = fault["place"].as_array().into_iter().flatten().rev();
+            let lines: Vec<_> = places
+                .map(|at| (at["file"].to_string(), at["line"].as_u64()))
+                .collect();
+            let steps = fault["steps"].as_array().map(Vec::len);
+            (steps, lines, fault["error"].to_string())
+        });
         Ok(found)
     }
 
@@ -1210,10 +1282,19 @@ impl Database {
     /// Try the same decisions on both programs until they disagree. If both
     /// are the same program, look for mistakes in it instead.
     pub fn hunt(start: &Start<'_>, image: &Image, plan: &Plan, limits: Limits) -> Result<Value> {
-        let mut to = image.compile()?;
-        let (from, state, at) = match start {
+        let saved = match start {
+            Start::Seed(_) => false,
+            Start::Session(path) => Self::read_image(path)? == *image,
+        };
+        // A session can be from before there were limits.
+        let mut to = if saved {
+            image.still()
+        } else {
+            image.checked()
+        }?;
+        let (mut from, mut state, at) = match start {
             Start::Seed(old) => {
-                let app = old.compile()?;
+                let app = old.still()?;
                 let state = app.seed.clone();
                 (app, state, 0)
             }
@@ -1230,15 +1311,43 @@ impl Database {
             "The new program is a different app."
         );
         let alone = from.fingerprint == to.fingerprint;
+        let plan = &match plan.earlier.is_empty() {
+            true => plan.settled(&from.program, &to.program),
+            false => plan.needed(&from, &to)?,
+        };
         plan.check(&from.program, &to.program)?;
-        to.trace = Some(Trace::watching(rules::changed_functions(&from, &to)?));
+        plan.values(&to.program)?;
+        // Every path is walked more than once, so time stands still.
+        let mut moment = Clock {
+            seed: 0,
+            ..state.clock.take().unwrap_or_else(Clock::fixed)
+        };
+        if (from.program.uses_clock || to.program.uses_clock)
+            && let Some(chosen) = super::clock::chosen()?
+        {
+            moment.now = chosen;
+        }
+        from.moment = Some(moment.clone());
+        to.moment = Some(moment.clone());
+        // Every try is a new decision, which may take only so much memory.
+        state.limited = true;
+        from.seed.limited = true;
+        to.seed.limited = true;
+        if alone {
+            // Each page is the same for both, so nobody has to draw it twice.
+            from.pages = to.pages.clone();
+        } else {
+            to.trace = Some(Trace::watching(rules::changed_functions(&from, &to)?));
+        }
         let era = |state| Snapshot {
             state,
             pending: vec![],
             stamp: None,
             era: 0,
+            way: way::Way::default(),
         };
-        let start_rows = migrate(&from, &to, plan, &state, None)?;
+        let mut start_rows = migrate(&from, &to, plan, &state, None)?;
+        start_rows.limited = true;
         let changes = rules::changes(&from, &to)?;
         let (mut near, mut far) = (Literals::default(), Literals::default());
         near.read(&Value::Array(changes.code.clone()), false);
@@ -1311,9 +1420,13 @@ impl Database {
             "start":match start { Start::Seed(_) => "seed", Start::Session(_) => "session" },
             "tried":hunt.tally.tries, "situations":hunt.tally.situations,
             "longest_path":hunt.tally.deepest, "sampled":hunt.tally.sampled,
-            "ran_out":ran_out, "out_of_time":hunt.tally.late, "found":case.is_some(),
+            "ran_out":ran_out, "out_of_time":hunt.tally.late, "out_of_room":hunt.tally.full,
+            "found":case.is_some() || !mistakes.is_empty(),
             "alone":alone, "mistakes":mistakes,
         });
+        if from.program.uses_clock || to.program.uses_clock {
+            report["now"] = json!(moment.now);
+        }
         if let Some(case) = &case {
             report["case"] = hunt.describe(case);
             let own_rows = match start {
@@ -1337,7 +1450,9 @@ impl Database {
                         case_report["no_drill"] = json!("The new version makes a mistake here.");
                     }
                     None => {
-                        case_report["no_drill"] = json!("A drill cannot check this difference.");
+                        case_report["no_drill"] = json!(
+                            "`hunt` only writes one about a refusal or a metric. Check what else the page says with `expect \"…\"` in your own."
+                        );
                     }
                 }
             }

@@ -23,7 +23,7 @@ The first run checks every workspace in that selection. The second skips unchang
 ./frag blast inbox src/templates/inbox.shr --json
 ```
 
-`blast TABLE` finds declarations that could insert or update a row. It prints the workspace, name and source line. For `issues` the checkout has three writers, `Dispatch.route`, `Dispatch.resolve` and `Junior.investigate`. No code runs and no seed or database is needed. Add `--json` for the same report as `query --writes TABLE --json`, including the exact location of each write. Invalid workspaces produce a failing exit code even when other results are available.
+`blast TABLE` finds declarations that could insert, update or delete a row. It prints the workspace, name and source line. For `issues` the checkout has three writers, `Dispatch.route`, `Dispatch.resolve` and `Junior.investigate`. No code runs and no seed or database is needed. Add `--json` for the same report as `query --writes TABLE --json`, including the exact location of each write. Invalid workspaces produce a failing exit code even when other results are available.
 
 ## Ask the compiler
 
@@ -46,8 +46,8 @@ Filters combine and match exact names. Omit the paths to use `app.shr` in a proj
 | `--kind`, `--name` | A fuse, spark, draft, fn, component, page, view, example or drill. The original workflow, action, proposal, screen and scenario names still work. Use the module prefix for imported names. |
 | `--capability` | A permission in the expanded `needs` declaration, even if the body never uses it. |
 | `--effect`, `--binding` | A reply request (`<-` or `await`), an `emit`, or the host read key of a signal. |
-| `--reads` | A get, scan, count or sum, including reads inside called functions and rendered components. A write permission also permits reading. |
-| `--writes` | An insert or update. A screen that offers an action does not itself perform the write. |
+| `--reads` | A get, scan, count, sum, min or max, including reads inside called functions and rendered components. A write permission also permits reading. |
+| `--writes` | An insert, update or delete. A screen that offers an action does not itself perform the write. |
 | `--calls` or `--callers` | Direct calls, effect handlers, component uses, offered actions and test choices. |
 
 `--json` includes `results`, the declaration and reference locations, expanded permissions, channels, reads, writes, calls, providers and read bindings. The JSON kinds keep their original names across both syntaxes. A broken program produces an entry in `errors` and a failing exit status. Matches from valid workspaces remain available. A successful query with no matches has `count: 0`.

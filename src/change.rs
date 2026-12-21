@@ -1,6 +1,6 @@
 //! Change the program of saved sessions. Every command previews first, prints
 //! what past decisions would do differently, and needs a code to go ahead.
-use crate::{desktop, live, terminal};
+use crate::{desktop, live, project, reading, terminal};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
@@ -12,6 +12,7 @@ use shrapnel::{
         storage::Database,
         upgrade::{Fill, Fills, Plan},
     },
+    runtime::{decimal, written},
 };
 use std::{
     fs,
@@ -22,7 +23,8 @@ use std::{
 
 #[derive(Args)]
 pub struct Rows {
-    /// Give existing rows a value for a new column. TABLE.COLUMN=JSON or TABLE.COLUMN=@OTHER_COLUMN
+    /// Give existing rows a value for a new column, such as loans.due=2026-01-31 or loans.due=none.
+    /// Text needs its quotes. Use TABLE.COLUMN=@OTHER_COLUMN to copy a column
     #[arg(long, value_name = "TABLE.COLUMN=VALUE")]
     fill: Vec<String>,
     /// Leave a table or column behind. Earlier checkpoints still show it
@@ -42,8 +44,8 @@ pub struct Show {
 
 #[derive(Args)]
 pub struct Upgrade {
-    /// The shared session .sqlite. Stop its host first
-    session: PathBuf,
+    /// The shared session .sqlite, or an app's data folder. Stop its host first
+    session: Option<PathBuf>,
     #[command(flatten)]
     rows: Rows,
     /// The packaged release before this one. It knows what older rows need
@@ -64,8 +66,8 @@ pub struct Upgrade {
 
 #[derive(Args)]
 pub struct Revert {
-    /// The shared session .sqlite. Stop its host first
-    session: PathBuf,
+    /// The shared session .sqlite, or an app's data folder. Stop its host first
+    session: Option<PathBuf>,
     /// A version from `frag versions`. Defaults to the one before this
     #[arg(long, value_name = "VERSION")]
     to: Option<usize>,
@@ -83,8 +85,8 @@ pub struct Revert {
 
 #[derive(Args)]
 pub struct Versions {
-    /// A shared session .sqlite
-    session: PathBuf,
+    /// A shared session .sqlite, or an app's data folder
+    session: Option<PathBuf>,
     /// Print the source of one version
     #[arg(long, value_name = "VERSION")]
     source: Option<usize>,
@@ -126,11 +128,14 @@ pub struct Customize {
 
 #[derive(Args)]
 pub struct Hunt {
-    /// The version to compare with. A .shr program, or a session .sqlite to start from its rows.
-    /// Leave it out to look for mistakes in this version alone
+    /// What to look for mistakes in: a .shr program, or a session .sqlite or an app's data folder
+    /// to start from its rows. With --app, the older version to compare that one with
     from: Option<PathBuf>,
     #[command(flatten)]
     rows: Rows,
+    /// The packaged release before this one. It knows what older rows need
+    #[arg(long, value_name = "APP")]
+    after: Option<PathBuf>,
     /// Decisions to try before giving up
     #[arg(long, default_value_t = 40_000, value_name = "COUNT")]
     tries: usize,
@@ -149,14 +154,8 @@ pub fn plan(rows: Rows, leave: Option<String>, grants_chosen: bool) -> Result<Pl
     for item in rows.fill {
         let (column, value) = item
             .split_once('=')
-            .context("Use --fill TABLE.COLUMN=JSON or --fill TABLE.COLUMN=@OTHER_COLUMN")?;
-        let value = match value.strip_prefix('@') {
-            Some(source) => Fill::Copy(source.into()),
-            None => Fill::Value(
-                serde_json::from_str(value)
-                    .with_context(|| format!("{column} needs a JSON value, such as \"\""))?,
-            ),
-        };
+            .context("Use --fill TABLE.COLUMN=VALUE or --fill TABLE.COLUMN=@OTHER_COLUMN")?;
+        let value = Fill::read(value).with_context(|| format!("--fill {column}"))?;
         ensure!(
             fills.insert(column.into(), value).is_none(),
             "{column} is filled twice"
@@ -173,8 +172,11 @@ pub fn plan(rows: Rows, leave: Option<String>, grants_chosen: bool) -> Result<Pl
 }
 
 fn source(app: Option<PathBuf>, usage: &str) -> Result<PathBuf> {
-    app.filter(|path| path.extension().is_none_or(|ext| ext != "sqlite"))
-        .with_context(|| format!("Use {usage}"))
+    let app = app
+        .filter(|path| path.extension().is_none_or(|ext| ext != "sqlite"))
+        .with_context(|| format!("Use {usage}"))?;
+    reading::found(&app)?;
+    Ok(app)
 }
 
 pub fn upgrade(
@@ -184,11 +186,25 @@ pub fn upgrade(
     allow: Option<Vec<String>>,
 ) -> Result<bool> {
     ensure!(db.is_none(), "Name the session after `upgrade`. Omit --db.");
-    let app = source(app, "--app NEW.shr upgrade SESSION.sqlite")?;
+    const USAGE: &str = "--app NEW.shr upgrade SESSION.sqlite";
+    // Either of the two can stand in --app. Only one is a program.
+    let named = options.session.as_ref().map(|path| path.extension());
+    let (app, session) = match app.clone().map(reading::inside) {
+        Some(file) if file.extension().is_some_and(|ext| ext == "sqlite") => {
+            ensure!(
+                named != Some(Some("sqlite".as_ref())),
+                "Use {USAGE}. Both of these are sessions."
+            );
+            (options.session.or_else(project::local_app), Some(file))
+        }
+        _ => (app, options.session),
+    };
+    let app = source(app, USAGE)?;
+    let session = reading::session(None, session, "--app NEW.shr upgrade")?;
     let listed = allow.is_some();
     let mut image = live::image(&app, allow)?;
     // The session holds this customer's file. Put it on the new base app.
-    let old = Database::read_image(&options.session)?;
+    let old = Database::read_image(&session)?;
     if image.tenant.is_none() && old.tenant.is_some() && options.leave.is_none() {
         let own = tailored(&old, &Bundle::read(&app)?, &image.seed)?;
         let grants = if listed { image.grants } else { own.grants };
@@ -199,7 +215,7 @@ pub fn upgrade(
         ..plan(options.rows, options.leave, listed)?
     };
     let report = Database::upgrade(
-        &options.session,
+        &session,
         image,
         plan,
         &options.by,
@@ -215,10 +231,11 @@ pub fn revert(
     allow: Option<Vec<String>>,
 ) -> Result<bool> {
     ensure!(
-        app.is_none() && db.is_none() && allow.is_none(),
+        db.is_none() && allow.is_none(),
         "Use `frag revert SESSION.sqlite`. The session holds its earlier programs."
     );
-    let mut versions = Database::versions(&options.session)?;
+    let session = reading::session(app, options.session, "revert")?;
+    let mut versions = Database::versions(&session)?;
     let last = versions.len();
     ensure!(
         last > 1,
@@ -237,7 +254,7 @@ pub fn revert(
         ..plan(options.rows, leave, true)?
     };
     let report = Database::upgrade(
-        &options.session,
+        &session,
         image,
         plan,
         &options.by,
@@ -253,10 +270,11 @@ pub fn versions(
     allow: Option<Vec<String>>,
 ) -> Result<bool> {
     ensure!(
-        app.is_none() && db.is_none() && allow.is_none(),
+        db.is_none() && allow.is_none(),
         "Use `frag versions SESSION.sqlite`."
     );
-    let images = Database::versions(&options.session)?;
+    let session = reading::session(app, options.session, "versions")?;
+    let images = Database::versions(&session)?;
     if let Some(number) = options.source {
         let image = number
             .checked_sub(1)
@@ -280,7 +298,7 @@ pub fn versions(
         list.push(item);
     }
     if !terminal::readable(options.show.json, options.show.text) {
-        terminal::Output::Json.print(&json!({"file":options.session,"versions":list}))?;
+        terminal::Output::Json.print(&json!({"file":session,"versions":list}))?;
         return Ok(true);
     }
     for item in &list {
@@ -482,7 +500,7 @@ pub fn rollout(
         base.tenant.is_none(),
         "Roll out the base app. Use `upgrade` for one customer's file."
     );
-    let release = live::image(&app, None)?.compile()?;
+    let release = live::image(&app, None)?.checked()?;
     let seed = read_seed(&app)?;
     let plan = plan(options.rows, None, false)?;
     let files = files(&options.sessions)?;
@@ -511,7 +529,7 @@ pub fn rollout(
             // they run, so an equal program is not the whole answer.
             let missed = old.tenant.as_ref().zip(image.tenant.as_ref());
             let missed = missed.is_some_and(|(was, now)| !was.overtaken(now).is_empty());
-            if !missed && old.compile()?.fingerprint == image.compile()?.fingerprint {
+            if !missed && old.compile()?.fingerprint == image.checked()?.fingerprint {
                 Database::verify(file)?;
                 return Ok((image, None));
             }
@@ -575,7 +593,7 @@ pub fn rollout(
     if let Some(approved) = &options.approve {
         ensure!(
             *approved == code || (approved.len() >= 12 && code.starts_with(approved.as_str())),
-            "The release, the options or a session changed since that preview. Preview the rollout again."
+            "The release, the options, a session or the day changed since that preview. Preview the rollout again."
         );
         for ((row, image), file) in rows.iter_mut().zip(images).zip(&files) {
             if !matches!(row["status"].as_str(), Some("ready" | "accepted")) {
@@ -612,6 +630,10 @@ pub fn rollout(
     Ok(held + failed == 0)
 }
 
+fn same_file(one: &Path, other: Option<&Path>) -> bool {
+    other.is_some_and(|other| one.canonicalize().ok() == other.canonicalize().ok())
+}
+
 pub fn hunt(
     options: Hunt,
     app: Option<PathBuf>,
@@ -626,15 +648,24 @@ pub fn hunt(
         options.tries > 0 && options.steps > 0 && options.seconds > 0,
         "Use --tries, --steps and --seconds of at least 1."
     );
-    // Without an older version, a session can also be the app to look at.
-    let app = match &options.from {
-        Some(_) => source(app, "--app NEW.shr hunt OLD.shr")?,
-        None => app.context("Use --app APP.shr hunt")?,
+    // One program by itself is the app to look at, like for `check` and `test`.
+    let local = project::local_app().filter(|local| !same_file(local, options.from.as_deref()));
+    let (app, older) = match app.or(local) {
+        Some(app) => (Some(app), options.from),
+        None => (options.from, None),
     };
-    let from = options.from.as_ref().unwrap_or(&app);
+    // Without an older version, a session can also be the app to look at.
+    let app = match &older {
+        Some(_) => source(app, "--app NEW.shr hunt OLD.shr")?,
+        None => app.context("Name the program, as in `frag hunt app.shr`.")?,
+    };
+    let app = reading::inside(app);
+    reading::found(&app)?;
+    let older = older.map(reading::inside);
+    let from = older.as_ref().unwrap_or(&app);
     let session = from.extension().is_some_and(|s| s == "sqlite");
     let mut image = live::image(&app, allow)?;
-    let old = match &options.from {
+    let old = match &older {
         Some(from) => live::image(from, None)?,
         None => image.clone(),
     };
@@ -671,12 +702,16 @@ pub fn hunt(
             quiet
         },
     };
-    let found = Database::hunt(&start, &image, &plan(options.rows, None, false)?, limits);
+    let plan = Plan {
+        earlier: desktop::releases(options.after.as_deref())?,
+        ..plan(options.rows, None, false)?
+    };
+    let found = Database::hunt(&start, &image, &plan, limits);
     if std::io::stderr().is_terminal() {
         eprint!("\r\x1b[K");
     }
     let mut report = found?;
-    report["files"] = json!({"old":options.from,"new":app});
+    report["files"] = json!({"old":older,"new":app});
     if let Some(tenant) = &image.tenant {
         report["tenant"] = json!(tenant.name);
     }
@@ -706,21 +741,31 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 }
 
 // A session can hold text from an agent. Never let it move the cursor.
-fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-fn show(value: &Value) -> String {
+/// A value the way somebody would type it: a date, `none` or text in quotes.
+pub fn show(value: &Value) -> String {
+    let written = written(value);
     match value {
-        Value::String(text) => format!("{:?}", clean(text)),
-        Value::Null => "nothing".into(),
-        other => clean(&other.to_string()),
+        Value::String(text) if written.starts_with('"') => format!("{:?}", clean(text)),
+        _ => clean(&written),
     }
 }
 
-fn call(action: &Value, args: &Value) -> String {
+/// A number in a report. Some are amounts that people read as 12.50.
+fn number(item: &Value, value: &Value) -> String {
+    let digits = item["decimals"].as_u64().map(|digits| digits as u32);
+    match value.as_i64().zip(digits) {
+        Some((n, digits)) => decimal(n, digits),
+        None => show(value),
+    }
+}
+
+pub fn call(action: &Value, args: &Value) -> String {
     let args: Vec<_> = args
         .as_object()
         .into_iter()
@@ -730,12 +775,20 @@ fn call(action: &Value, args: &Value) -> String {
     format!("{}({})", action.as_str().unwrap_or("?"), args.join(", "))
 }
 
+/// A packaged app calls its person You.
+pub fn whose(name: &str) -> String {
+    match name {
+        "You" => "Your".into(),
+        _ => format!("{}'s", clean(name)),
+    }
+}
+
 pub fn who(item: &Value) -> String {
     let call = call(&item["action"], &item["args"]);
-    let actor = clean(item["actor"].as_str().unwrap_or("Someone"));
+    let actor = item["actor"].as_str().unwrap_or("Someone");
     match item["drafted_by"].as_str() {
-        Some(author) => format!("{actor} on {}'s {call}", clean(author)),
-        None => format!("{actor}'s {call}"),
+        Some(author) => format!("{} on {} {call}", clean(actor), whose(author)),
+        None => format!("{} {call}", whose(actor)),
     }
 }
 
@@ -750,33 +803,79 @@ fn step(item: &Value) -> String {
     }
 }
 
-fn arrows(list: &[Value], label: impl Fn(&Value) -> String) -> Vec<String> {
-    list.iter()
-        .map(|item| {
-            if item["gone"] == true {
-                return format!("{} {} is gone", label(item), show(&item["recorded"]));
-            }
-            format!(
-                "{} {} → {}",
-                label(item),
-                show(&item["recorded"]),
-                show(&item["new"])
-            )
-        })
-        .collect()
-}
-
 fn metric(item: &Value) -> String {
     clean(item["metric"].as_str().unwrap_or_default())
 }
 
-fn cell(item: &Value) -> String {
-    format!(
-        "{} #{} {}",
-        item["table"].as_str().unwrap_or_default(),
-        item["id"],
-        item["column"].as_str().unwrap_or_default()
-    )
+/// Numbers on the page, with what they were and what they become.
+fn numbers(list: &[Value]) -> Vec<String> {
+    let line = |item: &Value| {
+        let was = number(item, &item["recorded"]);
+        if item["gone"] == true {
+            return format!("{} {was} is gone", metric(item));
+        }
+        format!("{} {was} → {}", metric(item), number(item, &item["new"]))
+    };
+    list.iter().map(line).collect()
+}
+
+fn row(item: &Value) -> String {
+    let table = item["table"].as_str().unwrap_or_default();
+    format!("{table} #{}", item["id"])
+}
+
+pub fn cell(item: &Value) -> String {
+    let column = item["column"].as_str().unwrap_or_default();
+    format!("{} {column}", row(item))
+}
+
+/// Changes of one row stand together. Its ID is one of them when the row is
+/// only there on one side.
+fn by_row(list: &[Value]) -> impl Iterator<Item = (&Value, &[Value])> {
+    let same = |a: &Value, b: &Value| (&a["table"], &a["id"]) == (&b["table"], &b["id"]);
+    list.chunk_by(same).map(|row| {
+        let id = row.iter().find(|item| item["column"] == "id");
+        (id.unwrap_or(&Value::Null), row)
+    })
+}
+
+fn arrow(item: &Value) -> String {
+    let (was, now) = (show(&item["recorded"]), show(&item["new"]));
+    format!("{} {was} → {now}", cell(item))
+}
+
+/// What a new row has in it, without the columns that are empty.
+fn contents(row: &[Value], side: &str) -> String {
+    let filled = row
+        .iter()
+        .filter(|item| !item[side].is_null() && item["column"] != "id");
+    let parts = filled.map(|item| {
+        let column = item["column"].as_str().unwrap_or_default();
+        format!("{column} {}", show(&item[side]))
+    });
+    some(parts.collect(), 4)
+}
+
+/// Rows that end up different. `new` is the word for a row that was not there,
+/// and `change` says it for one value.
+pub fn rows(list: &[Value], new: &str, change: impl Fn(&Value) -> String) -> Vec<String> {
+    let mut lines = vec![];
+    for (id, changes) in by_row(list) {
+        if id.is_null() {
+            lines.extend(changes.iter().map(&change));
+        } else if id["new"].is_null() {
+            lines.push(format!("{} is gone", row(id)));
+        } else {
+            lines.push(format!("{} {new} {}", row(id), contents(changes, "new")));
+        }
+    }
+    lines
+}
+
+/// Rows that two versions leave behind. One that only the new version has is
+/// new there, or it was deleted before.
+fn left(list: &[Value]) -> Vec<String> {
+    rows(list, "is there, with", arrow)
 }
 
 fn effects(list: &Value) -> Vec<String> {
@@ -787,7 +886,7 @@ fn effects(list: &Value) -> Vec<String> {
         .collect()
 }
 
-fn some(mut list: Vec<String>, most: usize) -> String {
+pub fn some(mut list: Vec<String>, most: usize) -> String {
     let more = list.len().saturating_sub(most);
     list.truncate(most);
     let mut text = list.join(", ");
@@ -797,8 +896,72 @@ fn some(mut list: Vec<String>, most: usize) -> String {
     text
 }
 
+/// The fields that an action takes now and did not take then, or the other way
+/// around. Nobody can say how such a decision would have turned out.
+fn other_fields(item: &Value) -> Option<&str> {
+    let fields = item["blocked"].as_str()?;
+    fields.strip_prefix("This takes other fields now: ")
+}
+
+/// Where the same decisions would have led one room.
+fn print_ending(end: &Value) {
+    let mut parts = numbers(items(end, "metrics"));
+    parts.extend(left(items(end, "rows")));
+    let refused = end["refused"].as_u64().unwrap_or(0);
+    if refused > 0 {
+        parts.push(format!("{refused} {} refused", plural(refused, "decision")));
+    }
+    let waiting = end["waiting"].as_u64().unwrap_or(0);
+    if waiting > 0 {
+        parts.push(format!(
+            "{waiting} {} never approved",
+            plural(waiting, "decision")
+        ));
+    }
+    println!(
+        "  {}: {}",
+        end["room"].as_str().unwrap_or_default(),
+        some(parts, 8)
+    );
+}
+
+/// Once for each action, and not for every time that somebody did it.
+fn print_other_fields(list: &[&Value]) {
+    let mut actions: Vec<(&Value, &str, Vec<&Value>)> = vec![];
+    for &item in list {
+        let Some(fields) = other_fields(item) else {
+            continue;
+        };
+        let action = &item["action"];
+        match actions
+            .iter_mut()
+            .find(|known| (known.0, known.1) == (action, fields))
+        {
+            Some((.., items)) => items.push(item),
+            None => actions.push((action, fields, vec![item])),
+        }
+    }
+    if actions.is_empty() {
+        return;
+    }
+    println!("\nNot compared, because the action takes other fields now");
+    for (action, fields, items) in actions {
+        let count = items.len() as u64;
+        println!(
+            "  {}: {} · {count} {}, such as {}",
+            clean(action.as_str().unwrap_or_default()),
+            clean(fields.trim_end_matches('.')),
+            plural(count, "decision"),
+            step(items[0])
+        );
+    }
+}
+
 /// One past decision and how it would turn out now.
 pub fn outcome(item: &Value) -> String {
+    if let Some(fields) = other_fields(item) {
+        return format!("takes other fields now: {}", clean(fields));
+    }
     if let Some(reason) = item["blocked"].as_str() {
         return format!("would be refused: {}", clean(reason));
     }
@@ -815,9 +978,9 @@ pub fn outcome(item: &Value) -> String {
         Some(false) => return "would go through without a second person".into(),
         None => {}
     }
-    let mut parts = arrows(items(item, "metrics"), metric);
+    let mut parts = numbers(items(item, "metrics"));
     if parts.is_empty() {
-        parts = arrows(items(item, "rows"), cell);
+        parts = left(items(item, "rows"));
     }
     let was = effects(&item["effects"]["recorded"]);
     let now = effects(&item["effects"]["new"]);
@@ -855,7 +1018,7 @@ fn moves(room: &Value) -> String {
         Some("main") | None => String::new(),
         Some(name) => format!("{name}: "),
     };
-    let parts = arrows(items(room, "metrics"), metric);
+    let parts = numbers(items(room, "metrics"));
     format!("{place}{}", some(parts, 6))
 }
 
@@ -945,12 +1108,18 @@ fn print_upgrade(report: &Value) {
         );
     }
     let differences = items(report, "differences");
-    decisions("Would turn out differently", differences, 20);
+    let restored = items(report, "restored");
+    let asks = |item: &&Value| other_fields(item).is_some();
+    let compared =
+        |list: &[Value]| -> Vec<_> { list.iter().filter(|item| !asks(item)).cloned().collect() };
+    let other: Vec<_> = differences.iter().chain(restored).filter(asks).collect();
+    decisions("Would turn out differently", &compared(differences), 20);
     decisions(
         "Would go back to what was first recorded",
-        items(report, "restored"),
+        &compared(restored),
         20,
     );
+    print_other_fields(&other);
     let today = items(report, "numbers_today");
     if !today.is_empty() {
         println!("\nChanges on the page as soon as it moves");
@@ -960,28 +1129,25 @@ fn print_upgrade(report: &Value) {
     }
     let endings = items(report, "if_it_had_always_run");
     if !endings.is_empty() {
-        println!("\nThe same decisions from the start, on the new program");
-        for end in endings {
-            let mut parts = arrows(items(end, "metrics"), metric);
-            parts.extend(arrows(items(end, "rows"), cell));
-            let refused = end["refused"].as_u64().unwrap_or(0);
-            if refused > 0 {
-                parts.push(format!("{refused} {} refused", plural(refused, "decision")));
+        let mut later = knock_on(report);
+        if other.is_empty() {
+            println!("\nThe same decisions from the start, on the new program");
+            for end in endings {
+                print_ending(end);
             }
-            let waiting = end["waiting"].as_u64().unwrap_or(0);
-            if waiting > 0 {
-                parts.push(format!(
-                    "{waiting} {} never approved",
-                    plural(waiting, "decision")
-                ));
+        } else {
+            // What those decisions did is missing at the end, so the rows and
+            // numbers there would only look lost.
+            let known = later.len();
+            later.retain(|item| item["blocked"] != "This action is no longer offered.");
+            if !later.is_empty() {
+                let count = (other.len() + known - later.len()) as u64;
+                println!(
+                    "\nThe same decisions from the start, without {count} {} that can't be compared",
+                    plural(count, "decision")
+                );
             }
-            println!(
-                "  {}: {}",
-                end["room"].as_str().unwrap_or_default(),
-                some(parts, 8)
-            );
         }
-        let later = knock_on(report);
         for item in later.iter().take(10) {
             println!("  {:<9} {}", step(item), who(item));
             println!("           {}", outcome(item));
@@ -1000,7 +1166,15 @@ fn print_upgrade(report: &Value) {
     }
     let mut rows = vec![];
     for (column, fill) in report["filled"].as_object().into_iter().flatten() {
+        let partly = items(report, "filled_where_none").contains(&json!(column));
         rows.push(match fill["copy"].as_str() {
+            Some(from) if partly => {
+                format!("{column} gets a copy of {} where it was none", clean(from))
+            }
+            None if partly => format!(
+                "{column} becomes {} where it was none",
+                show(&fill["value"])
+            ),
             Some(from) => format!("{column} starts as a copy of {}", clean(from)),
             None => format!("{column} starts as {} in every row", show(&fill["value"])),
         });
@@ -1132,8 +1306,8 @@ fn print_held(row: &Value) {
     if changed.is_empty() && drifts(details) {
         println!("    {TOGETHER}");
         for room in items(details, "if_it_had_always_run") {
-            let mut parts = arrows(items(room, "metrics"), metric);
-            parts.extend(arrows(items(room, "rows"), cell));
+            let mut parts = numbers(items(room, "metrics"));
+            parts.extend(left(items(room, "rows")));
             if !parts.is_empty() {
                 println!("      {}", some(parts, 3));
             }
@@ -1301,6 +1475,18 @@ fn print_rollout(report: &Value) {
     }
 }
 
+/// What differs on a page. A whole part of it goes by its words.
+fn part(item: &Value, value: &Value) -> String {
+    match value["text"].as_str() {
+        Some(text) if value["value"].is_i64() => {
+            format!("{} {}", clean(text), number(value, &value["value"]))
+        }
+        Some(_) => show(&value["text"]),
+        None if value.is_null() => "nothing".into(),
+        None => number(item, value),
+    }
+}
+
 fn turn(side: &Value, item: &Value, key: &str) -> String {
     let reason = || clean(side["reason"].as_str().unwrap_or_default());
     let mut parts = vec![match side["result"].as_str() {
@@ -1308,7 +1494,7 @@ fn turn(side: &Value, item: &Value, key: &str) -> String {
         Some("shows") => {
             return format!(
                 "shows {}{}",
-                show(&side["value"]),
+                part(item, &side["value"]),
                 item["in"]
                     .as_str()
                     .map(|label| format!(" in {:?}", clean(label)))
@@ -1323,13 +1509,19 @@ fn turn(side: &Value, item: &Value, key: &str) -> String {
     }];
     let mut values: Vec<_> = items(item, "metrics")
         .iter()
-        .map(|change| format!("{} {}", metric(change), show(&change[key])))
+        .map(|change| format!("{} {}", metric(change), number(change, &change[key])))
         .collect();
     if values.is_empty() {
-        values = items(item, "rows")
-            .iter()
-            .map(|change| format!("{} {}", cell(change), show(&change[key])))
-            .collect();
+        for (id, changes) in by_row(items(item, "rows")) {
+            if id.is_null() {
+                let cells = changes.iter();
+                values.extend(cells.map(|it| format!("{} {}", cell(it), show(&it[key]))));
+            } else if id[key].is_null() {
+                values.push(format!("no {}", row(id)));
+            } else {
+                values.push(format!("{} with {}", row(id), contents(changes, key)));
+            }
+        }
     }
     if !values.is_empty() && side["result"] != "not_offered" {
         parts.push(some(values, 3));
@@ -1401,6 +1593,8 @@ fn print_mistakes(report: &Value, from: &str) {
 fn print_hunt(report: &Value) {
     let tried = report["tried"].as_u64().unwrap_or(0);
     let situations = report["situations"].as_u64().unwrap_or(0);
+    let steps = report["longest_path"].as_u64().unwrap_or(0);
+    let deep = format!("in up to {steps} {} in a row", plural(steps, "decision"));
     let name = |key: &str| clean(report["files"][key].as_str().unwrap_or_default());
     let alone = report["alone"] == true;
     let against = match &report["files"]["old"] {
@@ -1420,15 +1614,18 @@ fn print_hunt(report: &Value) {
         println!("With {tenant}'s version of it.");
     }
     println!(
-        "Tried {tried} {} in {situations} {}, up to {} in a row.",
+        "Tried {tried} {} in {situations} {}, up to {steps} in a row.",
         plural(tried, "decision"),
         plural(situations, "situation"),
-        report["longest_path"]
     );
     let from = if report["start"] == "session" {
         "the session as it is now"
     } else {
         "the starting rows"
+    };
+    let from = match report["now"].as_str().and_then(|now| now.split_once('T')) {
+        Some((day, time)) => format!("{from}, on {day} at {}", &time[..5]),
+        None => from.into(),
     };
     let case = &report["case"];
     if tried == 0 && report["out_of_time"] == true {
@@ -1437,10 +1634,10 @@ fn print_hunt(report: &Value) {
         println!("\nThe page offers no button or form on these rows, so there was nothing to try.");
     } else if alone {
         if items(report, "mistakes").is_empty() {
-            println!("\nNo mistake found. That is not proof that there is none.");
+            println!("\nNo mistake found {deep}. That is not proof that there is none.");
         }
     } else if case.is_null() {
-        println!("\nNo difference found. That is not proof that there is none.");
+        println!("\nNo difference found {deep}. That is not proof that there is none.");
     } else {
         let gone = |side: &str| case[side]["result"] == "not_offered";
         let first = match case["class"].as_str() {
@@ -1487,7 +1684,7 @@ fn print_hunt(report: &Value) {
             println!("\nNo drill for this. {reason}");
         }
     }
-    print_mistakes(report, from);
+    print_mistakes(report, &from);
     let missed = items(report, "never_reached");
     if !missed.is_empty() {
         println!("\nChanged, but no path here tried it");
@@ -1497,6 +1694,17 @@ fn print_hunt(report: &Value) {
         println!("\nStopped at the time limit. Use --seconds to look further.");
     } else if case["class"] != "outcome" && report["ran_out"] == true {
         println!("\nStopped at the limit. Use --tries to look further.");
+    }
+    let stopped = report["out_of_time"] == true || report["ran_out"] == true;
+    let nothing = case.is_null() && items(report, "mistakes").is_empty();
+    if stopped && nothing && tried > 0 && report["start"] == "seed" {
+        println!(
+            "A mistake that takes more decisions shows sooner on rows that people have, as in `frag --app {} hunt live.sqlite`.",
+            name("new")
+        );
+    }
+    if case["class"] != "outcome" && report["out_of_room"] == true {
+        println!("\nSome paths were left out, because they write too many rows to remember.");
     }
     if report["sampled"] == true {
         println!("\nLong lists of buttons were sampled.");

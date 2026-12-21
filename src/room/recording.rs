@@ -1,7 +1,7 @@
 //! Portable, input-only session recordings. One download spans all rooms.
 //! No program text, seed, grants, resolved decisions or host keys cross
 //! this boundary. Submitted values and participant IDs are still private.
-use super::*;
+use super::{journal::Outcome, *};
 
 const RECORDING: &str = "shrapnel.recording/1";
 
@@ -60,10 +60,13 @@ impl Journal {
         let mut bytes = 0;
         for seq in (after + 1..=through).take(PAGE) {
             let event = self.decided(seq).ok_or_else(gone)?;
-            let step = json!({
+            let mut step = json!({
                 "seq":event.seq, "actor":event.actor,
                 "request":event.request, "digest":event.digest
             });
+            if let Some(clock) = &event.clock {
+                step["clock"] = json!(clock);
+            }
             bytes += serde_json::to_vec(&step)?.len();
             if bytes > 192 * 1024 && !steps.is_empty() {
                 break;
@@ -84,6 +87,8 @@ struct Input {
     actor: Actor,
     request: Mutation,
     digest: String,
+    #[serde(default)]
+    clock: Option<Clock>,
 }
 
 #[derive(Deserialize)]
@@ -129,8 +134,11 @@ impl Journal {
                     step.seq,
                     &step.actor,
                     &step.request,
-                    &step.digest,
-                    None,
+                    &Outcome {
+                        digest: &step.digest,
+                        clock: step.clock.as_ref(),
+                        decision: None,
+                    },
                 )
                 .with_context(|| format!("Cannot restore event {}", step.seq))?;
         }
@@ -153,7 +161,8 @@ impl storage::Database {
     ) -> Result<Value> {
         use std::{fs::File, io::Read};
         let mut bytes = vec![];
-        File::open(from)?
+        File::open(from)
+            .with_context(|| from.display().to_string())?
             .take(MAX_RECORDING_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
         let app = image.compile()?;

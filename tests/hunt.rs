@@ -1,7 +1,7 @@
 //! Looking for a case where two versions of an app disagree.
 mod support;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, process::Command};
 use support::*;
 
 #[test]
@@ -60,6 +60,8 @@ page "Shares":
 "#;
 const HOME: &str = r#"{"people":[{"id":1,"home":true}],"bills":[{"id":1,"dollars":90,"each":0}]}"#;
 
+const SPLIT: &str = "each: share(b.dollars, people.count(home: true))";
+
 /// The actions that a mistake takes, in order.
 fn steps(mistake: &Value) -> Vec<&str> {
     let steps = mistake["steps"].as_array().unwrap().iter();
@@ -69,8 +71,7 @@ fn steps(mistake: &Value) -> Vec<&str> {
 #[test]
 fn a_hunt_in_one_version_finds_each_mistake_and_the_shortest_way_to_it() {
     let dir = tempfile::tempdir().unwrap();
-    let split = "each: share(b.dollars, people.count(home: true))";
-    let half = SHARES.replace(split, "each: b.dollars");
+    let half = SHARES.replace(SPLIT, "each: b.dollars");
     let (old, new) = pair(dir.path(), SHARES, &half, HOME);
 
     let (ok, report) = frag(&["--app", text(&old), "hunt"]);
@@ -117,6 +118,53 @@ fn a_hunt_in_one_version_finds_each_mistake_and_the_shortest_way_to_it() {
     .0;
     let (ok, report) = frag(&["--app", text(&still), "hunt"]);
     assert!(!ok && report["tried"] == 0, "{report}");
+}
+
+#[test]
+fn a_hunt_takes_one_program_by_itself_like_check_and_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    fs::write(path("shares.shr"), SHARES).unwrap();
+    fs::write(path("shares.seed.json"), HOME).unwrap();
+    let here = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_frag"));
+        let run = command.current_dir(dir.path()).args(args).output().unwrap();
+        let said = [run.stdout, run.stderr].concat();
+        let report: Value = serde_json::from_slice(&said).unwrap();
+        (run.status.success(), report)
+    };
+    // It says that it found something, and so does the exit code.
+    let (ok, report) = here(&["hunt", "shares.shr"]);
+    assert!(
+        !ok && report["alone"] == true && report["found"] == true,
+        "{report}"
+    );
+    assert_eq!(report, here(&["--app", "shares.shr", "hunt"]).1);
+    Session::new(&path("live.sqlite"), &path("shares.shr"));
+    let (ok, report) = here(&["hunt", "live.sqlite"]);
+    assert!(
+        !ok && report["start"] == "session" && report["alone"] == true,
+        "{report}"
+    );
+    let (ok, report) = here(&["hunt"]);
+    assert!(
+        !ok && report["error"]
+            .as_str()
+            .unwrap()
+            .contains("`frag hunt app.shr`")
+    );
+
+    // Where there is an app.shr, any other program is the older version of it.
+    fs::write(path("app.shr"), SHARES.replace(SPLIT, "each: b.dollars")).unwrap();
+    fs::write(path("app.seed.json"), HOME).unwrap();
+    for (args, alone) in [
+        (&["hunt", "app.shr"][..], true),
+        (&["hunt", "shares.shr"], false),
+    ] {
+        let (_, report) = here(args);
+        assert_eq!(report["files"]["new"], "app.shr", "{report}");
+        assert_eq!(report["alone"], alone, "{report}");
+    }
 }
 
 #[test]
@@ -332,6 +380,12 @@ fn a_hunt_goes_several_steps_deep_and_explains_what_it_had_to_suppose() {
         &seed,
     );
     assert_eq!(worded["case"]["class"], "page");
+    // A drill can check any text of the page since `expect "…"`.
+    let reason = worded["case"]["no_drill"].as_str().unwrap();
+    assert!(
+        reason.ends_with("with `expect \"…\"` in your own."),
+        "{reason}"
+    );
     assert_eq!(worded["case"]["old"]["value"], "Cart 1");
 }
 
@@ -351,6 +405,32 @@ fn a_hunt_that_finds_nothing_names_what_it_never_reached() {
     assert_eq!(report["never_reached"][0]["seen"], "never refused anyone");
     let (_, short) = frag(&["--app", text(&new), "hunt", text(&old), "--tries", "1"]);
     assert_eq!(short["ran_out"], true, "{short}");
+}
+
+#[test]
+fn a_hunt_that_finds_nothing_says_how_deep_it_looked() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "app Jars\n\ntable jars { id: Int, name: Text }\n\npub(web) spark fill(name: Text):\n    needs jars.write\n    jars.insert(name: name)\n\npage \"Jars\":\n    needs jars.read\n    metric \"Jars\" jars.count()\n    form \"Fill\" -> fill:\n        field name \"Name\"\n";
+    let app = dir.path().join("jars.shr");
+    fs::write(&app, source).unwrap();
+    let read = |args: &[&str]| {
+        let (_, said) = frag(&[&["--app", text(&app), "hunt", "--text"], args].concat());
+        said.as_str().unwrap_or_else(|| panic!("{said}")).to_owned()
+    };
+    let further = "shows sooner on rows that people have";
+    let said = read(&["--tries", "1"]);
+    assert!(
+        said.contains("No mistake found in up to 1 decision in a row."),
+        "{said}"
+    );
+    assert!(said.contains(further), "{said}");
+    // With all the time it wanted, there is nothing to advise.
+    let said = read(&["--steps", "2"]);
+    assert!(
+        said.contains("No mistake found in up to 2 decisions in a row."),
+        "{said}"
+    );
+    assert!(!said.contains(further), "{said}");
 }
 
 #[test]
@@ -465,6 +545,35 @@ fn a_hunt_fills_in_a_form_the_way_its_page_shows_it() {
     let case = &report["case"];
     assert_eq!(case["steps"][0]["args"], json!({"count":2,"order":1}));
     assert_eq!(case["new"]["result"], "goes_through", "{report}");
+}
+
+#[test]
+fn a_hunt_leaves_no_field_blank_that_has_to_be_filled_in() {
+    let app = r#"app Work
+
+table work { id: Int, who: Text, what: Text, minutes: Int }
+
+pub(web) spark add(who: Text, what: Text, minutes: Int, day: Date):
+    needs work.write
+    require minutes > 0 else "That is no work."
+    require trim(who) != "" and what != " " else "Say who did what."
+    work.insert(who: who, what: what, minutes: minutes)
+
+page "Work":
+    needs work.read
+    metric "Entries" work.count()
+    form "Add" -> add:
+        field who "Who"
+        field what "What"
+        field minutes "Minutes" default 30
+        field day "Day" default today()
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let new = app.replace("minutes > 0", "minutes >= 0");
+    let (old, new) = pair(dir.path(), app, &new, r#"{"work":[]}"#);
+    let (_, report) = frag(&["--app", text(&new), "hunt", text(&old), "--tries", "200"]);
+    let args = &report["case"]["steps"][0]["args"];
+    assert_eq!(args["minutes"], 0, "{report}");
 }
 
 #[test]

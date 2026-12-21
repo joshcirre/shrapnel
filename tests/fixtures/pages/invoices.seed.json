@@ -1,0 +1,11 @@
+{
+  "invoices": [
+    {"id": 1, "number": "2026-004", "client": "Anna de Vries", "address": "Kerkstraat 12\n1017 GC Amsterdam", "email": "anna@example.com", "sent": "2026-12-01", "due": "2026-12-15", "paid": null},
+    {"id": 2, "number": "2026-005", "client": "Café Zuid", "address": "Zuidplein 3\n3083 CW Rotterdam", "email": "", "sent": "2026-12-14", "due": "2026-12-28", "paid": null}
+  ],
+  "lines": [
+    {"id": 1, "invoice": 1, "what": "Brake pads, front and back, with the labour", "cents": 7495},
+    {"id": 2, "invoice": 1, "what": "Full service", "cents": 8650},
+    {"id": 3, "invoice": 2, "what": "Four rental bicycles for a weekend", "cents": 24000}
+  ]
+}

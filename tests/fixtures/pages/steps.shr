@@ -1,0 +1,36 @@
+app Steps
+
+enum Step { Pack, Weigh, Send }
+
+table desk { id: Int, step: Step }
+table things { id: Int, name: Text }
+
+fn after(step: Step) -> Step:
+    if step == Step.Pack:
+        return Step.Weigh
+    return Step.Send
+
+pub(web) spark go_to(step: Step):
+    needs desk.write
+    desk.update(1, step: step)
+
+pub(web) spark throw(thing: Int):
+    needs things.write
+    things.delete(thing)
+
+pub(web) spark clear():
+    needs things.write
+    for t in things:
+        things.delete(t.id)
+
+page "Steps":
+    needs desk.read, things.read
+    let d = desk.get(1)
+    header:
+        title "{d.step}"
+    for t in things by id:
+        button "Throw away" detail t.name -> throw(t.id)
+    row:
+        text "If nobody wants any of these things"
+        button "Clear" confirm "Throw away all of it?" -> clear()
+    button "Next" -> go_to(after(d.step))

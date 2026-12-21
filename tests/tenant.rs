@@ -145,6 +145,86 @@ fn a_fix_that_cannot_reach_a_customer_holds_them() {
 }
 
 #[test]
+fn a_fix_counts_wherever_it_stands_on_the_line() {
+    let shop = |line: &str| {
+        format!(
+            r#"app Shop
+
+table orders {{ id: Int, total: Int }}
+
+fn link(host: Text) -> Text:
+    return host
+
+open fn label(total: Int) -> Text:
+    return {line}
+
+pub(web) spark pay(id: Int):
+    needs orders.write
+    orders.update(id, total: 0)
+
+page "Shop":
+    needs orders.read
+    for o in orders:
+        text label(o.total)
+        button "Pay" -> pay(o.id)
+"#
+        )
+    };
+    let customer =
+        "tenant North of shop\n\nfn label(total: Int) -> Text:\n    return \"N {total}\"\n";
+    for (was, now, status) in [
+        (
+            r#""{link("http://x")} owes {total}""#,
+            r#""{link("http://x")} owes {total * 2}""#,
+            "held",
+        ),
+        (
+            r#""http://x owes {total}""#,
+            r#""http://x owes {total * 2}""#,
+            "held",
+        ),
+        (
+            r#"raw "{" + "a // {total}""#,
+            r#"raw "{" + "a // {total * 2}""#,
+            "held",
+        ),
+        (
+            r#""{link("//")} {total}" // Once"#,
+            r#""{link("//")} {total}" // Twice"#,
+            "current",
+        ),
+        (
+            r#"raw "a { b" // Once"#,
+            r#"raw "a { b" // Twice"#,
+            "current",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, source: &str| {
+            let file = dir.path().join(name);
+            fs::write(&file, source).unwrap();
+            fs::write(
+                file.with_extension("seed.json"),
+                r#"{"orders":[{"id":1,"total":20}]}"#,
+            )
+            .unwrap();
+            file
+        };
+        write("shop.shr", &shop(was));
+        let file = dir.path().join("north.sqlite");
+        let mut session = Session::new(&file, &write("north.shr", customer));
+        session
+            .act("Lee", &json!({"kind":"choose","choice":"pay"}))
+            .unwrap();
+        drop(session);
+        fs::create_dir(dir.path().join("v2")).unwrap();
+        let fixed = write("v2/shop.shr", &shop(now));
+        let (_, report) = frag(&["--app", text(&fixed), "rollout", text(&file)]);
+        assert_eq!(report["sessions"][0]["status"], status, "{now}: {report}");
+    }
+}
+
+#[test]
 fn leaving_works_even_when_the_base_took_up_their_rule() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("northwind.sqlite");

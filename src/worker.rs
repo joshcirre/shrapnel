@@ -39,7 +39,9 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
         );
         Database::export(&file)?
     } else {
-        (live::image(&file, allow)?, vec![])
+        let image = live::image(&file, allow)?;
+        image.checked()?;
+        (image, vec![])
     };
     let app = image.compile()?;
     let records = events
@@ -49,7 +51,7 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     let origin = events.last().map_or(&app.fingerprint, |e| &e.digest);
     let data =
         json!({"image":image,"origin":origin,"fingerprint":app.fingerprint,"records":records});
-    let web = json!({"html":live::HTML,"style":live::STYLE,"script":live::SCRIPT,
+    let web = json!({"html":live::HTML,"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
         "policy":live::POLICY,"maxRequest":MAX_REQUEST});
     let config = json!({
         "name":name, "main":"worker.mjs", "compatibility_date":"2026-12-01",

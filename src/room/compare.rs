@@ -1,7 +1,8 @@
 //! Replay a code change against exact, verified inputs. Each transition
 //! starts from the original immutable checkpoint. Stop at the first mismatch
 //! so a past approval never authorizes an altered proposal, even in memory.
-use super::*;
+use super::{rehearse::with_digits, *};
+use crate::runtime::HEAVY;
 use std::path::Path;
 
 struct Compare<'a> {
@@ -78,14 +79,35 @@ fn refused(kind: &str, error: anyhow::Error, values: bool) -> Value {
 }
 
 impl Compare<'_> {
+    /// What the candidate does when it may take only so much memory. It may
+    /// take more where the recorded program does, since a session can be from
+    /// before there were limits.
+    fn candidate<T>(&self, run: impl Fn(&App, bool) -> Result<T>) -> Result<T> {
+        let heavy = |error: &anyhow::Error| format!("{error:#}").ends_with(HEAVY);
+        let result = run(&self.candidate, true);
+        if result.as_ref().is_err_and(heavy) && run(self.original, true).is_err_and(|e| heavy(&e)) {
+            return run(&self.candidate, false);
+        }
+        result
+    }
+
     // Compare meaning and order for every participant, ignoring layout
     // containers, colors, and other purely visual changes.
     fn screen(&self, state: &State) -> Result<Option<Value>> {
         for role in [Role::Reviewer, Role::Agent, Role::Observer] {
-            let left = self.original.screen(state, role, true)?;
-            let right = match self.candidate.screen(state, role, true) {
-                Ok(view) => view,
-                Err(error) => {
+            let view = |app: &App, limited| {
+                let mut state = state.clone();
+                state.limited = limited;
+                app.screen(&state, role, true)
+            };
+            let (left, right) = match [view(self.original, false), self.candidate(view)] {
+                [Ok(left), Ok(right)] => (left, right),
+                // A draft can lead to a page that opens in neither of them.
+                [Err(was), Err(error)] if format!("{was:#}") == format!("{error:#}") => continue,
+                [Err(_), Ok(_)] => {
+                    return Ok(Some(json!({"kind":"screen_opens","role":role})));
+                }
+                [_, Err(error)] => {
                     let mut diff = refused("screen_blocked", error, self.values);
                     diff["role"] = json!(role);
                     return Ok(Some(diff));
@@ -103,7 +125,12 @@ impl Compare<'_> {
                 json!({"kind":"review","action":choice.decision.action})
             } else if left.metrics != right.metrics {
                 if self.values {
-                    mismatch("metric", &left.metrics, &right.metrics, true)
+                    let diff = mismatch("metric", &left.metrics, &right.metrics, true);
+                    let name = diff["path"][0].as_str().unwrap_or_default();
+                    let pages = [&right, &left].into_iter();
+                    let digits = pages.filter_map(|page| page.decimals.get(name)).next();
+                    let digits = digits.copied();
+                    with_digits(diff, digits)
                 } else {
                     json!({"kind":"metric"})
                 }
@@ -123,11 +150,27 @@ impl Compare<'_> {
     fn event(&self, journal: &Journal, event: &Event) -> Result<Option<Value>> {
         let input = &event.request;
         let base = journal.room(&input.room)?.snapshot(input.at)?;
-        let left = self.original.transition(&event.actor, input, base)?;
-        let right = match self.candidate.transition(&event.actor, input, base) {
+        let base = base.at(event.clock.as_ref());
+        if matches!(input.action, Operation::Undo { .. }) {
+            // None of either program ran, so only the pages can differ.
+            let after = journal.room(&input.room)?.snapshot(input.at + 1)?;
+            return self.screen(&after.state);
+        }
+        let make = |app: &App, limited| {
+            let mut base = base.clone().into_owned();
+            base.state.limited = limited;
+            app.transition(&event.actor, input, &base)
+        };
+        let left = make(self.original, false)?;
+        let mut right = match self.candidate(make) {
             Ok(outcome) => outcome,
             Err(error) => return Ok(Some(refused("blocked", error, self.values))),
         };
+        // Perhaps only one of them asks for the time. What matters is what it
+        // does with it.
+        if let (Some(left), Some(right)) = (&left.evidence, &mut right.evidence) {
+            right.clock.clone_from(&left.clock);
+        }
         let change = if left.decision != right.decision {
             mismatch("decision", &left.decision, &right.decision, self.values)
         } else if left.snapshot.stamp.as_ref().map(|s| &s.kind)
@@ -174,9 +217,13 @@ impl Compare<'_> {
                     return Ok(Some(diff));
                 }
                 for draft in &left.snapshot.pending {
-                    let was_ready = self.original.recheck(draft, state).is_ok();
-                    let ready = self.candidate.recheck(draft, state).is_ok();
-                    if was_ready != ready {
+                    let check = |app: &App, limited| {
+                        let mut state = state.clone();
+                        state.limited = limited;
+                        app.recheck(draft, &state)
+                    };
+                    let was_ready = check(self.original, false).is_ok();
+                    if was_ready != self.candidate(check).is_ok() {
                         return Ok(Some(json!({"kind":"freshness","proposal":draft.id})));
                     }
                 }
@@ -191,7 +238,7 @@ impl storage::Database {
     /// Read-only. Deliberately ignore the candidate's sibling seed and
     /// scenarios. This test is the recorded session itself.
     pub fn compare(path: &Path, candidate: Program, values: bool) -> Result<Value> {
-        let (image, original, journal) = Self::recover(path)?;
+        let (image, mut original, journal) = Self::recover(path)?;
         journal.single_version()?;
         let mut report = json!({
             "matches":false,"recording":journal.report(&original),
@@ -215,8 +262,11 @@ impl storage::Database {
             return Ok(report);
         }
         let grants = required.intersection(&original.grants).cloned().collect();
-        let seed = candidate.seed(&image.seed)?;
-        let candidate = match App::new(candidate, seed, grants) {
+        let mut seed = candidate.seed(&image.seed)?;
+        let mut start = original.seed.clone();
+        start.limited = true;
+        seed.limited = original.welcomes(&start, "then").is_ok();
+        let mut candidate = match App::new(candidate, seed, grants) {
             Ok(app) => app,
             Err(e) => {
                 let mut diff = refused("screen_blocked", e, values);
@@ -233,6 +283,11 @@ impl storage::Database {
             report["first_difference"] = diff;
             return Ok(report);
         }
+        // The first page has no moment of its own, so it gets the one of the
+        // first decision. Tomorrow the answer is the same.
+        let first = journal.events.iter().find_map(|event| event.clock.clone());
+        original.moment = Some(first.unwrap_or_else(Clock::fixed));
+        candidate.moment.clone_from(&original.moment);
         let check = Compare {
             original: &original,
             candidate,

@@ -243,6 +243,10 @@ fn check_seed(source: &Path) -> Result<()> {
 fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
     let root = Root::new(path)?;
     check_seed(path)?;
+    ensure!(
+        !program.uses_clock,
+        "A site is built once, so it can't show the date or roll dice."
+    );
     let state = program.seed(&read_seed(path)?)?;
     let grants = program.grants();
     let online = program.project(&state, &grants, "web")?;

@@ -1,0 +1,207 @@
+// What you lent, to whom, and when it should come back.
+app Loans
+
+enum Kind { Book, Tool, Game, Other }
+
+table friends { id: Int, name: Text }
+table loans {
+    id: Int, item: Text, kind: Kind, friend: Int
+    since: Date, due: Date?, returned: Date?, note: Text?
+}
+
+fn days(count: Int) -> Text:
+    if count == 1:
+        return "1 day"
+    return "{count} days"
+
+// The friend with this name, however it is typed.
+fn known(name: Text) -> Int?:
+    needs friends.read
+    for friend in friends where lower(friend.name) == lower(trim(name)):
+        return friend.id
+    return none
+
+pub(web) spark befriend(name: Text):
+    needs friends.write
+    require known(name) == none else "{trim(name)} is already there."
+    friends.insert(name: trim(name))
+
+pub(web) spark rename(friend: Int, name: Text):
+    needs friends.write
+    let same = known(name)
+    require same == none or same == friend else "{trim(name)} is already there."
+    friends.update(friend, name: trim(name))
+
+pub(web) spark forget(friend: Int):
+    needs friends.write, loans.write
+    require loans.count(friend: friend, returned: none) == 0 else "They still have something of yours."
+    for loan in loans where loan.friend == friend:
+        loans.delete(loan.id)
+    friends.delete(friend)
+
+pub(web) spark lend(item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?):
+    needs loans.write, friends.read
+    let person = friends.get(friend)
+    require since <= today() else "The day you lent it can't be in the future."
+    require due == none or due >= since else "It would be due before you lent it."
+    loans.insert(item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note)
+
+pub(web) spark change(loan: Int, item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?):
+    needs loans.write, friends.read
+    let person = friends.get(friend)
+    require due == none or due >= since else "It would be due before you lent it."
+    loans.update(loan, item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note)
+
+// A week from now for a late one. A week from the old date could still be late.
+pub(web) spark extend(loan: Int):
+    needs loans.write
+    let old = loans.get(loan)
+    if old.due == none:
+        loans.update(loan, due: today() + 7)
+    else:
+        loans.update(loan, due: max(old.due, today()) + 7)
+
+pub(web) spark give_back(loan: Int):
+    needs loans.write
+    loans.update(loan, returned: today())
+
+pub(web) spark still_out(loan: Int):
+    needs loans.write
+    loans.update(loan, returned: none)
+
+pub(web) spark remove(loan: Int):
+    needs loans.write
+    loans.delete(loan)
+
+component Loan(loan: loans):
+    needs friends.read
+    let friend = friends.get(loan.friend)
+    panel:
+        row:
+            heading loan.item
+            badge "{loan.kind}" tone muted
+            if loan.due == none:
+                badge "No date agreed" tone muted
+            else if loan.due < today():
+                badge "{days(today() - loan.due)} late" tone danger
+            else if loan.due == today():
+                badge "Due today" tone warning
+            else:
+                badge "{days(loan.due - today())} left" tone good
+        fact "With" friend.name
+        fact "Since" format(loan.since, "D MMMM YYYY")
+        if loan.due != none:
+            fact "Due back" format(loan.due, "dddd, D MMMM")
+        if loan.note != none:
+            text loan.note
+        row:
+            button "It's back" detail loan.item tone good -> give_back(loan.id)
+            button "One more week" detail loan.item -> extend(loan.id)
+        details "Change {loan.item}":
+            form "Save {loan.item}" -> change:
+                bind loan = loan.id
+                field item "What" default loan.item
+                field kind "Kind" default loan.kind
+                field friend "Who has it" from friends show name default loan.friend
+                field since "Since" default loan.since
+                field due "Due back" default loan.due
+                field note "Note" default loan.note lines 3
+            button "Delete" detail loan.item confirm "Delete {loan.item}? Use this for a mistake. It won't be under Came back." tone danger -> remove(loan.id)
+
+component Friend(friend: friends):
+    needs loans.read
+    let out = loans.count(friend: friend.id, returned: none)
+    panel:
+        row:
+            heading friend.name
+            if out > 0:
+                badge "{out} out"
+        caption "{loans.count(friend: friend.id)} in all"
+        details "Change {friend.name}":
+            form "Rename {friend.name}" -> rename:
+                bind friend = friend.id
+                field name "Name" default friend.name
+            if out == 0:
+                button "Forget" detail friend.name confirm "Forget {friend.name} and everything they borrowed?" tone danger -> forget(friend.id)
+
+drill "A late loan gets a week from today":
+    today 2026-03-20
+    human befriend("Ana")
+    human lend("Cordless drill", Kind.Tool, 1, 2026-03-01, 2026-03-15, none)
+    expect "Overdue" == 1
+    expect "Since" == "1 March 2026"
+    human extend(1)
+    expect "Overdue" == 0
+    expect "Due back" == "Friday, 27 March"
+    today 2026-03-28
+    expect "Overdue" == 1
+
+drill "A typo can go":
+    today 2026-03-20
+    human befriend("Ana")
+    human lend("Cordles dril", Kind.Tool, 1, 2026-03-20, none, none)
+    expect "Out now" == 1
+    human remove(1)
+    expect "Out now" == 0
+
+drill "Forgetting a friend takes their history along":
+    today 2026-03-20
+    human befriend("Ana")
+    human befriend("Ben")
+    human befriend("ANA") expect blocked "ANA is already there."
+    human lend("Dune", Kind.Book, 1, 2026-03-20, 2026-04-03, "First edition")
+    human lend("Catan", Kind.Game, 2, 2026-03-20, none, none)
+    human give_back(1)
+    human forget(1)
+    expect "Friends" == 1
+    expect "Out now" == 1
+
+drill "Nothing is lent tomorrow, or due before it left":
+    today 2026-03-20
+    human befriend("Ana")
+    human lend("Dune", Kind.Book, 1, 2026-03-21, none, none) expect blocked "The day you lent it can't be in the future."
+    human lend("Dune", Kind.Book, 1, 2026-03-20, 2026-03-19, none) expect blocked "It would be due before you lent it."
+    expect "Out now" == 0
+
+page "Loans":
+    needs loans.read, friends.read
+    let out = loans.count(returned: none)
+    header:
+        label format(today(), "dddd, D MMMM")
+        title "Lent out"
+    grid:
+        metric "Out now" out
+        metric "Overdue" loans.count(returned: none, due < today()) tone danger
+        metric "Friends" friends.count()
+    tabs:
+        tab "Out":
+            if out == 0:
+                notice:
+                    text "Nothing is lent out."
+            search "Find a loan":
+                for loan in loans where loan.returned == none by due, item:
+                    Loan(loan)
+        tab "Lend something":
+            if friends.count() == 0:
+                notice:
+                    text "Add a friend first."
+            else:
+                form "Lend it" -> lend:
+                    field item "What"
+                    field kind "Kind" default Kind.Book
+                    field friend "Who" from friends show name
+                    field since "Since" default today()
+                    field due "Due back" default today() + 14
+                    field note "Note" lines 3
+        tab "Came back":
+            search "Find something that came back":
+                for loan in loans where loan.returned != none by returned desc, item:
+                    let friend = friends.get(loan.friend)
+                    row:
+                        text "{loan.item} from {friend.name} on {format(loan.returned, "D MMMM YYYY")}"
+                        button "Still out" detail loan.item -> still_out(loan.id)
+        tab "Friends":
+            for friend in friends by name:
+                Friend(friend)
+            form "Add a friend" -> befriend:
+                field name "Name"

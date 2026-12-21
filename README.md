@@ -8,7 +8,7 @@ Add `~/.local/bin` to PATH if needed.
 Run `frag boom --json`. Explain what you recovered. Leave approval to me.
 ```
 
-In a project, read `AGENTS.md` and run `frag test --json` after edits.
+In a project, read `AGENTS.md` and run `frag test --json` after edits. It has the whole language on one page. [Syntax](docs/syntax.md) has the details.
 
 ## Install once
 
@@ -45,6 +45,17 @@ frag --app @embedded serve --demo
 ```
 
 Open the printed address as the reviewer. In a second tab, add `?as=agent` to the address and request approval. In the first tab, choose **Receive a late batch**. Both tabs see the draft go stale. Use **Room history** to fork the earlier decision, or [run the example agent](docs/sessions.md#watch-an-agent-revise-its-work) to revise the draft automatically.
+
+## Make a small desktop app
+
+One file holds the tables, the rules, the page and the tests. [Make your first one](docs/first-app.md) in an empty folder and give it to somebody, or run these from a checkout of this repository.
+
+```sh
+frag --app examples/loans/loans.shr serve --demo             # Who has your things, and since when
+frag --app examples/loans/loans.shr desktop --out Loans.app  # One app to open, with its own data
+```
+
+[Hours](examples/hours/hours.shr) is a bigger one, with a timer, clients and invoices. The language has dates, sorting, totals, forms and search. It has no reminders, charts or pictures. Read [what it doesn't have](docs/syntax.md#what-it-doesnt-have) before you choose it.
 
 ## Change an app people are using
 

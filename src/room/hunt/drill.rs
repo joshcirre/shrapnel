@@ -14,7 +14,12 @@ fn literal(program: &Program, kind: &Kind, value: &Value) -> Option<String> {
             Definition::Enum(_) => Some(format!("{name}.{}", value.as_str()?)),
             Definition::Struct(_) => None,
         },
-        Kind::Revision | Kind::Vector(_) => None,
+        Kind::Date | Kind::Time => value.as_str().map(str::to_owned),
+        // A drill can't name a second, except the first of a minute.
+        Kind::DateTime => value.as_str()?.strip_suffix(":00").map(str::to_owned),
+        Kind::Optional(_) if value.is_null() => Some("none".into()),
+        Kind::Optional(kind) => literal(program, kind, value),
+        Kind::Revision | Kind::Vector(_) | Kind::Row(_) | Kind::Nothing => None,
     }
 }
 
@@ -40,6 +45,14 @@ impl Hunt<'_> {
         };
         let mut here = self.start.clone();
         let mut lines = vec![];
+        // Somebody can let it look on another day than drills begin with.
+        let moment = self.to.moment.as_ref().map(|clock| &*clock.now);
+        if let Some(now) = moment.filter(|now| *now != Clock::fixed().now) {
+            lines.push(match now.strip_suffix("T09:00:00") {
+                Some(day) => format!("today {day}"),
+                None => format!("now {}", now.strip_suffix(":00")?),
+            });
+        }
         let mut title = String::new();
         let mut earlier: Vec<String> = vec![];
         let mut draft = None;
@@ -101,7 +114,7 @@ impl Hunt<'_> {
                     }
                     lines.push("approve".into());
                 }
-                let before = self.to.look(&here.new, Role::Reviewer).metrics;
+                let before = self.to.look(&here.new, Role::Reviewer).metrics.clone();
                 let mut checks = 0;
                 for (name, value) in &done.metrics {
                     let differs = case.detail["metrics"]

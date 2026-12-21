@@ -3,6 +3,7 @@
 //! drills. Everything else comes from the base, so a new base release reaches
 //! every customer and leaving the file behind returns to the standard app.
 use super::{Bundle, Names, Program, SourceKind, bundle::ident};
+use crate::runtime::calendar;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,6 +17,9 @@ pub struct Tenant {
     /// The base this was last applied to, with its imports.
     pub base: String,
 }
+
+/// What lets a customer replace a declaration.
+pub(super) const OPEN: &str = "open ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -31,22 +35,19 @@ struct Section {
 }
 
 /// A line without its comment, and its net depth of braces. Quoted text is
-/// neither, as the lexer has it.
+/// neither. It can have more of it between its braces, so this asks the lexer.
 fn read(line: &str) -> (&str, isize) {
-    let (mut quoted, mut escaped, mut depth) = (false, false, 0);
-    for (at, byte) in line.bytes().enumerate() {
-        match byte {
-            _ if escaped => escaped = false,
-            b'\\' if quoted => escaped = true,
-            b'"' => quoted = !quoted,
-            _ if quoted => {}
-            b'/' if line.as_bytes().get(at + 1) == Some(&b'/') => return (&line[..at], depth),
-            b'{' => depth += 1,
-            b'}' => depth -= 1,
-            _ => {}
-        }
+    let mut words = vec![];
+    if super::lex(&mut words, 0, line, 0).is_err() {
+        return (line, 0);
     }
-    (line, depth)
+    let end = words.last().map_or(0, |(_, word, at)| at - 1 + word.len());
+    let depth = words.iter().map(|(_, word, _)| match *word {
+        "{" => 1,
+        "}" => -1,
+        _ => 0,
+    });
+    (&line[..end], depth.sum())
 }
 
 fn code(line: &str) -> &str {
@@ -168,41 +169,133 @@ fn shared(program: &Program, replaced: &Names, drills: &Names) -> Value {
     ])
 }
 
+/// A number written in the code.
+fn number(code: &Value) -> Option<i64> {
+    let inner = code.get("Grouped").unwrap_or(code);
+    inner["Value"].as_i64()
+}
+
+/// Whether a text has something in it, whatever its values are.
+fn filled(code: &Value) -> bool {
+    let says = |part: &Value| part["Value"].as_str().is_some_and(|text| !text.is_empty());
+    says(code) || items(&code["Template"]).iter().any(says)
+}
+
+fn items(code: &Value) -> &[Value] {
+    code.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// Whether a part of a date or a time came out of one, as in `year(due) + 1`,
+/// or is a number in this range.
+fn within(code: &Value, part: &str, range: std::ops::RangeInclusive<i64>) -> bool {
+    let sum = &code["Binary"];
+    let near = number(&sum[2]).is_some_and(|n| (-1000..=1000).contains(&n));
+    let moved = near && (sum[1] == "+" || sum[1] == "-");
+    let next = part == "year" && sum[0]["Call"][0] == part && moved;
+    next || code["Call"][0] == part || number(code).is_some_and(|n| range.contains(&n))
+}
+
+fn dated(year: &Value, month: &Value, day: &Value) -> bool {
+    let Some(day) = number(day).filter(|_| within(year, "year", 1..=9999)) else {
+        return false;
+    };
+    match number(month) {
+        // Any other year can be one without 29 February.
+        Some(month) => calendar::days(number(year).unwrap_or(2001), month, day).is_some(),
+        None => within(month, "month", 1..=12) && (1..=28).contains(&day),
+    }
+}
+
+/// What can go wrong with some values, unless the code itself rules it out.
+fn risk(key: &str, inner: &Value) -> Option<&'static str> {
+    let (called, args) = (inner[0].as_str().unwrap_or_default(), items(&inner[1]));
+    let (certain, how) = match (key, called, args) {
+        ("Require", ..) => (false, "uses `require`"),
+        ("Get", ..) => (false, "gets a row that can be missing"),
+        ("limit", ..) => {
+            let given = items(&inner["Call"][1]).iter().chain([inner]);
+            let mut given = given.filter_map(number);
+            let least = inner["Call"][0] == "max" && given.any(|n| n >= 0);
+            let count = ["Count", "Len"].iter().any(|key| inner.get(key).is_some());
+            let there = least || count || number(inner).is_some_and(|n| n >= 0);
+            (there, "has a `limit` that can be below zero")
+        }
+        ("Update" | "Delete", ..) => (false, "changes a row that can be missing"),
+        ("Insert" | "Added", ..) => {
+            let fields = items(inner.as_array().and_then(|all| all.last()).unwrap_or(inner));
+            let taken = fields.iter().any(|field| field[0] == "id");
+            (!taken, "adds a row with an ID that can be taken")
+        }
+        ("ReplaceOnce", ..) => (false, "uses `replace_once`, which needs one exact match"),
+        // Nothing stops the other side from reaching zero.
+        ("Binary", ..) if inner[1] == "/" || inner[1] == "%" => {
+            let by = number(&inner[2]);
+            (
+                by.is_some_and(|n| n != 0),
+                "divides by something that can be zero",
+            )
+        }
+        // A text always splits into one part or more, but it can have no letters.
+        ("Item", ..) => {
+            let first = number(&inner[1]).and_then(|at| usize::try_from(at).ok());
+            let call = &inner[0]["Call"];
+            let split = call[0] == "split" && filled(&call[1][1]);
+            let least = items(&inner[0]["List"]).len().max(split.into());
+            let there = first.is_some_and(|at| at < least);
+            (there, "takes an item that a list may not have")
+        }
+        ("Call", "date", [year, month, day]) => {
+            (dated(year, month, day), "makes a date that may not exist")
+        }
+        ("Call", "time", [hour, minute]) => {
+            let there = within(hour, "hour", 0..=23) && within(minute, "minute", 0..=59);
+            (there, "makes a time that may not exist")
+        }
+        ("Call", "random", [low, high]) => {
+            let both = number(low).is_some() && number(high).is_some();
+            (
+                both,
+                "uses random with a lowest number that can be the higher one",
+            )
+        }
+        ("Call", "replace", [_, part, ..]) => (filled(part), "looks for a text that can be empty"),
+        ("Call", "format", [_, pattern]) => {
+            let parts = pattern["Template"].as_array();
+            let fixed = parts.is_some_and(|all| all.iter().all(|part| part["Value"].is_string()));
+            let fixed = fixed || pattern["Value"].is_string();
+            (fixed, "uses a pattern for a date that can be wrong")
+        }
+        _ => return None,
+    };
+    (!certain).then_some(how)
+}
+
 /// How a function can turn a decision away, itself or through another.
 fn refuses(program: &Program, name: &str, seen: &mut Names) -> Option<String> {
     fn walk(program: &Program, code: &Value, seen: &mut Names) -> Option<String> {
         match code {
             Value::Array(items) => items.iter().find_map(|item| walk(program, item, seen)),
             Value::Object(map) => map.iter().find_map(|(key, inner)| {
-                let called = inner[0].as_str().unwrap_or_default();
-                match key.as_str() {
-                    "Require" => return Some("uses `require`".into()),
-                    // Nothing stops the other side from reaching zero.
-                    "Binary" if inner[1] == "/" && !constant(&inner[2]) => {
-                        return Some("divides by something that can be zero".into());
+                if let Some(how) = risk(key, inner) {
+                    return Some(how.to_owned());
+                }
+                if key == "Invoke" {
+                    let called = inner[0].as_str().unwrap_or_default();
+                    if let Some(how) = refuses(program, called, seen) {
+                        return Some(format!("calls {called}, which {how}"));
                     }
-                    "Invoke" => {
-                        if let Some(how) = refuses(program, called, seen) {
-                            return Some(format!("calls {called}, which {how}"));
-                        }
-                    }
-                    _ => {}
                 }
                 walk(program, inner, seen)
             }),
             _ => None,
         }
     }
-    // A number written in the code, other than zero.
-    fn constant(code: &Value) -> bool {
-        let inner = code.get("Grouped").unwrap_or(code);
-        inner["Value"].as_i64().is_some_and(|n| n != 0)
-    }
     if !seen.insert(name.to_owned()) {
         return None;
     }
     let function = program.functions.get(name)?;
-    walk(program, &json!(function.body), seen)
+    let found = walk(program, &json!(function.body), seen);
+    found.or_else(|| function.strays.map(str::to_owned))
 }
 
 /// Everything after a drill's title, to run it under another name.
@@ -219,10 +312,20 @@ pub(crate) fn drill_body(source: &str, title: &str) -> Option<String> {
     Some(body.collect::<Vec<_>>().join("\n") + "\n")
 }
 
+/// Words that always have something after them.
+const GOES_ON: &[&str] = &[
+    "and", "or", "not", "where", "by", "in", "if", "else", "for", "let", "var", "return",
+    "require", "raw", "expect", "needs",
+];
+
 /// A line that goes on after the customer's declaration ends would swallow
 /// the base app's next one, which then gets the blame.
 fn unfinished(line: &str) -> bool {
-    code(line).ends_with(['+', '-', '*', '/', '<', '>', '=', ',', '(', '[', '{', '.'])
+    let line = code(line);
+    let mut words = line.rsplit(|c: char| !c.is_alphanumeric() && c != '_');
+    line.ends_with(|c| "+-*/%<>=,([{.".contains(c))
+        || line.ends_with("??")
+        || words.next().is_some_and(|word| GOES_ON.contains(&word))
 }
 
 impl Tenant {
@@ -330,7 +433,9 @@ impl Tenant {
         let (_, base) = names(header(&self.source).context("Expected a customer's file")?)?;
         let mut base = Bundle::stored(&self.base, &format!("{base}.shr"));
         base.kind = kind;
-        self.onto(&base)
+        // Somebody took this file before, so only what it makes still counts.
+        // What is refused since then must not lock them out of their rows.
+        Ok(splice(&self.source, &format!("{}'s file", self.name), &base)?.0)
     }
 
     /// Both files have the limits of a program nobody has read yet.
@@ -344,7 +449,54 @@ fn same(left: &Section, right: &Section) -> bool {
     left.part == right.part && left.name == right.name
 }
 
+/// Take a customer's file, if its answers never turn a decision away.
 pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
+    let (result, standard, custom, replaced) = splice(source, file, base)?;
+    for name in &replaced {
+        if let Some(how) = refuses(&custom, name, &mut Names::new()) {
+            ensure!(
+                refuses(&standard, name, &mut Names::new()).is_some(),
+                "{name} {how}, so it could turn a decision away. It never does in the base app. {}",
+                match custom.functions[name].output {
+                    Some(_) => "Return an answer instead.",
+                    None => "Do something that always works instead.",
+                }
+            );
+        }
+    }
+    Ok(result)
+}
+
+/// Whether their function does no more than the one it replaces.
+fn keeps(name: &str, standard: &Program, custom: &Program) -> Result<()> {
+    let (was, now) = (&standard.functions[name], &custom.functions[name]);
+    ensure!(
+        was.params == now.params && was.output == now.output,
+        "{name} must keep the inputs and result the base app declares."
+    );
+    ensure!(
+        was.writes || !now.writes,
+        "{name} {}, and in the base app it only gives an answer. Return an answer instead.",
+        now.does()
+    );
+    ensure!(
+        now.needs.is_subset(&was.needs),
+        "{name} can use only what the base app allows there. Remove {} from its needs.",
+        now.needs
+            .difference(&was.needs)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    ensure!(
+        now.fails.is_subset(&was.fails),
+        "{name} can fail only in the ways the base app declares."
+    );
+    Ok(())
+}
+
+/// The base with a customer's functions, then both programs and the names.
+fn splice(source: &str, file: &str, base: &Bundle) -> Result<(Bundle, Program, Program, Names)> {
     let (name, _) = names(header(source).context("Expected a customer's file")?)?;
     ensure!(
         base.tenant.is_none() && header(&base.source).is_none(),
@@ -422,11 +574,7 @@ pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
             emit(line, place(n));
         }
         for n in section.lines.clone() {
-            let open = if n == section.lines.start {
-                "open "
-            } else {
-                ""
-            };
+            let open = if n == section.lines.start { OPEN } else { "" };
             emit(&format!("{open}{}", lines[n]), (file.to_owned(), n + 1));
         }
         at = range.end;
@@ -448,6 +596,7 @@ pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
             source: source.to_owned(),
             base: base.source.clone(),
         }),
+        customer: Some(file.to_owned()),
         kind: base.kind,
     };
     let custom = match result.compile() {
@@ -466,6 +615,25 @@ pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
                     section.name
                 );
             }
+            // So would one that calls a function that does more now. Read no
+            // further than that function to tell.
+            for name in &replaced {
+                let section = mine.iter().find(|s| s.name == *name);
+                let end = section.map(|s| (file.to_owned(), s.lines.end));
+                let end = result
+                    .lines
+                    .iter()
+                    .rposition(|from| Some(from) == end.as_ref());
+                let above: Vec<_> = result
+                    .source
+                    .lines()
+                    .take(end.map_or(0, |at| at + 1))
+                    .collect();
+                let above = super::compile_mapped(&above.join("\n"), &[], result.kind);
+                if let Ok(custom) = above {
+                    keeps(name, &standard, &custom)?;
+                }
+            }
             for section in &mine {
                 let end = section.lines.end;
                 ensure!(
@@ -478,30 +646,7 @@ pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
         }
     };
     for name in &replaced {
-        let (was, now) = (&standard.functions[name], &custom.functions[name]);
-        ensure!(
-            was.params == now.params && was.output == now.output,
-            "{name} must keep the inputs and result the base app declares."
-        );
-        ensure!(
-            now.needs.is_subset(&was.needs),
-            "{name} can read only what the base app allows there. Remove {} from its needs.",
-            now.needs
-                .difference(&was.needs)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        ensure!(
-            now.fails.is_subset(&was.fails),
-            "{name} can fail only in the ways the base app declares."
-        );
-        if let Some(how) = refuses(&custom, name, &mut Names::new()) {
-            ensure!(
-                refuses(&standard, name, &mut Names::new()).is_some(),
-                "{name} {how}, so it could turn a decision away. It never does in the base app. Return an answer instead."
-            );
-        }
+        keeps(name, &standard, &custom)?;
     }
     // The text was spliced. Prove that nothing else moved.
     let drills = mine.iter().filter(|section| section.part == Part::Drill);
@@ -514,7 +659,7 @@ pub(super) fn apply(source: &str, file: &str, base: &Bundle) -> Result<Bundle> {
         before == after,
         "{name}'s file changes more than the functions it replaces and its drills."
     );
-    Ok(result)
+    Ok((result, standard, custom, replaced))
 }
 
 /// A customer's file can share the base app's starting rows.
@@ -573,6 +718,7 @@ impl Bundle {
                 .map(|n| (label.to_owned(), n))
                 .collect(),
             tenant: None,
+            customer: None,
             kind: SourceKind::Application,
         }
     }
@@ -616,6 +762,147 @@ page "Desk":
             "northwind.shr",
             &base(),
         )
+    }
+
+    /// An app whose rules are about dates, text and numbers.
+    const DATES: &str = r#"app Desk
+
+enum Kind { Tool, Book }
+struct Slot { at: Time }
+table refunds { id: Int, cents: Int, due: Date?, note: Text }
+
+fn half(n: Int, by: Int) -> Int:
+    return n % by
+
+open fn rule(id: Int, day: Date, at: Time, when: DateTime, note: Text, slot: Slot, all: Vec<Int>) -> Bool:
+    needs refunds.read
+    return refunds.count(due < day) > 3
+
+page "Desk":
+    text "Hi"
+"#;
+
+    fn dates(line: &str) -> Result<Bundle> {
+        let base = Bundle::stored(DATES, "desk.shr");
+        let head = DATES.lines().find(|line| line.starts_with("open fn"));
+        let head = head.unwrap().trim_start_matches("open ");
+        let file =
+            format!("tenant Northwind of desk\n\n{head}\n    needs refunds.read\n    {line}\n");
+        apply(&file, "northwind.shr", &base)
+    }
+
+    #[test]
+    fn a_rule_can_only_do_what_works_with_every_value() {
+        for line in [
+            "return id % 7 == 0",
+            "return day + 14 > today() - weekday(today()) + 1",
+            "return when - 60 < now() and at - 08:00 > 30 and day - today() > id",
+            "return add_months(day, 1) > date(year(day), month(day), 1)",
+            "return date(year(day) + 1, 12, 31) > day",
+            "return date(2028, 2, 29) > day",
+            "return day + 7 * (3 - weekday(day)) > add_months(day, 12 * 5)",
+            "return time(hour(when), 30) > at",
+            "return split(note, \"/\")[0] == \"a\"",
+            "return [id, 2][1] == 2",
+            "return replace(note, \"a{id}\", \"\") == \"\"",
+            "return format(day, \"D MMM\") == \"1 May\"",
+            "return random(1, 6) > 3",
+            "return (first(split(note, \"\")) ?? slice(note, 0, id)) == \"a\"",
+            "for r in refunds by due limit 3:\n        return true\n    return false",
+            "for r in refunds limit max(id, 0):\n        return true\n    return false",
+            "for r in refunds limit refunds.count():\n        return true\n    return false",
+            "for r in refunds where r.id == id by due desc:\n        return r.due != none\n    return false",
+        ] {
+            dates(line).unwrap_or_else(|error| panic!("{line}\n{error:#}"));
+        }
+        for (line, how) in [
+            ("return 7 % id == 0", "divides by something"),
+            ("return half(7, id) == 0", "calls half, which divides"),
+            ("return day + id > day", "a number that can be too large"),
+            (
+                "var due = day\n    due += id * 7\n    return due > day",
+                "too large",
+            ),
+            ("return add_months(day, id) > day", "too large"),
+            ("return day + 9999999 > day", "too large"),
+            ("return day - day(day) * 99999 > day", "too large"),
+            ("return add_months(day, 99999) > day", "too large"),
+            (
+                "return date(year(day) + 99999, 1, 1) > day",
+                "a date that may not exist",
+            ),
+            (
+                "return date(year(day) * 9, 1, 1) > day",
+                "a date that may not exist",
+            ),
+            ("return at + 30 > 12:00", "can pass midnight"),
+            ("return slot.at - 30 > 12:00", "can pass midnight"),
+            (
+                "return date(year(day), month(day), 31) > day",
+                "a date that may not exist",
+            ),
+            (
+                "return date(year(day), 2, 29) > day",
+                "a date that may not exist",
+            ),
+            ("return date(id, 1, 1) > day", "a date that may not exist"),
+            ("return time(id, 30) > at", "a time that may not exist"),
+            ("return random(1, id) > 3", "random with a lowest number"),
+            (
+                "return split(\"a\", note)[0] == \"a\"",
+                "takes an item that a list may not have",
+            ),
+            (
+                "return split(note, \"\")[0] == \"a\"",
+                "takes an item that a list may not have",
+            ),
+            (
+                "for r in refunds limit id:\n        return true\n    return false",
+                "can be below zero",
+            ),
+            (
+                "return replace(\"a\", note, \"\") == \"\"",
+                "text that can be empty",
+            ),
+            (
+                "return split(note, \"/\")[1] == \"a\"",
+                "a list may not have",
+            ),
+            ("return all[0] == 1", "a list may not have"),
+            ("return [1, 2][id] == 1", "a list may not have"),
+            ("return format(day, note) == \"\"", "a pattern for a date"),
+            (
+                "let r = refunds.get(id)\n    return r.cents > 2",
+                "a row that can be missing",
+            ),
+            (
+                "return replace_once(note, \"a\", \"b\") == \"b\"",
+                "one exact match",
+            ),
+        ] {
+            let error = dates(line).err().expect(line).to_string();
+            assert!(error.contains(how), "{line}\n{error}");
+            assert!(error.contains("Return an answer instead."), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_goes_on_is_the_customers_mistake() {
+        for line in [
+            "return id %",
+            "return id > 2 and",
+            "return id > 2 or not",
+            "let late =",
+            "return",
+            "for r in refunds where",
+        ] {
+            let error = dates(line).err().expect(line).to_string();
+            assert!(
+                error.contains("northwind.shr:5") && error.contains("unfinished"),
+                "{line}\n{error}"
+            );
+        }
+        assert!(!unfinished("return land"), "a name can end like a word");
     }
 
     const RULE: &str = "fn needs_second(cents: Int) -> Bool:\n    return cents > 2500\n";
@@ -729,6 +1016,24 @@ page "Desk":
     }
 
     #[test]
+    fn a_mistake_on_the_first_line_is_where_the_customer_sees_it() {
+        // The app has `open` there, and the customer's file doesn't.
+        let body = "fn needs_second(cents: Int) -> Bool: return true\n";
+        let error = format!("{:#}", version(body).err().unwrap());
+        assert!(error.contains("northwind.shr:3:36: Near `:`"), "{error}");
+        let base = BASE.replace(
+            "open fn needs_second(cents: Int)",
+            "open fn needs_second(Int)",
+        );
+        let error = Bundle::stored(&base, "desk.shr").compile().err().unwrap();
+        let error = format!("{error:#}");
+        assert!(error.contains(":25: Near `)`"), "{error}");
+        let (_, items) = version(RULE).unwrap().index().unwrap();
+        let rule = items.iter().find(|item| item.name == "needs_second");
+        assert_eq!(rule.unwrap().location.column, 4);
+    }
+
+    #[test]
     fn a_change_after_slashes_in_a_quote_still_counts() {
         let base = |site: &str| {
             let rule = "open fn label(cents: Int) -> Text:";
@@ -741,7 +1046,103 @@ page "Desk":
             apply(file, "northwind.shr", &base).unwrap().tenant.unwrap()
         };
         assert_eq!(on("old").overtaken(&on("new")), ["label"]);
-        assert_eq!(read("a \"//\\\"{\" { // }"), ("a \"//\\\"{\" { ", 1));
+        assert_eq!(read("a \"//\\\"{\" { // }"), ("a \"//\\\"{\" {", 1));
+    }
+
+    /// An app where customers may replace functions that change tables.
+    const CLUB: &str = r#"app Club
+
+table members { id: Int, name: Text, visits: Int }
+table log { id: Int, text: Text }
+
+fn note(text: Text):
+    needs log.write
+    log.insert(text: text)
+
+open fn greet(member: Int, name: Text):
+    needs log.write, members.read
+    log.insert(text: "Hello {name}")
+
+open fn shown(name: Text) -> Text:
+    return name
+
+open fn record(member: Int) -> Int:
+    needs members.write, log.read
+    let found = members.get(member)
+    members.update(member, visits: found.visits + 1)
+    return found.visits + 1
+
+pub(web) spark visit(name: Text):
+    needs members.write, log.write
+    let id = members.insert(name: shown(name), visits: 0)
+    greet(id, name)
+    record(id)
+"#;
+
+    fn club(body: &str) -> Result<Bundle> {
+        let base = Bundle::stored(CLUB, "club.shr");
+        let file = format!("tenant Northwind of club\n\n{body}\n");
+        apply(&file, "northwind.shr", &base)
+    }
+
+    const GREET: &str = "fn greet(member: Int, name: Text):";
+
+    #[test]
+    fn a_rule_that_writes_stays_with_the_tables_of_the_base() {
+        let record = "fn record(member: Int) -> Int:";
+        for body in [
+            &format!("{GREET}\n    needs log.write\n    note(name)\n    note(\"{{member}}\")"),
+            &format!(
+                "{GREET}\n    needs log.write, members.read\n    for m in members where m.id != member:\n        let id = log.insert(text: m.name)\n        log.insert(text: \"{{id}}\")"
+            ),
+            // They may do less, or nothing.
+            &format!("{GREET}\n    return"),
+            &format!("{record}\n    return 0"),
+            &format!("{record}\n    needs members.write\n    members.delete(member)\n    return 0"),
+        ] {
+            club(body).unwrap_or_else(|error| panic!("{body}\n{error:#}"));
+        }
+        for (body, reason) in [
+            (
+                format!("{GREET}\n    needs members.write\n    members.insert(name: name, visits: 0)"),
+                "greet can use only what the base app allows there. Remove members.write",
+            ),
+            (
+                format!("{record}\n    needs log.write\n    return log.insert(text: \"\")"),
+                "Remove log.write from its needs",
+            ),
+            (
+                format!("{GREET}\n    log.insert(text: name)"),
+                "northwind.shr:4:8: Near `.`: In function greet: Must declare log.write",
+            ),
+            (
+                "fn shown(name: Text) -> Text:\n    needs log.write\n    note(name)\n    return name".into(),
+                "shown changes rows, and in the base app it only gives an answer. Return an answer",
+            ),
+            (
+                format!("{GREET}\n    needs log.write\n    log.insert(id: member, text: name)"),
+                "adds a row with an ID that can be taken, so it could turn a decision away. It never does in the base app. Do something that always works instead.",
+            ),
+            (
+                format!("{GREET}\n    needs log.write\n    log.update(member, text: name)"),
+                "greet changes a row that can be missing",
+            ),
+            (
+                format!("{GREET}\n    needs log.write\n    log.delete(member)"),
+                "greet changes a row that can be missing",
+            ),
+            (
+                format!("{GREET}\n    let x = 1"),
+                "northwind.shr:3:4: Near `greet`: greet does nothing",
+            ),
+            (
+                "fn greet(member: Int, name: Text) -> Int:\n    return 1".into(),
+                "greet must keep the inputs and result the base app declares",
+            ),
+        ] {
+            let error = format!("{:#}", club(&body).err().expect(&body));
+            assert!(error.contains(reason), "{body}\n{error}");
+        }
     }
 
     #[test]

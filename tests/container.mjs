@@ -54,7 +54,7 @@ test('a container can resume, share, persist and package a session with all sour
       '--user',process.getuid()+':'+process.getgid(),'-v',dir+':/work',image,'--app','/work/portable.sqlite',
       'worker','--out','/work/worker']));
     assert.equal(bundled.base_digest,report.digest);
-    assert.equal(bundled.events,10);
+    assert.equal(bundled.events,12);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

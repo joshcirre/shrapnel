@@ -1,0 +1,18 @@
+{
+  "clients": [
+    {"id": 1, "name": "Anna", "email": "anna@example.com"},
+    {"id": 2, "name": "Émile", "email": ""}
+  ],
+  "jobs": [
+    {"id": 1, "client": 1, "what": "a chair", "cents": 123450},
+    {"id": 2, "client": 2, "what": "a table", "cents": 123451},
+    {"id": 3, "client": 1, "what": "a lamp", "cents": 123452},
+    {"id": 4, "client": 2, "what": "a shelf", "cents": 123453},
+    {"id": 5, "client": 1, "what": "a bench", "cents": 123454},
+    {"id": 6, "client": 2, "what": "a stool", "cents": 123455},
+    {"id": 7, "client": 1, "what": "a desk", "cents": 123456},
+    {"id": 8, "client": 2, "what": "a bed", "cents": 123457},
+    {"id": 9, "client": 1, "what": "a box", "cents": 123458},
+    {"id": 10, "client": 2, "what": "a door", "cents": 123459}
+  ]
+}

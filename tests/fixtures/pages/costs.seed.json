@@ -1,0 +1,4 @@
+{"costs":[
+  {"id":1,"what":"Lunch","kind":"Food","cents":1250,"day":"2026-07-31","paid":null,"at":"12:30","seen":null,"note":null,"by":null},
+  {"id":2,"what":"Train to Utrecht","kind":"Travel","cents":2890,"day":"2026-08-03","paid":"2026-08-04","at":"08:05","seen":"2026-08-04T09:00:00","note":"Return","by":"Travel"}
+]}

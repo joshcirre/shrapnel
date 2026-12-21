@@ -1,0 +1,27 @@
+app Bills
+
+table bills { id: Int, name: Text, paid: Bool = false }
+
+pub(web) spark add(name: Text):
+    needs bills.write
+    bills.insert(name: name)
+
+pub(web) spark pay(id: Int):
+    needs bills.write
+    bills.update(id, paid: true)
+
+page "Bills":
+    needs bills.read
+    title "Bills"
+    form "Add a bill" -> add:
+        field name "Name"
+    let next = bills.min(id, paid: false)
+    if next != none:
+        button "Pay the next one" -> pay(next)
+    for b in bills where b.paid by id:
+        panel:
+            heading "Paid {b.name}"
+    for b in bills where not b.paid by id:
+        panel:
+            heading b.name
+            button "Pay" -> pay(b.id)

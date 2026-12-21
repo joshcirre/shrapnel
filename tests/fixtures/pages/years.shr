@@ -1,0 +1,35 @@
+// Buttons whose names have a month or a number in them.
+app Years
+
+table questions { id: Int, text: Text, one: Int, other: Int, given: Int? }
+table looks { id: Int, month: Date }
+
+pub(web) spark answer(question: Int, year: Int):
+    needs questions.write
+    questions.update(question, given: year)
+
+pub(web) spark forget():
+    needs questions.write
+    for q in questions:
+        questions.update(q.id, given: none)
+
+pub(web) spark go_to(month: Date):
+    needs looks.write
+    looks.update(1, month: month)
+
+page "Years":
+    needs questions.read, looks.read
+    let look = looks.get(1)
+    let next = add_months(look.month, 1)
+    title format(look.month, "MMMM YYYY")
+    button "{format(next, "MMMM")} →" -> go_to(next)
+    let first = questions.min(id, given: none)
+    if first != none:
+        let q = questions.get(first)
+        heading q.text
+        row:
+            button "{q.one}" -> answer(q.id, q.one)
+            button "{q.other}" -> answer(q.id, q.other)
+    panel:
+        heading "Start again"
+        button "Forget my answers" confirm "Forget all of them?" -> forget()

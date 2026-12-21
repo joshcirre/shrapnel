@@ -30,15 +30,15 @@ fn named_arguments_are_checked_and_canonical_across_declaration_order() {
         fingerprint(&LIVE.replace(positional, named))
     );
     for (args, message) in [
-        (
-            "minutes: minutes, message: message",
-            "Missing argument customers",
-        ),
+        ("minutes: minutes, message: message", "Missing: customers."),
         (
             "customers: customers, customers: customers",
             "Repeated argument customers",
         ),
-        ("seconds: minutes", "Unknown argument seconds"),
+        (
+            "seconds: minutes",
+            "Support.post has no `seconds`. It takes customers, minutes, message.",
+        ),
         ("customers: true", "Expected Int"),
         (
             "customers, minutes: minutes, message: message",
@@ -61,6 +61,277 @@ fn named_arguments_are_checked_and_canonical_across_declaration_order() {
 }
 
 #[test]
+fn a_call_with_the_wrong_values_says_what_is_missing_or_too_much() {
+    let app = |action: &str, page: &str, drill: &str| {
+        format!(
+            r#"app Clients
+
+struct Size {{ wide: Int, high: Int }}
+table clients {{ id: Int, name: Text, phone: Text, since: Date, vip: Bool }}
+
+fn late(due: Date, days: Int) -> Bool:
+    return due + days < today()
+
+component Row(id: Int, name: Text):
+    text "{{id}} {{name}}"
+
+pub(web) spark add_client(name: Text, phone: Text, email: Text, since: Date, vip: Bool):
+    needs clients.write
+    let size = Size {{ wide: 1, high: 2 }}
+    {action}
+
+pub(web) spark remove(client: Int):
+    needs clients.write
+    clients.delete(client)
+
+pub(web) spark reset():
+    needs clients.write
+    clients.delete(1)
+
+page "Clients":
+    needs clients.read
+    title "Clients"
+    metric "Clients" clients.count()
+    {page}
+
+component Below(id: Int):
+    text "{{id}}"
+
+pub(web) spark later(client: Int):
+    needs clients.write
+    clients.delete(client)
+
+drill "One client":
+    {drill}
+"#
+        )
+    };
+    let good = "clients.insert(name: name, phone: phone, since: since, vip: vip)";
+    let same = r#"expect "Clients" == 0"#;
+    let title = r#"text "Fine""#;
+    compile(&app(good, title, same)).unwrap();
+    let check = |source: String, line: &str, place: &str, message: &str| {
+        let error = compile(&source).unwrap_err();
+        let at: &shrapnel::language::Location = error.downcast_ref().unwrap();
+        let error = format!("{error:#}");
+        assert!(error.contains(message), "{line}: {error}");
+        assert!(
+            error.contains(&format!("Near `{place}`")),
+            "{line}: {error}"
+        );
+        let row = source.lines().position(|text| text.contains(line)).unwrap();
+        assert_eq!(at.line, row + 1, "{line}");
+    };
+    for (line, message) in [
+        (
+            "clients.insert(vip: vip, name: name)",
+            "`clients.insert` leaves out phone: Text, since: Date. If one is nearly always the same, give it a default in the table, as in `phone: Text = \"\"`.",
+        ),
+        (
+            "clients.insert(since: since, phone: phone)",
+            "leaves out name: Text, vip: Bool. If one is nearly always the same, give it a default in the table, as in `vip: Bool = false`.",
+        ),
+        (
+            "clients.insert(name: name, phone: phone, vip: vip)",
+            "leaves out since: Date. If one isn't always known, let it be none in the table, as in `since: Date?`.",
+        ),
+        (
+            "clients.insert()",
+            "leaves out name: Text, phone: Text, since: Date, vip: Bool. Name each column, as in `name: …`.",
+        ),
+    ] {
+        check(app(line, title, same), line, "clients", message);
+    }
+    for (line, place, message) in [
+        (
+            "button \"Add\" -> add_client(\"Jo\", \"1\", \"a@b\")",
+            "add_client",
+            "add_client takes 5 values and this gives 3. Missing: since, vip. They go in this order: name, phone, email, since, vip.",
+        ),
+        (
+            "button \"Add\" -> add_client(\"Jo\", today(), true)",
+            "add_client",
+            "gives 3. Missing: phone, email. They go",
+        ),
+        (
+            "button \"Add\" -> add_client()",
+            "add_client",
+            "gives none. Missing: name, phone, email, since, vip.",
+        ),
+        (
+            "button \"Add\" -> add_client(name: \"Jo\", vip: true)",
+            "add_client",
+            "gives 2. Missing: phone, email, since.",
+        ),
+        (
+            "button \"Add\" -> add_client(name: \"Jo\", mail: \"a@b\")",
+            "mail",
+            "add_client has no `mail`. It takes name, phone, email, since, vip.",
+        ),
+        (
+            "button \"Remove\" -> remove(1, 2)",
+            "remove",
+            "remove takes 1 value and this gives 2. It takes client.",
+        ),
+        (
+            "button \"Remove\" -> remoev(1)",
+            "remoev",
+            "Unknown action remoev. Did you mean `remove`?",
+        ),
+        (
+            "button \"Reset\" -> reset(1)",
+            "reset",
+            "reset takes no values. Write `reset()`.",
+        ),
+        (
+            "button \"Stop\" -> stop(1)",
+            "stop",
+            "Unknown action stop. There is add_client, remove, reset.",
+        ),
+        (
+            "button \"Later\" -> later(1)",
+            "later",
+            "Unknown action later. It comes further down. Put it above this.",
+        ),
+        (
+            "Below(1)",
+            "Below",
+            "Unknown element Below. It comes further down. Put it above this.",
+        ),
+        (
+            "text \"{late(2)}\"",
+            "late",
+            "late takes 2 values and this gives 1. Missing: due. They go in this order: due, days.",
+        ),
+        (
+            "text \"{late(today(), min(1, 2), 3)}\"",
+            "late",
+            "late takes 2 values and this gives 3. It takes due, days.",
+        ),
+        (
+            "text \"{layte(today(), 2)}\"",
+            "layte",
+            "Unknown value layte. Did you mean `late`?",
+        ),
+        (
+            "text \"{add_month(today(), 2)}\"",
+            "add_month",
+            "Did you mean `add_months`?",
+        ),
+        (
+            "Row(1)",
+            "Row",
+            "Row takes 2 values and this gives 1. Missing: name.",
+        ),
+        (
+            "Rwo(1, \"Jo\")",
+            "Rwo",
+            "Unknown element Rwo. Did you mean `Row`?",
+        ),
+    ] {
+        check(app(good, line, same), line, place, message);
+    }
+    for (line, place, message) in [
+        (
+            "field name \"Name\"",
+            "add_client",
+            "The form for add_client needs a `field` or a `bind` for each of its values. Missing: phone, email, since, vip.",
+        ),
+        (
+            "field mail \"Mail\"",
+            "mail",
+            "add_client has no `mail`. It takes name, phone, email, since, vip.",
+        ),
+        (
+            "field name \"Name\" field name \"Name\"",
+            "name",
+            "add_client has its name already",
+        ),
+        (
+            "field name \"Name\" lenght 4",
+            "lenght",
+            "What follows a label is `default`,",
+        ),
+        (
+            "if clients.count() > 0:\n            field name \"Name\"",
+            "if",
+            "A form only has a `field` or a `bind` on each line. Put `if` around the whole form.",
+        ),
+        (
+            "field name \"Name\"\n        text \"Any name\"",
+            "text",
+            "Put `text` above the form.",
+        ),
+    ] {
+        let form = format!("form \"Add\" -> add_client:\n        {line}");
+        let error = format!("{:#}", compile(&app(good, &form, same)).unwrap_err());
+        let place = format!("Near `{place}`: ");
+        assert!(
+            error.contains(&place) && error.contains(message),
+            "{line}: {error}"
+        );
+    }
+    for (line, place, message) in [
+        (
+            "clients.insert(\"Jo\", \"1\", since, vip)",
+            "\"Jo\"",
+            "Name each column, as in `clients.insert(name: …)`",
+        ),
+        (
+            "clients.insert(name: name, mail: email)",
+            "mail",
+            "clients has no column `mail`. It has id, name, phone, since, vip.",
+        ),
+        (
+            "clients.insert(name: name, phone: phone)",
+            "clients",
+            "leaves out since: Date, vip: Bool.",
+        ),
+        (
+            "clients.update(1, name)",
+            "name",
+            "Name each column, as in `clients.update(id, name: …)`",
+        ),
+        (
+            "clients.update(1)",
+            ")",
+            "Say what changes, as in `clients.update(id, name: …)`",
+        ),
+        (
+            "let large = Size { wide: 1 }",
+            "Size",
+            "Size needs all of its fields. Missing: high.",
+        ),
+        (
+            "let large = Size { wide: 1, deep: 2 }",
+            "deep",
+            "Size has no `deep`. It has wide, high.",
+        ),
+    ] {
+        check(app(line, title, same), line, place, message);
+    }
+    for (line, place, message) in [
+        (
+            "human add_client(\"Jo\", \"1\")",
+            "add_client",
+            "add_client takes 5 values and this gives 2. Missing: email, since, vip.",
+        ),
+        (
+            "human add_client(\"Jo\", \"1\", \"a@b\", 2026-12-18, true, 3)",
+            "add_client",
+            "gives 6. It takes name, phone, email, since, vip.",
+        ),
+        (
+            "human ad_client(\"Jo\")",
+            "ad_client",
+            "Unknown action ad_client. Did you mean `add_client`?",
+        ),
+    ] {
+        check(app(good, title, line), line, place, message);
+    }
+}
+
+#[test]
 fn runner_collects_independent_failures_with_paths_and_step_locations() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("live.shr");
@@ -71,7 +342,8 @@ fn runner_collects_independent_failures_with_paths_and_step_locations() {
         )
         .replace(
             "expect blocked \"Count customer accounts again. Exclude the monitor.\"",
-            "expect blocked \"Unrelated failure\"",
+            // Only the whole sentence will do.
+            "expect blocked \"Count customer accounts again.\"",
         );
     fs::write(&app, &bad).unwrap();
     fs::write(app.with_extension("seed.json"), INPUT).unwrap();
@@ -98,7 +370,7 @@ fn runner_collects_independent_failures_with_paths_and_step_locations() {
         let line = location["line"].as_u64().unwrap() as usize;
         let source = bad.lines().nth(line - 1).unwrap();
         assert!(
-            source.contains("91") || source.contains("Unrelated failure"),
+            source.contains("91") || source.contains("customer accounts again"),
             "{source}"
         );
         assert!(location["file"].as_str().unwrap().ends_with("live.shr"));
@@ -437,4 +709,417 @@ fn syntax_guide_renders_a_page_and_stops_for_review() {
     let report = run(&["--app", "tickets.sqlite", "runs", "1"]);
     assert_eq!(report["wait"]["effect"], "Review.approve", "{report}");
     assert_eq!(report["wait"]["args"]["name"], "Maya");
+}
+
+/// The blocks of a guide in one language, as they are written there.
+fn blocks<'a>(guide: &'a str, language: &str) -> Vec<&'a str> {
+    let fence = format!("```{language}\n");
+    guide
+        .split(&fence)
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect()
+}
+
+fn test_app(source: &str, seed: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.shr");
+    fs::write(&app, source).unwrap();
+    fs::write(app.with_extension("seed.json"), seed).unwrap();
+    let result = Command::new(BIN)
+        .arg("--app")
+        .arg(&app)
+        .arg("test")
+        .output();
+    let result = result.unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn syntax_guide_reference_compiles_and_shows_true_results() {
+    let guide = include_str!("../docs/syntax.md");
+    let programs = blocks(guide, "shrapnel");
+    let base = programs[3];
+    assert!(base.starts_with("app Borrowed\n"));
+    test_app(base, blocks(guide, "json")[1]);
+
+    // A fragment belongs to the app above it. One with a page replaces the page.
+    let (program, page) = base.split_at(base.find("\npage \"").unwrap());
+    let tables = &base[..base.find("\ndrill \"").unwrap()];
+    assert!(programs.len() > 8);
+    for part in &programs[4..] {
+        let source = if part.starts_with("page ") {
+            format!("{tables}\n{part}")
+        } else {
+            format!("{program}\n{part}{page}")
+        };
+        compile(&source).unwrap_or_else(|error| panic!("{error:#}\n{part}"));
+    }
+
+    let table = guide.split_once("## Functions\n").unwrap().1;
+    let table = table.split_once("\n## ").unwrap().0;
+    let mut facts = String::new();
+    let mut expected = String::new();
+    let mut rows = 0;
+    for row in table.lines().filter(|line| line.starts_with("| `")) {
+        let cells: Vec<_> = row.split(" | ").collect();
+        let code = |cell: &str| cell.trim_end_matches(" |").replace('`', "");
+        if !cells[2].starts_with('`') {
+            continue;
+        }
+        let (example, result) = (code(cells[1]), code(cells[2]));
+        facts += &format!("    fact {example:?} \"{{{example} == {result}}}\"\n");
+        expected += &format!("    expect {example:?} == \"true\"\n");
+        rows += 1;
+    }
+    assert!(rows > 30, "{rows}");
+    test_app(
+        &format!(
+            "app Results\n\ntable things {{ id: Int }}\n\ndrill \"The table is right\":\n    now 2026-07-31T14:05\n{expected}\npage \"Results\":\n{facts}"
+        ),
+        "{}",
+    );
+}
+
+/// What a person copies out of a guide should work as it is.
+#[test]
+fn complete_programs_in_the_guides_compile() {
+    let template = include_str!("../src/templates/agents.md");
+    let mut guides = vec![template.to_string()];
+    for entry in fs::read_dir("docs").unwrap() {
+        guides.push(fs::read_to_string(entry.unwrap().path()).unwrap());
+    }
+    let mut checked = 0;
+    for guide in &guides {
+        for part in blocks(guide, "shrapnel") {
+            let program = part.lines().any(|line| line.starts_with("app "));
+            if program {
+                compile(part).unwrap_or_else(|error| panic!("{error:#}\n{part}"));
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 5, "{checked}");
+}
+
+const SHELF: &str = r#"app Shelf
+
+enum Kind { Book, Tool }
+table friends { id: Int, name: Text }
+table loans { id: Int, item: Text, kind: Kind, friend: Int, cents: Int, due: Date? }
+
+pub(web) spark lend(item: Text, kind: Kind, friend: Int, cents: Int, due: Date?):
+    needs loans.write
+    loans.insert(item: item, kind: kind, friend: friend, cents: cents, due: due)
+
+pub(web) spark remove(id: Int):
+    needs loans.write
+    loans.delete(id)
+
+pub(agent) draft forgive(id: Int):
+    needs loans.write
+    loans.update(id, cents: 0)
+
+STEPS
+page "Shelf":
+    needs loans.read, friends.read
+    title "What is out"
+    metric "Worth" loans.sum(cents) decimals 2
+    for loan in loans:
+        panel:
+            heading loan.item
+            if loan.due != none:
+                badge "Back on {format(loan.due, "D MMMM")}"
+            fact "Price" decimal(loan.cents, 2)
+            link "Look it up" to "https://example.com/{loan.item}"
+            copy "Copy the title" "{loan.item} at {loan.cents}"
+            print "Print the note":
+                metric "To pay, loan {loan.id}" loan.cents decimals 2 unit "€"
+            bar "Used" from 0 to 30 of 60 unit "min"
+            details "More about {loan.item}":
+                button "Remove" detail "From the shelf" confirm "Remove {loan.item}?" -> remove(loan.id)
+                button "Forgive" -> forgive(loan.id)
+    form "Lend it" -> lend:
+        field item "What"
+        field kind "Sort"
+        field friend "Who" from friends show name
+        field cents "Value" decimals 2
+        field due "Due back"
+"#;
+
+/// Run a drill with these steps after somebody lent out a book.
+fn drill(step: &str) -> Result<(), String> {
+    let steps = format!(
+        "drill \"D\":\n    human lend(\"Dune\", Kind.Book, 1, 125000, 2026-03-15)\n    {step}\n"
+    );
+    let source = SHELF.replace("STEPS", &steps);
+    let image = Image {
+        seed: r#"{"friends":[{"id":1,"name":"Maya"}]}"#.into(),
+        grants: ["loans.write", "loans.read", "friends.read"]
+            .map(str::to_owned)
+            .into(),
+        tenant: None,
+        drill_seed: None,
+        source,
+    };
+    image
+        .compile()
+        .map(|_| ())
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Everything that a person can read counts, wherever it stands.
+#[test]
+fn a_drill_reads_what_the_page_says() {
+    for said in [
+        "What is out",
+        "Worth",
+        "1,250.00",
+        "Dune",
+        "Back on 15 March",
+        "Price",
+        "Used",
+        "30 min",
+        "Look it up",
+        "Copy the title",
+        "Print the note",
+        "€ 1,250.00",
+        "More about",
+        "Remove",
+        "From the shelf",
+        "Remove Dune?",
+        "Lend it",
+        "Who",
+        "Due back",
+    ] {
+        drill(&format!("expect {said:?}")).unwrap();
+        let error = drill(&format!("expect not {said:?}")).unwrap_err();
+        assert!(error.contains("The page says "), "{error}");
+        assert!(error.contains(said), "{error}");
+    }
+    for missing in ["dune", "Late", "Forgive", "Maya", "125000", "example.com"] {
+        drill(&format!("expect not {missing:?}")).unwrap();
+        drill(&format!("expect {missing:?}")).unwrap_err();
+    }
+    // With `==` it is the number or the fact with that name, as before.
+    drill("expect \"Worth\" == 125000").unwrap();
+    drill("expect \"Price\" == \"1,250.00\"").unwrap();
+    // A bar has a number too, as long as it is.
+    drill("expect \"Used\" == 30").unwrap();
+}
+
+/// The page offers exactly what `human` would do.
+#[test]
+fn a_drill_asks_what_somebody_can_do() {
+    for (step, offered) in [
+        ("remove(1)", true),
+        ("remove(id: 1)", true),
+        ("remove(2)", false),
+        ("lend(\"Emma\", Kind.Tool, 1, 0, none)", true),
+        ("lend(\"\", Kind.Tool, 1, 0, none)", false),
+        ("lend(\"Emma\", Kind.Tool, 9, 0, none)", false),
+    ] {
+        let [yes, no] = ["", "not "].map(|not| drill(&format!("expect {not}{step}")));
+        assert_eq!(yes.is_ok(), offered, "{step} {yes:?}");
+        assert_eq!(no.is_ok(), !offered, "{step} {no:?}");
+        // The step itself agrees.
+        let done = drill(&format!("human {step}\n    expect clear"));
+        assert_eq!(done.is_ok(), offered, "{step} {done:?}");
+    }
+}
+
+#[test]
+fn a_drill_that_fails_says_what_is_there() {
+    for (step, reason) in [
+        (
+            "expect \"Back on 16 March\"",
+            "The page doesn't say \"Back on 16 March\". Closest is \"Back on 15 March\" (badge).",
+        ),
+        (
+            "expect \"dune\"",
+            "Closest are \"Dune\" (heading), \"Remove Dune?\" (question) and \"More about Dune\" (details).",
+        ),
+        (
+            "expect \"Zzz\"",
+            "It says \"What is out\" (title), \"Worth\" (metric), \"1,250.00\" (metric)",
+        ),
+        (
+            "expect remove(2)",
+            "The page doesn't offer remove(id: 2) at this point. It offers remove(id: 1).",
+        ),
+        (
+            "human remove(2)\n    expect clear",
+            "The page doesn't offer remove(id: 2) at this point. It offers remove(id: 1).",
+        ),
+        (
+            "human remove(1)\n    expect remove(1)",
+            "It only offers lend(item: …, kind: …, friend: …, cents: …, due: …).",
+        ),
+        (
+            "expect not remove(1)",
+            "The page offers remove(id: 1), with \"Remove\" (From the shelf).",
+        ),
+        (
+            "expect not lend(\"Emma\", Kind.Tool, 1, 0, none)",
+            "The page offers lend(item: \"Emma\", kind: Kind.Tool, friend: 1, cents: 0, due: none), with \"Lend it\".",
+        ),
+        (
+            "agent forgive(3)\n    expect clear",
+            "It offers forgive(id: 1).",
+        ),
+        (
+            "expect \"Worht\" == 1",
+            "The page has no metric \"Worht\". It has \"To pay, loan 1\" and \"Worth\". Bars are \"Used\".",
+        ),
+        ("expect \"Used\" == 60", "Expected Used == 60, got 30"),
+        (
+            "expect \"Used\" == \"30 min\"",
+            "Used is a number here. Leave out the quotes, as in `== 30`.",
+        ),
+        (
+            "expect \"Worth\" == \"1,250.00\"",
+            "Worth is a number here. Leave out the quotes, as in `== 125000`.",
+        ),
+        (
+            "expect not \"Price\" == \"2.00\"",
+            "Write `expect not \"2.00\"` if the page shouldn't say that anywhere, or say what it is instead, as in `expect \"Price\" == \"…\"`",
+        ),
+        (
+            "expect \"Prize\" == \"1\"",
+            "The page has no fact \"Prize\". It has \"Price\".",
+        ),
+        ("expect \"\"", ":21:12: Near `\"\"`: Give some text"),
+        (
+            "expect \"Worth\" > 1",
+            "Compare a metric or a fact with `==`.",
+        ),
+        (
+            "expect not \"Worth\" == 1",
+            ":21:12: Near `not`: Say what it is instead, as in `expect \"Worth\" == 1`",
+        ),
+        (
+            "expect remove",
+            "Say with which values, as in `expect remove(1)`",
+        ),
+        (
+            "expect not pending",
+            "After `expect not` comes a text in quotes or an action",
+        ),
+        (
+            "expect forgive(1)",
+            "forgive is not available to human in a drill",
+        ),
+        (
+            "click remove(1)",
+            "Line 21, column 5: Near `click`: A step in D begins with human, agent,",
+        ),
+        (
+            "remove(1)",
+            "column 5: Near `remove`: A step in D begins with human, agent, approve, reject, today, now or expect. Say who does it, as in `human remove(…)`.",
+        ),
+    ] {
+        let error = drill(step).unwrap_err();
+        let reason = reason.replace(":21:12", "Line 21, column 12");
+        assert!(error.contains(&reason), "{step}\n{error}");
+    }
+}
+
+/// A drill from before an action could stand after `expect` keeps its meaning.
+#[test]
+fn what_a_drill_expects_wins_over_an_action_with_that_name() {
+    test_app(
+        r#"app Words
+
+table days { id: Int, n: Int }
+
+pub(agent) draft pending(id: Int):
+    needs days.write
+    days.update(id, n: 2)
+
+pub(web) spark clear(id: Int):
+    needs days.write
+    days.update(id, n: 0)
+
+drill "Names":
+    agent pending(1)
+    expect pending
+    approve
+    expect clear
+    expect clear(1)
+
+page "Words":
+    needs days.read
+    metric "All" days.sum(n)
+    button "Two" -> pending(1)
+    button "None" -> clear(1)
+"#,
+        r#"{"days":[{"id":1,"n":1}]}"#,
+    );
+}
+
+/// Words that only mean something here can still name what they named before.
+#[test]
+fn an_action_can_be_called_like_a_step() {
+    let source = r#"workspace Words {
+      table days { id: Int, n: Int }
+      expose web action pending(id: Int) needs days.write { days.update(id, n: 2) }
+      expose web action not(id: Int) needs days.write { days.update(id, n: 3) }
+      scenario "Names" {
+        expect pending(1)
+        expect not pending(2)
+        human not(1)
+        expect "N" == 3
+        human pending(1)
+        expect "N" == 2
+        expect not "Three"
+      }
+      screen "Days" needs days.read {
+        for day in days {
+          metric "N" day.n
+          button "Two" -> pending(day.id)
+          button "3" -> not(day.id)
+        }
+      }
+    }"#;
+    test_app(source, r#"{"days":[{"id":1,"n":1}]}"#);
+}
+
+#[test]
+fn two_forms_that_could_send_the_same_are_named() {
+    let app = |more: &str| {
+        let page = format!(
+            "{}    form \"Lend a book\" -> lend:\n        field item \"What\"\n        bind kind = Kind.Book\n        bind friend = 1\n        bind cents = 0\n        bind due = none\n{more}",
+            SHELF
+                .replace("STEPS\n", "")
+                .split("    form \"Lend it\"")
+                .next()
+                .unwrap()
+        );
+        let seed = r#"{"friends":[{"id":1,"name":"Maya"}]}"#.into();
+        let image = Image {
+            seed,
+            grants: compile(&page).unwrap().grants(),
+            tenant: None,
+            drill_seed: None,
+            source: page,
+        };
+        let app = image.compile().and_then(|app| app.fits(&image.seed));
+        app.map_err(|error| format!("{error:#}"))
+    };
+    let tool = |kind: &str| {
+        format!(
+            "    form \"Lend a tool\" -> lend:\n        field item \"What\"\n        {kind}\n        bind friend = 1\n        bind cents = 0\n        bind due = none\n"
+        )
+    };
+    assert_eq!(app(&tool("bind kind = Kind.Tool")), Ok(()));
+    let error = app(&tool("field kind \"Sort\"")).unwrap_err();
+    assert!(
+        error.contains("for lend: “Lend a book” and “Lend a tool”. People can send anything in a field, so give each a fixed value that differs"),
+        "{error}"
+    );
 }

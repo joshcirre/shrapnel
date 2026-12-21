@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {playerFile,recoverySite} from '../../tests/web-fixtures.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -160,4 +160,76 @@ test('Junior sees typed evidence and can submit a genuine false boolean',async t
   await assert.rejects(call(propose,{...draft,fields:{...draft.fields,urgent:'false'}}),/Choose yes or no/);
   assert.equal((await call(propose,draft)).revision,1);
   assert.equal((await call(observe)).reviews[0].fields[1].value,false);
+});
+
+test('Junior reads and fills in dates, amounts, rows of a table and fields that can stay empty',async t => {
+  process.env.SHRAPNEL_NOW = '2026-12-24T09:00';
+  t.after(() => delete process.env.SHRAPNEL_NOW);
+  const app = 'tests/fixtures/lending/desk.shr';
+  const first = await start(t,{app});
+  const tools = url => shrapnelRoomPlugin({url,demo:true}).hooks.tools();
+  const call = (tool,args = {}) => tool.execute(tool.prepareArguments(args));
+  let {observe,preview,propose} = tools(first.url);
+  const view = await call(observe);
+  assert.equal(view.now,'2026-12-24T09:00:00');
+  assert.deepEqual([view.metrics,view.decimals],[{'Worth out there':13400},{'Worth out there':2}]);
+  assert.deepEqual(view.choices.map(it => [it.label,it.confirm]),
+    [['Drill is back','Is it in one piece?'],['Hand on Drill',undefined],['Hand on Ladder',undefined],
+      ['Lend something',undefined]]);
+  const form = view.choices[3];
+  assert.deepEqual(form.fields.map(it => [it.name,it.kind,it.default,it.optional,it.decimals]),[
+    ['item','Text',undefined,undefined,undefined],['friend','Int',undefined,undefined,undefined],
+    ['due','Date','2027-01-07',true,undefined],['back_by','Time','18:00',undefined,undefined],
+    ['note','Text',undefined,true,undefined],['value','Int',undefined,undefined,2]
+  ]);
+  // Forms in a list share their long lists. Each still says who to pick.
+  const raw = await send(first.url,'Demo agent',{op:'observe'});
+  assert.deepEqual([raw.body.lists.length,raw.body.choices[2].fields[0].choices],[1,0]);
+  for (const choice of view.choices.slice(1)) {
+    const {choices} = choice.fields.find(it => it.name === 'friend');
+    assert.equal(choices.length,9);
+    assert.deepEqual(choices[2],{value:3,label:'Cleo'});
+  }
+  const fields = {item:'Saw',friend:3,due:null,back_by:'17:30',note:null,value:1250};
+  const draft = {at:view.at,choice:form.number,fields,offer:form.offer};
+  const refused = async (entry,reason) =>
+    assert.rejects(call(propose,{...draft,fields:{...fields,...entry}}),reason);
+  await refused({due:'7 January'},/such as 2026-07-31/);
+  await refused({back_by:null},/such as 14:05/);
+  await refused({friend:12},/Choose one of the list/);
+  await refused({due:'2026-12-01'},/That day is over/);
+  const {changes} = await call(preview,draft);
+  assert.deepEqual(changes,[{metric:'Worth out there',from:13400,to:14650,decimals:2}]);
+  assert.equal((await call(propose,draft)).revision,1);
+  const {reviews} = await call(observe);
+  assert.deepEqual(reviews[0].fields.map(it => it.value),Object.values(fields));
+  assert.deepEqual(reviews[0].changes,changes);
+  for (const tool of [propose,plugin.hooks.tools().play]) {
+    for (const part of ['2026-07-31','14:05','1250','null','choices']) {
+      assert.ok(tool.description.includes(part),part);
+    }
+  }
+
+  // The same checkpoint can offer something else on another day.
+  const before = (await call(observe)).choices[0];
+  await first.close();
+  process.env.SHRAPNEL_NOW = '2026-12-19T09:00';
+  const other = await start(t,{app,db:first.db,restart:true});
+  ({observe,propose} = tools(other.url));
+  assert.equal((await call(observe)).choices[0].label,'Hand on Drill');
+  const late = {at:1,choice:1,offer:before.offer};
+  await assert.rejects(call(propose,late),error => error.reason === 'stale_checkpoint');
+});
+
+test('Junior practices with an amount and a date',async () => {
+  const file = join(dirname(playerFile()),'desk.html');
+  execFileSync(join(root,'frag'),['--app','tests/fixtures/lending/desk.shr','pack','--out',file],{cwd:root});
+  const {play} = fireDrillPlugin({html:readFileSync(file,'utf8')}).hooks.tools();
+  const invoke = data => play.execute(play.prepareArguments({exercise:'LendingDesk',...data}));
+  const view = await invoke({});
+  assert.deepEqual([view.metrics,view.decimals],[{'Worth out there':13400},{'Worth out there':2}]);
+  const number = view.choices.find(it => it.label === 'Lend something').number;
+  const fields = {item:'Saw',friend:3,due:null,back_by:'17:30',note:null,value:1250};
+  const next = await invoke({picks:[number],fields,runJson:view.runJson});
+  assert.equal(next.metrics['Worth out there'],14650);
 });

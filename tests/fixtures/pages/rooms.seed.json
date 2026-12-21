@@ -1,0 +1,80 @@
+{
+  "rooms": [
+    {
+      "id": 1,
+      "name": "Anemone",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 2,
+      "name": "Bluebell",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 3,
+      "name": "Crocus",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 4,
+      "name": "Daisy",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 5,
+      "name": "Edelweiss",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 6,
+      "name": "Foxglove",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 7,
+      "name": "Gentian",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 8,
+      "name": "Heather",
+      "guests": 0,
+      "clean": false
+    },
+    {
+      "id": 9,
+      "name": "Iris",
+      "guests": 0,
+      "clean": true
+    },
+    {
+      "id": 10,
+      "name": "Jasmine",
+      "guests": 0,
+      "clean": true
+    }
+  ],
+  "desk": [
+    {
+      "id": 1,
+      "month": 1
+    }
+  ],
+  "notes": [
+    {
+      "id": 1,
+      "text": "The key is under the mat."
+    },
+    {
+      "id": 2,
+      "text": "Breakfast is at eight."
+    }
+  ]
+}

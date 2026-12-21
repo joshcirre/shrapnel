@@ -1,3 +1,4 @@
+pub mod address;
 pub mod language;
 pub mod play;
 #[cfg(any(feature = "native", feature = "playback"))]
@@ -12,16 +13,42 @@ pub mod store;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+use sha2::{Digest, Sha256};
+use std::io::{self, Write};
+
+struct Hash(Sha256);
+
+impl io::Write for Hash {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.update(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Portable runs and journal events share the SHA-256 of their exact JSON
 /// encoding. Keep leading zeroes and lowercase hex on every host.
 fn digest(value: &impl serde::Serialize) -> anyhow::Result<String> {
-    Ok(sha256(&serde_json::to_vec(value)?))
+    // Rows can be many megabytes, so this never has all of their text at once.
+    let mut hash = Hash(Sha256::new());
+    let mut text = io::BufWriter::new(&mut hash);
+    serde_json::to_writer(&mut text, value)?;
+    text.flush()?;
+    drop(text);
+    Ok(hex(hash.0))
 }
 
+#[cfg(any(feature = "native", feature = "playback"))]
 fn sha256(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
+    hex(Sha256::new_with_prefix(data))
+}
+
+fn hex(hash: Sha256) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = Sha256::digest(data);
+    let bytes = hash.finalize();
     let mut hex = String::with_capacity(64);
     for byte in bytes {
         hex.push(HEX[usize::from(byte >> 4)] as char);

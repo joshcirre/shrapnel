@@ -4,7 +4,7 @@
 use super::{Checkpoint, Image};
 use crate::{
     language::{Program, compile},
-    runtime::{Answer, Call, Execution, Row, State, Wait},
+    runtime::{Answer, Call, Clock, Execution, Row, State, Wait},
 };
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -18,6 +18,8 @@ pub enum Request {
         action: String,
         args: Row,
         seed: Option<String>,
+        /// When this is, for a program that asks for the date.
+        clock: Option<Clock>,
     },
     Resume {
         checkpoint: Box<Checkpoint>,
@@ -44,9 +46,20 @@ impl Request {
                 action,
                 args,
                 seed,
+                clock,
             } => {
                 let program = compile(&source)?;
-                let state = program.seed(seed.as_deref().unwrap_or("{}"))?;
+                ensure!(
+                    clock.is_some() == program.uses_clock,
+                    "{}",
+                    if program.uses_clock {
+                        "This program asks for the date. Pass a clock, as in {\"now\":\"2026-07-31T14:05:00\"}"
+                    } else {
+                        "This program never asks for the date. Leave out the clock."
+                    }
+                );
+                let mut state = program.seed(seed.as_deref().unwrap_or("{}"))?;
+                state.clock = clock;
                 let call = Call {
                     channel: "cli".into(),
                     action,

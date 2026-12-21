@@ -1,0 +1,58 @@
+app Stock
+
+table items { id: Int, name: Text, cents: Int, stock: Int = 1, sold: Bool = false, note: Text? }
+
+pub(web) spark add(name: Text, cents: Int, stock: Int):
+    needs items.read, items.write
+    require items.count(name: name) == 0 else "{name} is already on the list."
+    items.insert(name: name, cents: cents, stock: stock)
+
+pub(web) spark change(id: Int, name: Text, cents: Int, stock: Int, note: Text?):
+    needs items.write
+    items.update(id, name: name, cents: cents, stock: stock, note: note)
+
+pub(web) spark sell(id: Int):
+    needs items.read, items.write
+    let item = items.get(id)
+    require not item.sold else "{item.name} is sold already."
+    items.update(id, sold: true)
+
+pub(web) spark back(id: Int):
+    needs items.write
+    items.update(id, sold: false)
+
+pub(web) spark drop(id: Int):
+    needs items.write
+    items.delete(id)
+
+pub(web) spark empty():
+    needs items.read, items.write
+    for item in items:
+        items.delete(item.id)
+
+page "Stock":
+    needs items.read
+    title "Stock"
+    form "Add an item" -> add:
+        field name "Name"
+        field cents "Price" decimals 2 default 100
+        field stock "How many" default items.count() + 1
+    search "Find an item":
+        table "Name", "Price", "Stock", "Note":
+            for item in items where not item.sold by name:
+                row item.name, decimal(item.cents, 2), item.stock, item.note ?? "":
+                    button "Sold" detail item.name -> sell(item.id)
+                    button "Delete" detail item.name confirm "Delete {item.name}?" tone danger -> drop(item.id)
+                    details "Change":
+                        form "Save {item.name}" -> change:
+                            bind id = item.id
+                            field name "New name" default item.name
+                            field cents "New price" decimals 2 default item.cents
+                            field stock "New stock" default item.stock
+                            field note "Note" default item.note
+    details "Sold":
+        for item in items where item.sold by name:
+            row:
+                text item.name
+                button "Back" detail item.name -> back(item.id)
+    button "Empty it" confirm "Throw everything away?" tone danger -> empty()

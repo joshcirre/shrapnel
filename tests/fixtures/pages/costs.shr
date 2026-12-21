@@ -1,0 +1,50 @@
+workspace Costs {
+  enum Kind { Food, Travel }
+  table costs {
+    id: Int
+    what: Text
+    kind: Kind
+    cents: Int
+    day: Date
+    paid: Date?
+    at: Time
+    seen: DateTime?
+    note: Text?
+    by: Kind?
+  }
+  expose web, cli
+  action add(what: Text, kind: Kind, cents: Int, day: Date, paid: Date?, at: Time, seen: DateTime?, note: Text?, by: Kind?)
+    needs costs.write {
+    costs.insert(what: what, kind: kind, cents: cents, day: day, paid: paid, at: at, seen: seen, note: note, by: by)
+  }
+  expose web, cli
+  action remove(id: Int)
+    needs costs.write {
+    costs.delete(id)
+  }
+  expose web, cli
+  action pay(id: Int, paid: Date?)
+    needs costs.write {
+    costs.update(id, paid: paid)
+  }
+  view Costs from costs {
+    title what
+    subtitle kind
+    show cents, paid
+    create add
+    actions pay, remove
+  }
+  screen "Costs" needs costs.read {
+    form "Add" -> add {
+      field what "What"
+      field kind "Kind"
+      field cents "Amount" decimals 2
+      field day "Day"
+      field paid "Paid"
+      field at "At"
+      field seen "Seen"
+      field note "Note"
+      field by "By"
+    }
+  }
+}

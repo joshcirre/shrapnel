@@ -2,7 +2,7 @@
 //! share an in-memory journal and catch up with commits from other processes.
 use super::{upgrade::Plan, *};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use std::path::Path;
+use std::{collections::VecDeque, path::Path};
 
 /// A busy disk can keep a file locked for a while. An app that opens late is
 /// better than one that doesn't.
@@ -26,6 +26,10 @@ enum Tried {
     Stuck(Box<App>, Vec<State>),
 }
 
+/// When it takes longer than this to repeat the decisions, the next start
+/// goes on from where this one got to.
+const TEDIOUS: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct Database {
     db: Connection,
     app: App,
@@ -43,14 +47,28 @@ pub struct Database {
 const VERSIONS: &str = "CREATE TABLE IF NOT EXISTS versions(
     n INTEGER PRIMARY KEY, image TEXT NOT NULL, upgrade TEXT)";
 
+// What the packages call these versions. Only some of them say.
+const NUMBERS: &str = "CREATE TABLE IF NOT EXISTS numbers(
+    n INTEGER PRIMARY KEY, number INTEGER NOT NULL)";
+
 // Present only after the first refused attempt.
 const REFUSALS: &str = "CREATE TABLE IF NOT EXISTS refusals(
     n INTEGER PRIMARY KEY, refusal TEXT NOT NULL)";
+
+// The last package that ran the drills of this program and saw them pass.
+const DRILLED: &str = "CREATE TABLE IF NOT EXISTS drilled(
+    released INTEGER NOT NULL, fingerprint TEXT NOT NULL)";
 
 fn has_table(db: &Connection, name: &str) -> Result<bool> {
     Ok(db
         .prepare_cached("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1")?
         .exists([name])?)
+}
+
+/// Whether the drills of the current program passed in this package.
+fn drilled(db: &Connection, package: u64) -> Result<bool> {
+    let query = "SELECT 1 FROM drilled JOIN session USING(fingerprint) WHERE released=?1";
+    Ok(has_table(db, "drilled")? && db.prepare(query)?.exists([package])?)
 }
 
 /// The last few decisions in a room, oldest first.
@@ -68,21 +86,46 @@ fn lately(db: &Connection, room: &str, after: usize) -> Result<Vec<Event>> {
     Ok(events)
 }
 
+/// Whether this person made more than so many decisions in a room, after one
+/// step of the session and up to another.
+fn decided(
+    db: &Connection,
+    (actor, room): (&Actor, &str),
+    (after, until): (usize, usize),
+    most: usize,
+) -> Result<bool> {
+    let query = "SELECT 1 FROM turns NOT INDEXED WHERE seq>?1 AND seq<=?2
+        AND json_extract(event,'$.actor.id')=?3
+        AND json_extract(event,'$.request.room')=?4 LIMIT 1 OFFSET ?5";
+    let mut statement = db.prepare_cached(query)?;
+    Ok(statement.exists(params![after, until, actor.id, room, most])?)
+}
+
 /// Look at what this person tried before an update. That takes the step each
 /// attempt was made on, and everything they did since. Without those there is
 /// nothing to offer, which is no reason to keep anyone from the page. Neither
-/// is the time it takes, so the next page goes on where this one stopped.
+/// is the time it takes, so the next page goes on where this one stopped. What
+/// they left behind long ago takes none.
 fn consider(db: &Connection, app: &App, journal: &mut Journal, actor: &Actor, room: &str) {
     let until = std::time::Instant::now() + LOOK;
     let mut found = vec![];
+    let later = |after, until| decided(db, (actor, room), (after, until), 0).unwrap_or(true);
     for (index, at, after) in journal.undecided(actor, room) {
         if std::time::Instant::now() > until {
             break;
         }
+        journal.offers.insert(index, None);
+        let steps = (after, journal.len());
+        let old = decided(db, (actor, room), steps, super::report::RECENT).unwrap_or(true);
+        if old || journal.left_behind(actor, index, later) {
+            continue;
+        }
         let step = reach(db, app, journal, room, at);
         journal.describe(app, index);
+        if journal.left_behind(actor, index, later) {
+            continue;
+        }
         let offer = step.ok().and_then(|()| journal.offer(app, index));
-        journal.offers.insert(index, None);
         found.extend(offer.map(|offer| (index, after, offer)));
     }
     let Some(first) = found.iter().map(|(_, after, _)| *after).min() else {
@@ -214,6 +257,12 @@ pub(crate) fn look(path: &Path) -> Result<Connection> {
     }
 }
 
+/// Whether a file is a session, and not a workspace or something else.
+pub fn holds_session(path: &Path) -> bool {
+    let found = |db: Connection| has_table(&db, "session");
+    path.is_file() && look(path).and_then(found).unwrap_or(false)
+}
+
 fn stored_image(db: &Connection) -> Result<Image> {
     let image: String = db
         .query_row("SELECT image FROM session WHERE id=1", [], |row| row.get(0))
@@ -221,25 +270,49 @@ fn stored_image(db: &Connection) -> Result<Image> {
     Ok(serde_json::from_str(&image)?)
 }
 
+/// A program whose drills passed already. What its session has can be from
+/// before there were limits.
+fn passed(image: &Image) -> Result<App> {
+    let mut app = image.still()?;
+    app.seed.limited = false;
+    Ok(app)
+}
+
 /// Where every room stood now and then, so a long session opens quickly. Any
 /// row can be deleted. The turns are the record.
 const STANDINGS: &str = "CREATE TABLE IF NOT EXISTS standings(
     after INTEGER PRIMARY KEY, steps TEXT NOT NULL, hash TEXT NOT NULL, data BLOB NOT NULL)";
 
+/// What belongs to one person's file, and not to a copy of it.
+const OWN: [&str; 7] = [
+    "drilled",
+    "refusals",
+    "reported",
+    "dismissed",
+    "install",
+    "makers",
+    "copied",
+];
+
 /// Finds a decision that is no longer in memory by its request.
 const LOOKUP: &str = "CREATE INDEX IF NOT EXISTS turns_request ON turns(
     json_extract(event,'$.actor.id'), json_extract(event,'$.request.id'))";
 
-/// How long one page waits for attempts from before an update.
-const LOOK: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long one page waits for attempts from before an update, and for the words
+/// beside old steps. A debug build takes ten times as long for the same.
+const LOOK: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(debug_assertions) { 6000 } else { 300 });
 
 /// Offers on one page.
 const OFFERS: usize = 10;
 
-fn damaged(error: &anyhow::Error) -> bool {
+fn failed(error: &anyhow::Error) -> Option<rusqlite::ErrorCode> {
     let error = error.downcast_ref::<rusqlite::Error>();
-    let code = error.and_then(rusqlite::Error::sqlite_error_code);
-    code == Some(rusqlite::ErrorCode::DatabaseCorrupt)
+    error.and_then(rusqlite::Error::sqlite_error_code)
+}
+
+fn damaged(error: &anyhow::Error) -> bool {
+    failed(error) == Some(rusqlite::ErrorCode::DatabaseCorrupt)
 }
 
 /// A transaction that came upon a damaged page can't be committed, whatever
@@ -269,38 +342,55 @@ fn standings(db: &Connection) -> Vec<usize> {
     read().unwrap_or_default()
 }
 
+/// Put all rows of a table in the same table of another file, as they are.
+fn pour(from: &Connection, table: &str, to: &Connection) -> Result<()> {
+    let mut rows = from.prepare(&format!("SELECT * FROM {table}"))?;
+    let width = rows.column_count();
+    let marks = vec!["?"; width].join(",");
+    let mut add = to.prepare(&format!("INSERT INTO {table} VALUES({marks})"))?;
+    let mut rows = rows.query([])?;
+    while let Some(row) = rows.next()? {
+        for column in 0..width {
+            let value = rusqlite::types::ToSqlOutput::Borrowed(row.get_ref(column)?);
+            add.raw_bind_parameter(column + 1, value)?;
+        }
+        add.raw_execute()?;
+    }
+    Ok(())
+}
+
 /// Everything that makes up a session, in memory. To replay a long one takes
 /// a while, and nobody who uses it should wait for that.
 fn aside(path: &Path) -> Result<Connection> {
     let db = look(path)?;
     let tx = db.unchecked_transaction()?;
     let copy = Connection::open_in_memory()?;
-    for table in ["session", "versions", "turns", "refusals"] {
+    for table in ["session", "versions", "numbers", "turns", "refusals"] {
         if !has_table(&tx, table)? {
             continue;
         }
-        let mut rows = tx.prepare(&format!("SELECT * FROM {table}"))?;
+        let rows = tx.prepare(&format!("SELECT * FROM {table}"))?;
         let names = rows.column_names().join(",");
-        let first = rows.column_name(0)?.to_owned();
-        let marks = vec!["?"; rows.column_count()].join(",");
+        let first = rows.column_name(0)?;
         copy.execute_batch(&format!(
             "CREATE TABLE {table}({names}); CREATE UNIQUE INDEX {table}_first ON {table}({first})"
         ))?;
         let all = copy.unchecked_transaction()?;
-        let mut add = all.prepare(&format!("INSERT INTO {table} VALUES({marks})"))?;
-        let width = rows.column_count();
-        let mut rows = rows.query([])?;
-        while let Some(row) = rows.next()? {
-            for column in 0..width {
-                let value = rusqlite::types::ToSqlOutput::Borrowed(row.get_ref(column)?);
-                add.raw_bind_parameter(column + 1, value)?;
-            }
-            add.raw_execute()?;
-        }
-        drop(add);
+        pour(&tx, table, &all)?;
         all.commit()?;
     }
     Ok(copy)
+}
+
+/// What the packages call the versions. Only the history says so, and it can do
+/// without.
+fn numbers(db: &Connection) -> Result<Vec<(usize, usize)>> {
+    if !has_table(db, "numbers")? {
+        return Ok(vec![]);
+    }
+    let mut found = db.prepare("SELECT n,number FROM numbers")?;
+    let found = found.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The programs a session has left behind, and how it left each.
@@ -325,9 +415,8 @@ impl Eras {
             ensure!(n == expected, "Session versions are incomplete.");
             expected += 1;
             let image: Image = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
-            let next = image
-                .compile()
-                .with_context(|| format!("Invalid program in version {n}"))?;
+            // Its drills passed before the session went on to it.
+            let next = passed(&image).with_context(|| format!("Invalid program in version {n}"))?;
             if let Some((old, was)) = last.take() {
                 let link: upgrade::Upgrade = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
                 ensure!(
@@ -348,6 +437,11 @@ impl Eras {
                 }),
             "Session versions do not end at the current program."
         );
+        for (n, number) in numbers(db).unwrap_or_default() {
+            if let Some(link) = n.checked_sub(1).and_then(|n| eras.links.get_mut(n)) {
+                link.number = Some(number);
+            }
+        }
         Ok(eras)
     }
 
@@ -444,7 +538,7 @@ impl Eras {
             }
             let Some(link) = link else { return Ok(()) };
             let next = self.program(era + 1, app);
-            journal.upgrade(self.past[era].clone(), next, link)?;
+            journal.upgrade(self.past[era].clone(), next, link, false)?;
             ensure!(
                 *journal.last_hash(next) == link.digest,
                 "Replay diverged at upgrade {}",
@@ -552,32 +646,99 @@ fn recheck(app: &App, journal: &mut Journal, refusal: refusals::Refusal) -> Resu
 
 /// Bring back a step that is no longer in memory, for one request.
 fn reach(db: &Connection, app: &App, journal: &mut Journal, room: &str, at: usize) -> Result<()> {
-    let Ok(mut own) = journal.room(room) else {
+    fetch(db, app, journal, room, at, None)
+}
+
+/// The same, for something that is not worth waiting for after `until`.
+fn fetch(
+    db: &Connection,
+    app: &App,
+    journal: &mut Journal,
+    room: &str,
+    at: usize,
+    until: Option<std::time::Instant>,
+) -> Result<()> {
+    let Ok(own) = journal.room(room) else {
         return Ok(());
     };
     if at > own.revision() || journal.holding(room, at)?.holds(at) {
         return Ok(());
     }
+    if let Some(found) = again(db, app, journal, room, at..=at, until)? {
+        // The ones before stay for one more time. A page that looks something up
+        // doesn't take them from somebody who goes back step by step.
+        journal.older.truncate(1);
+        journal.older.insert(0, (room.to_owned(), found));
+    }
+    Ok(())
+}
+
+/// Make some steps of a room again, from a saved standing or from the start.
+/// None if that takes too long.
+fn again(
+    db: &Connection,
+    app: &App,
+    journal: &Journal,
+    room: &str,
+    steps: std::ops::RangeInclusive<usize>,
+    until: Option<std::time::Instant>,
+) -> Result<Option<Room>> {
+    let (first, last) = steps.into_inner();
     // A fork's earlier steps belong to the room it came from.
-    let mut name = room.to_owned();
-    while let Some(from) = own.from.as_ref().filter(|from| at <= from.at) {
-        name.clone_from(&from.room);
-        own = journal.room(&name)?;
+    let mut name = room;
+    let mut own = journal.room(name)?;
+    while let Some(from) = own.from.as_ref().filter(|from| last <= from.at) {
+        name = &from.room;
+        own = journal.room(name)?;
     }
     let eras = Eras::of(journal);
-    let there = |journal: &Journal| {
-        let found = journal.rooms.get(&name);
-        found.is_some_and(|room| room.revision() >= at)
-    };
+    let at = |journal: &Journal| journal.rooms.get(name).map(Room::revision);
+    let there = |journal: &Journal| at(journal).is_some_and(|at| at >= last);
     let mut past = eras.begin(db, app, |steps| {
-        steps.get(&name).is_none_or(|step| *step <= at)
+        steps.get(name).is_none_or(|step| *step <= first)
     })?;
+    let (begun, from) = (std::time::Instant::now(), at(&past).unwrap_or(0));
+    // The rest takes as long as the first few did, for each step. So nobody
+    // waits for what won't be there in time.
+    let late = |journal: &Journal| {
+        let done = at(journal).unwrap_or(0).saturating_sub(from);
+        let left = last.saturating_sub(from + done);
+        let rest = if done < 3 {
+            0.0
+        } else {
+            left as f64 / done as f64
+        };
+        let end = std::time::Instant::now() + begun.elapsed().mul_f64(rest);
+        until.is_some_and(|until| end > until)
+    };
     if !there(&past) {
-        eras.play(db, app, &mut past, |_, journal| Ok(!there(journal)))?;
+        eras.play(db, app, &mut past, |_, journal| {
+            Ok(!there(journal) && !late(journal))
+        })?;
     }
-    let found = past.rooms.remove(&name).context("Missing room")?;
-    journal.older = vec![(room.to_owned(), found)];
-    Ok(())
+    if !there(&past) && late(&past) {
+        return Ok(None);
+    }
+    Ok(Some(past.rooms.remove(name).context("Missing room")?))
+}
+
+/// Find out what stood with the buttons of steps that an earlier version saved
+/// without it. If that takes too long, the page goes without.
+fn remind(db: &Connection, app: &App, journal: &mut Journal, room: &str, at: Option<usize>) {
+    let Ok(own) = journal.room(room) else { return };
+    let at = at.unwrap_or(own.revision());
+    let held = journal.holding(room, at).ok();
+    let Some(steps) = held.and_then(|held| held.untold(at)) else {
+        return;
+    };
+    let until = Some(std::time::Instant::now() + LOOK);
+    let found = again(db, app, journal, room, steps, until).ok().flatten();
+    let own = journal.rooms.get_mut(room).filter(|own| own.holds(at));
+    let mut older = journal.older.iter_mut();
+    let older = older.find_map(|(name, held)| (name == room && held.holds(at)).then_some(held));
+    if let Some(held) = own.or(older) {
+        held.learn(found.as_ref());
+    }
 }
 
 /// Find the receipt of a request that is no longer in memory. A client can
@@ -621,6 +782,26 @@ fn recall(
     Ok(())
 }
 
+/// A later version can do more, and this one can't guess what it meant.
+fn unreadable(seq: usize, error: serde_json::Error) -> anyhow::Error {
+    let newer = error.to_string().starts_with("unknown ");
+    let error = anyhow::Error::from(error).context(format!("Invalid session event {seq}"));
+    if newer {
+        return error.context(
+            "This was last used with a newer version, which can do more than this one. Open it with that version. Nothing was changed",
+        );
+    }
+    error
+}
+
+fn stored(row: &rusqlite::Row) -> Result<Event> {
+    let seq: usize = row.get(0)?;
+    let event: Event =
+        serde_json::from_str(row.get_ref(1)?.as_str()?).map_err(|error| unreadable(seq, error))?;
+    ensure!(event.seq == seq, "Event sequence mismatch at {seq}");
+    Ok(event)
+}
+
 /// Restore stored events up to and including `through`. False if `each`
 /// wanted no more.
 fn append(
@@ -633,13 +814,26 @@ fn append(
     let mut statement =
         db.prepare_cached("SELECT seq,event FROM turns WHERE seq>?1 AND seq<=?2 ORDER BY seq")?;
     let mut rows = statement.query([journal.len(), through])?;
-    while let Some(row) = rows.next()? {
-        let seq: usize = row.get(0)?;
-        let event: Event = serde_json::from_str(row.get_ref(1)?.as_str()?)
-            .with_context(|| format!("Invalid session event {seq}"))?;
-        ensure!(event.seq == seq, "Event sequence mismatch at {seq}");
-        if matches!(event.request.action, Operation::Fork { .. }) {
-            reach(db, app, journal, &event.request.room, event.request.at)?;
+    let (mut next, mut sight) = (VecDeque::new(), ahead::Sight::default());
+    loop {
+        if sight.ready == 0 {
+            // One that can't be read is a mistake only once those before it
+            // are made.
+            while next.len() < sight.far && next.back().is_none_or(Result::is_ok) {
+                match rows.next() {
+                    Ok(Some(row)) => next.push_back(stored(row)),
+                    Ok(None) => break,
+                    Err(error) => next.push_back(Err(error.into())),
+                }
+            }
+            app.ahead(journal, next.iter().flatten(), &mut sight);
+        }
+        let Some(event) = next.pop_front() else { break };
+        let event = event?;
+        sight.ready = sight.ready.saturating_sub(1);
+        let input = &event.request;
+        if let Some(at) = input.earlier() {
+            reach(db, app, journal, &input.room, at)?;
         }
         journal.restore(app, &event)?;
         if !each(app, journal)? {
@@ -744,6 +938,26 @@ impl Database {
         Ok(())
     }
 
+    /// The decisions and the programs alone. The disk may only have lost what
+    /// can be worked out again, or what a copy doesn't take along.
+    pub fn rescue(path: &Path, to: &Path) -> Result<()> {
+        let old = look(path)?;
+        let old = old.unchecked_transaction()?;
+        let mut new = Connection::open(to)?;
+        let new = new.transaction()?;
+        let mut tables = old.prepare("SELECT name,sql FROM sqlite_schema WHERE type='table'")?;
+        let mut tables = tables.query([])?;
+        while let Some(table) = tables.next()? {
+            let (name, sql): (String, String) = (table.get(0)?, table.get(1)?);
+            if name == "standings" || OWN.contains(&name.as_str()) {
+                continue;
+            }
+            new.execute_batch(&sql)?;
+            pour(&old, &name, &new)?;
+        }
+        Ok(new.commit()?)
+    }
+
     /// Wait until the disk itself has each decision. macOS otherwise says so
     /// while a decision can still be lost with the power.
     pub fn wait_for_disk(&self) -> Result<()> {
@@ -752,6 +966,10 @@ impl Database {
 
     pub fn open(path: &Path, image: Image) -> Result<Self> {
         let app = image.compile()?;
+        Self::with(path, image, app)
+    }
+
+    fn with(path: &Path, image: Image, app: App) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(OPENING)?;
         db.pragma_update(None, "synchronous", "FULL")?;
@@ -786,7 +1004,7 @@ impl Database {
         )?;
         ensure!(
             saved == app.fingerprint,
-            "The program, seed or grants changed. Reopen the original session with --app {0}, use a fresh --db, or run `upgrade {0}` with the new program to keep this history.",
+            "{0} began with another version of the program, its seed or its grants. Move it to this one with `frag upgrade {0}`, which keeps its rows. Or open it as it was with --app {0}, or start a new one with another --db.",
             path.display()
         );
         // Two customers can run equal rules. The name still says whose it is.
@@ -800,7 +1018,9 @@ impl Database {
             )),
             path.display()
         );
+        let started = std::time::Instant::now();
         let journal = load(&tx, &app)?;
+        let slow = started.elapsed() > TEDIOUS;
         tx.commit()?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let mut opened = Self {
@@ -812,19 +1032,53 @@ impl Database {
             blind: false,
         };
         // Opening still works if this cannot be saved.
-        let _ = opened.settle();
+        let _ = opened.settle(if slow { 1 } else { archive::KEEP });
         Ok(opened)
     }
 
     /// Open what is there. A newer copy of the app can move it on at any time.
     pub fn reopen(path: &Path) -> Result<Self> {
+        Self::again(path, None)
+    }
+
+    /// The same for the package with this number. Once the drills passed in it,
+    /// they can't say anything new, and somebody waits for their app.
+    pub fn reopen_in(path: &Path, released: u64) -> Result<Self> {
+        Self::again(path, Some(released))
+    }
+
+    fn again(path: &Path, package: Option<u64>) -> Result<Self> {
         loop {
-            let image = Self::read_image(path)?;
-            match Self::open(path, image.clone()) {
+            let db = look(path)?;
+            let tx = db.unchecked_transaction()?;
+            let image = stored_image(&tx)?;
+            let known = package.is_some_and(|package| drilled(&tx, package).unwrap_or(false));
+            tx.finish()?;
+            let app = if known {
+                passed(&image)
+            } else {
+                image.compile()
+            };
+            match app.and_then(|app| Self::with(path, image.clone(), app)) {
                 Err(_) if Self::read_image(path)? != image => {}
-                done => return done,
+                Ok(opened) => {
+                    if let Some(package) = package.filter(|_| !known) {
+                        // Without it they only run again.
+                        let _ = opened.drilled(package);
+                    }
+                    return Ok(opened);
+                }
+                failed => return failed,
             }
         }
+    }
+
+    fn drilled(&self, package: u64) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute_batch(&format!("{DRILLED}; DELETE FROM drilled"))?;
+        let row = params![package, self.app.fingerprint];
+        tx.execute("INSERT INTO drilled VALUES(?1,?2)", row)?;
+        Ok(tx.commit()?)
     }
 
     /// The programs a session has run, oldest first. The last is current.
@@ -841,6 +1095,57 @@ impl Database {
         let app = stored_image(&db)?.compile()?;
         let journal = audit(&db, &app)?;
         Ok(journal.report(&app))
+    }
+
+    /// Check a file that takes everything along. It is whole, each decision is
+    /// there and can be read, and they end at the rows that an app shows when
+    /// it opens. Only `verify` makes all of them again.
+    pub fn whole(path: &Path) -> Result<()> {
+        let db = look(path)?;
+        let state: String = db.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+        ensure!(state == "ok", "{state}");
+        let app = stored_image(&db)?.compile()?;
+        let mut all = db.prepare("SELECT seq,event FROM turns ORDER BY seq")?;
+        let mut rows = all.query([])?;
+        let mut asked = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let Event {
+                seq,
+                actor,
+                request,
+                ..
+            } = stored(row)?;
+            let next = seq == asked.len() + 1 && asked.insert((actor.id, request.id));
+            ensure!(next, "Session journal is incomplete.");
+        }
+        load(&db, &app).map(drop)
+    }
+
+    /// About how many bytes the decisions and the saved standings come to once
+    /// they are packed. One decision in sixteen says enough, and doesn't take
+    /// as long as to pack them all.
+    pub fn packed(path: &Path, pack: impl Fn(&[u8]) -> usize) -> Result<usize> {
+        const SAMPLE: usize = 16;
+        let db = look(path)?;
+        let mut some = db.prepare(
+            "WITH RECURSIVE some(seq) AS (SELECT 1 UNION ALL
+                SELECT seq+?1 FROM some WHERE seq<(SELECT head FROM session))
+             SELECT event FROM some JOIN turns USING(seq)",
+        )?;
+        let mut rows = some.query([SAMPLE])?;
+        let (mut size, mut part) = (0, vec![]);
+        while let Some(row) = rows.next()? {
+            part.extend_from_slice(row.get_ref(0)?.as_str()?.as_bytes());
+            if part.len() > 1 << 20 {
+                size += pack(&std::mem::take(&mut part));
+            }
+        }
+        size = (size + pack(&part)) * SAMPLE;
+        if has_table(&db, "standings")? {
+            let query = "SELECT IFNULL(SUM(length(data)),0) FROM standings";
+            size += db.query_row(query, [], |row| row.get::<_, usize>(0))?;
+        }
+        Ok(size)
     }
 
     /// Something to verify this session with while people go on using it.
@@ -879,6 +1184,16 @@ impl Database {
         let app = image.compile()?;
         let journal = load_all(&db, &app)?;
         Ok((images(&db, image)?, app, journal))
+    }
+
+    /// The same with only the latest steps, which is quicker for a long one.
+    pub(super) fn latest(path: &Path) -> Result<(Vec<Image>, App, Journal)> {
+        let db = look(path)?;
+        let tx = db.unchecked_transaction()?;
+        let image = stored_image(&tx)?;
+        let app = image.compile()?;
+        let journal = load(&tx, &app)?;
+        Ok((images(&tx, image)?, app, journal))
     }
 
     /// Everything that was tried and turned away, oldest first.
@@ -996,6 +1311,7 @@ impl Database {
         let from = old.compile()?;
         let to = image.compile()?;
         let mut journal = load(tx, &from)?;
+        let number = (!plan.earlier.is_empty()).then_some(plan.earlier.len() + 1);
         // This names tables and columns, never what is in them.
         let plan = plan.needed(&from, &to);
         let drops = plan.as_ref().map(|plan| plan.drops.clone());
@@ -1011,20 +1327,26 @@ impl Database {
         let before = journal.last_hash(&from).clone();
         let link = upgrade::Upgrade {
             after: journal.len(),
-            by: "Update".into(),
+            by: upgrade::PACKAGE.into(),
             fills: plan.fills.clone(),
             drops: plan.drops.clone(),
             images: Some(digest(&(&old, image))?),
             returns: None,
             digest: String::new(),
+            clock: to.program.uses_clock.then(Clock::noon).transpose()?,
+            number,
         };
         let from = Arc::new(from);
-        if journal.upgrade(from.clone(), &to, &link).is_err() {
+        if journal.upgrade(from.clone(), &to, &link, true).is_err() {
             let mut moved = vec![];
             for room in journal.rooms.values() {
                 let last = room.snapshot(room.revision())?;
                 match upgrade::migrate(&from, &to, plan, &last.state, None) {
-                    Ok(rows) => moved.push(rows),
+                    Ok(rows) => {
+                        let mut rows = rows.at(link.clock.clone());
+                        rows.limited = true;
+                        moved.push(rows);
+                    }
                     Err(error) => {
                         return kept(match error.downcast_ref::<upgrade::Misfit>() {
                             Some(misfit) => misfit.plain.clone(),
@@ -1041,12 +1363,35 @@ impl Database {
 
     /// Make a copy ready for somebody else. What its owner tried and could not
     /// do is not for others to finish, or to send to the app's maker.
-    pub fn hand_over(path: &Path) -> Result<()> {
+    /// The mark tells this copy from others.
+    pub fn hand_over(path: &Path, mark: Option<&str>) -> Result<()> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        for table in ["refusals", "reported", "dismissed", "install", "makers"] {
+        for table in OWN {
             db.execute_batch(&format!("DROP TABLE IF EXISTS {table}"))?;
         }
+        if let Some(mark) = mark {
+            db.execute_batch("CREATE TABLE copied(mark TEXT NOT NULL)")?;
+            db.execute("INSERT INTO copied VALUES(?1)", [mark])?;
+        }
         Ok(db.execute_batch("VACUUM")?)
+    }
+
+    /// Which copy these rows arrived in, if they came that way. A damaged file
+    /// can't say so, and then a copy is what somebody opens to go on.
+    pub fn copied(path: &Path) -> Result<Option<String>> {
+        let read = || -> Result<Option<String>> {
+            let db = look(path)?;
+            if !has_table(&db, "copied")? {
+                return Ok(None);
+            }
+            let query = "SELECT mark FROM copied";
+            Ok(Some(db.query_row(query, [], |row| row.get(0))?))
+        };
+        match read() {
+            Err(error) if damaged(&error) => Ok(None),
+            Err(error) if failed(&error) == Some(rusqlite::ErrorCode::NotADatabase) => Ok(None),
+            found => found,
+        }
     }
 
     /// Failures of the app itself that nobody sent yet, from one number on.
@@ -1265,6 +1610,13 @@ impl Database {
                 serde_json::to_string(upgrade)?
             ],
         )?;
+        if let Some(number) = upgrade.number {
+            tx.execute_batch(NUMBERS)?;
+            tx.execute(
+                "INSERT INTO numbers VALUES(?1,?2)",
+                [journal.upgrades.len(), number],
+            )?;
+        }
         Ok(())
     }
 
@@ -1280,13 +1632,21 @@ impl Database {
         Ok(Reply::ok(json!({"dismissed":number})))
     }
 
+    /// Say when the next request is, as [`Journal::at`] does.
+    pub fn at(&mut self, clock: Clock) -> &mut Self {
+        self.journal.at(Some(clock));
+        self
+    }
+
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {
+        let moment = self.journal.moment.clone();
         let again = input.clone();
         let reply = self.answer(actor, input);
         if !std::mem::take(&mut self.torn) {
             return reply;
         }
         self.blind = self.renew().is_err();
+        self.journal.moment = moment;
         let reply = self.answer(actor, again);
         (self.torn, self.blind) = (false, false);
         reply
@@ -1345,16 +1705,29 @@ impl Database {
             ..
         } = &input
         {
+            let until = std::time::Instant::now() + LOOK;
             for (index, step) in self.journal.bare(room, *at) {
+                let journal = &mut self.journal;
                 // Without a name it still says why it was turned away.
-                if reach(&tx, &self.app, &mut self.journal, room, step).is_ok() {
-                    self.journal.describe(&self.app, index);
+                let named = !journal.refusals[index].label.is_empty();
+                let until = named.then_some(until);
+                if fetch(&tx, &self.app, journal, room, step, until).is_ok() {
+                    journal.describe(&self.app, index);
                 }
             }
             consider(&tx, &self.app, &mut self.journal, actor, room);
         }
         if let Some((room, at)) = input.earlier() {
             reach(&tx, &self.app, &mut self.journal, room, at)?;
+        }
+        if let Request::View {
+            room,
+            at,
+            brief: false,
+            ..
+        } = &input
+        {
+            remind(&tx, &self.app, &mut self.journal, room, *at);
         }
         if let Some(id) = input.receipt()? {
             // What a repeated request made is in its room already.
@@ -1418,7 +1791,7 @@ impl Database {
             self.journal.known = self.refuse(refusal).is_ok();
         }
         if write {
-            let _ = self.settle();
+            let _ = self.settle(archive::KEEP);
         }
         if let Some(Value::Array(items)) = reply.body.get_mut("unfinished")
             && has_table(&self.db, "dismissed")?
@@ -1433,9 +1806,9 @@ impl Database {
         Ok(reply)
     }
 
-    /// Save where every room stands, once enough happened since the last time.
-    /// The saved copies never take more space than the decisions do.
-    fn settle(&mut self) -> Result<()> {
+    /// Save where every room stands, after so many decisions since the last
+    /// time. The saved copies never take more space than the decisions do.
+    fn settle(&mut self, decisions: usize) -> Result<()> {
         if self.saved.0 == 0 && has_table(&self.db, "standings")? {
             let last = self.db.query_row(
                 "SELECT after,length(data) FROM standings ORDER BY after DESC LIMIT 1",
@@ -1452,7 +1825,7 @@ impl Database {
             }
         }
         let (after, bytes, size) = self.saved;
-        if self.journal.len() < after + archive::KEEP || self.journal.bytes < bytes + size {
+        if self.journal.len() < after + decisions || self.journal.bytes < bytes + size {
             return Ok(());
         }
         let saved = self.journal.standing(&self.app);

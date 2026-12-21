@@ -1,0 +1,35 @@
+app Wide
+
+table hits { id: Int, at: Int }
+
+pub(web) spark hit(at: Int):
+    needs hits.write
+    hits.insert(at: at)
+
+page "Wide":
+    needs hits.read
+    table "Name", "Town", "Since":
+        row "BAKKER TRANSPORT", "MIDDELHARNIS", "2026-12-18 14:30"
+        row "De Vries", "Oss", "2026-01-01 08:00"
+    table "名前", "住所", "数量":
+        row "田中製作所", "大阪府立中央図書館", "1,200"
+        row "山田商店", "東京都千代田区丸の内一丁目", "3"
+    table "Name":
+        row "Anna Jansen":
+            if hits.count() == 0:
+                button "Mark as paid" detail "Anna" -> hit(1)
+            link "Send a reminder" to "/remind"
+            link "Throw away for good" to "/throw"
+    table "To buy":
+        row "500 g mushrooms":
+            link "Got it" to "/got"
+            link "Change" to "/change"
+    table "Price", "Amount due", "Total":
+        row "12", "250.00", "1,234,567.89"
+        row "", "20,261,218.00", "-3.50"
+    table "What", "Note", "🎁":
+        row "One line", "two\nlines of it", "🎉🎉🎉 for you"
+        row "", "a note that is longer than one line and that can wrap", "":
+            link "OK" to "/ok"
+    table "Who", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Hours":
+        row "Frederik Janssen", "7.50", "8", "", "8", "4.25", "", "", "27.75"

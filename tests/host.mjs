@@ -11,6 +11,9 @@ import {fileURLToPath} from 'node:url';
 export const root = fileURLToPath(new URL('../',import.meta.url));
 export const bin = process.env.SHRAPNEL_BIN || join(root,'target/debug/frag');
 export const drill = 'tests/fixtures/fire-drill/live.shr';
+// BROWSERS=chromium,webkit leaves out the others.
+const chosen = process.env.BROWSERS?.split(',');
+export const browsers = all => Object.entries(all).filter(([name]) => !chosen || chosen.includes(name));
 
 export function members({withExport=false} = {}) {
   return [['Lead','reviewer'],['Maya','reviewer'],['Junior','agent'],['Viewer','observer']]
@@ -18,7 +21,7 @@ export function members({withExport=false} = {}) {
       ...(withExport && id === 'Lead' ? {can_export:true} : {})}));
 }
 
-export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0, extra = []} = {}) {
+export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0, extra = [], now} = {}) {
   let temp;
   if (!db && !postgres) {
     temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
@@ -27,7 +30,7 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
   // Only cloud mode reads PORT. Keep local Postgres tests off the demo port.
   const args = postgres ? ['--app',app,'serve',...cloud ? ['--cloud'] : ['--postgres','--port','0']] :
     ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port',String(port),...keys ? [] : ['--demo'],...extra];
-  const env = {...process.env,PORT:'0'};
+  const env = {...process.env,PORT:'0',...now && {SHRAPNEL_NOW:now}};
   if (postgres) Object.assign(env,postgres);
   else delete env.DATABASE_URL;
   if (keys) env.SHRAPNEL_MEMBERS = JSON.stringify(keys);

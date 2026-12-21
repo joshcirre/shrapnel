@@ -1,0 +1,8 @@
+{"boxes":[
+  {"id":1,"name":"Blue box","year":2026,"holds":"Letters from Utrecht"},
+  {"id":2,"name":"Tin","year":2026,"holds":"Buttons and thread"},
+  {"id":3,"name":"Crate","year":2025,"holds":"Plates"},
+  {"id":4,"name":"Trunk","year":2025,"holds":"Coats and scarves"},
+  {"id":5,"name":"Basket","year":2026,"holds":"Wool","gone":true},
+  {"id":6,"name":"Suitcase","year":2025,"holds":"Maps of Utrecht","gone":true}
+]}

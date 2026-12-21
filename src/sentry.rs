@@ -2,6 +2,7 @@
 //! The event reads like any other error. The attached report can be run.
 //! Nothing here blocks the person using the app, and nothing is lost offline:
 //! what was not delivered goes out the next time the app is open.
+use crate::desktop;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use shrapnel::room::{report::Report, storage::Database};
@@ -241,6 +242,12 @@ fn settle(dsn: &Dsn, id: &str, event: &Value, report: Option<&Report>) -> Sent {
     }
 }
 
+/// Two packages of one program have the same release, and can still differ in
+/// what old rows get. So an event from the one that is open has its number.
+fn built(event: &mut Value, build: u64) {
+    event["dist"] = json!(build.to_string());
+}
+
 /// Deliver what failed and was not sent yet. Says whether that was everything.
 /// `from` is where this round starts. The next one goes on after it, so that
 /// one Sentry won't take doesn't hold up the others.
@@ -248,6 +255,7 @@ fn deliver(
     session: &Path,
     dsn: &Dsn,
     file: Option<&str>,
+    build: Option<u64>,
     news: &mut Option<News>,
     from: &mut usize,
 ) -> Result<bool> {
@@ -267,6 +275,11 @@ fn deliver(
     let waiting = Database::unreported(session, *from, AT_ONCE)?;
     let next = waiting.get(AT_ONCE - 1).map(|last| last + 1);
     let all = *from == 0 && next.is_none();
+    let build = build.filter(|_| !waiting.is_empty());
+    let build = match build {
+        Some(build) => Some((desktop::release(&Database::read_image(session)?)?, build)),
+        None => None,
+    };
     for number in waiting {
         // Sending the same one twice, after a lost reply, counts once.
         let id = Database::report_key(session, number)?;
@@ -280,6 +293,12 @@ fn deliver(
                 file,
             ),
         };
+        // It can be from before an update.
+        if let Some((release, build)) = &build
+            && event["release"] == *release
+        {
+            built(&mut event, *build);
+        }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
         event["timestamp"] = json!(now.as_secs());
         match settle(dsn, &id, &event, report.as_ref().ok()) {
@@ -318,6 +337,7 @@ pub fn held(
         "An update did not fit someone's data, so they still run the version before it. {why}"
     ));
     event["tags"]["update"] = json!(released.to_string());
+    built(&mut event, released);
     // The release is the new one. They still have this.
     event["tags"]["from"] = json!(from);
     Ok((id, event, report))
@@ -327,15 +347,22 @@ pub fn held(
 pub struct Reporter(mpsc::Sender<()>);
 
 impl Reporter {
-    /// `file` is what the app's maker calls its program.
-    pub fn start(session: PathBuf, dsn: Dsn, file: Option<String>, mut news: Option<News>) -> Self {
+    /// `file` is what the app's maker calls its program. `build` is the number
+    /// of the package, if the rows are on its version.
+    pub fn start(
+        session: PathBuf,
+        dsn: Dsn,
+        file: Option<String>,
+        build: Option<u64>,
+        mut news: Option<News>,
+    ) -> Self {
         let (wake, asleep) = mpsc::channel();
         std::thread::spawn(move || {
             let mut from = 0;
             loop {
                 // This round takes everything that has failed by now.
                 while asleep.try_recv().is_ok() {}
-                let done = deliver(&session, &dsn, file.as_deref(), &mut news, &mut from);
+                let done = deliver(&session, &dsn, file.as_deref(), build, &mut news, &mut from);
                 if matches!(done, Ok(true)) {
                     if asleep.recv().is_err() {
                         return;
@@ -474,7 +501,7 @@ page "Log":
             let (dsn, seen) = fussy();
             let mut from = 0;
             for sent in [&all[..1], &all[1..], &all[..1]] {
-                assert!(!deliver(&path, &dsn, None, &mut news, &mut from).unwrap());
+                assert!(!deliver(&path, &dsn, None, None, &mut news, &mut from).unwrap());
                 for id in sent {
                     let wait = Duration::from_secs(10);
                     assert_eq!(&seen.recv_timeout(wait).unwrap(), id);

@@ -1,3 +1,6 @@
+// The others print with what this one has, so it comes first.
+#[macro_use]
+mod terminal;
 mod assets;
 mod change;
 mod demo;
@@ -10,11 +13,11 @@ mod pack;
 mod page;
 mod project;
 mod query;
+mod reading;
 mod report;
 mod search;
 mod sentry;
 mod site;
-mod terminal;
 mod tester;
 mod transfer;
 mod trial;
@@ -46,7 +49,7 @@ struct Cli {
     /// Hide emoji (also available through NO_EMOJI)
     #[arg(long, global = true)]
     no_emoji: bool,
-    /// A .shr file, a saved .sqlite or @embedded. Defaults to app.shr in a new project.
+    /// A .shr file, a saved .sqlite, an app's data folder or @embedded. Defaults to app.shr in a new project.
     #[arg(long, global = true)]
     app: Option<PathBuf>,
     /// SQLite history file. Defaults to .shrapnel/<workspace>.sqlite
@@ -179,7 +182,10 @@ enum Command {
         with_export: bool,
     },
     /// Recheck every event in a saved shared .sqlite session
-    VerifySession,
+    VerifySession {
+        /// The session, if it isn't in --app
+        session: Option<PathBuf>,
+    },
     /// Move a saved session to a changed program and keep its history
     Upgrade(change::Upgrade),
     /// Return a saved session to a program it ran before
@@ -229,8 +235,14 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Compile without opening a database
+    /// Compile a program, run its drills and count the steps of its page
     Check {
+        /// The program, if it isn't in --app
+        file: Option<PathBuf>,
+        /// Count the steps of the page with these rows, and list its heaviest
+        /// parts: a seed, a session .sqlite or an app's data folder
+        #[arg(long, value_name = "ROWS")]
+        seed: Option<PathBuf>,
         /// Print the full schema, providers and grants as JSON
         #[arg(long)]
         json: bool,
@@ -275,15 +287,24 @@ enum Command {
         #[arg(default_value = "main")]
         branch: String,
     },
-    /// Show rows, actions, history and review status
+    /// Show the rows in a saved session, an app's data folder or a workspace
     State {
+        /// A session, or a room or branch of the one in --app
         #[arg(default_value = "main")]
         branch: String,
+        /// Show a session as it was after this step
+        #[arg(long, value_name = "STEP")]
+        at: Option<usize>,
+        #[command(flatten)]
+        show: change::Show,
     },
-    /// List the events and recorded effects of a branch
+    /// List what happened in a saved session, an app's data folder or a workspace
     History {
+        /// A session, or a room or branch of the one in --app
         #[arg(default_value = "main")]
         branch: String,
+        #[command(flatten)]
+        show: change::Show,
     },
     /// Create an isolated branch at a main checkpoint
     Fork {
@@ -376,7 +397,16 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
     })
 }
 
-fn run(cli: Cli) -> Result<Value> {
+fn run(mut cli: Cli) -> Result<Value> {
+    if let Command::Check { file, .. } = &mut cli.command
+        && let Some(file) = file.take().map(reading::inside)
+    {
+        ensure!(
+            cli.app.is_none() && !file.is_dir(),
+            "Name one program, as in `frag check app.shr`. `frag test FOLDER` goes through all of them."
+        );
+        cli.app = Some(file);
+    }
     if let Command::Recover(options) = cli.command {
         ensure!(
             cli.app.is_none() && cli.db.is_none() && cli.allow.is_none(),
@@ -418,13 +448,21 @@ fn run(cli: Cli) -> Result<Value> {
     }
     if let Command::Report(options) = cli.command {
         ensure!(
-            implicit && cli.db.is_none() && cli.allow.is_none(),
+            cli.db.is_none() && cli.allow.is_none(),
             "Use `frag report SESSION.sqlite NUMBER`. The session holds its program."
         );
-        return report::make(options);
+        return report::make(options, (!implicit).then_some(app_path));
     }
-    if implicit && app_path == std::path::Path::new("apps/desk.shr") && !app_path.try_exists()? {
+    let named = matches!(cli.command, Command::VerifySession { session: Some(_) });
+    if implicit
+        && !named
+        && app_path == std::path::Path::new("apps/desk.shr")
+        && !app_path.try_exists()?
+    {
         anyhow::bail!("{}", project::NO_PROJECT);
+    }
+    if !implicit {
+        reading::found(&app_path)?;
     }
     if let Command::Desktop(options) = cli.command {
         ensure!(cli.db.is_none(), "The app keeps its own data. Omit --db.");
@@ -440,12 +478,14 @@ fn run(cli: Cli) -> Result<Value> {
     if let Command::Serve(options) = cli.command {
         return live::serve(app_path, cli.db, cli.allow, options);
     }
-    if matches!(cli.command, Command::VerifySession) {
+    if let Command::VerifySession { session } = cli.command {
         ensure!(
             cli.db.is_none() && cli.allow.is_none(),
             "Use --app path/to/session.sqlite verify-session"
         );
-        return shrapnel::room::storage::Database::verify(&app_path);
+        let app = (!implicit || session.is_none()).then_some(app_path);
+        let file = reading::session(app, session, "verify-session")?;
+        return shrapnel::room::storage::Database::verify(&file);
     }
     if let Command::Restore {
         from,
@@ -489,7 +529,7 @@ fn run(cli: Cli) -> Result<Value> {
         if let Some(rows) = image.drill_seed.take() {
             image.seed = rows;
         }
-        let journal = image.compile()?.record(&scenario)?;
+        let journal = image.checked()?.record(&scenario)?;
         let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
         return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
     }
@@ -578,7 +618,15 @@ fn run(cli: Cli) -> Result<Value> {
             approval: None,
         });
     }
-    if matches!(cli.command, Command::Check { .. }) {
+    if let Command::Check { seed, .. } = &cli.command {
+        let others = seed.as_deref();
+        let others = others.map(|path| reading::rows(path, &app_path, &p, &rows));
+        let others = others.transpose()?;
+        ensure!(
+            others.is_none() || (p.screen.is_some() && !embedded),
+            "--seed counts the steps of a page. Name a .shr file that has one."
+        );
+        let mut warnings = p.notes();
         let mut summary = json!({"workspace":p.workspace,"tables":p.tables,"actions":p.actions.keys().collect::<Vec<_>>(),
             "view":p.view,"grants":grants,"effects":p.effects,"types":p.types,"functions":p.functions.keys().collect::<Vec<_>>(),
             "workflows":p.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
@@ -586,6 +634,12 @@ fn run(cli: Cli) -> Result<Value> {
             "screen":p.screen.as_ref().map(|s|&s.title),"components":p.components.keys().collect::<Vec<_>>()});
         if !p.read_bindings.is_empty() {
             summary["read_bindings"] = json!(p.read_bindings);
+        }
+        if !p.names.is_empty() {
+            summary["names"] = json!(p.names);
+        }
+        if !p.defaults.is_empty() {
+            summary["defaults"] = json!(p.defaults);
         }
         if let Some(spec) = &p.browser
             && !embedded
@@ -595,8 +649,19 @@ fn run(cli: Cli) -> Result<Value> {
         if p.screen.is_some() && !embedded {
             let shared = p.actions.values().any(|a| a.proposal);
             let own = shrapnel::language::read_drill_seed(&app_path)?;
+            let today = || shrapnel::runtime::Clock::local(None);
+            let now = p.uses_clock.then(today).transpose()?;
             let (app, drills) =
-                shrapnel::room::App::checked(p, grants, &rows, own.as_deref(), None)?;
+                shrapnel::room::App::checked(p, grants, &rows, own.as_deref(), None)
+                    .map_err(|error| noting(error, &warnings))?;
+            let mut page = app.page_size(others.as_deref(), now)?;
+            warnings.extend(reading::crowded(&page));
+            let empty = app.opens_empty();
+            warnings.extend(empty.unwrap_or_else(|error| Some(format!("{error:#}"))));
+            if let Some(rows) = seed {
+                page["rows"] = json!(rows);
+            }
+            summary["page"] = page;
             summary["verified_scenarios"] = json!(drills);
             summary["requires_session"] = json!(shared);
             if !shared && own.is_none() {
@@ -605,6 +670,9 @@ fn run(cli: Cli) -> Result<Value> {
                 summary["verified_examples"] =
                     json!(player.examples()?.into_keys().collect::<Vec<_>>());
             }
+        }
+        if !warnings.is_empty() {
+            summary["warnings"] = json!(warnings);
         }
         return Ok(summary);
     }
@@ -626,11 +694,12 @@ fn run(cli: Cli) -> Result<Value> {
         );
         let run = from
             .map(|path| -> Result<Run> {
-                ensure!(
-                    fs::metadata(&path)?.len() <= MAX_RUN_BYTES as u64,
-                    "Run too large"
-                );
-                Ok(serde_json::from_slice(&fs::read(path)?)?)
+                let named = || path.display().to_string();
+                let size = fs::metadata(&path).with_context(named)?.len();
+                ensure!(size <= MAX_RUN_BYTES as u64, "Run too large");
+                Ok(serde_json::from_slice(
+                    &fs::read(&path).with_context(named)?,
+                )?)
             })
             .transpose()?;
         let mut request = Request {
@@ -656,6 +725,9 @@ fn run(cli: Cli) -> Result<Value> {
                         .context("Expected ACTION or ACTION={...}")?,
                 });
             }
+        }
+        if p.uses_clock {
+            request.clock = Some(shrapnel::runtime::Clock::local(None)?);
         }
         let result =
             Player::new(p, seed, grants)?.play(request, if agent { "agent" } else { "cli" })?;
@@ -688,6 +760,9 @@ fn run(cli: Cli) -> Result<Value> {
     }
     let path = if embedded { Some(app_path) } else { cli.db }
         .unwrap_or_else(|| PathBuf::from(".shrapnel").join(format!("{}.sqlite", p.workspace)));
+    if let Command::State { branch, .. } | Command::History { branch, .. } = &cli.command {
+        reading::before(&path, branch)?;
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -714,7 +789,7 @@ fn run(cli: Cli) -> Result<Value> {
         | Command::Keys { .. }
         | Command::Worker(_)
         | Command::Desktop(_)
-        | Command::VerifySession
+        | Command::VerifySession { .. }
         | Command::Upgrade(_)
         | Command::Revert(_)
         | Command::Versions(_)
@@ -738,8 +813,14 @@ fn run(cli: Cli) -> Result<Value> {
         Command::Checkpoint { branch } => store.checkpoint(&branch),
         Command::SaveRun { id, out, through } => transfer::save(&store, id, through, &out),
         Command::ExportFiles { out, branch, at } => transfer::export(&store, &branch, at, &out),
-        Command::History { branch } => store.history(&branch),
-        Command::State { branch } => store.state(&branch),
+        Command::History { branch, show } => {
+            ensure!(!show.text, reading::WORKSPACE);
+            store.history(&branch)
+        }
+        Command::State { branch, at, show } => {
+            ensure!(!show.text && at.is_none(), reading::WORKSPACE);
+            store.state(&branch)
+        }
         Command::Fork { name, at } => store.fork(&name, at),
         Command::Call {
             action,
@@ -810,6 +891,24 @@ fn run(cli: Cli) -> Result<Value> {
     }
 }
 
+/// A drill that fails with what may be the reason. The error keeps its place.
+fn noting(error: anyhow::Error, notes: &[String]) -> anyhow::Error {
+    if notes.is_empty() {
+        return error;
+    }
+    let place = error
+        .downcast_ref::<shrapnel::language::Location>()
+        .cloned();
+    let said = format!("{error:#}\n{}", notes.join("\n"));
+    match place {
+        Some(place) => {
+            let rest = said.strip_prefix(&format!("{place}: ")).unwrap_or(&said);
+            anyhow::anyhow!(rest.to_owned()).context(place)
+        }
+        None => anyhow::anyhow!(said),
+    }
+}
+
 fn diagnostic(e: &anyhow::Error) -> Value {
     let mut error = json!({"error":format!("{e:#}")});
     if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
@@ -817,6 +916,17 @@ fn diagnostic(e: &anyhow::Error) -> Value {
     }
     if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
         error["location"] = json!(location);
+        // `app.shr: app.shr:8:16` says the same thing twice.
+        let said = format!("{e:#}");
+        let file = location
+            .file
+            .iter()
+            .find_map(|file| said.strip_prefix(file.as_str()));
+        if let Some(rest) = file.and_then(|rest| rest.strip_prefix(": "))
+            && rest.starts_with(&location.to_string())
+        {
+            error["error"] = json!(rest);
+        }
     }
     if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
         error["failure"] = json!(code.0);
@@ -834,8 +944,9 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
     terminal::configure(cli.emoji, cli.no_emoji);
+    cli.app = cli.app.map(reading::inside);
     let comparing = matches!(cli.command, Command::Compare { .. });
     let output = terminal::Output::for_command(&cli.command);
     let result = if matches!(
@@ -900,12 +1011,7 @@ fn main() -> std::process::ExitCode {
             cli.allow,
         )
     } else if let Command::Hunt(options) = cli.command {
-        change::hunt(
-            options,
-            cli.app.or_else(project::local_app),
-            cli.db,
-            cli.allow,
-        )
+        change::hunt(options, cli.app, cli.db, cli.allow)
     } else if let Command::Reproduce(options) = cli.command {
         report::reproduce(
             options,
@@ -913,6 +1019,10 @@ fn main() -> std::process::ExitCode {
             cli.db,
             cli.allow,
         )
+    } else if let Command::State { .. } | Command::History { .. } = &cli.command
+        && let Some(shown) = reading::run(&cli.command, cli.app.as_deref(), cli.db.is_some())
+    {
+        shown
     } else if let Command::Trial(options) = cli.command {
         trial::run(
             options,

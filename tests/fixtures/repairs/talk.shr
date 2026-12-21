@@ -1,0 +1,24 @@
+app Talk
+
+table names { id: Int, name: Text }
+
+fn hello(name: Text):
+    say "Hello {name}."
+
+pub(web, agent, cli) spark add(name: Text):
+    needs names.write
+    names.insert(name: name)
+    for other in names:
+        hello(other.name)
+    say name
+    say "   "
+
+drill "It says hello":
+    human add("Ana")
+    expect "Names" == 1
+
+page "Talk":
+    needs names.read
+    metric "Names" names.count()
+    form "Add" -> add:
+        field name "Name"

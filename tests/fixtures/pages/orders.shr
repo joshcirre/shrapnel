@@ -1,0 +1,153 @@
+app Orders
+
+table customers { id: Int, name: Text, address: Text }
+table orders { id: Int, customer: Int, what: Text, cents: Int, sent: Date?, paid: Date? }
+table rounds { id: Int, order: Int, right: Int }
+
+pub(web) spark meet(name: Text, address: Text):
+    needs customers.write
+    customers.insert(name: name, address: address)
+
+pub(web) spark draft(customer: Int, what: Text, cents: Int):
+    needs orders.write, customers.read
+    let c = customers.get(customer)
+    orders.insert(customer: c.id, what: what, cents: cents)
+
+pub(web) spark rename(id: Int, what: Text, cents: Int):
+    needs orders.write
+    orders.update(id, what: what, cents: cents)
+
+pub(web) spark send(id: Int):
+    needs orders.write
+    orders.update(id, sent: today())
+
+pub(web) spark paid(id: Int):
+    needs orders.write
+    orders.update(id, paid: today())
+
+pub(web) spark copy(id: Int):
+    needs orders.write
+    let o = orders.get(id)
+    orders.insert(customer: o.customer, what: "{o.what} again", cents: o.cents)
+
+pub(web) spark remove(id: Int):
+    needs orders.write
+    orders.delete(id)
+
+pub(web) spark check():
+    needs orders.read, rounds.write
+    rounds.insert(order: orders.count(), right: 0)
+
+pub(web) spark answer(total: Text):
+    needs rounds.write
+    for r in rounds:
+        rounds.update(r.id, right: r.right + 1)
+
+pub(web) spark skip():
+    needs rounds.write
+    for r in rounds:
+        rounds.update(r.id, right: r.right + 1)
+
+pub(web) spark stop():
+    needs rounds.write
+    for r in rounds:
+        rounds.delete(r.id)
+
+fn euros(cents: Int) -> Text:
+    return "€ {decimal(cents, 2)}"
+
+component Order(id: Int):
+    needs orders.read, customers.read
+    let o = orders.get(id)
+    let c = customers.get(o.customer)
+    panel:
+        row:
+            heading "{c.name}, {o.what}"
+            if o.paid != none:
+                badge "Paid" tone good
+            else if o.sent != none:
+                badge "{format(o.sent, "D MMM")}"
+            else:
+                badge "Draft" tone muted
+        fact "Total" euros(o.cents)
+        if o.sent != none:
+            caption "Due in 14 days"
+        row:
+            if o.sent == none:
+                button "Send it" detail o.what tone good -> send(id)
+            else if o.paid == none:
+                button "Paid today" detail o.what tone good -> paid(id)
+            button "Copy" detail o.what -> copy(id)
+        details "Change {o.what}":
+            form "Save {o.what}" -> rename:
+                bind id = id
+                field what "What" default o.what
+                field cents "Amount" decimals 2 default o.cents
+            button "Delete" detail o.what confirm "Delete {o.what}?" tone danger -> remove(id)
+        details "Address for {o.what}":
+            text c.address
+        details "Sums for {o.what}":
+            fact "A very long description of what was done for {c.name}" euros(o.cents)
+            fact "Total" euros(o.cents)
+
+page "Orders":
+    needs orders.read, customers.read, rounds.read
+    header:
+        label format(today(), "dddd, D MMMM")
+        title "Orders"
+    if rounds.count() > 0:
+        for r in rounds:
+            panel:
+                heading "Order {r.right + 1} of {r.order}"
+                form "Check" -> answer:
+                    field total "What was the total?"
+                button "I don't know" detail "Go to the next one" -> skip()
+            button "Stop" detail "Back to the orders" -> stop()
+    else:
+        grid:
+            metric "Orders" orders.count()
+            metric "Still to get" orders.sum(cents, paid: none) decimals 2
+        tabs:
+            tab "Orders":
+                button "Check the totals" detail "One by one" -> check()
+                details "New order":
+                    form "Start a draft" -> draft:
+                        field customer "Customer" from customers show name
+                        field what "What"
+                        field cents "Amount" decimals 2
+                search "Find an order":
+                    tabs:
+                        tab "All of them":
+                            if orders.count(sent != none) > 0:
+                                heading "Sent"
+                                caption "These are on their way."
+                                for o in orders where o.sent != none by id:
+                                    Order(o.id)
+                            if orders.count(sent: none) > 0:
+                                heading "Drafts"
+                                for o in orders where o.sent == none by id:
+                                    Order(o.id)
+                        tab "Paid":
+                            for o in orders where o.paid != none by id:
+                                Order(o.id)
+            tab "Customers":
+                for c in customers by name:
+                    panel:
+                        heading c.name
+                        text c.address
+                        grid:
+                            fact "Orders" "{orders.count(customer: c.id)}"
+                            fact "Spent so far" euros(orders.sum(cents, customer: c.id))
+                            fact "Open" euros(orders.sum(cents, customer: c.id, paid: none))
+                form "Add a customer" -> meet:
+                    field name "Name"
+                    field address "Address" lines 3
+
+drill "An order is sent and paid":
+    today 2026-03-20
+    human meet("Émile", "Main Street 1\n1234 AB Utrecht")
+    human draft(1, "A chair", 3500)
+    human send(1)
+    expect "Still to get" == 3500
+    human paid(1)
+    expect "Still to get" == 0

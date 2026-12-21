@@ -54,6 +54,8 @@ Only the database directory needs write access. Keep its persistent volume acros
 
 ## Cloudflare Worker with a SQLite-backed Durable Object
 
+`today()` and `now()` are the time of whoever sends the request. The browser says how far its clock is from UTC. A client that doesn't send `X-Shrapnel-Offset` gets UTC. So two people in different time zones can see a different day in one room. Each decision keeps the moment that it was made at.
+
 ```sh
 ./frag --app tests/fixtures/fire-drill/live.shr worker
 (umask 077; printf "SHRAPNEL_MEMBERS='%s'\n" "$(cat .shrapnel/members.json)" > target/live-worker/.dev.vars)

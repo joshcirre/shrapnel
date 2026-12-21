@@ -28,6 +28,8 @@ Run `./frag dist` to build `target/dist/frag` with SQLite and all three web runt
 
 This repository contains the language, Frag, integrations, [small examples](examples/frag/) and [regression fixtures](tests/fixtures/). The [public site](https://shrapnel-lang.org/) and [showcase programs](https://shrapnel-lang.org/demos/) are maintained in a separate private repository alongside the desktop experiment and Worker deployment. Generated players stay out of Git.
 
+The programs and results in [the syntax guide](docs/syntax.md) and the app in [the page that new projects start with](src/templates/agents.md) are tested. When you change the language, change both. When a message of the compiler doesn't lead to the right spelling, add the advice to [hints.rs](src/language/hints.rs).
+
 ## Verify
 
 Run the core checks from the repository root with Rustup and a C toolchain. The standalone build includes the WebAssembly modules used by the browser and session tests.
@@ -37,7 +39,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
-./frag test apps examples/frag examples/refunds examples/tab tests/fixtures src/templates/inbox.shr
+./frag test apps examples/frag examples/refunds examples/tab examples/loans examples/hours tests/fixtures src/templates/inbox.shr
 ./frag test --flak
 ./frag dist
 python3 -B release/test_kit.py
@@ -50,7 +52,7 @@ npm ci --prefix integrations/junior
 npm ci --prefix integrations/sentry
 npm ci --prefix integrations/mcp
 npm ci --prefix tests/browser
-node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs
+node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs tests/worker-clock.mjs
 node examples/recover.mjs
 npm test --prefix integrations/junior
 npm test --prefix integrations/sentry

@@ -19,7 +19,14 @@ test('a single executable builds and serves a new app outside its checkout',asyn
   const cwd = join(work,'agent-inbox');
   const run = (args,c=cwd) => JSON.parse(execFileSync(binary,args,{cwd:c,env,encoding:'utf8'}));
   try {
-    assert.ok(!(await readFile(binary)).includes(root));
+    const bytes = await readFile(binary);
+    assert.ok(!bytes.includes(root));
+    // Three kinds of page share this code. They don't each have a copy of it.
+    for (const file of ['player/render.js','player/style.css','live/room.js']) {
+      const part = await readFile(join(root,'src',file));
+      assert.ok(bytes.includes(part),file);
+      assert.equal(bytes.indexOf(part),bytes.lastIndexOf(part),file);
+    }
     assert.equal(run(['--app','@embedded','test','--json'],work).failed,0);
     assert.equal(run(['boom','--json'],work).repaired_block,3);
     assert.equal(run(['test','--flak','--json'],work).passed,78);

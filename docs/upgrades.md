@@ -49,7 +49,9 @@ A terminal gets text. A pipe or `--json` gets the full report.
 | `removed_rules` | Guards that are gone, and how many attempts each one refused here while this version ran. |
 | `authority` | Changes to who may act, who reviews and who answers. A replay can miss these. |
 
-A refused attempt changed nothing, so it isn't in the decision history. The session file keeps it beside the history and replays it too. That is how a looser rule can show who would now get through. The file keeps up to 10,000 of them. Nothing detects one that somebody deleted. After the upgrade, the person who made an attempt is offered it again if it works now and the button still says the same.
+If an app uses the date, each decision is replayed at its own moment. The numbers on the page are the ones of today at noon, on both versions. So a preview in the morning still holds in the afternoon, and you need a new one the next day.
+
+A refused attempt changed nothing, so it isn't in the decision history. The session file keeps it beside the history and replays it too. That is how a looser rule can show who would now get through. The file keeps up to 10,000 of them. Nothing detects one that somebody deleted. After the upgrade, the person who made an attempt can be [offered it again](desktop.md#ship-it), if it works now and the button still says the same.
 
 ## What happens to the session
 
@@ -73,14 +75,16 @@ frag revert live.sqlite
 
 ## Change the tables
 
-A new column needs a value for rows that already exist. Give a JSON value, or copy another column with `@`. Leave a table or column behind with `--drop`.
+A new column needs a value for rows that already exist. Give a value such as `0`, `true`, `'"text"'`, `2026-01-31`, `09:30` or `none`, or copy another column with `@`. A column with a default, such as `left: Int = 0`, starts with that if you say nothing, and one that can be none, such as `due: Date?`, starts with none. If a column could be none and no longer can, the fill only goes to the rows where it was none. Leave a table or column behind with `--drop`.
 
 ```sh
 frag --app new.shr upgrade live.sqlite \
   --fill orders.refunded=0 --fill orders.printed_name=@name --drop memos
 ```
 
-If something is missing, the error lists every `--fill` and `--drop` you need. Read them before you copy them. A renamed column looks like one that went away and one that is new, and only `@old_name` keeps its values. Renaming one value of an enum can't keep the others, because `--fill` gives every row the same value. Leave the old value in the enum until nothing uses it. A new table starts with the rows in the new program's seed file. Seed rows for existing tables are ignored, because the session already has its own. Earlier checkpoints still show what you dropped. If the session belongs to a packaged app, `--after` with [its last release](desktop.md#when-the-tables-change) adds what the releases before it needed.
+If something is missing, the error lists every `--fill` and `--drop` you need. Read them before you copy them. A renamed column looks like one that went away and one that is new, so it asks then, also for a new column with a default. Only `@old_name` keeps its values. Renaming one value of an enum can't keep the others, because `--fill` gives every row the same value. Leave the old value in the enum until nothing uses it. A new table starts with the rows in the new program's seed file. Seed rows for existing tables are ignored, because the session already has its own. Earlier checkpoints still show what you dropped. If the session belongs to a packaged app, `--after` with [its last release](desktop.md#when-the-tables-change) adds what the releases before it needed.
+
+An action can get other fields too. A new field that can stay empty counts as empty for every old decision, and one that the button sets itself gets that value. With any other change, nobody knows what people would have entered. The report lists those decisions as `takes other fields now: due (new), note (gone)`, and doesn't compare them or what came from them.
 
 The upgrade is refused if a value doesn't fit its new type or if the new screen can't open the current rows of any room. A new capability appears under `new_capabilities`. If the session was started with a limited `--allow` list, pass `--allow` to set the new list.
 

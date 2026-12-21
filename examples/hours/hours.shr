@@ -1,0 +1,305 @@
+// Hours worked for clients, and the invoices for them.
+app Hours
+
+// The rate is in cents for an hour.
+table clients { id: Int, name: Text, rate: Int, archived: Bool = false }
+// One without an end is the timer that is running.
+table entries {
+    id: Int, client: Int, note: Text
+    start: DateTime, end: DateTime?, minutes: Int = 0, invoice: Int?
+}
+table invoices {
+    id: Int, year: Int, number: Int, client: Int
+    minutes: Int, cents: Int, issued: Date, due: Date, paid: Date?
+}
+
+fn days(count: Int) -> Text:
+    if count == 1:
+        return "1 day"
+    return "{count} days"
+
+// 90 minutes are 1:30.
+fn clock(minutes: Int) -> Text:
+    return "{minutes / 60}:{pad(minutes % 60, 2)}"
+
+// To the nearest cent.
+fn worth(minutes: Int, rate: Int) -> Int:
+    return (minutes * rate + 30) / 60
+
+fn monday(day: Date) -> Date:
+    return day - (weekday(day) - 1)
+
+// An invoice for 2026 starts at 2026-001.
+fn next_number(year: Int) -> Int:
+    needs invoices.read
+    var last = 0
+    for invoice in invoices where invoice.year == year:
+        last = max(last, invoice.number)
+    return last + 1
+
+fn label(year: Int, number: Int) -> Text:
+    return "{year}-{pad(number, 3)}"
+
+pub(web) spark add_client(name: Text, rate: Int):
+    needs clients.write
+    require rate >= 0 else "A rate can't be below zero."
+    for client in clients:
+        require lower(client.name) != lower(trim(name)) else "{client.name} is already there."
+    clients.insert(name: trim(name), rate: rate)
+
+pub(web) spark change_client(client: Int, name: Text, rate: Int):
+    needs clients.write
+    require rate >= 0 else "A rate can't be below zero."
+    clients.update(client, name: trim(name), rate: rate)
+
+pub(web) spark archive(client: Int, archived: Bool):
+    needs clients.write, entries.read
+    require entries.count(client: client, end: none) == 0 else "Stop the timer first."
+    clients.update(client, archived: archived)
+
+pub(web) spark start(client: Int, note: Text):
+    needs clients.read, entries.write
+    let found = clients.get(client)
+    require entries.count(end: none) == 0 else "A timer is already running."
+    entries.insert(client: found.id, note: trim(note), start: now())
+
+pub(web) spark stop(entry: Int):
+    needs entries.write
+    let e = entries.get(entry)
+    require e.end == none else "That timer has already stopped."
+    entries.update(entry, end: now(), minutes: now() - e.start)
+
+pub(web) spark add_entry(client: Int, note: Text, day: Date, began: Time, ended: Time):
+    needs clients.read, entries.write
+    let found = clients.get(client)
+    require day <= today() else "That day hasn't happened yet."
+    require ended > began else "The end has to be after the start."
+    entries.insert(client: found.id, note: trim(note), start: datetime(day, began), end: datetime(day, ended), minutes: ended - began)
+
+pub(web) spark change_entry(entry: Int, client: Int, note: Text, start: DateTime, end: DateTime):
+    needs clients.read, entries.write
+    let found = clients.get(client)
+    let e = entries.get(entry)
+    require e.invoice == none else "That time is already on an invoice."
+    require end > start else "The end has to be after the start."
+    entries.update(entry, client: found.id, note: trim(note), start: start, end: end, minutes: end - start)
+
+pub(web) spark delete_entry(entry: Int):
+    needs entries.write
+    let e = entries.get(entry)
+    require e.invoice == none else "That time is already on an invoice."
+    entries.delete(entry)
+
+pub(web) spark bill(client: Int):
+    needs clients.read, entries.write, invoices.write
+    let c = clients.get(client)
+    let minutes = entries.sum(minutes, client: client, end != none, invoice: none)
+    require minutes > 0 else "There is nothing to invoice for {c.name}."
+    let year = year(today())
+    let invoice = invoices.insert(
+        year: year, number: next_number(year), client: client, minutes: minutes,
+        cents: worth(minutes, c.rate), issued: today(), due: today() + 30
+    )
+    for e in entries where e.client == client and e.end != none and e.invoice == none:
+        entries.update(e.id, invoice: invoice)
+
+pub(web) spark mark_paid(invoice: Int, on: Date):
+    needs invoices.write
+    let i = invoices.get(invoice)
+    require on >= i.issued and on <= today() else "Pick a day from {format(i.issued, "D MMMM")} to today."
+    invoices.update(invoice, paid: on)
+
+// Only the newest, so that no number is ever missing.
+pub(web) spark take_back(invoice: Int):
+    needs invoices.write, entries.write
+    let i = invoices.get(invoice)
+    require i.paid == none else "That invoice is already paid."
+    require i.number + 1 == next_number(i.year) else "Only the newest invoice can be taken back."
+    for e in entries where e.invoice == invoice:
+        entries.update(e.id, invoice: none)
+    invoices.delete(invoice)
+
+component Entry(id: Int):
+    needs entries.read, clients.read
+    let e = entries.get(id)
+    let c = clients.get(e.client)
+    if e.end != none:
+        panel:
+            row:
+                heading "{c.name} · {e.note}"
+                badge clock(e.minutes)
+                if e.invoice != none:
+                    badge "On an invoice" tone muted
+            caption "{format(e.start, "ddd D MMM, HH:mm")} to {format(e.end, "HH:mm")}"
+            if e.invoice == none:
+                details "Change this":
+                    form "Save" detail "{c.name} · {e.note}" -> change_entry:
+                        bind entry = e.id
+                        field client "Client" from clients(archived: false) show name default e.client
+                        field note "What did you do?" default e.note
+                        field start "Start" default e.start
+                        field end "End" default e.end
+                    button "Delete" detail "{c.name} · {e.note}" confirm "Delete {clock(e.minutes)} for {c.name}?" tone danger -> delete_entry(e.id)
+
+component Client(id: Int):
+    needs clients.read, entries.read
+    let c = clients.get(id)
+    let week = monday(today())
+    let open = entries.sum(minutes, client: id, end != none, invoice: none)
+    let this_week = entries.sum(minutes, client: id, start >= datetime(week, 00:00))
+    panel:
+        heading c.name
+        fact "Rate" "{decimal(c.rate, 2)} an hour"
+        fact "This week" clock(this_week)
+        fact "To invoice" "{clock(open)} · {decimal(worth(open, c.rate), 2)}"
+        if open > 0:
+            button "Make an invoice" detail "{c.name} · {decimal(worth(open, c.rate), 2)}" -> bill(id)
+        details "Change {c.name}":
+            form "Save {c.name}" -> change_client:
+                bind client = id
+                field name "Name" default c.name
+                field rate "For an hour" decimals 2 default c.rate
+            button "Archive" detail c.name -> archive(id, true)
+
+component Invoice(id: Int):
+    needs invoices.read, clients.read, entries.read
+    let i = invoices.get(id)
+    let c = clients.get(i.client)
+    let number = label(i.year, i.number)
+    panel:
+        row:
+            heading "{number} · {c.name}"
+            if i.paid != none:
+                badge "Paid {format(i.paid, "D MMM")}" tone good
+            else if i.due < today():
+                badge "{days(today() - i.due)} overdue" tone danger
+            else:
+                badge "Due {format(i.due, "D MMM")}"
+        fact "Amount" decimal(i.cents, 2)
+        fact "Issued" format(i.issued, "D MMMM YYYY")
+        details "Look at {number}":
+            print "Print {number}":
+                heading "Invoice {number}"
+                text "For {c.name}, {format(i.issued, "D MMMM YYYY")}"
+                table "Day", "Work", "Hours":
+                    for e in entries where e.invoice == id by start:
+                        row format(e.start, "D MMM"), e.note, clock(e.minutes)
+                    row "Together", "", clock(i.minutes) tone accent
+                fact "To pay by {format(i.due, "D MMMM YYYY")}" decimal(i.cents, 2)
+        if i.paid == none:
+            form "Mark {number} as paid" -> mark_paid:
+                bind invoice = id
+                field on "Paid on" default today()
+            if i.number + 1 == next_number(i.year):
+                button "Take back" detail number confirm "Delete {number}? Its hours can go on a new invoice." tone danger -> take_back(id)
+
+drill "An hour and a half becomes an invoice":
+    now 2026-03-02T09:00
+    human add_client("Fern Bakery", 8000)
+    human start(1, "Wireframes")
+    now 2026-03-02T10:30
+    human stop(1)
+    expect "Hours this week" == 150
+    expect "To invoice" == "1:30 · 120.00"
+    human bill(1)
+    expect "Unpaid" == 12000
+    expect "To invoice" == "0:00 · 0.00"
+    expect "Issued" == "2 March 2026"
+    expect "Wireframes"
+    expect "Together" == "1:30"
+    today 2026-04-01
+    expect "Overdue" == 0
+    today 2026-04-02
+    expect "Overdue" == 1
+    human mark_paid(1, 2026-03-01) expect blocked "Pick a day from 2 March to today."
+    human mark_paid(1, 2026-04-02)
+    expect "Unpaid" == 0
+    expect "Overdue" == 0
+
+drill "A wrong entry can change until it is on an invoice":
+    today 2026-03-06
+    human add_client("Harbour Books", 6050)
+    human add_entry(1, "Shelf labels", 2026-03-05, 13:00, 12:00) expect blocked "The end has to be after the start."
+    human add_entry(1, "Shelf labels", 2026-03-05, 13:00, 14:00)
+    human change_entry(1, 1, "Shelf labels", 2026-03-05T13:00, 2026-03-05T13:20)
+    expect "To invoice" == "0:20 · 20.17"
+    human add_entry(1, "Lunch", 2026-03-05, 12:00, 12:30)
+    human delete_entry(2)
+    human bill(1)
+    expect "Unpaid" == 2017
+
+drill "Numbers start again every year, and none goes missing":
+    today 2026-12-30
+    human add_client("Fern Bakery", 8000)
+    human add_entry(1, "Menu", 2026-12-30, 09:00, 10:00)
+    human bill(1)
+    human add_entry(1, "Window", 2026-12-30, 10:00, 11:00)
+    human bill(1)
+    expect "Newest invoice" == "2026-002"
+    human take_back(2)
+    expect "Newest invoice" == "2026-001"
+    human bill(1)
+    expect "Newest invoice" == "2026-002"
+    today 2027-01-04
+    human add_entry(1, "New year card", 2027-01-04, 09:00, 10:00)
+    human bill(1)
+    expect "Newest invoice" == "2027-001"
+
+page "Hours":
+    needs clients.read, entries.read, invoices.read
+    let week = monday(today())
+    header:
+        label format(today(), "dddd, D MMMM")
+        title "Hours"
+    for e in entries where e.end == none:
+        let c = clients.get(e.client)
+        notice tone accent:
+            heading "{c.name} · {e.note}"
+            text "Since {format(e.start, "HH:mm")}, {clock(now() - e.start)} so far"
+            button "Stop" tone danger -> stop(e.id)
+    if entries.count(end: none) == 0 and clients.count(archived: false) > 0:
+        form "Start the timer" -> start:
+            field client "Client" from clients(archived: false) show name
+            field note "What are you working on?"
+    grid:
+        metric "Hours this week" entries.sum(minutes, start >= datetime(week, 00:00)) * 100 / 60 decimals 2
+        metric "Unpaid" invoices.sum(cents, paid: none) decimals 2
+        metric "Overdue" invoices.count(paid: none, due < today()) tone danger
+    tabs:
+        tab "Time":
+            heading "This week"
+            for e in entries where date(e.start) >= week by start desc:
+                Entry(e.id)
+            details "Add time by hand":
+                form "Add" -> add_entry:
+                    field client "Client" from clients(archived: false) show name
+                    field note "What did you do?"
+                    field day "Day" default today()
+                    field began "From" default 09:00
+                    field ended "To" default 10:00
+            details "Earlier":
+                search "Find earlier work":
+                    for e in entries where date(e.start) < week by start desc:
+                        Entry(e.id)
+        tab "Clients":
+            for c in clients where not c.archived by name:
+                Client(c.id)
+            form "Add a client" -> add_client:
+                field name "Name"
+                field rate "For an hour" decimals 2
+            if clients.count(archived: true) > 0:
+                details "Archived":
+                    for c in clients where c.archived by name:
+                        row:
+                            text c.name
+                            button "Bring back" detail c.name -> archive(c.id, false)
+        tab "Invoices":
+            var newest = ""
+            for i in invoices by year desc, number desc:
+                if newest == "":
+                    newest = label(i.year, i.number)
+                    fact "Newest invoice" newest
+                Invoice(i.id)
+            if newest == "":
+                notice:
+                    text "No invoices yet. Make one from a client with hours."

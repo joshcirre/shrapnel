@@ -157,7 +157,7 @@ fn once<T>(slot: &mut Option<T>, value: T, name: &str) -> Result<()> {
 
 impl Parser<'_> {
     fn quoted(&mut self) -> Result<String> {
-        let value: String = serde_json::from_str(self.take()?).context("Expected quoted text")?;
+        let value: String = serde_json::from_str(self.plain()?).context("Expected quoted text")?;
         ensure!(!value.trim().is_empty(), "Expected nonempty text");
         Ok(value)
     }
@@ -194,7 +194,7 @@ impl Parser<'_> {
         let find = self.quoted()?;
         self.expect("with")?;
         let replace: String =
-            serde_json::from_str(self.take()?).context("Expected replacement text")?;
+            serde_json::from_str(self.plain()?).context("Expected replacement text")?;
         ensure!(find != replace, "The replacement must change the source");
         self.expect(note)?;
         Ok(Change {
@@ -242,7 +242,7 @@ impl Parser<'_> {
             let name = self.name()?;
             self.expect(":")?;
             let negative = self.eat("-");
-            let token = self.take()?;
+            let token = self.plain()?;
             let mut value: Value =
                 serde_json::from_str(token).context("Use a literal answer field")?;
             if negative {

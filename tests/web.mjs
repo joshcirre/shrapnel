@@ -20,8 +20,15 @@ async function host(t, app){
     }
     rmSync(dir,{recursive:true,force:true})
   })
-  const [log]=await once(child.stderr,"data")
-  const origin=log.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
+  // The address can come in a later piece than the first line.
+  let log="", origin
+  for await (const piece of child.stderr.iterator({destroyOnReturn:false})) {
+    log+=piece
+    origin=log.match(/http:\/\/127\.0\.0\.1:\d+(?=\s)/)?.[0]
+    if(origin) break
+  }
+  assert(origin,log)
+  child.stderr.resume()
   const index=await (await fetch(origin)).text()
   assert.match(index,/id="content"/)
   const api=async (body,status=200,headers={"X-Shrapnel":"local"})=>{

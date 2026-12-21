@@ -1,6 +1,6 @@
 # Write an interactive site in Shrapnel
 
-A `screen` describes what a visitor can read as soon as the HTML arrives. A `browser` declaration chooses which sections become interactive. Shrapnel checks the public files and generates a site for a static host plus a single HTML file you can open offline.
+A `screen` describes what a visitor can read as soon as the HTML arrives. A `browser` declaration chooses which sections become interactive. Shrapnel checks the public files and generates a site for a static host plus a single HTML file you can open offline. The site is built once, so a screen that uses `today()` or `now()` is refused.
 
 ## An editor that edits itself
 
@@ -269,9 +269,9 @@ Use a fresh output directory or one produced by the same site. A build refuses u
 
 **Everything you publish is public.** Only list files you intend to share. The compiler reads literal paths relative to the application, rejects symlinks in the public file list and limits listed source text to less than 2 MiB combined. The screen can also reveal values from its seed. Use trusted programs, assets and synthetic fixtures. Never put secrets, private prompts or real customer data into a site.
 
-- **Hosted** — serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](deploy.md#static-hosting).
-- **Offline** — share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
-- **With scripts disabled** — the static screen and fallback links remain. Use [`page`](syntax.md#a-page-with-a-greeting) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
+- **Hosted.** Serve the output at an origin's root. The compiler writes the HTML, `assets/site.css`, `assets/lab.js`, `assets/playback.wasm`, the public files and a Cloudflare Pages `_headers` file. Other static hosts can use the same files with equivalent HTTP headers. See [publishing](deploy.md#static-hosting).
+- **Offline.** Share just `portable/index.html`. It contains the same selected bridge, a compressed interpreter, styles, linked assets and public sources. The lab uses JavaScript, WebAssembly and `DecompressionStream` in the browser. It works without a server or network.
+- **With scripts disabled.** The static screen and fallback links remain. Use [`page`](syntax.md#a-page-with-a-greeting) when the entire interaction should work with scripts off. For an open-ended interactive application with mutable state and player actions, see [`pack`](screens.md).
 
 Hosted pages add a content hash to the interpreter, browser module and stylesheet URLs. Serve the files at their original paths and preserve query strings in cache keys. The browser checks the interpreter against the SHA-256 recorded by the compiler. A failed or stale download gets one fresh request for the same build. A failed checkpoint verification never triggers a download or a switch to another interpreter.
 

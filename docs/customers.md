@@ -42,7 +42,7 @@ Keep only what differs. Frag refuses a function that is the same as the base app
 
 ## What a customer can change
 
-- **The answer of an `open fn`.** It keeps the same inputs and result. It can't read more than the base function declares, and it can't write, send or ask for anything. If the base function never turns a decision away, theirs can't use `require` or divide by something that could be zero. It can still fail the way any code can, such as on a number that gets too large. Write a drill for the values you care about.
+- **What an `open fn` does.** It keeps the same inputs and result. It can't read more than the base function declares, and it can't send or ask for anything. It can change rows only if the base function does, and only in the tables that one names with `.write`. If the base function never turns a decision away, theirs can't do what might. It can't use `require`, read, update or delete a row by its ID, add a row with an ID of its own choice, divide by something that could be zero, take an item that a list may not have, or make a date that may not exist. It can still fail the way any code can, such as on a number that gets too large. Write a drill for the values you care about.
 - **An `open drill`.** Mark a drill `open` when its example depends on a rule the customer may change. Theirs replaces it.
 - **Extra drills.** They run with the app's own.
 - **The rows they start with.** Put them in `northwind.seed.json`. Without that file they get the app's own rows. Drills always run on the app's rows.
@@ -50,6 +50,16 @@ Keep only what differs. Frag refuses a function that is the same as the base app
 Nothing else. The tables, actions, permissions and page come from the base app, and the compiler checks that the rest of the program is identical. Every drill that isn't `open` still has to pass, so a customer's file can't break a promise you made to everyone.
 
 If only the starting rows differ, skip the file and start the standard app with `serve --seed northwind-rows.json`. Reopen that session by its `.sqlite` file.
+
+An `open fn` that changes rows lets them do something else at one moment, such as keeping a list of who was let in.
+
+```text
+open fn let_in(guest: Int, name: Text):
+    needs log.write
+    log.insert(guest: guest, text: "Welcome, {name}")
+```
+
+Their own can add three rows, or none with a single `return`. The rows are in the base app's tables, so think of what the page does with them. An `open fn` with a `say` in it lets them choose those words.
 
 ## Update the base app
 

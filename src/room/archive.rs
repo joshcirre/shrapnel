@@ -14,6 +14,14 @@ struct Standing {
     at: usize,
     last: Snapshot,
     trail: Vec<Stamp>,
+    /// What to read with each of these, and then with the last one.
+    #[serde(default)]
+    notes: Vec<Note>,
+    /// Whether those say what was filled in too. An earlier version didn't.
+    #[serde(default)]
+    filled: bool,
+    #[serde(default)]
+    untold: usize,
     from: Option<Origin>,
 }
 
@@ -81,10 +89,16 @@ fn seal(data: &[u8]) -> String {
 impl Room {
     fn standing(&self) -> Option<Standing> {
         let at = self.revision();
+        let last = self.frames.last()?.as_ref().clone();
+        let trail = self.before(at);
+        let notes = trail.iter().chain(&last.stamp);
         Some(Standing {
             at,
-            last: self.frames.last()?.as_ref().clone(),
-            trail: self.before(at),
+            notes: notes.map(|stamp| stamp.note.clone()).collect(),
+            filled: true,
+            last,
+            trail,
+            untold: self.untold,
             from: self.from.clone(),
         })
     }
@@ -102,6 +116,29 @@ impl Room {
         step.start = at;
         step.frames.drain(..step.frames.len() - 1);
         Ok(step)
+    }
+
+    /// Which steps to make again for a view of step `at`, to say what stood with
+    /// their buttons.
+    pub(super) fn untold(&self, at: usize) -> Option<std::ops::RangeInclusive<usize>> {
+        let first = self.untold.saturating_sub(RECENT);
+        (at.saturating_sub(RECENT) < self.untold).then_some(first..=self.untold)
+    }
+
+    /// Take that from the same steps.
+    pub(super) fn learn(&mut self, same: Option<&Self>) {
+        let until = std::mem::take(&mut self.untold);
+        let Some(same) = same else { return };
+        let frames = self.frames.iter_mut();
+        let frames =
+            frames.take_while(|frame| frame.stamp.as_ref().is_none_or(|it| it.at <= until));
+        let held = frames.filter_map(|frame| Arc::make_mut(frame).stamp.as_mut());
+        for stamp in self.trail.iter_mut().chain(held) {
+            if let Some(told) = same.stamps(stamp.at - 1, stamp.at).first() {
+                stamp.label.clone_from(&told.label);
+                stamp.note = told.note.clone();
+            }
+        }
     }
 
     fn trim(&mut self) {
@@ -133,11 +170,18 @@ impl Journal {
         let rooms = saved.rooms.into_iter();
         Self {
             rooms: rooms
-                .map(|(name, room)| {
+                .map(|(name, mut room)| {
+                    let old = room.notes.is_empty() || !room.filled;
+                    let untold = if old { room.at } else { room.untold };
+                    let stamps = room.trail.iter_mut().chain(&mut room.last.stamp);
+                    for (stamp, note) in stamps.zip(room.notes) {
+                        stamp.note = note;
+                    }
                     let held = Room {
                         frames: vec![Arc::new(room.last)],
                         start: room.at,
                         trail: room.trail,
+                        untold,
                         from: room.from,
                     };
                     (name, held)

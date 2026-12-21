@@ -1,0 +1,172 @@
+{
+ "lines": [
+  {
+   "id": 1,
+   "what": "Design",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 2,
+   "what": "Four rental bicycles for a weekend, with helmets and locks",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 3,
+   "what": "Travel to Café Zuid",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 4,
+   "what": "Printing",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  },
+  {
+   "id": 5,
+   "what": "Design 2",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 6,
+   "what": "Four rental bicycles for a weekend, with helmets and locks 2",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 7,
+   "what": "Travel to Café Zuid 2",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 8,
+   "what": "Printing 2",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  },
+  {
+   "id": 9,
+   "what": "Design 3",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 10,
+   "what": "Four rental bicycles for a weekend, with helmets and locks 3",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 11,
+   "what": "Travel to Café Zuid 3",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 12,
+   "what": "Printing 3",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  },
+  {
+   "id": 13,
+   "what": "Design 4",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 14,
+   "what": "Four rental bicycles for a weekend, with helmets and locks 4",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 15,
+   "what": "Travel to Café Zuid 4",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 16,
+   "what": "Printing 4",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  },
+  {
+   "id": 17,
+   "what": "Design 5",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 18,
+   "what": "Four rental bicycles for a weekend, with helmets and locks 5",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 19,
+   "what": "Travel to Café Zuid 5",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 20,
+   "what": "Printing 5",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  },
+  {
+   "id": 21,
+   "what": "Design 6",
+   "hours": 3,
+   "price": 8000,
+   "note": ""
+  },
+  {
+   "id": 22,
+   "what": "Four rental bicycles for a weekend, with helmets and locks 6",
+   "hours": 10,
+   "price": 12500,
+   "note": "Two people came along.\nThe second day was shorter."
+  },
+  {
+   "id": 23,
+   "what": "Travel to Café Zuid 6",
+   "hours": 1,
+   "price": 0,
+   "note": ""
+  },
+  {
+   "id": 24,
+   "what": "Printing 6",
+   "hours": 2,
+   "price": 1250,
+   "note": ""
+  }
+ ]
+}

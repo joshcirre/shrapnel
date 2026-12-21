@@ -17,6 +17,12 @@ struct App {
 }
 
 pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Frame> {
+    let mut frame = answer(op, bytes)?;
+    frame.rows = std::mem::take(&mut frame.projection.rows);
+    Ok(frame)
+}
+
+fn answer(op: u32, bytes: &[u8]) -> Result<Frame> {
     PLAYER.with_borrow_mut(|slot| match op {
         0 => {
             // App definitions are trusted and embedded at build time. Run

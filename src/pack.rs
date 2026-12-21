@@ -10,6 +10,7 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 #[derive(Args)]
@@ -63,14 +64,31 @@ fn load(path: &Path) -> Result<Value> {
 // Keep the executable text independent of the app, seed and run data so the
 // same CSP hashes authorize the player on every route and in downloaded copies.
 const ICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 40'%3E%3Cpath fill='%23ee5128' d='M19 0C20 10 4 13 4 25a14 14 0 0 0 28 0c0-6-3-11-7-14 1 4-1 7-3 8 2-8 0-15-3-19Z'/%3E%3C/svg%3E";
-pub(crate) const STYLE: &str = include_str!("player/style.css");
-pub(crate) const SCRIPT: &str = concat!(
-    "'use strict';\n(() => {\n",
-    include_str!("player/render.js"),
+pub(crate) static STYLE: &str = concat!(
+    include_str!("player/style.css"),
     "\n",
-    include_str!("player/player.js"),
-    "\n})();"
+    include_str!("player/table.css")
 );
+// A shared room and a practice room draw with the same code. It is in the
+// executable once, and each page adds its own when somebody asks for it.
+static RENDERER: &str = concat!(
+    include_str!("player/fields.js"),
+    "\n",
+    include_str!("player/blocks.js"),
+    "\n",
+    include_str!("player/table.js"),
+    "\n",
+    include_str!("player/outside.js"),
+    "\n",
+    include_str!("player/render.js")
+);
+
+pub(crate) fn script(before: &str, after: &str) -> String {
+    format!("'use strict';\n(() => {{\n{before}{RENDERER}\n{after}\n}})();")
+}
+
+pub(crate) static SCRIPT: LazyLock<String> =
+    LazyLock::new(|| script("", include_str!("player/player.js")));
 
 pub(crate) struct Bundle {
     pub html: String,
@@ -101,10 +119,10 @@ pub(crate) fn render(
     // Insert untrusted strings last, as inert JSON. Never let them close a tag.
     let html = include_str!("player/index.html")
         .replace("PLAYER_ICON", icon.unwrap_or(ICON))
-        .replace("SCRIPT_HASH", &digest(SCRIPT))
+        .replace("SCRIPT_HASH", &digest(&SCRIPT))
         .replace("STYLE_HASH", &digest(STYLE))
         .replace("/* STYLE */", STYLE)
-        .replace("/* SCRIPT */", SCRIPT)
+        .replace("/* SCRIPT */", &SCRIPT)
         .replace("RUNTIME_BASE64", &STANDARD.encode(wasm))
         .replace(
             "PACK_MANIFEST",

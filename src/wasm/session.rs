@@ -1,7 +1,10 @@
 //! Private host ABI. Only op 2 receives HTTP input. Program installation,
 //! journal restoration and verification are driven by the host. The Worker
 //! uses ops 0–3. A public practice room also opens local recordings (4–5).
-use crate::room::{Access, App, Event, Image, Journal, Reply, Request, Role};
+use crate::{
+    room::{Access, App, Event, Image, Journal, Reply, Request, Role},
+    runtime::Clock,
+};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,6 +27,9 @@ struct Http {
     authorization: String,
     body: String,
     json: bool,
+    /// Wasm has no clock of its own.
+    #[serde(default)]
+    clock: Option<Clock>,
 }
 
 thread_local! {
@@ -52,7 +58,8 @@ impl Session {
             return json!({"verify":true});
         }
         let mut append = None;
-        let reply = self.journal.dispatch(&self.app, &actor, request, |event| {
+        let journal = self.journal.at(http.clock);
+        let reply = journal.dispatch(&self.app, &actor, request, |event| {
             append = Some(json!({"seq":event.seq,"digest":event.digest,
                 "record":serde_json::to_string(event)?}));
             Ok(())

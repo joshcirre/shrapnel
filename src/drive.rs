@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use shrapnel::{room::MAX_REQUEST, store::Store};
+use shrapnel::{room::MAX_ANSWER, store::Store};
 use std::io::{self, BufRead, Read, Write};
 
 #[derive(Deserialize)]
@@ -66,7 +66,7 @@ pub fn run(
             let mut line = Vec::new();
             let read = input
                 .by_ref()
-                .take((MAX_REQUEST + 2) as u64)
+                .take((MAX_ANSWER + 2) as u64)
                 .read_until(b'\n', &mut line)?;
             ensure!(
                 read != 0,
@@ -74,11 +74,11 @@ pub fn run(
             );
             if line.last() == Some(&b'\n') {
                 line.pop();
-            } else if read > MAX_REQUEST {
+            } else if read > MAX_ANSWER {
                 input.skip_until(b'\n')?;
             }
             ensure!(
-                line.len() <= MAX_REQUEST,
+                line.len() <= MAX_ANSWER,
                 "A model reply can use at most 16 KiB."
             );
             let reply: Reply = serde_json::from_slice(&line)

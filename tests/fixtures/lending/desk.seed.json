@@ -1,0 +1,17 @@
+{
+  "friends": [
+    {"id": 1, "name": "Ana"},
+    {"id": 2, "name": "Ben"},
+    {"id": 3, "name": "Cleo"},
+    {"id": 4, "name": "Dana"},
+    {"id": 5, "name": "Eli"},
+    {"id": 6, "name": "Fay"},
+    {"id": 7, "name": "Gus"},
+    {"id": 8, "name": "Hana"},
+    {"id": 9, "name": "Ida"}
+  ],
+  "loans": [
+    {"id": 1, "item": "Drill", "friend": 2, "due": "2026-12-20", "back_by": "09:30", "note": null, "value": 8900},
+    {"id": 2, "item": "Ladder", "friend": 5, "due": null, "back_by": "18:00", "note": "The long one", "value": 4500}
+  ]
+}

@@ -1,7 +1,7 @@
 //! Reuse the human turns and expectations of a scenario, substituting
 //! an external responder for its scripted agent. The responder receives
 //! the current observation, never the reference calls or the next step.
-use super::*;
+use super::{views::Page, *};
 use crate::language::ScenarioStep;
 
 #[derive(Serialize)]
@@ -34,6 +34,10 @@ impl ScenarioStep {
                 | Self::Stale
                 | Self::Clear
                 | Self::Metric(..)
+                | Self::Fact(..)
+                | Self::Says { .. }
+                | Self::Said { .. }
+                | Self::Offers { .. }
                 | Self::Choose {
                     blocked: Some(_),
                     ..
@@ -92,13 +96,15 @@ impl App {
             role: Role::Agent,
         };
         let mut journal = Journal::new(self);
+        let mut clock = Clock::fixed();
         let mut attempts = 0;
         let mut turns = 0;
         let mut passed = 0;
         let mut failure = None;
         for (index, (_, step)) in self.program.scenarios[name].iter().enumerate() {
+            clock.seed = index as u64 + 1;
             if !matches!(step, ScenarioStep::Choose { agent: true, .. }) {
-                if let Err(e) = self.run_step(&mut journal, step) {
+                if let Err(e) = self.run_step(&mut journal, step, &mut clock) {
                     failure = Some(
                         json!({"step":index+1,"code":"scenario_failed","error":format!("{e:#}")}),
                     );
@@ -109,7 +115,12 @@ impl App {
             }
 
             let expected = journal.room("main")?.revision();
-            let mut view = journal.view(self, &agent, "main", None, None, true)?;
+            let page = Page {
+                room: "main",
+                brief: true,
+                ..Page::default()
+            };
+            let mut view = journal.view(self, &agent, &page, Some(&clock))?;
             // Default answers can encode the very fact a trial asks an
             // agent to infer. Preserve types, labels and enumerated options.
             for choice in view["choices"].as_array_mut().context("Missing choices")? {
@@ -133,7 +144,9 @@ impl App {
                             at: answer.at,
                             choice: answer.choice,
                             fields: answer.fields,
+                            offer: None,
                         };
+                        let journal = journal.at(Some(clock.clone()));
                         journal.dispatch(self, &agent, input, |_| Ok(()))
                     }
                     Ok(_) => Reply::error(
@@ -170,7 +183,9 @@ impl App {
         let replay = journal.verify(self)?;
         let room = journal.room("main")?;
         let end = room.snapshot(room.revision())?;
-        let metrics = self.screen(&end.state, Role::Reviewer, false)?.metrics;
+        let mut end = end.state.at(self.when(Some(&clock))?);
+        end.limited = true;
+        let metrics = self.screen(&end, Role::Reviewer, false)?.metrics.clone();
         // Tests do not participate in the app fingerprint. Pin this trial's
         // steps separately so changing a rubric is visible to a test runner.
         let steps: Vec<_> = self.program.scenarios[name]

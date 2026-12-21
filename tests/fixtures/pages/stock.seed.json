@@ -1,0 +1,8 @@
+{"items":[
+  {"id":1,"name":"Anchor","cents":1250,"stock":3,"note":null},
+  {"id":2,"name":"Bell","cents":995,"stock":1,"note":"Brass"},
+  {"id":3,"name":"Candle","cents":250,"stock":40,"note":null},
+  {"id":4,"name":"Drum","cents":120000,"stock":1,"note":null},
+  {"id":5,"name":"Egg cup","cents":300,"stock":6,"note":null},
+  {"id":6,"name":"Fork","cents":150,"stock":24,"note":null}
+]}

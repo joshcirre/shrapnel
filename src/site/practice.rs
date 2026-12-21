@@ -9,15 +9,10 @@ use shrapnel::{
     language,
     room::{App, Image, Journal},
 };
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
 
-pub(super) const STYLE: &str = concat!(
-    include_str!("../player/style.css"),
-    "\n",
-    include_str!("../live/style.css"),
-    "\n",
-    include_str!("../live/practice.css")
-);
+pub(super) static STYLE: LazyLock<String> =
+    LazyLock::new(|| format!("{}\n{}", *live::STYLE, include_str!("../live/practice.css")));
 
 // Only the CLI can opt into publishing a set of recordings. Verify the
 // entire input history of each one against the bundled app before writing.
@@ -51,7 +46,7 @@ fn recordings(app: &App, file: Option<&Path>) -> Result<BTreeMap<String, String>
 
 fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result<(String, String)> {
     // A single explicit source. No module traversal into the parent project.
-    let source = fs::read_to_string(file)?;
+    let source = fs::read_to_string(file).with_context(|| file.display().to_string())?;
     let program = language::compile(&source)?;
     let image = Image {
         source,
@@ -60,13 +55,14 @@ fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result
         tenant: None,
         drill_seed: None,
     };
+    image.checked()?;
     let recordings = recordings(&image.compile()?, samples)?;
     let checks = program.scenarios.keys().collect::<Vec<_>>();
     let data = json!({"image":image, "scenarios":checks, "recordings":recordings});
     let policy = format!(
         "default-src 'none'; script-src 'wasm-unsafe-eval' {}; style-src {}; img-src data:; base-uri 'none'; form-action 'none'",
-        assets::digest(live::PRACTICE),
-        assets::digest(STYLE),
+        assets::digest(&live::PRACTICE),
+        assets::digest(&STYLE),
     );
     let controls = format!(
         r#"<div class="practice">
@@ -84,7 +80,7 @@ fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result
             &format!(r#"<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{policy}">"#),
         )
         .replace("Shrapnel · Shared room", "Shrapnel · Practice room")
-        .replace(r#"<link rel="stylesheet" href="/style.css">"#, &format!("<style>{STYLE}</style>"))
+        .replace(r#"<link rel="stylesheet" href="/style.css">"#, &format!("<style>{}</style>", *STYLE))
         .replace(r#"<script type="module" src="/app.js"></script>"#, "")
         .replace(r#"<div id="intro"></div>"#, &format!(r#"{controls}<div id="intro"></div>"#))
         .replace(
@@ -95,7 +91,7 @@ fn page(file: &Path, samples: Option<&Path>, wasm: &str, parent: &str) -> Result
   <script>{}</script>
 </body>"#,
                 data.to_string().replace('<', "\\u003c"),
-                live::PRACTICE
+                *live::PRACTICE
             ),
         );
     Ok((program.workspace, html))
@@ -134,4 +130,29 @@ pub(super) fn publish(
         }
     }
     Ok(json!(rooms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_for_a_practice_room_is_found_and_stays_within_the_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("heavy.shr");
+        let why = || format!("{:#}", page(&file, None, "", "../").err().unwrap());
+        assert!(why().starts_with(&file.display().to_string()));
+        let doubled = r#"app Heavy
+page "Heavy":
+    var text = "0123456789abcdef"
+    for i in 1 to 16:
+        text += text
+    var list = [text]
+    for i in 1 to 5:
+        list += list
+    metric "Texts" len(list)
+"#;
+        fs::write(&file, doubled).unwrap();
+        assert!(why().ends_with("or do less at once."), "{}", why());
+    }
 }

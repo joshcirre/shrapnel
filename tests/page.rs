@@ -195,6 +195,7 @@ fn invalid_paths_forms_and_unbounded_trees_do_not_produce_files() {
             "do not support form",
         ),
         ("button \"Repeat\" -> choose(1)", "at most 64 checkpoints"),
+        ("text \"{today()}\"", "can't show the date"),
     ] {
         let program = format!(
             "workspace Loop {{ expose web action choose(n: Int) {{ require n > 0 else \"positive\" }} screen \"Demo\" {{ {body} }} }}"
@@ -308,4 +309,57 @@ fn page_links_stay_on_the_selected_branch_and_each_target_is_checked() {
             .contains("No section named details at checkpoint 1")
     );
     assert_eq!(fs::read_to_string(file).unwrap(), html);
+}
+
+#[test]
+fn a_page_asks_first_and_shows_amounts_and_tones() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = r#"app Shelf
+
+table books { id: Int, name: Text, cents: Int }
+
+pub(web) spark remove(id: Int):
+    needs books.write
+    books.delete(id)
+
+page "Shelf":
+    needs books.read
+    title "Shelf"
+    metric "Worth" books.sum(cents) decimals 2
+    for book in books:
+        details "About {book.name}":
+            text "{book.name} & more"
+        button "Delete" confirm "Delete <{book.name}>?" tone danger -> remove(book.id)
+"#;
+    fs::write(
+        dir.path().join("app.seed.json"),
+        r#"{"books":[{"id":1,"name":"Dune","cents":123456}]}"#,
+    )
+    .unwrap();
+    let out = build(&dir, program, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let html = fs::read_to_string(dir.path().join("public/index.html")).unwrap();
+    for part in [
+        "<span>Worth</span><strong>1,234.56</strong>",
+        r#"<details class="details" data-tone="normal"><summary>About Dune</summary>"#,
+        "Dune &amp; more",
+        r##"<details class="ask" data-tone="danger"><summary>Delete</summary><p>Delete &lt;Dune&gt;?</p><a class="button" data-tone="danger" href="#step-1"><strong>Delete</strong></a></details>"##,
+        "<strong>0.00</strong>",
+    ] {
+        assert!(html.contains(part), "{part}\n{html}");
+    }
+    for block in ["tabs:\n        tab \"All\":", "search \"Find\":"] {
+        let page = program.replace(
+            "    title \"Shelf\"\n",
+            &format!("    {block}\n            text \"A book\"\n"),
+        );
+        let out = build(&dir, &page, &[]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(said.contains("nothing runs in them"), "{said}");
+    }
 }

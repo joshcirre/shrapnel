@@ -2,7 +2,7 @@
 // choice numbers and editable values come from an agent.
 import {defineJuniorPlugin, pluginToolOutputSchema, PluginToolInputError, zodTool} from '@sentry/junior-plugin-api';
 import {z} from 'zod';
-import {RoomError,roomTools,formTypes} from './room.mjs';
+import {RoomError,roomTools,formTypes,entries} from './room.mjs';
 import {recoveryTool} from './recovery.mjs';
 export {shrapnelCheckPlugin, checkService} from './check-plugin.mjs';
 export {shrapnelIncidentPlugin, incidentService} from './incident.mjs';
@@ -56,7 +56,7 @@ export function fireDrillPlugin({html}) {
   const {value,field} = formTypes(z);
   const play = zodTool({
     annotations: {readOnlyHint:true, openWorldHint:false},
-    description: 'Practice a simulated incident. Begin with no picks. Continue with runJson and one visible choice number in picks. Supply editable fields by name. Use whole numbers for Int, nonblank strings for Text, JSON booleans for Bool and a listed option for Enum. Only use fictional details. Empty choices means the run is complete.',
+    description: 'Practice a simulated incident. Begin with no picks. Continue with runJson and one visible choice number in picks. Supply editable fields by name. Use nonblank strings for Text. ' + entries + ' A metric named in decimals is an amount too. Only use fictional details. Empty choices means the run is complete.',
     inputSchema: z.strictObject({
       exercise: z.enum([...players.keys()]),
       picks: z.array(z.int().positive()).max(128).optional(),
@@ -70,10 +70,12 @@ export function fireDrillPlugin({html}) {
       evidence: z.array(z.string()),
       facts: z.record(z.string(),z.array(z.record(z.string(),z.unknown()))).optional(),
       choices: z.array(z.object({
-        number:z.int(),label:z.string(),detail:z.string(),
+        number:z.int(),label:z.string(),detail:z.string(),confirm:z.string().optional(),
         fields:z.array(field).optional()
       })),
       metrics: z.record(z.string(),z.int()),
+      decimals: z.record(z.string(),z.int()).optional(),
+      units: z.record(z.string(),z.string()).optional(),
       origins: z.record(z.string(),z.int()),
       runJson: z.string()
     }),

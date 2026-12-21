@@ -174,3 +174,29 @@ fn module_locations_handlers_and_errors_are_reported_without_losing_other_result
         assert_eq!(row["references"][0]["op"], "choose");
     }
 }
+
+#[test]
+fn a_deletion_is_a_write_and_a_list_to_pick_from_is_a_read() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let app = "tests/fixtures/lending/desk.shr";
+    let names = |args: &[&str]| -> Vec<String> {
+        let found = query(repo, &[&[app], args].concat(), true);
+        let found = found["results"].as_array().unwrap().iter();
+        found
+            .map(|row| row["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(&["--writes", "loans"]),
+        ["lend", "hand_on", "give_back"]
+    );
+    assert_eq!(names(&["--reads", "friends"]), ["Lending desk"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_shrapnel"))
+        .current_dir(repo)
+        .args(["blast", "loans", app])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("3 possible writers of loans"), "{text}");
+    assert!(text.contains("LendingDesk.give_back"), "{text}");
+}

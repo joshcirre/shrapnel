@@ -3,15 +3,24 @@
 //! Transport supplies identity and durable storage, never application rules.
 mod access;
 #[cfg(feature = "native")]
+mod ahead;
+#[cfg(feature = "native")]
 mod archive;
+#[cfg(feature = "native")]
+pub mod clock;
 #[cfg(feature = "native")]
 mod compare;
 mod decisions;
 #[cfg(feature = "native")]
 pub mod hunt;
 mod journal;
+#[cfg(feature = "native")]
+mod opening;
+mod pages;
 #[cfg(feature = "cloud")]
 pub mod postgres;
+#[cfg(feature = "native")]
+mod reading;
 mod recording;
 mod refusals;
 #[cfg(feature = "native")]
@@ -27,12 +36,18 @@ pub mod storage;
 pub mod trial;
 pub mod upgrade;
 mod views;
+mod way;
+#[cfg(feature = "native")]
+pub mod weigh;
 
 use crate::{
     digest,
     language::{Names, Program, Tenant},
     play::FieldError,
-    runtime::{Call, Choice, Decision, Entry, Execution, Projection, Row, State, Trace},
+    runtime::{
+        Call, Choice, Clock, Decision, Entry, Execution, Listed, Projection, Row, State, Table,
+        Trace, saying,
+    },
 };
 pub use access::Access;
 use anyhow::{Context, Result, bail, ensure};
@@ -40,7 +55,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
-pub const MAX_REQUEST: usize = 16 * 1024;
+/// A stored decision has the text twice, and no version reads one beyond
+/// `MAX_EVENT`. How many letters that is depends on the text, so only the page
+/// says it, about the text that somebody typed.
+pub const MAX_REQUEST: usize = 60 * 1024;
+const MAX_EVENT: usize = 128 * 1024;
+/// What a model writes, a line at a time.
+#[cfg(feature = "native")]
+pub const MAX_ANSWER: usize = 16 * 1024;
+pub const TOO_LONG: &str = "This is too long. A request can have at most 60 KiB. Send it in parts.";
 pub const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_LOG_BYTES: usize = 8 * 1024 * 1024;
 // Leave space for the compact envelope, delimiters and trailing newline.
@@ -103,6 +126,12 @@ pub enum Operation {
     Fork {
         name: String,
     },
+    /// Bring back the rows of an earlier step, to undo or redo one decision. A
+    /// version from before this stops at the name and quotes it.
+    #[serde(rename = "undo_from_a_newer_version", alias = "undo")]
+    Undo {
+        to: usize,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -112,6 +141,11 @@ pub struct Mutation {
     pub at: usize,
     pub id: String,
     pub action: Operation,
+    /// The `offer` of what they pressed. A page that shows the date can have
+    /// something else under the same number a day later, or under the same
+    /// words. Older clients send its `form_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -140,6 +174,7 @@ pub enum Request {
         choice: Pick,
         #[serde(default)]
         fields: Row,
+        offer: Option<String>,
     },
     Propose {
         #[serde(default = "main_room")]
@@ -148,6 +183,7 @@ pub enum Request {
         choice: Pick,
         #[serde(default)]
         fields: Row,
+        offer: Option<String>,
     },
     Verify {},
     /// Stop offering something that failed before an update.
@@ -177,9 +213,7 @@ impl Request {
             Self::View {
                 room, at: Some(at), ..
             } => Some((room, *at)),
-            Self::Change(input) if matches!(input.action, Operation::Fork { .. }) => {
-                Some((&input.room, input.at))
-            }
+            Self::Change(input) => Some((&input.room, input.earlier()?)),
             _ => None,
         }
     }
@@ -204,8 +238,11 @@ impl Request {
                 at,
                 choice,
                 fields,
+                offer,
             } => {
-                let input = Mutation::agent(room.clone(), *at, choice.clone(), fields.clone())?;
+                let room = room.clone();
+                let (choice, fields) = (choice.clone(), fields.clone());
+                let input = Mutation::agent(room, *at, choice, fields, offer.clone())?;
                 Some(input.id)
             }
             _ => None,
@@ -235,6 +272,9 @@ pub struct Event {
     pub request: Mutation,
     pub decision: Option<Decision>,
     pub digest: String,
+    /// When it was, for a program that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
 }
 
 #[derive(Debug, Serialize)]
@@ -306,12 +346,14 @@ struct Proposal {
     author: Actor,
     label: String,
     detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    filled: Option<String>,
     fields: Vec<Value>,
     choice_hash: String,
     // Point reads and writes live here. Unchanged rows read during scans
     // share their original immutable table with the corresponding snapshot.
     entry: Entry,
-    scans: State,
+    scans: BTreeMap<String, Table>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -324,15 +366,52 @@ struct Stamp {
     proposal: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
+    // Only to read, so it stays out of the record and its digest.
+    #[serde(skip)]
+    note: Note,
+}
+
+/// What somebody saw on the button, and when they pressed it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Note {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    /// What they filled in, in the words of the page. Only a reviewer and
+    /// whoever did it can read that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    filled: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    when: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Snapshot {
+    // With the moment of the decision that made it, if the program asks.
+    #[serde(with = "crate::runtime::state::dated")]
     state: State,
     pending: Vec<Arc<Proposal>>,
     stamp: Option<Stamp>,
     // Which program produced this checkpoint. Zero is the original.
     era: usize,
+    /// A standing that was saved without it offers only what comes later.
+    #[serde(default, skip_serializing_if = "way::Way::is_empty")]
+    way: way::Way,
+}
+
+impl Snapshot {
+    /// The same step at another moment, if there is one.
+    fn at(&self, clock: Option<&Clock>) -> Cow<'_, Self> {
+        if clock.is_none() || self.state.clock.as_ref() == clock {
+            return Cow::Borrowed(self);
+        }
+        Cow::Owned(Self {
+            state: self.state.at(clock.cloned()),
+            pending: self.pending.clone(),
+            stamp: self.stamp.clone(),
+            era: self.era,
+            way: self.way.clone(),
+        })
+    }
 }
 
 /// Where a fork began. Its earlier steps belong to the other room.
@@ -350,6 +429,9 @@ struct Room {
     start: usize,
     /// What happened just before that, to list in a view.
     trail: Vec<Stamp>,
+    /// Steps up to this one come from what an earlier version saved. That left
+    /// out what stood with their buttons.
+    untold: usize,
     from: Option<Origin>,
 }
 
@@ -359,6 +441,7 @@ impl Room {
             frames: vec![Arc::new(first)],
             start: 0,
             trail: vec![],
+            untold: 0,
             from: None,
         }
     }
@@ -396,18 +479,24 @@ impl Room {
             frames: self.frames[..=at - self.start].to_vec(),
             start: self.start,
             trail: self.trail.clone(),
+            untold: self.untold,
             from: self.from.clone(),
         })
     }
 }
 
 pub struct App {
-    program: Program,
+    program: Arc<Program>,
     grants: Names,
     seed: State,
     pub fingerprint: String,
     // Set while rehearsing a change, to learn which rules the history reached.
     trace: Option<Trace>,
+    /// What to take for now where nobody is there to ask. People who use an
+    /// app always have a moment of their own.
+    moment: Option<Clock>,
+    /// Two of the same program can have them together.
+    pages: Arc<pages::Pages>,
 }
 
 /// Trusted deployment data. Participant credentials are always separate.
@@ -428,6 +517,32 @@ pub struct Image {
 
 impl Image {
     pub fn compile(&self) -> Result<App> {
+        // It can be one that somebody saved before there were limits.
+        self.compiled(false)
+    }
+
+    /// As a new program, whose drills have to keep within the limits.
+    pub fn checked(&self) -> Result<App> {
+        self.compiled(true)
+    }
+
+    /// Only the program. A report comes from somebody else, so none of its
+    /// drills run, and the page it starts with isn't drawn either.
+    fn still(&self) -> Result<App> {
+        let program = self.program()?;
+        let mut seed = program.seed(&self.seed)?;
+        seed.limited = true;
+        App::still(program, seed, self.grants.clone())
+    }
+
+    fn compiled(&self, limited: bool) -> Result<App> {
+        let program = self.program()?;
+        let own = self.drill_seed.as_deref();
+        let who = self.tenant.as_ref();
+        Ok(App::drilled(program, self.grants.clone(), &self.seed, own, who, limited)?.0)
+    }
+
+    fn program(&self) -> Result<Program> {
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_IMAGE,
             "Session source and seed exceed 2 MiB"
@@ -448,9 +563,7 @@ impl Image {
             self.grants.is_subset(&program.grants()),
             "Unknown session capability"
         );
-        let own = self.drill_seed.as_deref();
-        let who = self.tenant.as_ref();
-        Ok(App::checked(program, self.grants.clone(), &self.seed, own, who)?.0)
+        Ok(program)
     }
 }
 
@@ -462,11 +575,7 @@ pub fn code(value: &impl Serialize) -> Result<String> {
 
 pub fn parse_request(body: &[u8]) -> std::result::Result<Request, Reply> {
     if body.len() > MAX_REQUEST {
-        return Err(Reply::error(
-            413,
-            "too_large",
-            "A session request can use at most 16 KiB.",
-        ));
+        return Err(Reply::error(413, "too_large", TOO_LONG));
     }
     serde_json::from_slice(body).map_err(|error| {
         Reply::error(
@@ -479,25 +588,80 @@ pub fn parse_request(body: &[u8]) -> std::result::Result<Request, Reply> {
 
 impl App {
     pub fn into_player(self) -> Result<crate::play::Player> {
-        crate::play::Player::new(self.program, self.seed, self.grants)
+        let program = Arc::into_inner(self.program).context("This app is still in use.")?;
+        crate::play::Player::new(program, self.seed, self.grants)
     }
-    pub fn new(program: Program, seed: State, grants: Names) -> Result<Self> {
+    pub fn new(program: impl Into<Arc<Program>>, seed: State, grants: Names) -> Result<Self> {
+        let app = Self::still(program, seed, grants)?;
+        let when = match app.seed.values().all(|rows| rows.is_empty()) {
+            true => "without any rows",
+            false => "with the rows it starts with",
+        };
+        app.welcomes(&app.seed, when)?;
+        Ok(app)
+    }
+
+    fn still(program: impl Into<Arc<Program>>, seed: State, grants: Names) -> Result<Self> {
+        let program = program.into();
         ensure!(
             program.screen.is_some(),
             "Add a screen to serve this workspace"
         );
-        let fingerprint = digest(&(FORMAT, &program, &seed, &grants))?;
-        let app = Self {
+        let fingerprint = digest(&(FORMAT, &*program, &seed, &grants))?;
+        Ok(Self {
             program,
             seed,
             grants,
             fingerprint,
             trace: None,
-        };
-        for role in [Role::Reviewer, Role::Agent, Role::Observer] {
-            app.screen(&app.seed, role, false)?;
+            moment: None,
+            pages: Arc::default(),
+        })
+    }
+
+    /// Whether everybody's page opens on these rows, on a day like any other.
+    fn welcomes(&self, rows: &State, when: &str) -> Result<()> {
+        let clock = self.program.uses_clock.then(Clock::fixed);
+        let rows = rows.at(clock);
+        let pages = [
+            (Role::Reviewer, "The page"),
+            (Role::Agent, "The page of an agent"),
+            (Role::Observer, "The page of an observer"),
+        ];
+        for (role, page) in pages {
+            self.try_page(&rows, role).map_err(|error| {
+                let what = format!("{page} fails {when}");
+                #[cfg(feature = "native")]
+                return self.explained(error, what, &rows);
+                #[cfg(not(feature = "native"))]
+                error.context(what)
+            })?;
         }
-        Ok(app)
+        Ok(())
+    }
+
+    /// The moment that this program gets to see, out of what its host said.
+    fn when(&self, clock: Option<&Clock>) -> Result<Option<Clock>> {
+        if !self.program.uses_clock {
+            return Ok(None);
+        }
+        let clock = clock.or(self.moment.as_ref());
+        clock.cloned().map(Some).ok_or_else(|| {
+            problem(
+                500,
+                "no_clock",
+                "This app asks for the date, and its host did not say what it is.",
+            )
+        })
+    }
+
+    fn dated<'a>(&self, state: &'a State) -> Cow<'a, State> {
+        match &self.moment {
+            Some(clock) if state.clock.is_none() && self.program.uses_clock => {
+                Cow::Owned(state.at(Some(clock.clone())))
+            }
+            _ => Cow::Borrowed(state),
+        }
     }
 
     /// Run every drill, on `drill_seed` if the session starts with other rows.
@@ -509,7 +673,19 @@ impl App {
         drill_seed: Option<&str>,
         customer: Option<&Tenant>,
     ) -> Result<(Self, Vec<String>)> {
-        let rows = program.seed(drill_seed.unwrap_or(seed))?;
+        Self::drilled(program, grants, seed, drill_seed, customer, true)
+    }
+
+    fn drilled(
+        program: Program,
+        grants: Names,
+        seed: &str,
+        drill_seed: Option<&str>,
+        customer: Option<&Tenant>,
+        limited: bool,
+    ) -> Result<(Self, Vec<String>)> {
+        let mut rows = program.seed(drill_seed.unwrap_or(seed))?;
+        rows.limited = limited;
         let app = Self::new(program, rows, grants)?;
         let drills = match customer {
             None => app.scenarios()?,
@@ -526,36 +702,30 @@ impl App {
         if drill_seed.is_none() {
             return Ok((app, drills));
         }
-        let rows = app
+        let mut rows = app
             .program
             .seed(seed)
             .context("The session's own starting rows do not fit the app")?;
+        rows.limited = limited;
         Ok((Self::new(app.program, rows, app.grants)?, drills))
     }
 
     /// Whether these rows fit the tables and the page opens on them.
     pub fn fits(&self, seed: &str) -> Result<()> {
-        let rows = self.program.seed(seed)?;
-        for role in [Role::Reviewer, Role::Agent, Role::Observer] {
-            self.screen(&rows, role, false)?;
-        }
-        Ok(())
-    }
-
-    fn screen(&self, state: &State, role: Role, paint: bool) -> Result<Projection> {
-        self.program.project_target(
-            state,
-            &self.grants,
-            role.channel(),
-            paint,
-            false,
-            self.trace.as_ref(),
-        )
+        let mut rows = self.program.seed(seed)?;
+        rows.limited = true;
+        self.welcomes(&rows, "with these rows")
     }
 
     fn simulate(&self, state: &State, version: i64, call: Call) -> Result<Execution> {
-        self.program
-            .simulate(state, version, call, &self.grants, &[], self.trace.as_ref())
+        self.program.simulate(
+            &self.dated(state),
+            version,
+            call,
+            &self.grants,
+            &[],
+            self.trace.as_ref(),
+        )
     }
 }
 
@@ -585,8 +755,16 @@ pub struct Journal {
     refusals: Vec<refusals::Refusal>,
     // The last attempt a rule turned away. A host that keeps them takes it.
     refused: Option<refusals::Refusal>,
+    /// What the latest decision says to whoever made it, for as long as it is
+    /// the latest. They can ask again after a lost reply.
+    said: Vec<String>,
     /// The session has it already.
     known: bool,
+    /// When the next request is. Its host says so each time.
+    moment: Option<Clock>,
+    /// Whether a new decision may take only so much memory. Not for the drills
+    /// of a session that was saved.
+    limited: bool,
 }
 
 impl Journal {
@@ -599,6 +777,7 @@ impl Journal {
             pending: vec![],
             stamp: None,
             era: 0,
+            way: way::Way::default(),
         };
         Self {
             rooms: BTreeMap::from([(main_room(), Room::new(initial))]),
@@ -624,11 +803,20 @@ impl Journal {
             tip: None,
             refusals: Vec::new(),
             refused: None,
+            said: vec![],
             known: false,
+            moment: None,
+            limited: true,
         }
     }
     pub fn len(&self) -> usize {
         self.dropped + self.events.len()
+    }
+    /// Say when the next request is. A host that forgets gets an error from a
+    /// program that asks, and never the moment of an earlier request.
+    pub fn at(&mut self, clock: Option<Clock>) -> &mut Self {
+        self.moment = clock;
+        self
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0

@@ -1,0 +1,26 @@
+app Lend
+
+enum Size { Small, VeryLarge, Odd "Fits in no box" }
+
+table friends { id: Int, name: Text }
+table things { id: Int, name: Text }
+
+pub(web) spark lend(thing: Int, friend: Int, size: Size, note: Text):
+    needs things.write
+    things.delete(thing)
+    say "Box: {size}"
+
+pub(web) spark lose(thing: Int):
+    needs things.write
+    things.delete(thing)
+
+page "Lend":
+    needs things.read, friends.read
+    title "Things to lend"
+    for thing in things:
+        button "Lost" detail thing.name -> lose(thing.id)
+        form "Lend {thing.name}" -> lend:
+            bind thing = thing.id
+            field friend "Who" from friends show name
+            field size "Box" default Size.Small
+            field note "Until when?"

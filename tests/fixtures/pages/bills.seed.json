@@ -1,0 +1,64 @@
+{
+  "bills": [
+    {
+      "id": 1,
+      "name": "Rent",
+      "paid": true
+    },
+    {
+      "id": 2,
+      "name": "Water",
+      "paid": true
+    },
+    {
+      "id": 3,
+      "name": "Phone",
+      "paid": true
+    },
+    {
+      "id": 4,
+      "name": "Paint",
+      "paid": true
+    },
+    {
+      "id": 5,
+      "name": "Bread",
+      "paid": true
+    },
+    {
+      "id": 6,
+      "name": "Wood",
+      "paid": true
+    },
+    {
+      "id": 7,
+      "name": "Rope",
+      "paid": true
+    },
+    {
+      "id": 8,
+      "name": "Glass",
+      "paid": true
+    },
+    {
+      "id": 9,
+      "name": "Sand",
+      "paid": true
+    },
+    {
+      "id": 10,
+      "name": "Nails",
+      "paid": true
+    },
+    {
+      "id": 11,
+      "name": "Paper",
+      "paid": true
+    },
+    {
+      "id": 12,
+      "name": "Gas",
+      "paid": false
+    }
+  ]
+}

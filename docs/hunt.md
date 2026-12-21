@@ -5,7 +5,7 @@ A replay only covers what already happened. `hunt` looks for something that hasn
 ## Look at one version
 
 ```sh
-frag --app examples/tab/tab.shr hunt
+frag hunt examples/tab/tab.shr
 ```
 
 ```text
@@ -26,13 +26,13 @@ A mistake is something the app ran into by itself, such as a division by zero. A
 
 Run it after a fix. The same mistake often happens some other way too, and [a report](desktop.md#try-a-fix) only covers the way one person found.
 
-To begin with the rows that people have now, use `frag --app live.sqlite hunt`. The file is only read.
+To begin with the rows that people have now, use `frag hunt live.sqlite`, or name the data folder of a packaged app. The file is only read. Do this in an app with many forms. A run from the seed only gets about three decisions deep there, and some mistakes need a full page. It says how deep it got.
 
-It exits with status 1 if it comes across a mistake in the version from `--app`. A comparison stops at the first changed outcome, so it can miss one. Run the new version by itself as well. With one version, the status is also 1 if the page offered nothing to try.
+It exits with status 1 if it comes across a mistake in the version that it looks at, which is the one in `--app` if there are two. A comparison stops at the first changed outcome, so it can miss one. Run the new version by itself as well. With one version, the status is also 1 if the page offered nothing to try. `found` in its JSON is true for a mistake, and for a case where two versions differ.
 
 ## Find a case where two versions differ
 
-Name the older version after `hunt`. It makes the same decisions on both until they disagree.
+Name the new version in `--app` and the older one after `hunt`. It makes the same decisions on both until they disagree.
 
 ```sh
 frag --app v2/refunds.shr hunt refunds.shr
@@ -62,7 +62,7 @@ A button can keep its label and do something else, such as take off $50 instead 
 frag --app v2/refunds.shr hunt live.sqlite
 ```
 
-This begins with the rows the session holds now. The file is only read, so the host can keep running. Use it when an `upgrade` report says that its history never tried the new code. There is no drill to paste for a case like this, because drills start from the app's own rows.
+This begins with the rows the session holds now. The file is only read, so the host can keep running. Use it when an `upgrade` report says that its history never tried the new code. There is no drill to paste for a case like this, because drills start from the app's own rows. If the tables changed since, add the same `--after`, `--fill` and `--drop` as for [the release](desktop.md#when-the-tables-change).
 
 ### Check one customer's version
 
@@ -81,13 +81,14 @@ To see how a customer differs from the standard app, start with their file: `fra
 - It goes deep on the actions that changed, then across the whole app, then on drafts that wait for approval. One version has no changes, so it starts with the whole app. Last, it tries many more values everywhere. It finds a limit on the fourth use of a coupon by using the coupon four times.
 - On a long page it starts with the rows that the changed code points at, then takes a different sample of the rest at every step.
 - If no changed outcome turns up, it supposes that one row holds a different value, such as a ticket with exactly 10 customers. The report says which value it changed. Check that it can happen.
+- Time stands still. It is 9:00 on 1 January 2026, or the moment of the last decision in a session. Put `SHRAPNEL_NOW=2026-12-24` in front of the command for another day. It tries dates close to that, and those in the code and the rows. It never lets a day go by, so a path with steps on two days needs [a drill](syntax.md#drills) of your own.
 - It removes steps that don't matter. It prints a drill only after running it on both versions. It never writes one that expects a mistake. If your app already has a drill that the old version fails in the same place, it names that one. If it has no drill for you, it says why.
 
 A changed outcome stops the search. If there isn't one, you get the closest thing it saw. That can be a button that is gone, a different number, a rule that stops what used to be a mistake, other text on the page or a different refusal message.
 
 ## When it finds nothing
 
-That isn't proof. The report says how much it tried, whether it stopped at a limit and which changed lines it never reached. A guard the search can't reach is often one that the page already makes impossible.
+That isn't proof. The report says how much it tried, how many decisions in a row, whether it stopped at a limit and which changed lines it never reached. A guard the search can't reach is often one that the page already makes impossible.
 
 It stops after 30 seconds, 40,000 tries or 6 steps in a row. Raise those with `--seconds 300`, `--tries 400000` or `--steps 10`. Time is usually what runs out on a page with a thousand rows or more.
 

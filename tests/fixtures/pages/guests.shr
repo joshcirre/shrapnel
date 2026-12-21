@@ -1,0 +1,60 @@
+// Phone numbers as people write them, a row that moves to another table, words
+// of the app's own, an action that is too much at once, and bars in a grid.
+app Rooms
+
+table bookings { id: Int, name: Text, phone: Text, paid: Int = 123450 }
+table gone { id: Int, name: Text }
+
+pub(web) spark book(name: Text, phone: Text):
+    needs bookings.write
+    bookings.insert(name: name, phone: phone)
+    say "{name} has a room."
+
+pub(web) spark walk_in(name: Text):
+    needs bookings.write
+    bookings.insert(name: name, phone: "None")
+
+pub(web) spark cancel(id: Int):
+    needs bookings.write, gone.write
+    let booking = bookings.get(id)
+    gone.insert(name: booking.name)
+    bookings.delete(id)
+
+pub(web) spark plan():
+    needs bookings.read
+    var days = 0
+    for day in 0 to 9007199254740991:
+        days = days + 1
+
+pub(web) spark letters():
+    needs gone.write
+    var all = ["Dear guest,"]
+    for n in 1 to 40:
+        all = all + all
+    gone.insert(name: join(all, " "))
+
+page "Rooms":
+    needs bookings.read, gone.read
+    title "Rooms"
+    form "Book" -> book:
+        field name "Name"
+        field phone "Phone"
+    button "Plan" detail "every day" -> plan()
+    button "Write" detail "to everybody" -> letters()
+    grid:
+        bar "Money in" from 0 to 479000 of 500000 decimals 2 unit "€"
+        bar "Money out" from 0 to 279000 of 500000 decimals 2 unit "€" tone danger
+        bar "What is left of it" from 279000 to 479000 of 500000 decimals 2 unit "€"
+    bar "Rooms" from 0 to bookings.count() of 20
+    search "Find a booking":
+        for booking in bookings by id:
+            panel:
+                heading booking.name
+                text booking.phone
+                fact "Paid" "€ {decimal(booking.paid, 2)}"
+                button "Cancel this booking" detail booking.name confirm "{booking.name} won't come?" tone danger -> cancel(booking.id)
+        for guest in gone by id desc:
+            panel:
+                heading "Gone: {guest.name}"
+    form "Let in" -> walk_in:
+        field name "Who walks in"

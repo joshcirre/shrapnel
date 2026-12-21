@@ -1,5 +1,6 @@
 //! What failed on one machine fails the same way on another, with fewer rows
 //! and without people's words.
+mod support;
 use serde_json::{Value, json};
 use shrapnel::{
     language::compile,
@@ -11,6 +12,11 @@ use shrapnel::{
     },
 };
 use std::time::{Duration, Instant};
+use support::{
+    Desk, frag, frag_at,
+    lending::{LoanDesk, changed, own},
+    text,
+};
 
 const TAB: &str = include_str!("../examples/tab/tab.shr");
 const SHARE: &str = "    return dollars / people\n";
@@ -666,17 +672,45 @@ fn an_error_that_quotes_a_row_does_not_carry_it_out() {
 }
 
 #[test]
-fn a_page_with_the_same_button_twice_is_a_mistake_in_the_app() {
-    let mut session = Session::new(debts(&[("settle(p.id)", "settle(p.owes)")]));
+fn a_page_with_two_forms_that_can_send_the_same_is_a_mistake_in_the_app() {
+    let mut session = Session::new(debts(&[
+        (
+            "page \"Debts\":\n",
+            "pub(web) spark pay(id: Int, dollars: Int):\n    needs people.write\n    people.update(id, owes: dollars)\n\npage \"Debts\":\n",
+        ),
+        (
+            "        button \"Settle {p.name}\" -> settle(p.id)\n",
+            "        form \"Settle {p.name}\" -> pay:\n            bind id = p.owes\n            field dollars \"Dollars\"\n",
+        ),
+    ]));
     session.choose("borrow", json!({"name":"Ana","dollars":5}));
     let body = session.fails("borrow", json!({"name":"Ben","dollars":5}));
     assert_eq!(body["code"], "app_fault", "{body}");
-    let report = read(&session.report(1));
+    // It names both forms, and their names stay on this computer.
+    let error = body["error"].as_str().unwrap();
+    let both =
+        "same decision for pay: “Settle Ana” and “Settle Ben”. People can send anything in a field";
+    assert!(error.contains(both), "{error}");
+    let report = session.report(1);
+    assert!(!report.to_string().contains("Ben"), "{report}");
+    let report = read(&report);
     let again = report.repeat().unwrap();
     let error = again["error"].as_str().unwrap();
-    assert!(error.contains("same decision for settle"), "{error}");
+    assert!(error.contains("same decision for pay"), "{error}");
     let fixed = report.with(&debts(&[]), &Plan::default()).unwrap();
     assert_eq!(fixed["result"], "works");
+
+    // A session that was told less about it still checks out.
+    let path = session.path.clone();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let short = "Two choices offer the same decision for pay. Bind different arguments.";
+    let edited = db.execute(
+        "UPDATE refusals SET refusal=json_set(refusal,'$.reason',?1)",
+        [short],
+    );
+    assert_eq!(edited.unwrap(), 1);
+    drop(db);
+    Database::verify(&path).unwrap();
 }
 
 #[test]
@@ -740,6 +774,31 @@ fn a_report_keeps_enough_of_a_long_table_to_judge_a_fix() {
         with("if n.size > 0 and 100 / n.size > 50:")["result"],
         "works"
     );
+}
+
+/// A short row takes hundreds of times its size in the file once it is read.
+#[test]
+fn a_report_with_more_in_it_than_one_can_have_is_not_read() {
+    let mut session = nobody_home();
+    session.fails("Split Corner Café 7", json!({}));
+    let report = session.report(1);
+    for (key, part, fine, many) in [
+        ("place", json!({}), 95_000, 100_000),
+        ("values", json!([]), 390_000, 400_000),
+    ] {
+        let with = |count: usize| {
+            let mut report = report.clone();
+            let parts = vec![part.clone(); count];
+            report[key] = match key {
+                "values" => json!({"parts":parts}),
+                _ => json!(parts),
+            };
+            Report::read(report.to_string().as_bytes())
+        };
+        with(fine).unwrap();
+        let error = with(many).err().unwrap().to_string();
+        assert!(error.contains("more rows and lists"), "{key} {error}");
+    }
 }
 
 #[test]
@@ -816,6 +875,85 @@ fn an_attempt_that_no_longer_checks_out_does_not_lock_people_out() {
     session.reopen();
     assert_eq!(session.view()["refused"][0]["label"], "Split Corner Café 7");
     session.choose("Tomás is back", json!({}));
+}
+
+#[test]
+fn a_report_names_the_line_after_a_loop_with_a_condition_and_in_a_tab() {
+    const LIST: &str = r#"app List
+
+table items { id: Int, n: Int }
+
+pub(web) spark within():
+    needs items.write
+    for a in items where a.n > 0 by n:
+        let half = 6 / (a.n - 1)
+        items.update(a.id, n: half)
+
+pub(web) spark after():
+    needs items.write
+    for a in items where a.n > 0:
+        items.update(a.id, n: 2)
+        items.update(a.id, n: 1)
+    items.insert(n: 1 / (items.count() - 2))
+
+pub(web) spark page():
+    needs items.write
+    items.insert(n: 9)
+
+page "List":
+    needs items.read
+    tabs:
+        tab "One":
+            text "a"
+            for a in items where a.n > 0:
+                text "{1 / (a.n - 9)}"
+    button "Page" -> page()
+"#;
+    let page = LIST.replace(
+        "-> page()",
+        "-> page()\n    button \"W\" -> within()\n    button \"A\" -> after()",
+    );
+    let seed = r#"{"items":[{"id":1,"n":1},{"id":2,"n":3}]}"#;
+    let mut session = Session::new(image(&page, seed));
+    for (number, (action, code)) in [
+        ("within", "let half = 6 / (a.n - 1)"),
+        ("after", "items.insert(n: 1 / (items.count() - 2))"),
+        ("page", "text \"{1 / (a.n - 9)}\""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        session.fails(action, json!({}));
+        assert_eq!(session.report(number + 1)["place"][0]["code"], code);
+    }
+}
+
+#[test]
+fn an_attempt_that_had_too_much_to_do_once_can_go_through_now() {
+    let mut session = nobody_home();
+    session.fails("add", json!({"what":"Tea","dollars":0}));
+    let before = Database::verify(&session.path).unwrap();
+    let edits = [
+        ("\"dollars\":0", "\"dollars\":5"),
+        ("Enter at least one dollar.", "Instruction budget exhausted"),
+        ("invalid_choice", "app_fault"),
+    ];
+    for (old, new) in edits {
+        let db = rusqlite::Connection::open(&session.path).unwrap();
+        let query = "UPDATE refusals SET refusal=replace(refusal,?1,?2) WHERE instr(refusal,?1)";
+        assert_eq!(db.execute(query, [old, new]).unwrap(), 1, "{old}");
+    }
+    assert_eq!(Database::verify(&session.path).unwrap(), before);
+    session.reopen();
+    let refused = &session.view()["refused"][0];
+    assert_eq!(refused["reason"], "Instruction budget exhausted");
+    let report = Database::report(&session.path, 1, false);
+    assert_eq!(
+        format!("{:#}", report.err().unwrap()),
+        "This had too much to do in an earlier version of Frag. This version gets further with it."
+    );
+    session.choose("add", json!({"what":"Tea","dollars":5}));
+    Database::verify(&session.path).unwrap();
 }
 
 /// A shop where the button on a thing says what it costs.
@@ -1280,6 +1418,71 @@ fn a_column_of_another_type_needs_an_answer_that_later_releases_keep() {
     }
 }
 
+/// A gym whose members have these columns, which can all be empty. A new
+/// member gets 1 March in each.
+fn empties(columns: &[&str]) -> Image {
+    let list = |each: &dyn Fn(&&str) -> String| columns.iter().map(each).collect::<String>();
+    let fields = list(&|name| format!(", {name}: Date?"));
+    let given = list(&|name| format!(", {name}: 2026-03-01"));
+    let shown = list(&|name| {
+        format!(
+            "        if m.{name} == none:\n            text \"no {name}\"\n        else:\n            text \"{name} {{m.{name}}}\"\n"
+        )
+    });
+    let source = format!(
+        r#"app Gym
+
+table members {{ id: Int, name: Text{fields} }}
+
+pub(web) spark join(name: Text):
+    needs members.write
+    members.insert(name: name{given})
+
+page "Gym":
+    needs members.read
+    form "Join" -> join {{ field name "Name" }}
+    for m in members:
+        text m.name
+{shown}"#
+    );
+    image(&source, r#"{"members":[]}"#)
+}
+
+#[test]
+fn an_update_fills_a_new_column_that_can_be_empty_by_itself() {
+    let renamed = || members(&[("back", Fill::Copy("due".into()))], &["due"]);
+    let line = line(vec![
+        (empties(&[]), Plan::default()),
+        (empties(&["due"]), Plan::default()),
+        (empties(&["back"]), renamed()),
+        (empties(&["back", "seen"]), Plan::default()),
+    ]);
+    let path = |steps: &[usize]| {
+        let steps: Vec<_> = steps.iter().map(|step| &line[*step]).collect();
+        let (rows, why) = gone_through(&steps);
+        assert_eq!(why, Vec::<String>::new());
+        rows
+    };
+    for steps in [&[0, 3][..], &[0, 1, 3], &[0, 2, 3], &[0, 1, 2, 3]] {
+        assert_eq!(
+            path(steps),
+            ["Zoe Quill", "no back", "no seen"],
+            "{steps:?}"
+        );
+    }
+    for steps in [&[1, 3][..], &[1, 2, 3]] {
+        assert_eq!(path(steps), ["Zoe Quill", "back 2026-03-01", "no seen"]);
+    }
+    // A column that only got another name still needs its maker's answer.
+    let unsaid = Plan {
+        earlier: line[2].1.earlier.clone(),
+        ..Plan::default()
+    };
+    let error = unsaid.covers(&line[2].0.compile().unwrap()).unwrap_err();
+    let hint = "--drop members.due --fill members.back=@due";
+    assert!(format!("{error:#}").contains(hint), "{error:#}");
+}
+
 #[test]
 fn a_table_that_comes_back_has_none_of_its_old_rows() {
     let gym = |head: &str, body: &str, needs: &str, seed: &str| {
@@ -1376,6 +1579,66 @@ fn a_fix_that_does_nothing_says_so_and_finishes_nothing() {
 }
 
 #[test]
+fn an_answer_is_all_that_a_question_does() {
+    let app = |rest: &str, lines: &str| {
+        image(
+            &format!(
+                r#"app Shares
+
+table log {{ id: Int, euros: Int }}
+
+pub(web) spark share(euros: Int, people: Int):
+    needs log.{rest}
+{lines}
+
+page "Shares":
+    needs log.read
+    form "Share" -> share:
+        field euros "Euros"
+        field people "People"
+"#
+            ),
+            r#"{"log":[]}"#,
+        )
+    };
+    let each = "say \"{euros / people} each.\"";
+    let some = format!("    if people > 0:\n        {each}\n    else:\n        say \"Nobody.\"");
+    let keeps = |line: &str| format!("{line}\n        log.insert(euros: euros)");
+    // With something to save, saying that nobody is there saves nothing.
+    for (rest, was, now, result) in [
+        ("read", format!("    {each}"), some.clone(), "works"),
+        (
+            "read",
+            format!("    {each}"),
+            some.replace("else:", "if people > 9:"),
+            "nothing",
+        ),
+        (
+            "write",
+            keeps(&format!("    if true:\n        {each}")),
+            some.replace(each, &keeps(each)),
+            "nothing",
+        ),
+    ] {
+        let mut session = Session::new(app(rest, &was));
+        session.fails("Share", json!({"euros":30,"people":0}));
+        let fixed = app(rest, &now);
+        let now = read(&session.report(1))
+            .with(&fixed, &Plan::default())
+            .unwrap();
+        assert_eq!(now["result"], result, "{now}");
+        Database::bring_up(&session.path, &fixed, &Plan::default(), 2, None).unwrap();
+        session.reopen();
+        let view = session.view();
+        assert_eq!(
+            view.get("unfinished").is_some(),
+            result == "works",
+            "{view}"
+        );
+    }
+}
+
+#[test]
 fn an_offer_says_what_somebody_entered_since() {
     let mut session = Session::new(clients(&[("rate", 50)], ""));
     session.choose("add", json!({"name":"Ana"}));
@@ -1403,80 +1666,79 @@ fn an_offer_says_what_somebody_entered_since() {
     assert!(session.view().get("unfinished").is_none());
 }
 
+const TILL: &str = r#"app Till
+
+table sales { id: Int, what: Text, on: Date, each: Int }
+
+pub(web) spark sell(what: Text, people: Int):
+    needs sales.write
+    require people < 10 else "At most 9 people."
+    sales.insert(what: what, on: today(), each: 100 / people)
+
+page "Till":
+    needs sales.read
+    for s in sales:
+        text "{s.what} {s.each}"
+    form "Sell" -> sell:
+        field what "What"
+        field people "People"
+"#;
+
 #[test]
-fn skipping_releases_ends_where_opening_each_of_them_does() {
-    // A small generator, so that a failure comes back with the same seed.
-    let mut seed = 7_u64;
-    let mut dice = |sides: usize| {
-        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        (seed >> 33) as usize % sides
+fn an_offer_is_about_something_recent_and_a_rule_only_about_the_last_thing() {
+    let fixed = edit(TILL, "100 / people)", "100 / max(people, 1))");
+    let fixed = edit(
+        &fixed,
+        "people < 10 else \"At most 9",
+        "people < 100 else \"At most 99",
+    );
+    let tea = |people: u64| json!({"what":"Tea","people":people});
+    // What they did from the first of March on, and when they open the next version.
+    let after = |tries: &dyn Fn(&mut Desk), day: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, file) = (dir.path().join("till.shr"), dir.path().join("till.sqlite"));
+        std::fs::write(&app, TILL).unwrap();
+        tries(&mut Desk::new(&file, &app, "2026-03-01T09:00:00"));
+        let moved =
+            Database::bring_up(&file, &image(&fixed, "{}"), &Plan::default(), 2, None).unwrap();
+        assert!(matches!(moved, Moved::Updated));
+        let mut desk = Desk::again(&file, &format!("{day}T09:00:00"));
+        let view = desk.view();
+        let offers = view["unfinished"].as_array().cloned().unwrap_or_default();
+        let offers = offers
+            .iter()
+            .map(|it| it["fields"]["people"].as_u64().unwrap());
+        offers.collect::<Vec<_>>()
     };
-    let names = ["a", "b", "c", "d"];
-    for round in 0..20 {
-        let mut columns: Vec<(&str, i64)> = vec![("a", 1), ("b", 2)];
-        let mut releases = vec![(clients(&columns, ""), Plan::default())];
-        for release in 1..6_i64 {
-            let was: Vec<_> = columns.iter().map(|(name, _)| *name).collect();
-            let mut fills = vec![];
-            // Keep each column, rename it or leave it behind, then add others.
-            let mut next: Vec<(&str, i64)> = vec![];
-            for (name, value) in &columns {
-                let free: Vec<_> = names
-                    .iter()
-                    .filter(|new| !was.contains(new) && next.iter().all(|(n, _)| n != *new))
-                    .collect();
-                match dice(4) {
-                    0 if !free.is_empty() => {
-                        let new = free[dice(free.len())];
-                        fills.push((*new, format!("@{name}")));
-                        next.push((new, *value));
-                    }
-                    1 => {}
-                    _ => next.push((name, *value)),
-                }
-            }
-            for name in names {
-                if !was.contains(&name) && next.iter().all(|(n, _)| *n != name) && dice(3) == 0 {
-                    fills.push((name, (release * 10).to_string()));
-                    next.push((name, release * 100));
-                }
-            }
-            let gone: Vec<_> = was
-                .iter()
-                .copied()
-                .filter(|name| next.iter().all(|(n, _)| n != name))
-                .collect();
-            let fills: Vec<_> = fills.iter().map(|(n, v)| (*n, v.as_str())).collect();
-            columns = next;
-            // Two releases with the same program are the same release.
-            let page = format!("    text \"Release {release}\"\n");
-            releases.push((clients(&columns, &page), answers(&fills, &gone)));
-        }
-        let line = line(releases);
-        let last = line.len() - 1;
-        for from in 0..last {
-            let end = |stops: Vec<usize>| {
-                let mut session = Session::new(line[from].0.clone());
-                session.choose("add", json!({"name":"Ana"}));
-                for (n, stop) in stops.into_iter().enumerate() {
-                    let (image, plan) = &line[stop];
-                    let moved = Database::bring_up(&session.path, image, plan, n as u64 + 1, None);
-                    assert!(
-                        matches!(moved.unwrap(), Moved::Updated),
-                        "{round}: {from} to {stop}"
-                    );
-                }
-                session.reopen();
-                session.view()["elements"].clone()
-            };
-            let each = end((from + 1..=last).collect());
-            assert_eq!(end(vec![last]), each, "{round}: {from}");
-            let stop = from + 1 + dice(last - from);
-            if stop < last {
-                assert_eq!(end(vec![stop, last]), each, "{round}: {from}, {stop}");
-            }
-        }
-    }
+    let fails = |desk: &mut Desk| desk.refuses("Sell", tea(0), "Division by zero");
+    let refused = |desk: &mut Desk, people| desk.refuses("Sell", tea(people), "At most 9");
+    let sells = |desk: &mut Desk| drop(desk.does("Sell", tea(4)));
+
+    assert_eq!(after(&fails, "2026-03-31"), [0]);
+    assert_eq!(after(&fails, "2026-04-01"), [0; 0], "that was a month ago");
+    assert_eq!(after(&|desk| refused(desk, 50), "2026-03-02"), [50]);
+    assert_eq!(after(&|desk| refused(desk, 50), "2026-05-02"), [0; 0]);
+    let went_on = |desk: &mut Desk| {
+        fails(desk);
+        refused(desk, 50);
+        sells(desk);
+    };
+    assert_eq!(
+        after(&went_on, "2026-03-02"),
+        [0],
+        "only the mistake is left"
+    );
+    let tried_more = |desk: &mut Desk| {
+        refused(desk, 50);
+        refused(desk, 60);
+    };
+    assert_eq!(after(&tried_more, "2026-03-02"), [60]);
+    let others = |desk: &mut Desk| {
+        refused(desk, 50);
+        let body = desk.offer("Sell", tea(4));
+        assert_eq!(desk.ask("Bo", Role::Reviewer, &body).status, 200);
+    };
+    assert_eq!(after(&others, "2026-03-02"), [50], "somebody else went on");
 }
 
 const REVIEW: &str = r#"app Review
@@ -1650,6 +1912,173 @@ fn a_verdict_says_what_the_report_could_not_show() {
     Session::new(report.session(None, &Plan::default()).unwrap());
 }
 
+/// Whoever is first takes a turn. The page lists them by name.
+const TURNS: &str = r#"app Turns
+
+enum Pace { Slow, Fast }
+
+table people { id: Int, name: Text, pace: Pace, weight: Int }
+table turns { id: Int, who: Int, points: Int }
+
+fn points(name: Text, weight: Int) -> Int:
+    return 100 / weight
+
+pub(web) spark add(name: Text, pace: Pace, weight: Int):
+    needs people.write
+    people.insert(name: name, pace: pace, weight: weight)
+
+pub(web) spark next():
+    needs people.read, turns.write
+    var who = 0
+    for p in people:
+        if who == 0:
+            who = p.id
+    let p = people.get(who)
+    turns.insert(who: who, points: points(p.name, p.weight))
+
+page "Turns":
+    needs people.read, turns.read
+    metric "Turns" turns.count()
+    for p in people by name:
+        text "{p.name} {len(p.name)} {p.weight}"
+    form "Add" -> add:
+        field name "Name"
+        field pace "Pace"
+        field weight "Weight"
+    button "Next turn" -> next()
+"#;
+
+#[test]
+fn a_fix_that_goes_by_the_number_length_or_order_of_text_says_so() {
+    let fails = |source: &str, people: &[(&str, i64)]| {
+        let mut session = Session::new(image(source, "{}"));
+        for (name, weight) in people {
+            session.choose("add", json!({"name":name,"pace":"Slow","weight":weight}));
+        }
+        session.fails("Next turn", json!({}));
+        read(&session.report(1))
+    };
+    let two = [("Zoe 7", 0), ("Ana", 5)];
+    let takes = |source: &str, people: &[(&str, i64)], new: &str| {
+        let now = fails(source, people).with(&image(new, "{}"), &Plan::default());
+        now.unwrap()["takes"].clone()
+    };
+    let points = |body: &str| edit(TURNS, "    return 100 / weight\n", body);
+    let rows = |by: &str| {
+        edit(
+            TURNS,
+            "    for p in people:\n",
+            &format!("    for p in people{by}:\n"),
+        )
+    };
+    let guard = "    if weight == 0:\n        return 0\n    return 100 / weight\n";
+    let count =
+        "    let n = number(name)\n    if n == none:\n        return 0\n    return 100 / n\n";
+    let longer = "    if len(name) > 20:\n        return 20\n    return 100 / weight\n";
+    for (new, expected) in [
+        (points(guard), json!([])),
+        (points(count), json!(["number"])),
+        (
+            points("    let on = read_date(name) ?? date(2026, 1, 1)\n    return 100 / day(on)\n"),
+            json!(["date"]),
+        ),
+        (
+            points("    return 100 / len(trim(name))\n"),
+            json!(["length"]),
+        ),
+        (rows(" by name desc"), json!(["order"])),
+        // These have the same order there. Only what people wrote has not.
+        (rows(" by pace, weight desc"), json!([])),
+        (rows(" where p.weight > 0 by name"), json!([])),
+    ] {
+        assert_eq!(takes(TURNS, &two, &new), expected, "{new}");
+    }
+    // It went by the same before, so that is nothing new.
+    let (was, now) = (points(longer), points(&longer.replace("100 / weight", "5")));
+    assert_eq!(takes(&was, &two, &now), json!([]));
+    assert_eq!(takes(TURNS, &two, &now), json!(["length"]));
+
+    let dir = tempfile::tempdir().unwrap();
+    let [fix, saved] = ["fix.shr", "report.json"].map(|name| dir.path().join(name));
+    let by_name = rows(" by name").replace("100 / weight", "len(name)");
+    std::fs::write(&fix, by_name).unwrap();
+    std::fs::write(&saved, json!(fails(TURNS, &two)).to_string()).unwrap();
+    let (ok, said) = frag(&["--app", text(&fix), "reproduce", text(&saved), "--text"]);
+    let note = "It goes by how long a text is and the order of texts. The report has stand-ins for what they wrote, so it can turn out differently there.";
+    assert!(ok && said.as_str().unwrap().contains(note), "{said}");
+}
+
+/// One `require` with an answer for each thing that can be wrong.
+const HALL: &str = r#"app Hall
+
+table seats { id: Int, name: Text }
+
+fn problem(name: Text, day: Int) -> Text:
+    needs seats.read
+    if len(name) > 12:
+        return "Too long."
+    if seats.count() >= 250:
+        return "All {seats.count()} seats are taken."
+    if seats.count(name: name) > 0:
+        return "{upper(trim(name))} has a seat on day {day}."
+    if day == 7:
+        return "We are closed on Sunday."
+    return ""
+
+pub(web) spark book(name: Text, day: Int):
+    needs seats.write
+    require problem(name, day) == "" else problem(name, day)
+    seats.insert(name: name)
+
+page "Hall":
+    needs seats.read
+    metric "Seats" seats.count()
+    form "Book" -> book:
+        field name "Name"
+        field day "Day"
+"#;
+
+#[test]
+fn a_report_about_a_rule_gives_the_answer_they_got() {
+    let seats = |count: i64| {
+        let rows: Vec<_> = (1..=count)
+            .map(|id| json!({"id":id,"name":format!("Guest {id}")}))
+            .collect();
+        image(HALL, &json!({"seats":rows}).to_string())
+    };
+    let refused = |image: Image, name: &str, text: bool| {
+        let mut session = Session::new(image);
+        session.choose("book", json!({"name":" Bo Derek ","day":1}));
+        let body = session.fails("book", json!({"name":name,"day":7}));
+        let report = Database::report(&session.path, 1, text).unwrap();
+        (body["error"].clone(), json!(report))
+    };
+    // Its stand-in is short, so another answer comes first.
+    let (said, report) = refused(seats(3), "Bartholomew Longname", false);
+    assert_eq!(said, "Too long.");
+    assert_eq!(report["needs_text"], json!(["book.name"]));
+    assert!(!read(&report).runs(), "{report}");
+    let (said, report) = refused(seats(3), "Bartholomew Longname", true);
+    let again = read(&report).repeat().unwrap();
+    assert_eq!((&again["error"], &report["error"]), (&said, &said));
+
+    // With fewer rows there would be room, and it is Sunday.
+    let (said, report) = refused(seats(249), "Ana", false);
+    assert_eq!(said, "All 250 seats are taken.");
+    assert_eq!(read(&report).repeat().unwrap()["error"], said);
+    assert!(
+        report.get("left_out").is_none_or(Value::is_null),
+        "{report}"
+    );
+
+    // What it says about the text itself is the same with a stand-in.
+    let (said, report) = refused(seats(3), " Bo Derek ", false);
+    assert_eq!(said, "BO DEREK has a seat on day 7.");
+    let again = read(&report).repeat().unwrap();
+    assert_eq!(again["error"], "TEXT 1 has a seat on day 7.");
+    assert!(!report.to_string().to_lowercase().contains("derek"));
+}
+
 #[test]
 fn a_page_that_left_rows_out_says_so() {
     let lines: Vec<_> = (1..=301)
@@ -1768,4 +2197,316 @@ page "Jobs":
         (&now["result"], &now["changes"][0]["new"]),
         (&json!("works"), &json!(13))
     );
+}
+
+/// Columns and arguments with the names that a report, a row or a clock uses
+/// itself, and a mistake behind every button.
+const DIARY: &str = r#"app Diary
+
+enum Mood { Good, Bad }
+struct Contact { name: Text, phone: Text? }
+
+table notes {
+    id: Int, last: Text?, clock: Text, tags: Vec<Text>, contact: Contact
+    day: Date, at: Time, seen: DateTime?, mood: Mood, size: Int
+}
+
+pub(web) spark write(last: Text?, clock: Text, day: Date, at: Time):
+    needs notes.write
+    let words = split(lower(clock), " ")
+    notes.insert(last: last, clock: trim(clock), tags: words, contact: Contact { name: upper(clock), phone: last }, day: day, at: at, seen: now(), mood: Mood.Good, size: 0)
+
+pub(web) spark share(id: Int, rows: Text, values: Text?):
+    needs notes.write
+    let n = notes.get(id)
+    let first = split(lower(trim(n.clock)), " ")[0]
+    let loud = upper(n.contact.name)
+    let late = n.day + 1
+    let each = 100 / n.size
+    notes.update(id, size: each, last: "{first} {loud} {late} {rows}")
+
+pub(web) spark shape(id: Int, pattern: Text):
+    needs notes.write
+    let n = notes.get(id)
+    notes.update(id, clock: format(n.day, pattern))
+
+pub(web) spark born(id: Int, year: Text):
+    needs notes.write
+    let found = number(year)
+    require found != none else "{year} is not a year."
+    notes.update(id, day: date(found, 13, 1))
+
+pub(web) spark call(id: Int, phone: Text):
+    needs notes.write
+    let found = number(phone)
+    require found != none else "{phone} is not a number."
+    notes.update(found, size: 1)
+
+pub(web) spark pick(id: Int):
+    needs notes.write
+    let n = notes.get(id)
+    notes.update(id, clock: split(n.clock, "-")[2])
+
+page "Diary":
+    needs notes.read
+    form "Write" -> write:
+        field last "Last" optional
+        field clock "Clock"
+        field day "Day"
+        field at "At"
+    search "Find a note":
+        for n in notes where starts_with(lower(n.clock), "a") by clock desc:
+            row:
+                text n.clock
+    tabs:
+        tab "All":
+            for n in notes:
+                form "Share" -> share:
+                    bind id = n.id
+                    field rows "Rows"
+                    field values "Values" optional
+                form "Shape" -> shape:
+                    bind id = n.id
+                    field pattern "Pattern"
+                form "Born" -> born:
+                    bind id = n.id
+                    field year "Year"
+                form "Call" -> call:
+                    bind id = n.id
+                    field phone "Phone"
+                button "Pick" -> pick(n.id)
+"#;
+
+#[test]
+fn no_text_that_somebody_typed_is_in_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = LoanDesk::new(&dir.path().join("diary.sqlite"), own(DIARY));
+    let typed = [
+        "Quokka",
+        "Zebra",
+        "4155550123",
+        "Wombat",
+        "Yy Xylophone",
+        "1987",
+    ];
+    let note = json!({"last":"Quokka 4155550123","clock":" Zebra-4155550123 Wombat ",
+        "day":"2026-07-31","at":"14:05"});
+    desk.done("write", note);
+    desk.fails("share", json!({"rows":"Wombat","values":"Quokka"}));
+    desk.fails("shape", json!({"pattern":"Yy Xylophone"}));
+    desk.fails("born", json!({"year":"1987"}));
+    desk.fails("call", json!({"phone":"4155550123"}));
+    desk.fails("pick", json!({}));
+    let said: Vec<_> = (1..=5)
+        .map(|number| {
+            let report = json!(Database::report(&desk.path, number, false).unwrap());
+            let failure = Database::failure(&desk.path, number).unwrap();
+            for text in [report.to_string(), failure.to_string()] {
+                // The program itself has none of these words.
+                let text = text.replace(&json!(DIARY).to_string(), "").to_lowercase();
+                for word in typed.iter().flat_map(|word| word.split(' ')) {
+                    let word = word.to_lowercase();
+                    assert!(word.len() < 3 || !text.contains(&word), "{word} in {text}");
+                }
+            }
+            // Dates, times and numbers are what a mistake is often about.
+            let row = &report["rows"]["notes"][0];
+            assert_eq!(
+                [&row["day"], &row["at"], &row["seen"], &row["size"]],
+                [
+                    &json!("2026-07-31"),
+                    &json!("14:05"),
+                    &json!("2026-12-24T09:00:00"),
+                    &json!(0)
+                ]
+            );
+            let repeated = read(&report).repeat();
+            (
+                report,
+                repeated
+                    .map(|it| it["error"].clone())
+                    .map_err(|it| it.to_string()),
+            )
+        })
+        .collect();
+    let error = |number: usize| said[number - 1].0["error"].as_str().unwrap().to_owned();
+    assert_eq!(error(1), "Division by zero");
+    let (share, _) = &said[0];
+    assert_eq!(share["values"]["late"], "2026-08-01", "{share}");
+    assert!(
+        share["values"]["loud"]
+            .as_str()
+            .unwrap()
+            .starts_with("TEXT"),
+        "{share}"
+    );
+    assert_eq!(share["needs_text"], Value::Null);
+    assert!(
+        error(2).starts_with("This pattern does not fit."),
+        "{}",
+        error(2)
+    );
+    // These take a number out of the text, so the error has it too.
+    assert_eq!(error(3), "There is no day … in month … of the year …");
+    assert_eq!(said[2].0["needs_text"], json!(["born.year"]));
+    assert_eq!(error(4), "Missing notes #…");
+    assert_eq!(said[3].0["needs_text"], json!(["call.phone"]));
+    assert_eq!(
+        error(5),
+        "There is no item … in a list of …. The first is …."
+    );
+    assert_eq!(said[4].0["needs_text"], json!(["notes.clock"]));
+    assert_eq!(said[0].1, Ok(json!("Division by zero")));
+    // Somebody who agreed to send the text has a report that runs.
+    let full = Database::report(&desk.path, 3, true).unwrap();
+    assert_eq!(
+        json!(full)["error"],
+        "There is no day 1 in month 13 of the year 1987"
+    );
+}
+
+/// The fourth loan ever fails, and so does more time for one that is due today.
+fn mistaken() -> String {
+    changed(&[
+        (
+            "    require id > 0 else \"That can't happen.\"",
+            "    let share = value / (id - 4)\n    loans.update(id, value: share)",
+        ),
+        (
+            "    if loan.due == none:\n        loans.update(id, due: today() + days)",
+            "    if loan.due == none:\n        loans.update(id, due: today() + days)\n    elif_due",
+        ),
+    ])
+    .replace(
+        "    elif_due",
+        "    for other in loans where other.id == id and other.due != none:\n        let left = 100 / (other.due - today())\n        loans.update(id, value: left)\n    if loan.due == none:\n        loans.update(id, note: none)",
+    )
+}
+
+#[test]
+fn a_row_that_is_gone_still_counts_where_it_fails_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = LoanDesk::new(&dir.path().join("live.sqlite"), own(&mistaken()));
+    desk.done("befriend", json!({"name":"Ana"}));
+    for item in ["Drill", "Saw", "Tent"] {
+        desk.lend(item, Some("2026-12-30"));
+    }
+    let lamp = json!({"item":"Lamp","kind":"Tool","friend":1,"since":"2026-12-01",
+        "due":"2026-12-30","note":null,"value":100});
+    // Nobody deleted anything, so the rows that don't matter stay behind.
+    desk.fails("lend", lamp.clone());
+    desk.done("Delete Tent", json!({}));
+    desk.done("Delete Saw", json!({}));
+    desk.fails("lend", lamp.clone());
+    for number in [1, 2] {
+        let report = json!(Database::report(&desk.path, number, false).unwrap());
+        // Their friend is number 1, so the loan with that number stays too.
+        let kept: Vec<_> = report["rows"]["loans"].as_array().unwrap().iter().collect();
+        assert_eq!((kept.len(), &kept[0]["id"]), (1, &json!(1)), "{report}");
+        assert_eq!(report["last_ids"]["loans"], 3, "{report}");
+        assert_eq!(report["values"]["id"], 4, "{report}");
+        let place = &report["place"][0];
+        assert_eq!(place["code"], "let share = value / (id - 4)", "{place}");
+        let report = read(&report);
+        assert_eq!(report.repeat().unwrap()["result"], "fails");
+
+        // So does a session that starts from it, one step before.
+        let file = dir.path().join(format!("again-{number}.sqlite"));
+        let image = report.session(None, &Plan::default()).unwrap();
+        let mut again = LoanDesk::new(&file, image);
+        let error = again.fails("lend", lamp.clone());
+        assert_eq!(error["error"], "Division by zero");
+        // A report of that one is the same mistake, with the same ID.
+        let second = Database::report(&file, 1, false).unwrap();
+        assert_eq!((&second.id, second.last_ids["loans"]), (&report.id, 3));
+
+        // And with a program that was changed.
+        let fixed = own(&mistaken().replace("(id - 4)", "(id - 5)"));
+        let now = report.with(&fixed, &Plan::default()).unwrap();
+        assert_eq!(
+            (&now["result"], &now["changes"][0]["id"]),
+            (&json!("works"), &json!(4))
+        );
+        let image = report.session(Some(fixed), &Plan::default()).unwrap();
+        let mut moved = LoanDesk::new(&dir.path().join(format!("moved-{number}.sqlite")), image);
+        moved.done("lend", lamp.clone());
+        assert!(moved.view().to_string().contains("Delete Lamp"));
+        moved.fails("lend", lamp.clone());
+    }
+}
+
+#[test]
+fn a_mistake_about_the_date_says_when_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let mut desk = LoanDesk::new(&path("live.sqlite"), own(&mistaken()));
+    desk.done("befriend", json!({"name":"Ana"}));
+    desk.lend("Drill", Some("2026-12-24"));
+    desk.fails("More time for Drill", json!({"days":7}));
+    let file = path("report.json");
+    let args = ["report", text(&desk.path), "1", "--out", text(&file)];
+    assert!(frag(&args).0);
+    // The loop and the line in it have their place.
+    let report = read(&serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap());
+    let codes: Vec<_> = report
+        .place
+        .iter()
+        .map(|at| at["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes[0], "let left = 100 / (other.due - today())");
+
+    // Months later, on another computer.
+    let out = path("again.sqlite");
+    let args = ["reproduce", text(&file), "--out", text(&out)];
+    let (_, found) = frag_at("2027-03-01", &args);
+    assert_eq!(
+        found["reports"][0]["when"], "24 December 2026 at 09:00",
+        "{found}"
+    );
+    let open = format!(
+        "SHRAPNEL_NOW=2026-12-24T09:00 frag --app {} serve --demo",
+        out.display()
+    );
+    assert_eq!(found["open"], open, "{found}");
+    std::fs::remove_file(&out).unwrap();
+    let (_, said) = frag_at("2027-03-01", &[&args[..], &["--text"]].concat());
+    let said = said.as_str().unwrap();
+    for line in [
+        "  It happened on 24 December 2026 at 09:00.\n",
+        "due 2026-12-24",
+        "returned none",
+        &open,
+    ] {
+        assert!(said.contains(line), "{line} in {said}");
+    }
+    assert!(!said.contains("Random"), "{said}");
+    let image = Database::read_image(&out).unwrap();
+    let mut again = LoanDesk {
+        db: Database::open(&out, image).unwrap(),
+        path: out,
+        now: desk.now.clone(),
+        ..desk
+    };
+    again.fails("More time for text 1", json!({"days":7}));
+    again
+        .on("2026-12-25T09:00:00")
+        .done("More time for text 1", json!({"days":7}));
+}
+
+#[test]
+fn a_fix_can_ask_for_the_date_where_the_program_before_it_did_not() {
+    let source = edit(TAB, SHARE, FIXED);
+    let source = edit(
+        &source,
+        "    return dollars / people\n",
+        "    if today() > 2020-01-01:\n        return dollars / people\n    return 0\n",
+    );
+    let mut session = nobody_home();
+    session.fails("Split Corner Café 7", json!({}));
+    let report = read(&session.report(1));
+    assert!(report.clock.is_none() && report.moment().is_none());
+    let now = report
+        .with(&image(&source, EMPTY), &Plan::default())
+        .unwrap();
+    assert_eq!(now["result"], "works", "{now}");
 }

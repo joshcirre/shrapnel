@@ -1,14 +1,41 @@
-use super::*;
+use super::{
+    expressions::{ContextTypes, inside},
+    *,
+};
 
 impl Parser<'_> {
     pub(super) fn qualify(&self, n: &str) -> String {
         format!("{}{n}", self.module)
     }
 
-    fn kind(&mut self, p: &Program) -> Result<Kind> {
+    pub(super) fn kind(&mut self, p: &Program) -> Result<Kind> {
+        let kind = self.required(p)?;
+        ensure!(
+            self.peek() != "|" && !(self.peek() == "or" && self.next_is("none")),
+            "A type whose value can be none ends in `?`, as in `due: Date?`"
+        );
+        if !self.eat("?") {
+            return Ok(kind);
+        }
+        ensure!(
+            !matches!(kind, Kind::Vector(_) | Kind::Revision),
+            "{}",
+            if kind == Kind::Revision {
+                "A Revision is always there"
+            } else {
+                "A Vec can be empty, so it needs no `?`"
+            }
+        );
+        Ok(Kind::Optional(Box::new(kind)))
+    }
+
+    fn required(&mut self, p: &Program) -> Result<Kind> {
         let keyword = self.identifier()?;
         match keyword {
             "Int" => Ok(Kind::Int),
+            "Date" if !self.own_type(p, keyword) => Ok(Kind::Date),
+            "Time" if !self.own_type(p, keyword) => Ok(Kind::Time),
+            "DateTime" if !self.own_type(p, keyword) => Ok(Kind::DateTime),
             "Revision" => Ok(Kind::Revision),
             "Bool" => Ok(Kind::Bool),
             "Text" => Ok(Kind::Text),
@@ -30,13 +57,60 @@ impl Parser<'_> {
                         name = qualified;
                     }
                 }
-                ensure!(p.types.contains_key(&name), "Unknown type {name}");
+                if !p.types.contains_key(&name) {
+                    self.pos -= 1;
+                    ensure!(
+                        !self.later(&["table", "struct", "enum"], &name),
+                        "Unknown type {name}. It comes further down. Put it above this."
+                    );
+                    bail!("{}", hints::unknown_type(p, &name));
+                }
                 Ok(Kind::Named(name))
             }
         }
     }
 
+    /// Whether the program has a type of this name itself, or a module of this
+    /// name with a type in it.
+    fn own_type(&self, p: &Program, name: &str) -> bool {
+        self.peek() == "."
+            || p.types.contains_key(name)
+            || p.types.contains_key(&self.qualify(name))
+    }
+
     pub(super) fn fields(&mut self, p: &Program, record: bool) -> Result<Fields> {
+        self.columns(p, record, None)
+    }
+
+    /// What a function or a component takes. That can be a row, which counts
+    /// as reading its table.
+    pub(super) fn params(&mut self, p: &Program) -> Result<Fields> {
+        self.rows = true;
+        let params = self.columns(p, false, None);
+        self.rows = false;
+        params
+    }
+
+    /// `loans`, for one of its rows.
+    fn row_kind(&mut self, p: &Program) -> Result<Option<Kind>> {
+        let table = self.peek();
+        if !self.rows || !p.tables.contains_key(table) || self.own_type(p, table) {
+            return Ok(None);
+        }
+        let table = self.name()?;
+        ensure!(
+            self.peek() != "?",
+            "A row that was read is always there, so it needs no `?`"
+        );
+        Ok(Some(Kind::Row(table)))
+    }
+
+    fn columns(
+        &mut self,
+        p: &Program,
+        record: bool,
+        mut defaults: Option<&mut Defaults>,
+    ) -> Result<Fields> {
         let (open, close) = if record { ("{", "}") } else { ("(", ")") };
         self.expect(open)?;
         let mut out = Fields::new();
@@ -47,7 +121,26 @@ impl Parser<'_> {
                 "Duplicate field {name}"
             );
             self.expect(":")?;
-            out.push((name, self.kind(p)?));
+            let list = "Write a list as `Vec<Text>`.";
+            ensure!(self.peek() != "[", list);
+            let kind = match self.row_kind(p)? {
+                Some(row) => row,
+                None => self.kind(p)?,
+            };
+            ensure!(self.peek() != "[", list);
+            ensure!(
+                self.peek() != "default" || self.next_is(":") || self.next_is(","),
+                "Write `=` before the default of a column, as in `left: Int = 0`"
+            );
+            if self.peek() == "=" {
+                let defaults = defaults.as_deref_mut().context(
+                    "Only a column of a table and a field of a form have a default. Give the value where this is used, or add a `?` to the type to begin with none.",
+                )?;
+                ensure!(name != "id", "The table picks the ID of a new row itself");
+                self.take()?;
+                defaults.insert(name.clone(), self.fixed(p, &kind)?);
+            }
+            out.push((name, kind));
             if !self.eat(",") && !record && self.peek() != close {
                 bail!("Expected comma");
             }
@@ -55,29 +148,44 @@ impl Parser<'_> {
         Ok(out)
     }
 
+    /// A column's default, which is the same on every day and in every row.
+    fn fixed(&mut self, p: &Program, kind: &Kind) -> Result<Value> {
+        let start = self.pos;
+        let cx = ContextTypes {
+            program: p,
+            contract: &Contract::default(),
+            scope: Cow::Owned(Scope::new()),
+        };
+        let value = self.expr(&cx, kind)?;
+        constant(value).with_context(|| {
+            self.pos = start;
+            "A default is one fixed value, such as `0`, `\"\"`, `false` or `2026-01-31`. Write what has to be worked out in each `insert`."
+        })
+    }
+
     fn capabilities(&mut self, p: &Program) -> Result<Names> {
         let braces = self.eat("{");
         let mut result = Names::new();
         loop {
+            let start = self.pos;
             let root = self.name()?;
             if self.eat(".") {
                 let member = self.name()?;
                 let name = format!("{root}.{member}");
-                ensure!(
-                    p.effects.contains_key(&name)
-                        || (p.tables.contains_key(&root)
-                            && matches!(member.as_str(), "read" | "write")),
-                    "Unknown capability {name}"
-                );
+                let known = p.effects.contains_key(&name)
+                    || (p.tables.contains_key(&root)
+                        && matches!(member.as_str(), "read" | "write"));
+                if !known {
+                    self.pos = start;
+                    bail!("{}", hints::unknown_need(p, &name));
+                }
                 result.insert(name);
             } else {
-                result.extend(
-                    p.layers
-                        .get(&root)
-                        .with_context(|| format!("Unknown layer {root}"))?
-                        .iter()
-                        .cloned(),
-                );
+                let Some(layer) = p.layers.get(&root) else {
+                    self.pos = start;
+                    bail!("{}", hints::unknown_need(p, &root));
+                };
+                result.extend(layer.iter().cloned());
             }
             if !self.eat(",") {
                 break;
@@ -123,7 +231,7 @@ impl Parser<'_> {
                 base.as_str(),
                 "Int" | "Revision" | "Text" | "Bool" | "Vec" | "len" | "join" | "revision"
             ),
-            "Reserved name {base}"
+            "{base} is a name of the language itself. Choose another one"
         );
         let name = self.qualify(&base);
         ensure!(
@@ -137,24 +245,54 @@ impl Parser<'_> {
             }
             "enum" => {
                 self.expect("{")?;
-                let variants = self.list(false)?;
-                self.expect("}")?;
+                let (variants, names) = self.variants()?;
+                if ["=", ":", "("].contains(&self.peek())
+                    && self.words[self.pos + 1].1.starts_with('"')
+                {
+                    let (word, name) = (self.words[self.pos - 1].1, self.words[self.pos + 1].1);
+                    bail!("Write only `{word} {name}`");
+                }
+                ensure!(self.peek() != "'", "Put text between double quotes.");
+                ensure!(
+                    self.eat("}"),
+                    "Expected `}}`. Put a comma between the values of an enum."
+                );
+                if !names.is_empty() {
+                    p.names.insert(name.clone(), names);
+                }
+                p.variants.insert(name.clone(), variants.clone());
                 p.types
                     .insert(name, Definition::Enum(variants.into_iter().collect()));
             }
             "fn" => {
-                let params = self.fields(p, false)?;
-                self.expect("->")?;
-                let output = self.kind(p)?;
+                let params = self.params(p)?;
+                let output = self.eat("->").then(|| self.kind(p)).transpose()?;
+                ensure!(
+                    output.is_some() || matches!(self.peek(), "{" | "needs" | "fails"),
+                    "Expected `->`. Say what {base} gives back, as in `fn {base}(…) -> Bool:`."
+                );
                 let mut c = self.contract(p)?;
-                c.returns = Some(output.clone());
+                c.takes(&params);
+                c.returns.clone_from(&output);
+                c.function = true;
+                c.writes = true;
+                c.random = true;
+                let outer = std::mem::take(&mut self.random);
+                self.writes = false;
+                self.strays = None;
                 let body = self
-                    .block(p, &c, Cow::Owned(params.iter().cloned().collect()))
+                    .block(p, &c, Cow::Owned(inside(p, &params)))
                     .with_context(|| format!("In function {name}"))?;
                 ensure!(
-                    terminates(&body),
+                    output.is_none() || terminates(&body),
                     "Function {name} must return on every path"
                 );
+                if output.is_none() && !self.writes && !acts(&body) {
+                    self.pos = start;
+                    bail!(
+                        "{base} does nothing. Say what it gives back, as in `fn {base}(…) -> Int:`, or let it change a table or stop with `require`."
+                    );
+                }
                 self.declaration(start, "fn", &name);
                 p.functions.insert(
                     name,
@@ -164,6 +302,9 @@ impl Parser<'_> {
                         needs: c.needs,
                         fails: c.fails,
                         body,
+                        writes: std::mem::take(&mut self.writes),
+                        random: std::mem::replace(&mut self.random, outer),
+                        strays: self.strays.take(),
                     },
                 );
             }
@@ -197,7 +338,7 @@ impl Parser<'_> {
                     // The instruction belongs to the program, never to its input.
                     let mut instruction = String::new();
                     loop {
-                        let line: String = serde_json::from_str(self.take()?)
+                        let line: String = serde_json::from_str(self.plain()?)
                             .context("Give the model a quoted instruction")?;
                         instruction.push_str(&line);
                         if !self.eat("+") {
@@ -216,7 +357,7 @@ impl Parser<'_> {
                         "Read provider {name} must return a struct"
                     );
                     // This is a host registry key, never a URL or a credential.
-                    let binding: String = serde_json::from_str(self.take()?)
+                    let binding: String = serde_json::from_str(self.plain()?)
                         .context("Give the read a quoted host binding")?;
                     ensure!(
                         (1..=96).contains(&binding.len())
@@ -242,9 +383,12 @@ impl Parser<'_> {
                         .with_context(|| format!("Unknown provider {handler}"))?;
                     ensure!(
                         f.params == *signature
-                            && returns == Some(&f.output)
+                            && returns == f.output.as_ref()
+                            && returns.is_some()
                             && f.needs.is_empty()
-                            && f.fails.is_empty(),
+                            && f.fails.is_empty()
+                            && !f.writes
+                            && !f.random,
                         "Provider {handler} must be pure and match {name}"
                     );
                 }
@@ -303,16 +447,21 @@ impl Parser<'_> {
                 }
                 "table" => {
                     self.take()?;
+                    let named = self.pos;
                     let n = self.name()?;
-                    let fields = self.fields(&p, true)?;
-                    ensure!(
-                        fields.contains(&("id".into(), Kind::Int)),
-                        "{n} requires id: Int"
-                    );
+                    let mut defaults = Defaults::new();
+                    let fields = self.columns(&p, true, Some(&mut defaults))?;
+                    if !fields.contains(&("id".into(), Kind::Int)) {
+                        self.pos = named;
+                        bail!("{n} requires id: Int");
+                    }
                     ensure!(
                         !p.effects.keys().any(|e| e.starts_with(&format!("{n}."))),
                         "Effect namespace overlaps a table"
                     );
+                    if !defaults.is_empty() {
+                        p.defaults.insert(n.clone(), defaults);
+                    }
                     ensure!(
                         p.tables.insert(n.clone(), fields).is_none(),
                         "Duplicate table {n}"
@@ -355,7 +504,7 @@ impl Parser<'_> {
                     for c in &channels {
                         ensure!(
                             matches!(c.as_str(), "web" | "cli" | "agent"),
-                            "Unknown channel {c}"
+                            "Unknown channel {c}. Use `web` for a person on the page, `agent`, or `cli` for a terminal."
                         );
                     }
                     let workflow = self.eat("workflow");
@@ -376,6 +525,8 @@ impl Parser<'_> {
                     let params = self.fields(&p, false)?;
                     let mut c = self.contract(&p)?;
                     c.workflow = workflow;
+                    c.writes = true;
+                    c.random = true;
                     let body = self
                         .block(&p, &c, Cow::Owned(params.iter().cloned().collect()))
                         .with_context(|| format!("In action {name}"))?;
@@ -417,10 +568,13 @@ impl Parser<'_> {
                 }
                 "scenario" => self.scenario(&mut p)?,
                 "example" => self.example(&mut p)?,
-                _ => bail!(p.wording(
-                    "Expected a workspace declaration",
-                    "Expected an app declaration"
-                )),
+                word => {
+                    let expected = p.wording(
+                        "Expected a workspace declaration",
+                        "Expected an app declaration",
+                    );
+                    bail!("{expected}.{}", hints::undeclared(word).unwrap_or_default())
+                }
             }
         }
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
@@ -455,9 +609,49 @@ impl Parser<'_> {
     }
 }
 
-fn terminates(body: &[Step]) -> bool {
+/// What this is, if that doesn't depend on anything.
+fn constant(value: Expr) -> Option<Value> {
+    match value {
+        Expr::Value(value) => Some(value),
+        Expr::Template(parts) => {
+            let parts = parts.into_iter().map(constant);
+            let text = parts.map(|part| part.and_then(|part| Some(part.as_str()?.to_owned())));
+            Some(text.collect::<Option<String>>()?.into())
+        }
+        Expr::List(items) => Some(
+            items
+                .into_iter()
+                .map(constant)
+                .collect::<Option<Vec<_>>>()?
+                .into(),
+        ),
+        Expr::Record(fields) => {
+            let fields = fields
+                .into_iter()
+                .map(|(name, value)| Some((name, constant(value)?)));
+            Some(Value::Object(fields.collect::<Option<_>>()?))
+        }
+        _ => None,
+    }
+}
+
+/// Whether something in here can stop an action, or calls what can. `return`
+/// on its own says that doing nothing is meant, as one customer may want.
+fn acts(body: &[Step]) -> bool {
     body.iter().any(|step| match step {
-        Step::Return(_) | Step::Fail(_) => true,
+        Step::Require(..) | Step::Fail(_) | Step::Do(_) | Step::Return(_) => true,
+        Step::If(_, yes, no) => acts(yes) || acts(no),
+        Step::For(_, _, body) | Step::ForRows(_, _, body) => acts(body),
+        Step::Each(each) => acts(&each.body),
+        _ => false,
+    })
+}
+
+/// Whether nobody comes past this. A loop can have no rounds, so what is in one
+/// doesn't matter to the function around it.
+pub(super) fn terminates(body: &[Step]) -> bool {
+    body.iter().any(|step| match step {
+        Step::Return(_) | Step::Fail(_) | Step::Break | Step::Continue => true,
         Step::If(_, left, right) => terminates(left) && terminates(right),
         _ => false,
     })

@@ -1,0 +1,27 @@
+app Tick
+
+table marks { id: Int, at: DateTime, text: Text }
+
+pub(web) spark clock_in(at: DateTime):
+    needs marks.write
+    marks.insert(at: at, text: "In")
+
+pub(web) spark clock_out():
+    needs marks.write
+    marks.insert(at: now(), text: "Out")
+
+pub(web) spark write(at: DateTime, text: Text):
+    needs marks.write
+    marks.insert(at: at, text: text)
+
+page "Tick":
+    needs marks.read
+    header:
+        title "It is {format(now(), "HH:mm")}"
+    for item in marks:
+        fact format(item.at, "HH:mm") item.text
+    button "Clock in" -> clock_in(now())
+    button "Clock out on {format(today(), "dddd")}" detail "{minute(now())} minutes past" -> clock_out()
+    form "Write it down" -> write:
+        bind at = now()
+        field text "Note"

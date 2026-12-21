@@ -1,7 +1,7 @@
 //! Values worth typing into a form, taken from the code and the rows.
 use crate::{
     language::Kind,
-    runtime::{Field, Row, State},
+    runtime::{Clock, Field, Row, State, calendar},
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
@@ -14,7 +14,7 @@ pub(super) struct Literals {
 
 impl Literals {
     /// Numbers anywhere and text that is compared with something. A refusal
-    /// message or a label is never a useful value.
+    /// message, a label or the pattern of a date is never a useful value.
     pub(super) fn read(&mut self, code: &Value, compared: bool) {
         match code {
             Value::Array(items) => items.iter().for_each(|item| self.read(item, compared)),
@@ -28,7 +28,10 @@ impl Literals {
                         ("Require", Value::Array(parts)) => {
                             parts.first().into_iter().for_each(|c| self.read(c, false));
                         }
-                        ("Compare", _) => self.read(inner, true),
+                        ("Call", Value::Array(call)) if call[0] == "format" => {
+                            self.read(&call[1][0], compared);
+                        }
+                        ("Compare" | "Dated" | "Among" | "Call", _) => self.read(inner, true),
                         _ => self.read(inner, compared),
                     }
                 }
@@ -36,6 +39,23 @@ impl Literals {
             _ => {}
         }
     }
+}
+
+/// Today, and the days or minutes around it.
+pub(super) fn moments(kind: &Kind, clock: Option<&Clock>) -> Vec<Value> {
+    let now = clock.cloned().unwrap_or_else(Clock::fixed).now;
+    let Some((day, time)) = now.split_once('T') else {
+        return vec![];
+    };
+    let (start, steps) = match kind {
+        Kind::Date => (day, [0, 1, -1, 30, -30]),
+        Kind::Time => (&time[..5], [0, 1, -1, 60, -60]),
+        _ => (now.as_str(), [0, 1, -1, 1440, -1440]),
+    };
+    let moved = steps
+        .iter()
+        .filter_map(|step| calendar::shift(start, *step).ok());
+    moved.map(Value::from).collect()
 }
 
 /// Put likely values first. `wide` adds everything else worth a try.
@@ -47,7 +67,26 @@ pub(super) fn candidates(
     wide: bool,
 ) -> Vec<Value> {
     let mut list: Vec<Value> = field.default.iter().cloned().collect();
-    match &field.kind {
+    match field.kind.inner() {
+        _ if let Some(rows) = &field.choices => {
+            list.extend(rows.iter().map(|row| json!(row.value)));
+        }
+        kind if kind.dated() => {
+            let fits = |value: &Value| {
+                value.as_str().is_some_and(|text| match kind {
+                    Kind::Date => calendar::read_date(text).is_some(),
+                    Kind::Time => calendar::read_time(text).is_some(),
+                    _ => calendar::read_moment(text).is_some(),
+                })
+            };
+            let texts = near.texts.iter().chain(far.texts.iter().filter(|_| wide));
+            list.extend(texts.map(|text| json!(text)).filter(fits));
+            list.extend(moments(kind, state.clock.as_ref()));
+            if wide {
+                let cells = state.values().flat_map(|rows| rows.values().take(6));
+                list.extend(cells.flat_map(|row| row.fields.values().filter(|v| fits(v)).cloned()));
+            }
+        }
         Kind::Int => {
             let default = field.default.as_ref().and_then(Value::as_i64);
             let mut ints = vec![];
@@ -74,7 +113,11 @@ pub(super) fn candidates(
         }
         Kind::Bool => list.extend([Value::Bool(true), Value::Bool(false)]),
         Kind::Text => {
+            // A field that has to be filled in takes no blanks.
+            let blank = |value: &Value| value.as_str().is_some_and(|text| text.trim().is_empty());
+            let takes = |value: &Value| field.optional || !blank(value);
             list.extend(near.texts.iter().map(|text| json!(text)));
+            list.retain(takes);
             if wide || list.is_empty() {
                 list.extend(far.texts.iter().map(|text| json!(text)));
                 list.push(json!("A note"));
@@ -85,8 +128,18 @@ pub(super) fn candidates(
                 let text = |cell: &&Value| cell.is_string();
                 list.extend(cells.flat_map(|row| row.fields.values().filter(text).cloned()));
             }
+            list.retain(takes);
         }
         _ => list.extend(field.options.iter().map(|name| json!(name))),
+    }
+    if field.optional {
+        let none = match field.kind {
+            Kind::Text => json!(""),
+            _ => Value::Null,
+        };
+        // Nobody can enter an empty text where a blank means none.
+        list.retain(|value| none == "" || value != "");
+        list.insert(list.len().min(1), none);
     }
     let mut seen = HashSet::new();
     list.retain(|value| seen.insert(value.to_string()));

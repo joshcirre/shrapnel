@@ -1,0 +1,38 @@
+{
+  "questions": [
+    {
+      "id": 1,
+      "text": "The first book printed in Europe",
+      "one": 1454,
+      "other": 1554,
+      "given": null
+    },
+    {
+      "id": 2,
+      "text": "The first railway for travellers",
+      "one": 1725,
+      "other": 1825,
+      "given": null
+    },
+    {
+      "id": 3,
+      "text": "The first person on the Moon",
+      "one": 1969,
+      "other": 1979,
+      "given": null
+    },
+    {
+      "id": 4,
+      "text": "The first website",
+      "one": 1981,
+      "other": 1991,
+      "given": null
+    }
+  ],
+  "looks": [
+    {
+      "id": 1,
+      "month": "2026-08-01"
+    }
+  ]
+}

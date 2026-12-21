@@ -2,7 +2,7 @@ mod plans;
 mod workflows;
 use crate::{
     language::{Names, Program},
-    runtime::{Call, Entry, State},
+    runtime::{Call, Clock, Entry, State, saying},
 };
 use anyhow::{Context, Result, bail, ensure};
 use plans::review;
@@ -41,16 +41,32 @@ fn events(db: &Connection, branch: &str) -> Result<Vec<Event>> {
             entry: entry.map(|s| serde_json::from_str(&s)).transpose()?,
         });
     }
-    ensure!(!events.is_empty(), "Unknown branch {branch}");
+    ensure!(!events.is_empty(), absent(branch));
     Ok(events)
+}
+
+pub fn absent(branch: &str) -> String {
+    format!("There is no branch {branch} here, and no session or data folder with that name")
 }
 
 fn head(db: &Connection, branch: &str, at: Option<i64>) -> Result<(i64, State)> {
     let (id,snapshot):(i64,String)=db.query_row(
         "SELECT id,snapshot FROM log WHERE branch=?1 AND (?2 IS NULL OR id=?2) ORDER BY id DESC LIMIT 1",
         params![branch,at], |r|Ok((r.get(0)?,r.get(1)?))
-    ).with_context(||format!("Unknown branch or checkpoint on {branch}"))?;
+    ).optional()?.with_context(||match at {
+        Some(at)=>format!("Unknown checkpoint {at} on {branch}"),
+        None=>absent(branch),
+    })?;
     Ok((id, serde_json::from_str(&snapshot)?))
+}
+
+/// The same rows now, for somebody who decides on them. That may take only so
+/// much memory, and a program can ask for the date.
+fn today(p: &Program, state: &State) -> Result<State> {
+    let clock = p.uses_clock.then(|| Clock::local(None)).transpose()?;
+    let mut state = state.at(clock);
+    state.limited = true;
+    Ok(state)
 }
 
 fn next_id(db: &Connection) -> Result<i64> {
@@ -92,16 +108,27 @@ fn approved(db: &Connection, id: i64) -> Result<Option<i64>> {
         .optional()?)
 }
 
-fn replay(p: &Program, grants: &Names, live: &State, id: i64, proposal: &Entry) -> Result<State> {
+fn replay(
+    p: &Program,
+    grants: &Names,
+    live: &State,
+    id: i64,
+    proposal: &Entry,
+) -> Result<(State, Vec<String>)> {
     proposal.check_observations(live)?;
+    let live = &live.at(proposal.clock.clone());
     let attempt = p.execute(live, id, proposal.call.clone(), grants, &proposal.answers)?;
     ensure!(attempt.wait.is_none(), "Incomplete workflow");
-    let (next, attempt) = (attempt.state, attempt.entry);
     ensure!(
-        &attempt == proposal,
+        &attempt.entry == proposal,
         "Action changed. Review a new proposal."
     );
-    Ok(next)
+    Ok((attempt.state, attempt.said))
+}
+
+/// On a fork nothing happened yet. It says so when somebody applies it.
+fn told(branch: &str, answer: Value, said: &[String]) -> Value {
+    saying(answer, if branch == "main" { said } else { &[] })
 }
 
 impl Store {
@@ -127,6 +154,11 @@ impl Store {
     pub fn source(path: &Path) -> Result<String> {
         const WRONG: &str = "Expected a Shrapnel SQLite workspace";
         let db = crate::room::storage::look(path).context(WRONG)?;
+        ensure!(
+            !crate::room::storage::holds_session(path),
+            "{} is a saved session. `frag --app {0} state` shows its rows and `history` what happened. See also `versions`, `verify-session`, `report`, `hunt` and `upgrade`.",
+            path.display()
+        );
         db.query_row("SELECT source FROM app WHERE id=1", [], |r| r.get(0))
             .context(WRONG)
     }
@@ -163,7 +195,8 @@ impl Store {
                 tx.query_row("SELECT program FROM app WHERE id=1", [], |r| r.get(0))?;
             ensure!(
                 saved == compiled,
-                "Program changed. Use --db with a fresh file or restore the original .shr source."
+                "Program changed. {} keeps the rows of the version before. Move it away to start over, name another file with --db, or restore the original .shr source.",
+                path.display()
             );
         }
         tx.commit()?;
@@ -192,6 +225,7 @@ impl Store {
             base == at,
             "This view is out of date. Refresh before previewing."
         );
+        let state = today(&self.program, &state)?;
         let preview = self
             .program
             .execute(&state, next_id(&tx)?, call, &self.grants, &[])?;
@@ -228,11 +262,15 @@ impl Store {
             return Ok(result);
         }
         let version = next_id(&tx)?;
-        let (state, entry) = self.program.plan(&state, version, call, &self.grants)?;
-        let id = append(&tx, branch, base, &state, Some(&entry), None)?;
+        let state = today(&self.program, &state)?;
+        let done = self
+            .program
+            .execute(&state, version, call, &self.grants, &[])?;
+        let id = append(&tx, branch, base, &done.state, Some(&done.entry), None)?;
         debug_assert_eq!(id, version);
         tx.commit()?;
-        Ok(json!({"branch":branch,"checkpoint":id,"entry":entry}))
+        let answer = json!({"branch":branch,"checkpoint":id,"entry":done.entry});
+        Ok(told(branch, answer, &done.said))
     }
 
     pub fn apply(&mut self, branch: &str, selected: &[i64]) -> Result<Value> {
@@ -246,6 +284,7 @@ impl Store {
         let (mut parent, mut live) = head(&tx, "main", None)?;
         let proposals = events(&tx, branch)?;
         let mut applied = vec![];
+        let mut said = vec![];
         // A batch is all or nothing. IDs select immutable proposals, never client-provided edits.
         let mut ordered = selected.to_vec();
         ordered.sort_unstable();
@@ -273,12 +312,15 @@ impl Store {
                     );
                 }
             }
-            live = replay(&self.program, &self.grants, &live, id, entry)?;
+            let (next, says) = replay(&self.program, &self.grants, &live, id, entry)?;
+            live = next;
+            said.extend(says);
             parent = append(&tx, "main", parent, &live, Some(entry), Some(id))?;
             applied.push(json!({"proposal":id,"checkpoint":parent}));
         }
         tx.commit()?;
-        Ok(json!({"branch":"main","applied":applied,"checkpoint":parent}))
+        let answer = json!({"branch":"main","applied":applied,"checkpoint":parent});
+        Ok(saying(answer, &said))
     }
 
     pub fn checkpoint(&self, branch: &str) -> Result<Value> {
@@ -314,11 +356,18 @@ impl Store {
             .filter(|(_, a)| a.channels.contains("web") && a.needs.is_subset(&self.grants))
             .map(|(n, a)| (n, &a.params))
             .collect();
-        Ok(
-            json!({"workspace":self.program.workspace,"branch":branch,"branches":branches,"checkpoint":id,
-            "state":state,"view":self.program.view,"actions":actions,"history":events(&tx,branch)?,"diff":diff,"runs":workflows::list(&tx,Some(branch))?,
+        // Only the rows, without where a table goes on counting.
+        let tables = state.iter();
+        let tables: BTreeMap<_, BTreeMap<_, _>> = tables
+            .map(|(name, table)| (name, table.iter().collect()))
+            .collect();
+        let mut page = json!({"workspace":self.program.workspace,"branch":branch,"branches":branches,"checkpoint":id,
+            "state":tables,"view":self.program.view,"actions":actions,"history":events(&tx,branch)?,"diff":diff,"runs":workflows::list(&tx,Some(branch))?,
             "workflows":self.program.actions.iter().filter(|(_,a)|a.workflow).map(|(n,_)|n).collect::<Vec<_>>(),
-            "inputs":self.program.actions.iter().filter(|(_,a)|a.channels.contains("web")).map(|(n,a)|(n,self.program.schema(&a.params))).collect::<BTreeMap<_,_>>()}),
-        )
+            "inputs":self.program.actions.iter().filter(|(_,a)|a.channels.contains("web")).map(|(n,a)|(n,self.program.schema(&a.params))).collect::<BTreeMap<_,_>>()});
+        if !self.program.amounts.is_empty() {
+            page["amounts"] = json!(self.program.amounts);
+        }
+        Ok(page)
     }
 }

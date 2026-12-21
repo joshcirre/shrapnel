@@ -1,5 +1,5 @@
 //! Read what failed on somebody else's machine, and try a fix on it.
-use crate::{change, desktop, live, terminal, transfer};
+use crate::{change, desktop, live, reading, terminal, transfer};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ use shrapnel::{
         storage::Database,
         upgrade::Plan,
     },
+    runtime::written,
 };
 use std::{
     io::{self, Write},
@@ -22,15 +23,15 @@ const SHOWN: usize = 5;
 
 #[derive(Args)]
 pub struct Make {
-    /// The shared session .sqlite it happened in
-    session: PathBuf,
+    /// The shared session .sqlite it happened in, or an app's data folder
+    session: Option<PathBuf>,
     /// Which attempt. Without it, list what was tried and turned away
     number: Option<usize>,
     /// Write the report to this new file
-    #[arg(long, requires = "number")]
+    #[arg(long)]
     out: Option<PathBuf>,
     /// Include what people wrote, where it only fails with their exact text
-    #[arg(long, requires = "number")]
+    #[arg(long)]
     with_text: bool,
 }
 
@@ -118,11 +119,25 @@ fn judge(item: &mut Value, file: &Path, accepted: &[(PathBuf, String)]) {
     item["passes"] = json!(passes);
 }
 
-pub fn make(options: Make) -> Result<Value> {
-    let Some(number) = options.number else {
-        return Database::attempts(&options.session);
+pub fn make(options: Make, app: Option<PathBuf>) -> Result<Value> {
+    let (mut session, mut number) = (options.session, options.number);
+    // With the session in --app, what follows `report` is the number.
+    let word = session
+        .as_ref()
+        .and_then(|word| word.to_str()?.parse().ok());
+    if app.is_some() && number.is_none() && word.is_some() {
+        (session, number) = (None, word);
+    }
+    let session = reading::session(app, session, "report")?;
+    let Some(number) = number else {
+        ensure!(
+            options.out.is_none() && !options.with_text,
+            "Say which attempt, as in `frag report {} 1`.",
+            session.display()
+        );
+        return Database::attempts(&session);
     };
-    let report = Database::report(&options.session, number, options.with_text)?;
+    let report = Database::report(&session, number, options.with_text)?;
     let Some(out) = options.out else {
         return Ok(json!(report));
     };
@@ -167,6 +182,23 @@ fn one(path: &Path, app: Option<(&Path, &Image)>, plan: &Plan) -> Result<Value> 
         "error":was["error"],"rule":report.rule,"place":was["place"],"values":was["values"],
         "attempt":report.attempt,"before":report.before,"rows":report.rows,"now":now}),
     )
+    .map(|mut item| {
+        if let Some((when, _)) = report.moment() {
+            item["when"] = json!(when);
+        }
+        item
+    })
+}
+
+/// How to open a saved session. What the program says about the date only
+/// comes out the same on the day it failed.
+fn opens(out: &Path, report: &Report) -> String {
+    let chosen = report
+        .moment()
+        .map(|(_, typed)| format!("SHRAPNEL_NOW={typed} "));
+    let chosen = chosen.unwrap_or_default();
+    let out = pasted(&out.display().to_string());
+    format!("{chosen}frag --app {out} serve --demo")
 }
 
 pub fn reproduce(
@@ -192,6 +224,7 @@ pub fn reproduce(
     let image = match &app {
         Some(app) => {
             let image = live::image(app, allow).with_context(|| app.display().to_string())?;
+            image.checked()?;
             plan.fits(&image)?;
             Some(image)
         }
@@ -204,19 +237,23 @@ pub fn reproduce(
         }
     };
     let tried = app.as_deref().zip(image.as_ref());
+    let mut saved = None;
     if let Some(out) = &options.out {
         let [path] = options.reports.as_slice() else {
             anyhow::bail!("Choose one report to open as a session.");
         };
         ensure!(!out.exists(), "{} already exists.", out.display());
-        let image = apart(|| {
+        let (image, command, rolls) = apart(|| {
             let report = Report::read(&transfer::read(path, MAX_REPORT)?)?;
             report.repeat()?;
             let own = tried.map(|(app, image)| candidate(app, image, &report));
-            report.session(own.transpose()?, &plan)
+            let image = report.session(own.transpose()?, &plan)?;
+            Ok((image, opens(out, &report), report.rolls()))
         })
         .with_context(|| path.display().to_string())?;
+        image.checked()?;
         Database::open(out, image)?;
+        saved = Some((command, rolls));
     }
     let found: Vec<Value> = options
         .reports
@@ -251,9 +288,12 @@ pub fn reproduce(
             if app.is_none() {
                 writeln!(to, "\nNo program was tried. Use --app to try one.")?;
             }
-            if let Some(out) = &options.out {
+            if let Some((command, rolls)) = &saved {
                 writeln!(to, "\nSaved one step before it failed. To try it yourself:")?;
-                writeln!(to, "  frag --app {} serve --demo", out.display())?;
+                writeln!(to, "  {command}")?;
+                if *rolls {
+                    writeln!(to, "  Random numbers come out differently there.")?;
+                }
             }
             Ok(())
         };
@@ -265,8 +305,11 @@ pub fn reproduce(
     } else {
         // Without a program to try, nothing here says that anything is fixed.
         let ok = (app.is_some() || !read).then_some(good);
-        terminal::Output::Json
-            .print(&json!({"reports":found,"tried":app,"ok":ok,"session":options.out}))?;
+        let mut report = json!({"reports":found,"tried":app,"ok":ok,"session":options.out});
+        if let Some((command, _)) = saved.filter(|(command, _)| command.contains("SHRAPNEL_NOW")) {
+            report["open"] = json!(command);
+        }
+        terminal::Output::Json.print(&report)?;
     }
     Ok(good)
 }
@@ -277,7 +320,7 @@ fn clean(text: &str) -> String {
 }
 
 /// Something to paste in a shell. A second download is often `report (1).json`.
-fn pasted(word: &str) -> String {
+pub fn pasted(word: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || "=/._-+:,@%".contains(c);
     if word.chars().all(plain) {
         return word.to_owned();
@@ -292,7 +335,7 @@ fn text(value: &Value) -> String {
 fn pairs(row: &Value) -> String {
     let fields = row.as_object().into_iter().flatten();
     let shown: Vec<_> = fields
-        .map(|(name, value)| format!("{name} {value}"))
+        .map(|(name, value)| format!("{name} {}", written(value)))
         .collect();
     clean(&shown.join(", "))
 }
@@ -318,6 +361,9 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
         if index == 0 && item["values"].as_object().is_some_and(|v| !v.is_empty()) {
             writeln!(to, "    with {}", pairs(&item["values"]))?;
         }
+    }
+    if item["when"].is_string() {
+        writeln!(to, "  It happened on {}.", text(&item["when"]))?;
     }
     let attempt = &item["attempt"];
     if attempt.is_null() {
@@ -351,12 +397,19 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
     match now["result"].as_str() {
         Some("works") => {
             writeln!(to, "{good}With {app} it works.")?;
-            for change in now["changes"].as_array().into_iter().flatten() {
-                let (table, column) = (text(&change["table"]), text(&change["column"]));
-                let new = change["recorded"].is_null();
-                let word = if new { "becomes" } else { "goes to" };
-                let value = clean(&change["new"].to_string());
-                writeln!(to, "  {table} #{} {column} {word} {value}", change["id"])?;
+            let change = |item: &Value| {
+                let was_empty = item["recorded"].is_null();
+                let word = if was_empty { "becomes" } else { "goes to" };
+                format!(
+                    "{} {word} {}",
+                    change::cell(item),
+                    change::show(&item["new"])
+                )
+            };
+            let changes = now["changes"].as_array();
+            let changes = changes.map_or(&[][..], Vec::as_slice);
+            for line in change::rows(changes, "is new:", change) {
+                writeln!(to, "  {}", clean(&line))?;
             }
             if now["waits"] == true {
                 writeln!(to, "  It waits for a second person.")?;
@@ -406,6 +459,24 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
             to,
             "  It compares text with {}. The report has stand-ins for what they wrote, so this can't tell whether that matches.",
             compares.join(" and ")
+        )?;
+    }
+    let takes: Vec<_> = now["takes"].as_array().into_iter().flatten().collect();
+    if !takes.is_empty() {
+        let takes: Vec<_> = takes
+            .iter()
+            .map(|it| match it.as_str() {
+                Some("length") => "how long a text is",
+                Some("number") => "the number in a text",
+                Some("date") => "the date in a text",
+                Some("time") => "the time in a text",
+                _ => "the order of texts",
+            })
+            .collect();
+        writeln!(
+            to,
+            "  It goes by {}. The report has stand-ins for what they wrote, so it can turn out differently there.",
+            takes.join(" and ")
         )?;
     }
     Ok(())

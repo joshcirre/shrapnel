@@ -2,7 +2,7 @@
 //! is a list of decisions. Never accept saved rows, scores or rendered HTML.
 use crate::{
     language::{Kind, Names, Program},
-    runtime::{Choice, Decision, Field, Projection, Row, State},
+    runtime::{Choice, Clock, Decision, Field, Listed, Projection, Row, State, saying},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,14 @@ pub struct Run {
     pub workspace: String,
     pub fingerprint: String,
     pub steps: Vec<Decision>,
+    /// When it began, for a program that asks for the date or rolls dice. All
+    /// of a run happens at that moment, so it ends the same way every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
+    /// Two buttons can do the same. For a step where it wasn't the first of
+    /// them, how many stand before the one that somebody pressed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<usize, usize>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -37,6 +45,9 @@ pub struct Request {
     /// Batched mode. One object per new pick, including {} for a button.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub submissions: Vec<Row>,
+    /// The moment of a run that begins with this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
 }
 
 #[derive(Debug)]
@@ -58,11 +69,17 @@ pub struct Frame {
     pub title: String,
     pub run: Run,
     pub history: Vec<String>,
+    /// What the last decision says to whoever made it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     /// Form labels as they appeared when each decision was made.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<usize, Vec<Field>>,
     /// For each linked metric, the checkpoint immediately before its cited write.
     pub origins: BTreeMap<String, usize>,
+    /// What a loop drew each choice for. Only the page in a browser needs it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<String>,
     #[serde(flatten)]
     pub projection: Projection,
 }
@@ -79,7 +96,13 @@ impl Projection {
     pub fn evidence(&self) -> Vec<String> {
         fn collect(nodes: &[Value], lines: &mut Vec<String>) {
             for part in nodes {
+                if let Some(line) = cells(part) {
+                    lines.push(line.join(" | "));
+                }
                 if let Some(children) = part["children"].as_array() {
+                    if matches!(part["kind"].as_str(), Some("tab" | "details")) {
+                        lines.extend(part["text"].as_str().map(str::to_owned));
+                    }
                     collect(children, lines);
                     continue;
                 }
@@ -91,13 +114,21 @@ impl Projection {
                     Some("fact") => {
                         format!("{text} · {}", part["value"].as_str().unwrap_or_default())
                     }
-                    Some("bar") => format!(
-                        "{text} · {}–{} / {} {}",
-                        part["from"],
-                        part["to"],
-                        part["of"],
-                        part["unit"].as_str().unwrap_or_default()
-                    ),
+                    Some("bar") => {
+                        let unit = part["unit"].as_str().unwrap_or_default();
+                        let digits = part["decimals"].as_u64().map(|digits| digits as u32);
+                        let money = crate::runtime::before(unit);
+                        let [from, to, of] = ["from", "to", "of"].map(|end| {
+                            let number = part[end].as_i64().unwrap_or_default();
+                            match digits {
+                                _ if money => crate::runtime::measured(number, digits, unit),
+                                Some(digits) => crate::runtime::decimal(number, digits),
+                                None => number.to_string(),
+                            }
+                        });
+                        let after = if money { "" } else { &format!(" {unit}") };
+                        format!("{text} · {from}–{to} / {of}{after}")
+                    }
                     _ => text.to_owned(),
                 };
                 lines.push(line);
@@ -109,12 +140,21 @@ impl Projection {
     }
 }
 
+/// The names of the columns of a `table`, or the values of one of its rows.
+pub fn cells(part: &Value) -> Option<Vec<&str>> {
+    let line = part["columns"].as_array().or(part["cells"].as_array())?;
+    Some(line.iter().filter_map(Value::as_str).collect())
+}
+
 impl Frame {
     /// Choice numbers are ephemeral. Saved steps remain typed.
     pub fn brief(&self) -> Value {
         let evidence = self.projection.evidence();
         let choices:Vec<_> = self.projection.choices.iter().enumerate().map(|(i,c)| {
             let mut option = json!({"number":i+1,"label":c.label,"detail":c.detail.as_deref().unwrap_or_default()});
+            if let Some(confirm) = &c.confirm {
+                option["confirm"] = json!(confirm);
+            }
             if !c.fields.is_empty() {
                 option["fields"] = json!(c.fields);
             }
@@ -125,7 +165,13 @@ impl Frame {
         if !self.projection.facts.is_empty() {
             brief["facts"] = json!(self.projection.facts);
         }
-        brief
+        if !self.projection.decimals.is_empty() {
+            brief["decimals"] = json!(self.projection.decimals);
+        }
+        if !self.projection.units.is_empty() {
+            brief["units"] = json!(self.projection.units);
+        }
+        saying(brief, &self.said)
     }
 }
 
@@ -133,15 +179,35 @@ impl Program {
     pub(crate) fn validate_fields(&self, choice: &Choice, decision: &Decision) -> Result<()> {
         for field in &choice.fields {
             let valid = decision.args.get(&field.name).is_some_and(|value| {
+                let blank = value.as_str().is_some_and(|text| text.trim().is_empty());
+                let listed = |list: &Vec<Listed>| list.iter().any(|row| *value == row.value);
                 field.kind.accepts(self, value)
-                    && value.as_str().is_none_or(|text| !text.trim().is_empty())
+                    && (field.optional || !blank)
+                    && (value.is_null() || field.choices.as_ref().is_none_or(|list| listed(list)))
             });
             if !valid {
-                let message = match field.kind {
-                    Kind::Int => format!("Enter a whole number for “{}”.", field.label),
-                    Kind::Bool => format!("Choose yes or no for “{}”.", field.label),
-                    Kind::Named(_) => format!("Choose a listed option for “{}”.", field.label),
-                    _ => format!("Enter text for “{}”.", field.label),
+                let label = &field.label;
+                let message = match field.kind.inner() {
+                    _ if field.optional && !decision.args.contains_key(&field.name) => {
+                        format!("“{label}” can stay empty. Send null for it.")
+                    }
+                    _ if field.choices.is_some() => {
+                        format!("Choose one of the list for “{label}”.")
+                    }
+                    Kind::Int if field.decimals.is_some() => {
+                        format!("Enter an amount for “{label}”.")
+                    }
+                    Kind::Int => format!("Enter a whole number for “{label}”."),
+                    Kind::Bool => format!("Choose yes or no for “{label}”."),
+                    Kind::Named(_) => format!("Choose a listed option for “{label}”."),
+                    Kind::Date => format!("Enter a date for “{label}”, such as 2026-07-31."),
+                    Kind::Time => format!("Enter a time for “{label}”, such as 14:05."),
+                    Kind::DateTime => {
+                        format!(
+                            "Enter a date and a time for “{label}”, such as 2026-07-31T14:05:00."
+                        )
+                    }
+                    _ => format!("Enter text for “{label}”."),
                 };
                 return Err(FieldError {
                     field: field.name.clone(),
@@ -154,7 +220,8 @@ impl Program {
     }
 }
 impl Player {
-    pub fn new(app: Program, seed: State, grants: Names) -> Result<Self> {
+    pub fn new(app: Program, mut seed: State, grants: Names) -> Result<Self> {
+        seed.clock = app.uses_clock.then(Clock::fixed);
         ensure!(
             !app.actions.values().any(|a| a.proposal),
             "Proposals require a shared session. Use serve."
@@ -233,6 +300,39 @@ impl Player {
         self.play_tracked(request, channel, &mut None)
     }
 
+    /// Why somebody who plays in a terminal misses what is on the page.
+    fn not_here(&self, state: &State, channel: &str, offered: usize, name: Option<&str>) -> String {
+        let elsewhere = |name: &str| {
+            let action = self.app.actions.get(name);
+            action.is_some_and(|action| !action.channels.contains(channel))
+        };
+        let page = self.app.project_frame(state, &self.grants, "web", true);
+        let mut names: Vec<_> = page.iter().flat_map(|page| &page.choices).collect();
+        names.retain(|choice| {
+            let action = &choice.decision.action;
+            elsewhere(action) && name.is_none_or(|name| name == action)
+        });
+        let mut names: Vec<_> = names.iter().map(|it| &*it.decision.action).collect();
+        names.sort_unstable();
+        names.dedup();
+        match &names[..] {
+            [one, ..] if channel != "web" && offered == 0 => {
+                let here = match channel {
+                    "agent" => "an agent",
+                    _ => "`frag play`",
+                };
+                let mut channels: Vec<_> = self.app.actions[*one].channels.iter().collect();
+                channels.sort_by_key(|it| *it != "web");
+                let channels: String = channels.iter().map(|it| format!("{it}, ")).collect();
+                format!(
+                    ". The page has {}, but not for {here}. Write `pub({channels}{channel}) spark {one}` to play it here too.",
+                    names.join(", ")
+                )
+            }
+            _ => String::new(),
+        }
+    }
+
     fn play_tracked(
         &self,
         request: Request,
@@ -248,7 +348,14 @@ impl Player {
             workspace: self.app.workspace.clone(),
             fingerprint: self.fingerprint.clone(),
             steps: vec![],
+            clock: request.clock,
+            others: BTreeMap::new(),
         });
+        // Whoever opens somebody's run sees their moment.
+        run.clock = match self.seed.clock.clone() {
+            Some(fixed) => run.clock.or(Some(fixed)),
+            None => None,
+        };
         ensure!(run.format == FORMAT, "Unsupported run format");
         ensure!(
             run.workspace == self.app.workspace && run.fingerprint == self.fingerprint,
@@ -258,6 +365,7 @@ impl Player {
         if let Some(at) = request.at {
             ensure!(at <= run.steps.len(), "No checkpoint {at} in this run");
             run.steps.truncate(at);
+            run.others.retain(|step, _| *step < at);
         }
         ensure!(
             request.choose.is_empty() || request.picks.is_empty(),
@@ -272,6 +380,7 @@ impl Player {
                 || (request.fields.is_none() && request.submissions.len() == request.picks.len()),
             "Provide one submission per pick, or fields for the final pick only"
         );
+        let known = run.steps.len();
         run.steps.extend(request.choose);
         let count = run.steps.len() + request.picks.len();
         ensure!(
@@ -285,22 +394,31 @@ impl Player {
             );
         }
 
-        let mut state = self.seed.clone();
+        let mut state = self.seed.at(run.clock.clone());
+        // A run can be from before there were limits. What somebody does with
+        // it now may take only so much memory.
+        state.limited |= count == 0;
         let mut history = Vec::with_capacity(count);
         run.steps.reserve(request.picks.len());
         let mut inputs = BTreeMap::new();
+        let mut said = vec![];
         let mut projection = self
             .app
             .project_frame(&state, &self.grants, channel, count == 0)?;
         let prefix = run.steps.len();
         for i in 0..count {
             *step = Some(i);
+            state.limited |= i >= known;
             if i >= prefix {
                 let n = request.picks[i - prefix];
                 let choice = n
                     .checked_sub(1)
                     .and_then(|index| projection.choices.get(index))
-                    .with_context(|| format!("Choice {n} is unavailable at checkpoint {i}"))?;
+                    .with_context(|| {
+                        let offered = projection.choices.len();
+                        let why = self.not_here(&state, channel, offered, None);
+                        format!("Choice {n} is unavailable at checkpoint {i}{why}")
+                    })?;
                 let mut decision = choice.decision.clone();
                 let fields = if !request.submissions.is_empty() {
                     request.submissions.get(i - prefix)
@@ -311,12 +429,17 @@ impl Player {
                 };
                 if let Some(fields) = fields {
                     for (key, value) in fields {
-                        ensure!(
-                            choice.fields.iter().any(|f| &f.name == key),
-                            "{key} is not an editable field of choice {n}"
-                        );
-                        decision.args.insert(key.clone(), value.clone());
+                        let field = choice.fields.iter().find(|f| &f.name == key);
+                        let field = field.with_context(|| {
+                            format!("{key} is not an editable field of choice {n}")
+                        })?;
+                        decision.args.insert(key.clone(), field.entered(value));
                     }
+                }
+                let mut same = projection.choices.iter().filter(|c| c.matches(&decision));
+                let place = same.position(|other| other == choice);
+                if let Some(place @ 1..) = place {
+                    run.others.insert(i, place);
                 }
                 run.steps.push(decision);
             }
@@ -324,20 +447,25 @@ impl Player {
             let choice = projection
                 .choices
                 .iter()
-                .find(|c| c.matches(decision))
+                .filter(|c| c.matches(decision))
+                .nth(run.others.get(&i).copied().unwrap_or_default())
                 .with_context(|| {
-                    format!(
-                        "{} is not offered with those arguments at checkpoint {i}",
-                        decision.action
-                    )
+                    let action = &decision.action;
+                    let why = self.not_here(&state, channel, 0, Some(action));
+                    format!("{action} is not offered with those arguments at checkpoint {i}{why}")
                 })?;
             self.app.validate_fields(choice, decision)?;
             history.push(choice.label.clone());
             if !choice.fields.is_empty() {
                 inputs.insert(i, choice.fields.clone());
             }
+            // Dice fall differently each time, and the same way for everybody
+            // who plays this run again.
+            if let Some(clock) = &mut state.clock {
+                clock.seed = clock.seed.wrapping_add(1);
+            }
             // Seed rows have version 1. Steps are numbered from 1 in the UI.
-            state = self
+            (state, said) = self
                 .app
                 .play_step(state, i as i64 + 2, decision, channel, &self.grants)
                 .with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
@@ -364,9 +492,11 @@ impl Player {
         Ok(Frame {
             title: self.app.screen.as_ref().unwrap().title.clone(),
             origins,
+            rows: vec![],
             run,
             inputs,
             history,
+            said,
             projection,
         })
     }

@@ -86,6 +86,26 @@ test('server rejects a reviewer credential even when accidentally installed for 
   assert.equal((await send(url,'Bearer '+keys[0].key,{op:'view'})).body.revision,0);
 });
 
+test('a preview has what the app says to whoever approves it',async t => {
+  const {url} = await start(t,{app:'tests/fixtures/repairs/repairs.shr'});
+  const tool = await launch(t,url);
+  const lead = async action => {
+    const {body:{at}} = await send(url,'Demo lead',{op:'view'});
+    const {body} = await send(url,'Demo lead',{op:'change',id:'lead-'+at,at,room:'main',action});
+    return body.said;
+  };
+  const bike = {item:'bike',owner:'Ana',due:null,urgent:false};
+  assert.deepEqual(await lead({kind:'choose',choice:'take_in',fields:bike}),['Write 1 on the bike.']);
+  await lead({kind:'choose',choice:'finish'});
+  await lead({kind:'choose',choice:'collect'});
+  const said = ['The bike of Ana is gone from the list.'];
+  const draft = {at:3,choice:1};
+  assert.deepEqual((await tool('preview',draft)).structuredContent.said,said);
+  const {structuredContent:receipt} = await tool('propose',draft);
+  assert.ok(!('said' in receipt));
+  assert.deepEqual(await lead({kind:'approve',proposal:receipt.revision}),said);
+});
+
 test('a typed decision preserves false and limits the team to its enum',async t => {
   const {url} = await start(t,{app:'src/templates/inbox.shr'});
   const tool = await launch(t,url);
@@ -106,4 +126,25 @@ test('a typed decision preserves false and limits the team to its enum',async t 
   const {reviews} = await observe();
   assert.equal(reviews[0].detail,'#42 · 1 affected');
   assert.equal(reviews[0].fields[1].value,false);
+});
+
+test('an agent picks a row, enters an amount and a date, and leaves the rest empty',async t => {
+  process.env.SHRAPNEL_NOW = '2026-12-24T09:00';
+  t.after(() => delete process.env.SHRAPNEL_NOW);
+  const {url} = await start(t,{app:'tests/fixtures/lending/desk.shr'});
+  const tool = await launch(t,url);
+  const view = (await tool('observe')).structuredContent;
+  assert.deepEqual([view.now,view.decimals],['2026-12-24T09:00:00',{'Worth out there':2}]);
+  const form = view.choices.at(-1);
+  const [item,friend,due,by,note,value] = form.fields;
+  assert.deepEqual([item,due,by,note,value].map(it => it.kind),['Text','Date','Time','Text','Int']);
+  assert.deepEqual(friend.choices[1],{value:2,label:'Ben'});
+  assert.deepEqual([due.default,due.optional,value.decimals],['2027-01-07',true,2]);
+  const fields = {item:'Saw',friend:2,due:'2027-02-01',back_by:'17:30',note:null,value:1250};
+  const draft = {at:view.at,choice:form.number,fields,offer:form.form_id};
+  const wrong = await tool('propose',{...draft,fields:{...fields,due:'2027-02-30'}});
+  assert.equal(JSON.parse(wrong.content[0].text).field,'due');
+  const forecast = (await tool('preview',draft)).structuredContent;
+  assert.deepEqual(forecast.changes,[{metric:'Worth out there',from:13400,to:14650,decimals:2}]);
+  assert.equal((await tool('propose',draft)).structuredContent.revision,1);
 });

@@ -2,8 +2,8 @@
 mod support;
 use serde_json::{Value, json};
 use shrapnel::room::{Role, storage::Database};
-use std::fs;
-use support::*;
+use std::{fs, path::Path};
+use support::{lending::*, *};
 
 #[test]
 fn refused_attempts_are_kept_and_checked_again() {
@@ -442,4 +442,312 @@ fn a_report_leaves_out_what_an_earlier_version_already_did() {
         .collect();
     assert_eq!(counts, [1, 0], "{back}");
     assert_eq!(back["if_it_had_always_run"], json!([]), "{back}");
+}
+
+#[test]
+fn a_report_finds_the_line_inside_every_kind_of_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("live.sqlite");
+    let mut desk = LoanDesk::new(&file, own(LENDING));
+    desk.done("befriend", json!({"name":"Ana"}));
+    desk.lend("Drill", Some("2026-12-20"));
+    desk.lend("Saw", None);
+    drop(desk);
+    // Nobody has ever been forgotten here, and nothing has come back.
+    let edits = [
+        (
+            "where loan.friend == friend:",
+            "where loan.friend == friend and loan.returned != none:",
+        ),
+        ("gone < 100", "gone < 50"),
+        (
+            "where loan.returned == none by due",
+            "where loan.returned == none and (loan.due == none or loan.due > 2020-01-01) by due",
+        ),
+        ("text \"{loan.item} came", "caption \"{loan.item} came"),
+        (
+            "loans.update(id, returned: today())",
+            "loans.update(id, returned: today(), note: none)",
+        ),
+        (
+            "-> forget(friend.id)",
+            "confirm \"Sure?\" -> forget(friend.id)",
+        ),
+    ];
+    let source = changed(&edits);
+    let new = write(dir.path(), "new", &source);
+    let (_, report) = frag(&["--app", text(&new), "upgrade", text(&file)]);
+    let gaps = report["untested"].as_array().unwrap();
+    let line = |code: &str| source.lines().position(|line| line.contains(code)).unwrap() + 1;
+    let found: Vec<_> = gaps
+        .iter()
+        .map(|gap| {
+            (
+                gap["in"].as_str().unwrap(),
+                gap["line"].as_u64().unwrap(),
+                gap["seen"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let at = |code: &str| line(code) as u64;
+    let page = at("where loan.returned == none and");
+    assert_eq!(
+        found,
+        [
+            (
+                "spark forget",
+                at("where loan.friend == friend and"),
+                "never ran"
+            ),
+            (
+                "spark give_back",
+                at("returned: today(), note"),
+                "never ran"
+            ),
+            ("page Lending", page, "never left a row out"),
+            (
+                "page Lending",
+                at("caption \"{loan.item} came"),
+                "never ran"
+            ),
+        ],
+        "{report}"
+    );
+    for gap in gaps {
+        let code = source
+            .lines()
+            .nth(gap["line"].as_u64().unwrap() as usize - 1);
+        assert_eq!(gap["code"], code.unwrap().trim(), "{gap}");
+    }
+    // One part of a condition that only went one way is quoted as typed.
+    let rule = "if loan.due == none or days > 400 and loan.due + 1 * 2 < 2020-01-01:";
+    let source = changed(&[("if loan.due == none:", rule)]);
+    let mut desk = LoanDesk::new(&dir.path().join("more.sqlite"), own(LENDING));
+    desk.done("befriend", json!({"name":"Ana"}));
+    desk.lend("Drill", Some("2026-12-20"));
+    desk.lend("Saw", None);
+    desk.done("More time for Drill", json!({"days":7}));
+    desk.done("More time for Saw", json!({"days":7}));
+    let new = write(dir.path(), "more", &source);
+    let (_, report) = frag(&["--app", text(&new), "upgrade", text(&desk.path)]);
+    let seen: Vec<_> = report["untested"].as_array().unwrap().iter().collect();
+    let seen: Vec<_> = seen
+        .iter()
+        .map(|gap| gap["seen"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "`days > 400` was always false",
+            "`loan.due + 1 * 2 < 2020-01-01` was never checked"
+        ],
+        "{report}"
+    );
+}
+
+/// What a person reads, on a day after the history.
+fn read(args: &[&str]) -> String {
+    let (_, said) = frag_at("2027-01-10", &[args, &["--text"]].concat());
+    said.as_str().unwrap_or_else(|| panic!("{said}")).to_owned()
+}
+
+#[test]
+fn dates_amounts_and_rows_that_are_gone_read_the_way_people_write_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut desk = LoanDesk::new(&dir.path().join("lent.sqlite"), own(LENDING));
+    desk.done("befriend", json!({"name":"Ana"}));
+    desk.lend("Drill", Some("2026-12-20"));
+    desk.lend("Saw", None);
+    desk.done("More time for Drill", json!({"days":7}));
+    desk.done("Drill is back", json!({}));
+    desk.done("Delete Saw", json!({}));
+    let said = |command: &str, edits: &[(&str, &str)]| {
+        let new = write(dir.path(), "new", &changed(edits));
+        read(&["--app", text(&new), command, text(&desk.path)])
+    };
+    let forever = ("due: max(loan.due, today()) + days", "due: none");
+    let gone = ("loans.update(id, returned: today())", "loans.delete(id)");
+    let kept = (
+        "pub(web) spark remove(id: Int):\n    needs loans.write\n    loans.delete(id)",
+        "pub(web) spark remove(id: Int):\n    needs loans.write\n    loans.update(id, returned: today())",
+    );
+    let dearer = (
+        "note: note, value: value",
+        "note: \"Lent\", value: value * 2",
+    );
+    let cases = [
+        (
+            forever,
+            "loans #1 due 2026-12-31 → none",
+            ["loans #3 due 2027-01-31", "loans #3 due none"],
+        ),
+        (
+            gone,
+            "loans #1 is gone",
+            ["loans #3 with item", "no loans #3"],
+        ),
+        (
+            kept,
+            "loans #2 is there, with item \"Saw\", kind \"Tool\"",
+            ["no loans #3", "loans #3 with item"],
+        ),
+        (
+            dearer,
+            "Worth out there 89.00 → 178.00",
+            ["loans #3 note \"A note\"", "loans #3 note \"Lent\""],
+        ),
+    ];
+    for (edit, line, [old, new]) in cases {
+        for command in ["upgrade", "rollout"] {
+            let said = said(command, &[edit]);
+            assert!(said.contains(line), "{command}: {line}\n{said}");
+        }
+        let said = said("hunt", &[edit]);
+        for (side, line) in [("old", old), ("new", new)] {
+            let line = format!("{side}  goes through, {line}");
+            assert!(said.contains(&line), "{line}\n{said}");
+        }
+    }
+    // What somebody entered reads the same way.
+    let said = said("upgrade", &[dearer]);
+    for line in [
+        "lend(due: 2026-12-20, friend: 1, item: \"Drill\", kind: \"Tool\", note: none,",
+        "loans #1 note none → \"Lent\"",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
+    }
+    assert!(
+        !said.contains("null") && !said.contains("nothing"),
+        "{said}"
+    );
+}
+
+const JARS: &str = r#"
+app Pantry
+table jars { id: Int, name: Text, grams: Int }
+
+pub(web) spark add(name: Text, grams: Int):
+    needs jars.write
+    jars.insert(name: name, grams: grams)
+
+pub(web) spark empty(jar: Int):
+    needs jars.write
+    jars.update(jar, grams: 0)
+
+page "Pantry":
+    needs jars.read
+    metric "Grams" jars.sum(grams)
+    for jar in jars where jar.grams > 0:
+        button "Empty" detail jar.name -> empty(jar.id)
+    form "Add a jar" -> add:
+        field name "What"
+        field grams "Grams"
+"#;
+
+/// The differences that moving this session to changed code would show.
+fn rehearse(session: &Path, dir: &Path, edits: &[(&str, &str)]) -> Value {
+    let mut source = JARS.to_owned();
+    for (old, new) in edits {
+        assert!(source.contains(old), "{old}");
+        source = source.replacen(old, new, 1);
+    }
+    let new = dir.join("changed.shr");
+    fs::write(&new, source).unwrap();
+    let (_, report) = frag(&["--app", text(&new), "upgrade", text(session)]);
+    assert!(report["approve"].is_string(), "{report}");
+    report
+}
+
+#[test]
+fn a_field_that_can_stay_empty_is_no_difference() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("pantry.shr");
+    fs::write(&app, JARS).unwrap();
+    let file = dir.path().join("pantry.sqlite");
+    let mut desk = support::Desk::new(&file, &app, "2026-03-02T09:30:00");
+    desk.does("Add a jar", json!({"name":"Rice","grams":500}));
+    desk.does("Add a jar", json!({"name":"Salt","grams":200}));
+    desk.does("Empty/Rice", json!({}));
+    drop(desk);
+    let run = |edits: &[(&str, &str)]| rehearse(&file, dir.path(), edits);
+    let blocked = |report: &Value| {
+        let list = report["differences"].as_array().unwrap().iter();
+        list.map(|item| item["blocked"].clone()).collect::<Vec<_>>()
+    };
+
+    // A date that can be none, and a label that the button sets by itself.
+    let column = ("grams: Int }", "grams: Int, until: Date? }");
+    let until = [
+        column,
+        (
+            "add(name: Text, grams: Int)",
+            "add(name: Text, grams: Int, until: Date?)",
+        ),
+        ("grams: grams)", "grams: grams, until: until)"),
+        ("empty(jar: Int)", "empty(jar: Int, why: Text)"),
+        ("-> empty(jar.id)", "-> empty(jar.id, \"used up\")"),
+        (
+            "        field grams \"Grams\"",
+            "        field grams \"Grams\"\n        field until \"Use until\"",
+        ),
+    ];
+    let report = run(&until);
+    assert_eq!(report["differences"], json!([]), "{report}");
+    assert_eq!(report["if_it_had_always_run"], json!([]), "{report}");
+
+    // Nobody knows what they would have entered here.
+    let place = [
+        column,
+        (
+            "add(name: Text, grams: Int)",
+            "add(title: Text, grams: Text, until: Date)",
+        ),
+        (
+            "name: name, grams: grams)",
+            "name: title, grams: 1, until: until)",
+        ),
+        ("field name", "field title"),
+        (
+            "        field grams \"Grams\"",
+            "        field grams \"Grams\"\n        field until \"Use until\"",
+        ),
+    ];
+    let report = run(&place);
+    let reason =
+        "This takes other fields now: title (new), grams (now Text), until (new), name (gone).";
+    assert_eq!(blocked(&report), [reason, reason], "{report}");
+    let shown = read(&[
+        "--app",
+        text(&dir.path().join("changed.shr")),
+        "upgrade",
+        text(&file),
+    ]);
+    assert!(
+        shown.contains(
+            "\nNot compared, because the action takes other fields now\n  add: title (new), grams (now Text), until (new), name (gone) · 2 decisions, such as step 1\n"
+        ) && !shown.contains("from the start"),
+        "{shown}"
+    );
+
+    // Two buttons that only differ in the new field could both be meant.
+    let two = [
+        ("empty(jar: Int)", "empty(jar: Int, thrown: Bool)"),
+        (
+            "button \"Empty\" detail jar.name -> empty(jar.id)",
+            "button \"Empty\" detail jar.name -> empty(jar.id, false)\n        button \"Thrown away\" detail jar.name -> empty(jar.id, true)",
+        ),
+    ];
+    let report = run(&two);
+    assert_eq!(
+        blocked(&report),
+        ["This takes other fields now: thrown (new)."]
+    );
+
+    // A form that is gone is still gone, whatever it would take.
+    let gone = [
+        ("empty(jar: Int)", "empty(jar: Int, thrown: Bool)"),
+        ("where jar.grams > 0", "where jar.grams > 900"),
+        ("-> empty(jar.id)", "-> empty(jar.id, true)"),
+    ];
+    assert_eq!(blocked(&run(&gone)), ["This action is no longer offered."]);
 }

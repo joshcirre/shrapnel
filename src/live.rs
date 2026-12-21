@@ -1,6 +1,9 @@
 //! The local/OCI HTTP adapter for the shared runtime. The static player
 //! stays independent and has no writable API.
-use crate::sentry::{Dsn, Reporter};
+use crate::{
+    pack, reading,
+    sentry::{Dsn, Reporter},
+};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -21,43 +24,35 @@ use shrapnel::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 mod watch;
 
 pub const HTML: &str = include_str!("live/index.html");
 pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
-macro_rules! client {
-    ($host:expr) => {
-        concat!(
-            "'use strict';\n(() => {\n",
-            $host,
-            "\n",
-            include_str!("player/render.js"),
-            "\n",
-            include_str!("live/connection.js"),
-            "\n",
-            include_str!("live/review.js"),
-            "\n",
-            include_str!("live/recording.js"),
-            "\n",
-            include_str!("live/room.js"),
-            "\n})();"
-        )
-    };
-}
-pub const SCRIPT: &str = concat!(
-    include_str!("../integrations/realtime/session.mjs"),
+static ROOM: &str = concat!(
+    include_str!("live/connection.js"),
     "\n",
-    client!("const localSession = null;")
-);
-pub const PRACTICE: &str = client!(include_str!("live/memory.js"));
-pub const STYLE: &str = concat!(
-    include_str!("player/style.css"),
+    include_str!("live/review.js"),
     "\n",
-    include_str!("live/style.css")
+    include_str!("live/recording.js"),
+    "\n",
+    include_str!("live/copy.js"),
+    "\n",
+    include_str!("live/waiting.js"),
+    "\n",
+    include_str!("live/room.js")
 );
+pub static SCRIPT: LazyLock<String> = LazyLock::new(|| {
+    let connection = include_str!("../integrations/realtime/session.mjs");
+    let room = pack::script("const localSession = null;\n", ROOM);
+    format!("{connection}\n{room}")
+});
+pub static PRACTICE: LazyLock<String> =
+    LazyLock::new(|| pack::script(concat!(include_str!("live/memory.js"), "\n"), ROOM));
+pub static STYLE: LazyLock<String> =
+    LazyLock::new(|| format!("{}\n{}", pack::STYLE, include_str!("live/style.css")));
 
 #[derive(Args)]
 pub struct Options {
@@ -84,6 +79,7 @@ pub struct Options {
 }
 
 pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
+    reading::found(file)?;
     if file.extension().is_some_and(|s| s == "sqlite") {
         ensure!(
             allow.is_none(),
@@ -167,6 +163,16 @@ pub struct Opening {
     pub until: std::time::Instant,
 }
 
+/// How a packaged app hands out all of itself.
+pub struct Copy {
+    /// Writes a new app with everything in this one.
+    pub make: Box<dyn Fn() -> Result<PathBuf> + Send + Sync>,
+    /// Shows that file to its person, on a computer where that works.
+    pub show: Option<fn(&Path) -> Result<()>>,
+    /// Says where a file is, as people write it.
+    pub named: fn(&Path) -> String,
+}
+
 struct Host {
     moved: std::sync::Once,
     access: Access,
@@ -180,6 +186,9 @@ struct Host {
     /// An update did not fit this person's data.
     held: bool,
     opening: Mutex<Option<Opening>>,
+    copy: Option<Copy>,
+    /// The last copy. Nobody can ask to be shown another file.
+    made: Mutex<Option<PathBuf>>,
     /// One at a time verifies the whole session.
     checking: Arc<tokio::sync::Semaphore>,
     port: u16,
@@ -236,6 +245,53 @@ impl Host {
         }
     }
 
+    async fn copy(self: Arc<Self>, headers: &HeaderMap) -> Reply {
+        let key = header(headers, "authorization").unwrap_or_default();
+        if self.access.authenticate(key).is_none() {
+            return Reply::error(401, "unauthorized", "Open this app again.");
+        }
+        // Two at once would choose the same name.
+        let turn = self.checking.clone().acquire_owned().await;
+        let made = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            let copy = self.copy.as_ref().context("This app makes no copies.")?;
+            let file = (copy.make)()?;
+            let mut body = json!({"file":(copy.named)(&file)});
+            if copy.show.is_some() {
+                body["can_show"] = json!(true);
+            }
+            if let Ok(mut made) = self.made.lock() {
+                *made = Some(file);
+            }
+            anyhow::Ok(body)
+        });
+        match made.await {
+            Ok(Ok(body)) => Reply { status: 200, body },
+            Ok(Err(error)) => Reply::error(500, "no_copy", &format!("{error:#}")),
+            _ => Reply::error(500, "no_copy", "The copy could not be made."),
+        }
+    }
+
+    /// Only the copy that was made last, so the request names no file.
+    async fn show(&self, headers: &HeaderMap) -> Reply {
+        let key = header(headers, "authorization").unwrap_or_default();
+        if self.access.authenticate(key).is_none() {
+            return Reply::error(401, "unauthorized", "Open this app again.");
+        }
+        let made = self.made.lock().ok().and_then(|made| made.clone());
+        let show = self.copy.as_ref().and_then(|copy| copy.show);
+        let Some((file, show)) = made.filter(|file| file.exists()).zip(show) else {
+            return Reply::error(404, "no_copy", "The copy isn't there anymore.");
+        };
+        match tokio::task::spawn_blocking(move || show(&file)).await {
+            Ok(Ok(())) => Reply {
+                status: 200,
+                body: json!({"ok":true}),
+            },
+            _ => Reply::error(500, "no_copy", "Finder couldn't show it."),
+        }
+    }
+
     // Whoever runs the host should see why everyone was turned away.
     fn note_move(&self, reason: &str) {
         if reason == MOVED {
@@ -263,6 +319,7 @@ impl Host {
         }) {
             return Ok(Reply::error(415, "content_type", "Send JSON."));
         }
+        let offset = header(req.headers(), "x-shrapnel-offset").and_then(|text| text.parse().ok());
         let body = match tokio::time::timeout(
             Duration::from_secs(15),
             to_bytes(req.into_body(), MAX_REQUEST),
@@ -271,11 +328,7 @@ impl Host {
         {
             Ok(Ok(bytes)) => bytes,
             Ok(Err(_)) => {
-                return Ok(Reply::error(
-                    413,
-                    "too_large",
-                    "A session request can use at most 16 KiB.",
-                ));
+                return Ok(Reply::error(413, "too_large", shrapnel::room::TOO_LONG));
             }
             Err(_) => {
                 return Ok(Reply::error(
@@ -285,6 +338,7 @@ impl Host {
                 ));
             }
         };
+        let clock = shrapnel::runtime::Clock::local(offset)?;
         let input = match self.access.request(&actor, &body) {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
@@ -313,9 +367,9 @@ impl Host {
                 return check.run();
             }
             let mut reply = match &mut *session {
-                Backend::Local(db) => db.dispatch(&actor, input),
+                Backend::Local(db) => db.at(clock).dispatch(&actor, input),
                 #[cfg(feature = "cloud")]
-                Backend::Postgres(db) => db.dispatch(&actor, input),
+                Backend::Postgres(db) => db.at(clock).dispatch(&actor, input),
             }?;
             host.note_move(reply.body["error"].as_str().unwrap_or_default());
             if let Some(reporter) = &host.reporter
@@ -338,8 +392,8 @@ impl Host {
         }
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/") => response(200, "text/html", HTML),
-            (&Method::GET, "/app.js") => response(200, "text/javascript", SCRIPT),
-            (&Method::GET, "/style.css") => response(200, "text/css", STYLE),
+            (&Method::GET, "/app.js") => response(200, "text/javascript", SCRIPT.as_str()),
+            (&Method::GET, "/style.css") => response(200, "text/css", STYLE.as_str()),
             (&Method::GET, "/config") => response(
                 200,
                 "application/json",
@@ -366,6 +420,12 @@ impl Host {
                 }))
             }
             (&Method::POST, "/open") if host.personal => host.open(request).await,
+            (&Method::POST, "/copy") if host.copy.is_some() => {
+                json_response(host.copy(request.headers()).await)
+            }
+            (&Method::POST, "/show") if host.copy.is_some() => {
+                json_response(host.show(request.headers()).await)
+            }
             (_, "/watch") if request.uri().query().is_some() => {
                 response(400, "text/plain", "Unexpected query")
             }
@@ -423,6 +483,10 @@ fn open_local(
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
+    }
+    // Only what was saved can be from before there were limits.
+    if !Database::read_image(&path).is_ok_and(|saved| saved == definition) {
+        definition.checked()?;
     }
     let demo_source = demo.then(|| definition.source.clone());
     let session = Backend::Local(Box::new(Database::open(&path, definition)?));
@@ -489,7 +553,7 @@ pub fn serve(
     };
     let reporter = options
         .sentry
-        .map(|dsn| Reporter::start(PathBuf::from(&location), dsn, program, None));
+        .map(|dsn| Reporter::start(PathBuf::from(&location), dsn, program, None, None));
     let port = match options.port {
         Some(port) => port,
         None if options.cloud => std::env::var("PORT")
@@ -516,6 +580,8 @@ pub fn serve(
         personal: false,
         held: false,
         opening: Mutex::new(None),
+        copy: None,
+        made: Mutex::new(None),
         checking: Arc::new(tokio::sync::Semaphore::new(1)),
         port,
     };
@@ -533,6 +599,7 @@ pub fn personal(
     reporter: Option<Reporter>,
     opening: Opening,
     held: bool,
+    copy: Copy,
     ready: std::sync::mpsc::Sender<u16>,
 ) -> Result<()> {
     let host = Host {
@@ -546,6 +613,8 @@ pub fn personal(
         personal: true,
         held,
         opening: Mutex::new(Some(opening)),
+        copy: Some(copy),
+        made: Mutex::new(None),
         checking: Arc::new(tokio::sync::Semaphore::new(1)),
         port: 0,
     };
@@ -555,6 +624,8 @@ pub fn personal(
 }
 
 fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
+    // Say now that the time can't be read, not to each person who asks.
+    shrapnel::runtime::Clock::local(None)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(4)
@@ -616,17 +687,10 @@ pub fn keys(out: &Path, with_export: bool) -> Result<Value> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_address_of_a_packaged_app_opens_it_once() {
-        let dir = tempfile::tempdir().unwrap();
+    fn personal_host(dir: &Path) -> Host {
         let definition = image(Path::new("examples/tab/tab.shr"), None).unwrap();
-        let session = Database::open(&dir.path().join("app.sqlite"), definition).unwrap();
-        let opening = |seconds| Opening {
-            token: "t".repeat(64),
-            key: "k".repeat(64),
-            until: std::time::Instant::now() + Duration::from_secs(seconds),
-        };
-        let host = Host {
+        let session = Database::open(&dir.join("app.sqlite"), definition).unwrap();
+        Host {
             moved: std::sync::Once::new(),
             access: Access::local_demo(),
             demo_source: None,
@@ -636,10 +700,76 @@ mod tests {
             container: false,
             personal: true,
             held: false,
-            opening: Mutex::new(Some(opening(60))),
+            opening: Mutex::new(None),
+            copy: None,
+            made: Mutex::new(None),
             checking: Arc::new(tokio::sync::Semaphore::new(1)),
             port: 1,
+        }
+    }
+
+    async fn ask(host: &Arc<Host>, path: &str, key: &str) -> (u16, Value) {
+        let request = Request::post(path).header("host", "127.0.0.1:1");
+        let request = request.header("authorization", key).body(Body::empty());
+        let reply = Host::respond(State(host.clone()), request.unwrap()).await;
+        let status = reply.status().as_u16();
+        let body = to_bytes(reply.into_body(), 999).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn only_the_copy_it_just_made_is_shown() {
+        static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = personal_host(dir.path());
+        let out = dir.path().join("Tab copy.app");
+        let made = out.clone();
+        host.copy = Some(Copy {
+            make: Box::new(move || {
+                fs::write(&made, "app")?;
+                Ok(made.clone())
+            }),
+            show: Some(|file| {
+                SHOWN.lock().unwrap().push(file.into());
+                Ok(())
+            }),
+            named: |file| file.file_name().unwrap().to_string_lossy().into(),
+        });
+        let host = Arc::new(host);
+        let key = "Demo lead";
+        // There is none yet, and nobody else can ask.
+        assert_eq!(ask(&host, "/show", key).await.0, 404);
+        assert_eq!(ask(&host, "/copy", "Bearer wrong").await.0, 401);
+        assert_eq!(
+            ask(&host, "/copy", key).await,
+            (200, json!({"file":"Tab copy.app","can_show":true}))
+        );
+        assert_eq!(ask(&host, "/show", "Bearer wrong").await.0, 401);
+        assert_eq!(ask(&host, "/show", key).await, (200, json!({"ok":true})));
+        fs::remove_file(&out).unwrap();
+        assert_eq!(ask(&host, "/show", key).await.0, 404);
+        assert_eq!(*SHOWN.lock().unwrap(), [out]);
+    }
+
+    #[tokio::test]
+    async fn a_shared_session_hands_out_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Arc::new(personal_host(dir.path()));
+        for path in ["/copy", "/show"] {
+            assert_eq!(ask(&host, path, "Demo lead").await.0, 404);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_address_of_a_packaged_app_opens_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let opening = |seconds| Opening {
+            token: "t".repeat(64),
+            key: "k".repeat(64),
+            until: std::time::Instant::now() + Duration::from_secs(seconds),
         };
+        let mut host = personal_host(dir.path());
+        host.opening = Mutex::new(Some(opening(60)));
         let host = Arc::new(host);
         let ask = async |token: String| {
             let request = Request::post("/open").header("host", "127.0.0.1:1");

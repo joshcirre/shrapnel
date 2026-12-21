@@ -42,6 +42,7 @@ fn setup() -> Timeline {
             players: 2,
             duration_ms: 10000,
             min_gap_ms: 100,
+            clock: None,
         },
     )
     .unwrap()
@@ -185,6 +186,7 @@ fn unsupported_programs_fail_before_opening_a_seat() {
         players: 2,
         duration_ms: 18000,
         min_gap_ms: 120,
+        clock: None,
     };
     let demo = |source: &str| {
         let p = compile(source).unwrap();
@@ -228,4 +230,35 @@ fn unsupported_programs_fail_before_opening_a_seat() {
     ] {
         assert!(Timeline::new(demo(&source), config()).is_err());
     }
+}
+
+#[test]
+fn a_round_is_at_the_moment_that_its_settings_name() {
+    let source = APP.replace(
+        "key >= 0 and key <= 9",
+        "key == weekday(today()) + random(0, 1)",
+    );
+    let round = |now: Option<&str>| {
+        let program = compile(&source).unwrap();
+        let seed = program.seed(r#"{"track":[{"id":1,"code":0}]}"#).unwrap();
+        let grants = program.grants();
+        let clock = now.map(|now| json!({"now":now,"seed":3}));
+        let settings = json!({"action":"play","players":2,"duration_ms":10000,
+            "min_gap_ms":100,"clock":clock});
+        let player = Player::new(program, seed, grants).unwrap();
+        Timeline::new(player, serde_json::from_value(settings).unwrap())
+    };
+    // 31 July 2026 is a Friday, the fifth day of the week.
+    let mut friday = round(Some("2026-07-31T14:05:00")).unwrap();
+    assert!(friday.append(press(1, 100, 4)).is_err());
+    assert!(friday.append(press(1, 100, 5)).is_ok() || friday.append(press(1, 100, 6)).is_ok());
+    let run = friday.run().clone();
+    let mut again = round(Some("2026-07-31T14:05:00")).unwrap();
+    again.restore(run.clone()).unwrap();
+    assert_eq!(again.run(), &run);
+    let mut later = round(Some("2026-08-01T14:05:00")).unwrap();
+    let error = later.restore(run).unwrap_err();
+    assert!(error.to_string().contains("another moment"), "{error}");
+    let error = round(None).err().unwrap();
+    assert!(error.to_string().contains("Add a clock"), "{error}");
 }

@@ -58,8 +58,8 @@ fn checked_integer_products_and_quotients_are_portable() {
             "9007199254740991 * 9007199254740991",
             "Integer out of range",
         ),
-        (r#""a" * "b""#, "Invalid *"),
-        ("true / false", "Invalid /"),
+        (r#""a" * "b""#, "`*` calculates with numbers"),
+        ("true / false", "`/` calculates with numbers"),
     ] {
         let error = format!("{:#}", evaluate(expression).unwrap_err());
         assert!(error.contains(expected), "{expression}: {error}");
@@ -548,16 +548,16 @@ fn forms_cannot_drop_or_redefine_arguments_and_must_be_unambiguous() {
     let app = compile_file(Path::new(IMPACT)).unwrap();
     for (before, after, reason) in [
         ("bind id = incident", "bind id = true", "Expected Int"),
-        ("bind id = incident", "", "needs a field or bind for id"),
+        ("bind id = incident", "", "Missing: id."),
         (
             "bind id = incident",
             "bind typo = incident",
-            "Unknown or repeated parameter typo",
+            "has no `typo`. It takes id",
         ),
         (
             "bind id = incident",
             "bind id = incident field id \"ID\"",
-            "repeated parameter id",
+            "has its id already",
         ),
     ] {
         let code = app.source.replace(before, after);
@@ -575,30 +575,45 @@ fn forms_cannot_drop_or_redefine_arguments_and_must_be_unambiguous() {
         );
         let error = compile(&code).unwrap_err();
         assert!(
-            format!("{error:#}").contains("must be Int, Text, Bool or an enum"),
+            format!("{error:#}")
+                .contains("must be Int, Text, Bool, Date, Time, DateTime or an enum"),
             "{error:#}"
         );
     }
-    let code = app.source.replace(
-        "Update(incident.id)",
-        "Update(incident.id) Update(incident.id)",
-    );
-    let duplicate = compile(&code).unwrap();
-    let seed = duplicate
-        .seed(&fs::read_to_string("tests/fixtures/fire-drill/impact.seed.json").unwrap())
-        .unwrap();
-    let grants = duplicate.grants();
-    let player = Player::new(duplicate, seed, grants).unwrap();
-    let error = player
-        .play(
+    // The same form twice is one decision. Two that look alike and do
+    // something else are not.
+    for (second, fine) in [
+        ("Update(incident.id)", true),
+        (
+            "form \"Post it\" -> post { bind id = incident.id field accounts \"Accounts\" field minutes \"Minutes\" field message \"Message\" }",
+            false,
+        ),
+    ] {
+        let code = app.source.replace(
+            "Update(incident.id)",
+            &format!("Update(incident.id) {second}"),
+        );
+        let duplicate = compile(&code).unwrap();
+        let seed = duplicate
+            .seed(&fs::read_to_string("tests/fixtures/fire-drill/impact.seed.json").unwrap())
+            .unwrap();
+        let grants = duplicate.grants();
+        let player = Player::new(duplicate, seed, grants).unwrap();
+        let played = player.play(
             Request {
                 picks: vec![1],
                 ..Default::default()
             },
             "web",
-        )
-        .unwrap_err();
-    assert!(format!("{error:#}").contains("same decision"), "{error:#}");
+        );
+        match played {
+            Ok(_) => assert!(fine),
+            Err(error) => assert!(
+                !fine && format!("{error:#}").contains("same decision"),
+                "{error:#}"
+            ),
+        }
+    }
 }
 
 #[test]
@@ -732,4 +747,50 @@ fn replay_owns_each_branch_and_rows_keep_their_value_across_a_write() {
     );
     let error = compile(&invalid).expect_err("A branch local escaped its scope");
     assert!(format!("{error:#}").contains("Unknown value chosen"));
+}
+
+#[test]
+fn an_action_for_the_page_says_so_to_who_plays_in_a_terminal() {
+    let counter = |channels: &str| {
+        let app = compile(&format!(
+            r#"app Counter
+
+table counts {{ id: Int, n: Int }}
+
+pub({channels}) spark add(by: Int):
+    needs counts.write
+    counts.insert(n: by)
+
+page "Counter":
+    needs counts.read
+    metric "All" counts.sum(n)
+    button "Add one" -> add(1)
+"#
+        ))
+        .unwrap();
+        let (seed, grants) = (app.seed(r#"{"counts":[]}"#).unwrap(), app.grants());
+        Player::new(app, seed, grants).unwrap()
+    };
+    let says = |channels: &str, channel: &str, request: Value| {
+        let request = serde_json::from_value(request).unwrap();
+        let told = counter(channels).play(request, channel);
+        told.unwrap_err().to_string()
+    };
+    let one = json!({"picks":[1]});
+    let named = json!({"choose":[{"action":"add","args":{"by":1}}]});
+    assert_eq!(
+        says("web", "cli", one.clone()),
+        "Choice 1 is unavailable at checkpoint 0. The page has add, but not for `frag play`. \
+         Write `pub(web, cli) spark add` to play it here too."
+    );
+    let agent = "The page has add, but not for an agent. Write `pub(web, agent) spark add`";
+    assert!(says("web", "agent", one).contains(agent));
+    let both = says("web", "cli", named);
+    assert!(
+        both.contains("not offered") && both.contains("not for `frag play`"),
+        "{both}"
+    );
+    // Who may play it only counted wrong.
+    let second = says("web, cli", "cli", json!({"picks":[2]}));
+    assert_eq!(second, "Choice 2 is unavailable at checkpoint 0");
 }

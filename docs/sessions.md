@@ -132,6 +132,8 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 | `expect clear` | The review queue is empty. |
 | `expect "Updates sent" == 1` | The metric on the reviewer's screen has that value. |
 
+[The other steps of a drill](syntax.md#drills) work here too, such as `today 2026-03-01`, `human undo` and `expect says "Saved."`.
+
 Run `./frag test tests/fixtures/fire-drill/live.shr` for the five live cases. Use `./frag test tests/fixtures/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./frag test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
 To check the actual follow-up time and wording, use the values the responder proposed. `draft` is in scope inside `expect preview` for the pending action. All arguments are checked against the effect signature. A missing or duplicate preview of that effect fails the test. Other named effects are independent.
@@ -144,7 +146,7 @@ Use [`./frag --app tests/fixtures/fire-drill/live.shr trial`](trials.md) to have
 
 ### What invalidates a draft
 
-The host simulates the action and records the row revisions it observed, table membership for scans, the offered control, its bound arguments and defaults, the proposed writes and the effects. Unrelated writes can advance the room without invalidating the draft. The host checks those dependencies again before approval. It repeats the action and requires matching evidence and effects. Changing a row back to its old value still changes its revision.
+The host simulates the action at the moment of the proposal and records the row revisions it observed, table membership for scans, the offered control, its bound arguments and defaults, the proposed writes and the effects. Unrelated writes can advance the room without invalidating the draft. The host checks those dependencies again before approval. It repeats the action and requires matching evidence and effects. Changing a row back to its old value still changes its revision.
 
 The interpreter cannot tell whether an arbitrary sentence is true. If a fact matters, make the action read it and write a guard. A model seeing something on its screen does not create a dependency on every record in that screen. A guard on a field does not validate unrelated free text. Every participant can see the editable values in shared reviews, preview payloads, review feedback and history. Use fictional data here.
 
@@ -165,7 +167,7 @@ curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{
 }'
 ```
 
-`preview` runs the same validation and simulation as a proposal. It shows changes to visible metrics, the payloads of effects declared as `preview` and the ID of any draft this would replace. No draft is submitted, replaced or reserved. The preview sends data to the host but appends nothing to the room journal. **Preview impact** in the agent form runs this operation too. New evidence can arrive before you submit. If you get `stale_checkpoint`, observe again and reconsider the input.
+`preview` runs the same validation and simulation as a proposal. It shows changes to visible metrics, the payloads of effects declared as `preview`, what the action would [say](syntax.md#say-what-came-of-it) to the person who approves it as `said`, and the ID of any draft this would replace. No draft is submitted, replaced or reserved. The preview sends data to the host but appends nothing to the room journal. **Preview impact** in the agent form runs this operation too. New evidence can arrive before you submit. If you get `stale_checkpoint`, observe again and reconsider the input.
 
 Send the same decision for review when ready.
 
@@ -180,14 +182,20 @@ The event is `proposed` or `revised`. Its step is the proposal ID. Only a review
 
 ## Reviewer and browser protocol
 
-The same endpoint serves the browser. Examples below assume a fresh room and the currently visible controls. `change` requires the exact checkpoint and a unique request ID of up to 48 characters, starting with an ASCII letter or digit. The remaining characters can also include dots, underscores and dashes. Use a UUID. To recover a lost response, repeat the original request with the same ID. Reusing an ID with different content is an error.
+The same endpoint serves the browser. Use `Authorization: Demo lead` for the reviewer of the loopback demo, or `Authorization: Bearer …` with their key. For a [packaged app](desktop.md), that is the part after `#key=` in the address that `--no-window` prints.
 
-```json
-{"op":"view","room":"main"}
+```sh
+curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo lead' --json '{"op":"view","room":"main"}'
 ```
+
+Examples below assume a fresh room and the currently visible controls. `change` requires the exact checkpoint and a unique request ID of up to 48 characters, starting with an ASCII letter or digit. The remaining characters can also include dots, underscores and dashes. Use a UUID. To recover a lost response, repeat the original request with the same ID. Reusing an ID with different content is an error.
 
 ```json
 {"op":"change","room":"main","at":1,"id":"lead-1","action":{"kind":"choose","choice":"late_batch"}}
+```
+
+```json
+{"op":"change","room":"main","at":1,"id":"lead-1","action":{"kind":"choose","choice":2,"fields":{"name":"Maya"}}}
 ```
 
 ```json
@@ -198,11 +206,37 @@ The same endpoint serves the browser. Examples below assume a fresh room and the
 {"op":"change","room":"main","at":1,"id":"lead-3","action":{"kind":"fork","name":"alternate"}}
 ```
 
-- `view` accepts `at` to inspect old evidence, `brief:true` for text or `since` with a cursor previously returned for this room. A cursor covers all rooms in the session. The browser follows [WebSocket updates](#wire-protocol) and uses conditional reads while disconnected. A view includes up to 20 recent events, or four in a brief view. Inspect earlier checkpoints for older events.
+```json
+{"op":"change","room":"main","at":4,"id":"lead-4","action":{"kind":"undo","to":3}}
+```
+
+```json
+{"op":"change","room":"main","at":5,"offer":"2026-12-24.4823….e18d…","id":"lead-5","action":{"kind":"choose","choice":1,"fields":{"name":"Maya"}}}
+```
+
+- `choice` is the name of an action that is on the page once, or the number of a choice in the view. Write that as a number, so `2` and not `"2"`. Several rows often have the same action and the same label. The `detail` tells them apart, so give each button and form one.
+- Where several forms have the same long list of rows to pick from, `choices` is a number. It is the place of that list in `lists` of the view, counted from 0.
+- `view` accepts `at` to inspect old evidence, `brief:true` for text or `since` with a cursor previously returned for this room. A cursor covers all rooms in the session. The browser follows [WebSocket updates](#wire-protocol) and uses conditional reads while disconnected. A view includes up to 20 recent events, or four in a brief view. Inspect earlier checkpoints for older events. An event in `history` can have `detail`, which stood with the button, and `filled`, what somebody filled in, such as `"Title: Dune · Fee: 12.50"`, or only `"Dune"` if that is all. That is short and in the words of the page as it was then. Only a reviewer and whoever did it get `filled`, and a brief view has neither.
+- An app that asks for the date gets two more keys in a `view`. `now` is the moment that the page was made for. `lasts` is the number of seconds until it is out of date, so ask again then. The same checkpoint can offer something else a day later, so every choice has an `offer` too. Send the one that the person looked at beside `at`, as in the last example, and not inside `action`. The host answers `409 stale_checkpoint` if that choice isn't there anymore, or if it's another day and its label, detail or question changed. On the same day those can count the minutes. A client that sends `form_id` as `"offer"` keeps working, but the host doesn't compare the words then. The moment comes from the host's clock. A browser elsewhere sends `X-Shrapnel-Offset` with its minutes ahead of UTC, such as `120`.
+- A choice with fields lists them with their `kind`, and where it matters `default`, `options`, `optional`, `decimals`, `lines` and `choices` (the rows to pick from). Send a date as `"2026-07-31"`, an amount in cents, the ID of a row, and `null` for a field that stays empty. Name every field, also the empty ones. A choice can also have `confirm`, a question to ask first. One that a loop drew has a `row`, except in a brief view. That is the same for everything that the page offers for one row, at every step, and another one for another row.
+- The answer to a `change` has `"said":["…"]` if the action had something to [say](syntax.md#say-what-came-of-it) to whoever made it. Show it and forget it. It isn't in the journal, a view or a recording. A draft has nothing to say until somebody approves it, and then that answer has it. A repeated request gets it again until the next decision in the session.
 - `reject` takes `proposal` and `reason`. A fork is the only change allowed from a historical checkpoint. A fork inherits the prefix and adds a fork event. A room's step and the global journal sequence can differ.
 - `{"op":"verify"}` requires a reviewer. Replay checks the stored decisions, actor, observations, effects and hash chain against the program and seed.
 - **Download recording** requires [explicit reviewer access](hosting.md#let-a-reviewer-download-a-recording) on keyed hosts. A full browser view advertises `can_export: true` when allowed. After a successful verification with at least one event, send `{"op":"recording","after":0,"through":N,"digest":"HASH"}` with the report's event count and final digest. Each response contains `format`, `fingerprint`, `events`, `digest` and a page of `steps`. Keep the first four fields fixed. Append consecutive steps and set `after` to the last sequence number for each subsequent request until it reaches `N`. Only save the complete object. Preserve exact strings and use compact JSON. [Restore the result](compare.md#bring-a-hosted-session-back-to-your-laptop).
 - On `409 stale_checkpoint`, inspect a new view and make a fresh decision. On `409 stale_proposal`, request a revision. On `409 session_upgraded`, the session [moved to another version of the app](upgrades.md) and the operator has to restart this host. `422 invalid_choice` can identify an offending `field`. `422 app_fault` is a mistake in the program, such as a division by zero. Don't retry it. [Make a report that runs](desktop.md). An unavailable host may have committed before a reply was lost. Retry the same envelope. Never move an old approval to the newest step automatically.
+
+### Undo and redo
+
+A participant can take back their own latest decisions one by one, and do them again. `view` has `undo` and `redo` for that, if there is one, with the `label`, `detail` and `filled` of the decision and the step `to` go to. Send that number back, and every row is what it was at that step. The page has a button for each.
+
+- Each undo is a step of its own. The history says “Undid: Delete”, and the steps before it stay. A redo says “Redid: Delete”. Both are possible after a restart too. The next decision that changes a row is the end of what there was to redo.
+- It goes as far back as one person decided alone, and at most 100 decisions. It ends at anything that somebody else did, at a draft or an approved one, at a fork or an update of the app, and at a decision with an effect that leaves the session. The host then answers `no_undo`, with 403 if somebody else made the latest change and 409 otherwise. Agents have nothing to undo, because their decisions are drafts.
+- Only the next step back or forward can be `to`, so a page that is behind never takes back the wrong one. A decision that changed no row is skipped.
+- IDs aren't used again. If the undone step added row 7, the next row is 8.
+- No action runs. A redo brings back the rows with the same `random` numbers and the same time. The undo has its own moment in the history, and the page goes on with the clock.
+- Earlier versions of Frag can't open a session with an undo in it. They stop and change nothing.
+
+`frag play` keeps its run in a file, so there you go back with `--at`.
 
 ## Keep a room
 
@@ -215,13 +249,28 @@ By default the local demo uses `.shrapnel/Response.demo.sqlite`. Stop its host b
 
 Use `./frag --app tests/fixtures/fire-drill/live.shr serve --demo --db .shrapnel/another.sqlite --port 7317` for a clean session. The host refuses an existing database if the executable program, seed or grants differ. Save the compatible Shrapnel build with the file. There is no automatic migration across interpreter changes.
 
+### Look into a session
+
+```sh
+./frag state .shrapnel/Response.demo.sqlite
+./frag history .shrapnel/Response.demo.sqlite
+```
+
+`state` shows the rows, what the page counts and the drafts that wait for approval. `history` shows who decided what and when, what they filled in, what that did to the rows, and what was turned away and why. Neither changes the file, so its host can keep running. For a [packaged app](desktop.md), name its data folder.
+
+On a terminal they print text with the first rows and the last steps. Anywhere else, or with `--json`, they print everything as JSON. `state --at 3` shows the rows as they were after step 3. For another room than `main`, use `./frag --app SESSION.sqlite state alternate`.
+
+`tables` in the JSON of `state` is written like a [seed file](syntax.md#the-first-rows). Save it as one to try a change on the rows that somebody really has.
+
+`versions`, `report`, `verify-session`, `revert` and `upgrade` take the session in `--app` or after their name as well.
+
 ## Boundaries
 
 The demo deliberately allows role switching. Keep it on loopback. A keyed host takes one JSON list in `SHRAPNEL_MEMBERS`, with independent random keys and distinct stable IDs for up to 128 people and agents. One participant must be a reviewer. Never recycle an ID for a different person. All rooms share one membership list. Keys grant access to that entire session. Put a networked deployment behind TLS, appropriate access controls and rate limiting. The native server is intended for small, trusted groups.
 
-There are limits of 16 KiB per request, 128 KiB per resolved event, 2 MiB per program image, 16 pending proposals per room and 256 rooms per session.
+There are limits of 60 KiB per request, 128 KiB per resolved event, 2 MiB per program image, 16 pending proposals per room and 256 rooms per session.
 
-A SQLite session can be as long as you like. The host keeps the last 1,000 steps in memory and reads older ones from the file when somebody opens or forks them. It also saves where each room stands from time to time, so a restart replays only what came after that. The decisions stay the record. `verify-session` ignores the saved standings and replays every decision from the first one. So does **Verify replay**, and others can go on deciding in the meantime. `verify-session`, `upgrade`, `rollout` and `hunt` read the whole history into memory. Postgres, Workers, recordings and browser practice stop at 4,096 events or 8 MiB. A longer session can't move there.
+A SQLite session can be as long as you like. The host keeps the last 1,000 steps in memory and reads older ones from the file when somebody opens or forks them. It also saves where each room stands from time to time, so a restart replays only what came after that. The decisions stay the record. `verify-session` ignores the saved standings and replays every decision from the first one. So does **Verify replay**, and others can go on deciding in the meantime. Checking a session and previewing an upgrade use up to eight cores, and the answer doesn't depend on how many there are. `verify-session`, `upgrade`, `rollout` and `hunt` read the whole history into memory. Postgres, Workers, recordings and browser practice stop at 4,096 events or 8 MiB. A longer session can't move there.
 
 The hash chain detects replay drift. A privileged person who can replace the database can replace its hashes too. This prototype provides no encryption, tenant isolation, irreversible-effect rollback or automatic pruning.
 

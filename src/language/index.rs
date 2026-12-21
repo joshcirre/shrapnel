@@ -10,9 +10,12 @@ pub enum Operation {
     Get,
     Count,
     Sum,
+    Min,
+    Max,
     Scan,
     Insert,
     Update,
+    Delete,
     Await,
     Emit,
     Call,
@@ -52,7 +55,7 @@ impl Bundle {
         let mut index = Index::default();
         let program = parse(
             self.source(),
-            &self.lines,
+            self.origin(),
             SourceKind::Application,
             Some(&mut index),
         )?;
@@ -64,7 +67,12 @@ impl Bundle {
 #[cfg(feature = "native")]
 pub(crate) fn outline(source: &str) -> Result<Vec<Declaration>> {
     let mut index = Index::default();
-    parse(source, &[], SourceKind::Application, Some(&mut index))?;
+    parse(
+        source,
+        (&[], None),
+        SourceKind::Application,
+        Some(&mut index),
+    )?;
     Ok(index.items)
 }
 
@@ -85,7 +93,7 @@ impl Parser<'_> {
         if let Some(index) = &mut self.index {
             let (line, _, column) = self.words[start];
             index.sites.push((
-                start,
+                self.inside.unwrap_or(start),
                 Reference {
                     op,
                     target: target.to_owned(),
@@ -96,6 +104,17 @@ impl Parser<'_> {
                     },
                 },
             ));
+        }
+    }
+
+    /// How many places there are by now, to go back to with `forget`.
+    pub(super) fn sites(&self) -> usize {
+        self.index.as_ref().map_or(0, |index| index.sites.len())
+    }
+
+    pub(super) fn forget(&mut self, sites: usize) {
+        if let Some(index) = &mut self.index {
+            index.sites.truncate(sites);
         }
     }
 
