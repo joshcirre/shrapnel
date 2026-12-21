@@ -5,7 +5,7 @@ use serde_json::json;
 use shrapnel::{
     language::compile,
     room::{
-        Image,
+        App, Image,
         report::Report,
         storage::{Database, Moved},
         upgrade::Plan,
@@ -744,4 +744,54 @@ fn an_action_can_read_the_file_of_a_bank_at_once() {
         assert_eq!(metrics, json!({"Payments":5_000,"Together":-506_272_500}));
     }
     assert_eq!(desk.fails("add", json!({"file":2}))["error"], TOO_MUCH);
+}
+
+/// A program that passes its check also has to run, on the small stack of a
+/// thread. These used to end the whole process.
+#[test]
+fn a_value_or_a_block_can_only_go_so_deep() {
+    let value = |of: &str, code: String| {
+        format!(
+            "app Deep\n\nfn deep() -> {of}:\n    return {code}\n\npage \"Deep\":\n    text \"{{deep()}}\"\n"
+        )
+    };
+    let brackets = |n: usize| value("Int", format!("{}1{}", "(".repeat(n), ")".repeat(n)));
+    let nots = |n: usize| value("Bool", format!("{}true", "not ".repeat(n)));
+    let sum = |n: usize| value("Int", format!("{}1", "1 + ".repeat(n)));
+    // Each step is short, and they stand on each other's left side.
+    let stairs = |n: usize| {
+        let step = format!("{})", " + 1".repeat(100));
+        value("Int", format!("{}1{}", "(".repeat(n), step.repeat(n)))
+    };
+    let blocks = |n: usize| {
+        let mut code = "app Deep\n\npage \"Deep\":\n".to_owned();
+        for level in 1..=n {
+            code += &format!("{}panel:\n", "    ".repeat(level));
+        }
+        code + &format!("{}text \"x\"\n", "    ".repeat(n + 1))
+    };
+    let fine = [brackets(190), nots(190), sum(499), stairs(4), blocks(190)];
+    // The threads of a server have 2 MiB. Without optimizing, each level takes
+    // many times what it takes there.
+    let stack = if cfg!(debug_assertions) { 64 } else { 2 } << 20;
+    let run = move || {
+        for source in fine {
+            // Making the app also draws its page.
+            let program = compile(&source).unwrap();
+            App::new(program, Default::default(), Default::default()).unwrap();
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(stack);
+    thread.spawn(run).unwrap().join().unwrap();
+    let deep =
+        [brackets(5_000), nots(5_000), blocks(1_000)].map(|code| (code, "nesting exceeds 200"));
+    let long = [sum(501), sum(50_000), stairs(6)].map(|code| (code, "more than 500 parts"));
+    let refused = move || {
+        for (source, reason) in deep.into_iter().chain(long) {
+            let error = format!("{:#}", compile(&source).unwrap_err());
+            assert!(error.contains(reason), "{error}");
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(stack);
+    thread.spawn(refused).unwrap().join().unwrap();
 }
