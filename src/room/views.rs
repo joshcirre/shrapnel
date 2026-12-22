@@ -1,5 +1,15 @@
 use super::*;
 
+/// Which page of a session somebody asked for.
+#[derive(Default)]
+pub(super) struct Page<'a> {
+    pub room: &'a str,
+    pub at: Option<usize>,
+    /// What they have already. Nothing is sent while it is still the latest.
+    pub since: Option<usize>,
+    pub brief: bool,
+}
+
 impl Proposal {
     pub(super) fn previews(&self) -> Vec<&crate::runtime::Effect> {
         self.entry
@@ -35,7 +45,15 @@ impl Projection {
             let from = self.metrics.get(name);
             let to = after.metrics.get(name);
             if from != to {
-                changes.push(json!({"metric":name,"from":from,"to":to}));
+                let mut change = json!({"metric":name,"from":from,"to":to});
+                let sides = [after, self];
+                if let Some(digits) = sides.iter().find_map(|it| it.decimals.get(name)) {
+                    change["decimals"] = json!(digits);
+                }
+                if let Some(unit) = sides.iter().find_map(|it| it.units.get(name)) {
+                    change["unit"] = json!(unit);
+                }
+                changes.push(change);
             }
         }
         changes
@@ -43,24 +61,73 @@ impl Projection {
 }
 
 impl Journal {
+    /// The rows that a step put in.
+    fn added(&self, room: &str, at: usize) -> Vec<(String, i64)> {
+        let step = |at: usize| self.holding(room, at).and_then(|room| room.snapshot(at));
+        match (at.checked_sub(1).map(step), step(at)) {
+            (Some(Ok(before)), Ok(after)) => after.state.added_since(&before.state),
+            _ => vec![],
+        }
+    }
+
+    // An upgrade changes every room, so a polling client must see it too.
+    pub(crate) fn cursor(&self) -> usize {
+        self.len() + self.upgrades.len()
+    }
+
     pub(super) fn view(
         &self,
         app: &App,
         actor: &Actor,
-        name: &str,
-        at: Option<usize>,
-        since: Option<usize>,
-        brief: bool,
+        page: &Page,
+        clock: Option<&Clock>,
     ) -> Result<Value> {
+        let &Page {
+            room: name,
+            at,
+            since,
+            brief,
+        } = page;
         let room = self.room(name)?;
         let head = room.revision();
-        if at.is_none() && since == Some(self.len()) {
-            return Ok(json!({"unchanged":true,"revision":head,"cursor":self.len()}));
+        if at.is_none() && since == Some(self.cursor()) {
+            return Ok(json!({"unchanged":true,"revision":head,"cursor":self.cursor()}));
         }
         let at = at.unwrap_or(head);
-        let snapshot = room.snapshot(at)?;
-        let view = app.screen(&snapshot.state, actor.role, true)?;
+        let held = self.holding(name, at)?;
+        let snapshot = held.snapshot(at)?;
+        // Show an old checkpoint with the screen people saw at the time.
+        let current_app = app;
+        let app = self.app_at(app, snapshot);
         let current = at == head;
+        // The same goes for the moment. The first step has none of its own.
+        let clock = match &snapshot.state.clock {
+            Some(then) if !current => Some(then.clone()),
+            _ => app.when(clock)?,
+        };
+        let mut snapshot = snapshot.at(clock.as_ref());
+        snapshot.to_mut().state.limited = true;
+        let own = snapshot.stamp.as_ref().is_some_and(|it| it.actor == *actor);
+        if own && current {
+            snapshot.to_mut().state.added = self.added(name, at);
+        }
+        let (view, elements) = match brief {
+            // Only the words are read from these.
+            true => (app.screen(&snapshot.state, actor.role, true)?, vec![]),
+            false => app.shown(&snapshot.state, actor.role)?,
+        };
+        // Forms in a long list often offer the same rows. Send those once.
+        let mut lists: Vec<(&Arc<Vec<Listed>>, usize)> = vec![];
+        for list in view.choices.iter().flat_map(|choice| &choice.fields) {
+            let Some(list) = list.choices.as_ref().filter(|list| list.len() > 8) else {
+                continue;
+            };
+            match lists.iter_mut().find(|(known, _)| Arc::ptr_eq(known, list)) {
+                Some((_, uses)) => *uses += 1,
+                None => lists.push((list, 1)),
+            }
+        }
+        lists.retain(|(_, uses)| *uses > 1);
         let choices: Vec<_> = view
             .choices
             .iter()
@@ -73,13 +140,50 @@ impl Journal {
                 if let Some(text) = &choice.detail {
                     item["detail"] = json!(text);
                 }
+                if let Some(text) = &choice.confirm {
+                    item["confirm"] = json!(text);
+                }
+                if let Some(tone) = &choice.tone {
+                    item["tone"] = json!(tone);
+                }
                 if !choice.fields.is_empty() {
-                    item["fields"] = json!(choice.fields);
-                    if !brief {
-                        // Stable across reorderings and changes in defaults.
-                        // Never move a draft to a different bound record.
-                        item["form_id"] = json!(digest(&choice.decision)?);
+                    let mut fields = choice.fields.clone();
+                    // Writing down a shared list for each form, only to take it
+                    // out again, would take seconds for a thousand of them.
+                    let shared = fields.iter_mut().map(|field| {
+                        let list = field.choices.as_ref()?;
+                        let mut known = lists.iter();
+                        let at = known.position(|(known, _)| Arc::ptr_eq(known, list))?;
+                        field.choices = None;
+                        Some(at)
+                    });
+                    let shared: Vec<_> = shared.collect();
+                    item["fields"] = json!(fields);
+                    for (at, list) in shared.into_iter().enumerate() {
+                        if let Some(list) = list {
+                            item["fields"][at]["choices"] = json!(list);
+                        }
                     }
+                }
+                if clock.is_some() || !brief {
+                    // Stable across reorderings and changes in defaults.
+                    // Never move a draft to a different bound record.
+                    item["form_id"] = json!(choice.offer()?);
+                }
+                if let Some(clock) = &clock {
+                    let day = if view.daily || view.ticking {
+                        clock.day()
+                    } else {
+                        "any"
+                    };
+                    item["offer"] = json!(choice.seen(day)?);
+                }
+                if clock.is_some() && !brief {
+                    item["about"] = json!(choice.about()?);
+                }
+                let row = view.rows.get(index).filter(|row| !row.is_empty());
+                if let Some(row) = row.filter(|_| !brief) {
+                    item["row"] = json!(row);
                 }
                 Ok(item)
             })
@@ -116,24 +220,75 @@ impl Journal {
             .collect();
         // Leave the full journal on the host. Older entries are available by
         // requesting an earlier checkpoint, even for a long-lived room.
-        let start = at.saturating_sub(if brief { 4 } else { 20 });
-        let history: Vec<_> = room.frames[start + 1..=at]
-            .iter()
-            .filter_map(|s| s.stamp.as_ref())
-            .collect();
+        let start = at.saturating_sub(if brief { 4 } else { RECENT });
+        let told = |stamp: &Stamp| {
+            let mut entry = json!(stamp);
+            if let Some(detail) = stamp.note.detail.as_ref().filter(|_| !brief) {
+                entry["detail"] = json!(detail);
+            }
+            // It can quote what only some people may see.
+            let reads = actor.role == Role::Reviewer || *actor == stamp.actor;
+            if let Some(filled) = stamp.note.filled.as_ref().filter(|_| reads && !brief) {
+                entry["filled"] = json!(filled);
+            }
+            if let Some(when) = stamp.note.when.as_ref().filter(|_| !brief) {
+                entry["when"] = json!(when);
+            }
+            entry
+        };
+        let history: Vec<_> = held.stamps(start, at).into_iter().map(told).collect();
         let mut data = json!({"room":name,"workspace":app.program.workspace,"actor":actor,
-            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.len(),
+            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.cursor(),
             "at":at,"revision":head,"current":current,"choices":choices,"reviews":reviews,
             "metrics":view.metrics,"history":history});
+        if !lists.is_empty() {
+            data["lists"] = lists.iter().map(|(list, _)| json!(list)).collect();
+        }
+        if let Some(clock) = &clock {
+            data["now"] = json!(clock.now);
+            // Seconds until this looks different by itself.
+            if current && (view.daily || view.ticking) {
+                data["lasts"] = json!(clock.lasts(view.ticking));
+            }
+        }
+        let refused = self.refused(name, start..=at, actor, brief);
+        if !refused.is_empty() {
+            data["refused"] = Value::Array(refused);
+        }
         if brief {
             data["evidence"] = json!(view.evidence());
+            if !view.decimals.is_empty() {
+                data["decimals"] = json!(view.decimals);
+            }
+            if !view.units.is_empty() {
+                data["units"] = json!(view.units);
+            }
             if !view.facts.is_empty() {
                 data["facts"] = json!(view.facts);
             }
         } else {
-            data["elements"] = Value::Array(view.elements);
+            data["elements"] = Value::Array(elements);
             data["rooms"] = Value::Array(rooms);
-            data["fingerprint"] = json!(app.fingerprint);
+            data["fingerprint"] = json!(current_app.fingerprint);
+            let way = &snapshot.way;
+            for (name, found) in [("undo", way.back(actor)), ("redo", way.forth(actor))] {
+                let Some((to, mark)) = found.filter(|_| current) else {
+                    continue;
+                };
+                data[name] = json!({"to":to,"label":mark.label});
+                for (key, text) in [("detail", &mark.detail), ("filled", &mark.filled)] {
+                    if let Some(text) = text {
+                        data[name][key] = json!(text);
+                    }
+                }
+            }
+            #[cfg(feature = "native")]
+            if current {
+                let unfinished = self.unfinished(current_app, actor, name, &snapshot.state)?;
+                if !unfinished.is_empty() {
+                    data["unfinished"] = Value::Array(unfinished);
+                }
+            }
         }
         Ok(data)
     }

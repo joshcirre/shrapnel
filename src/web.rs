@@ -5,7 +5,7 @@ use shrapnel::{
     runtime::{Call, Row},
     store::Store,
 };
-use std::io::Read;
+use std::io::{Read, Write};
 use tiny_http_dh::{Header, Method, Request, Response, Server};
 
 #[derive(Deserialize)]
@@ -75,8 +75,9 @@ fn api(req: &mut Request, store: &mut Store, model_stdio: bool) -> Result<Value>
             ensure!(model_stdio, "No model host connected");
             let result = crate::drive::run(store, id, 8, Some(step), None);
             // Release the adapter even if the model returned invalid JSON.
-            println!("{}", json!({"kind":"stop","id":id}));
+            let told = writeln!(std::io::stdout(), "{}", json!({"kind":"stop","id":id}));
             result?;
+            told?;
             store.runs(Some(id))
         }
         RequestBody::Fork { name, at } => store.fork(&name, Some(at)),
@@ -116,8 +117,9 @@ fn api(req: &mut Request, store: &mut Store, model_stdio: bool) -> Result<Value>
 }
 
 pub fn serve(store: Store, port: u16, container: bool, model_stdio: bool) -> Result<Value> {
+    let fields = include_str!("player/fields.js");
     host(
-        include_str!("index.html"),
+        &include_str!("index.html").replace("/* fields */", fields),
         Some(store),
         port,
         container,

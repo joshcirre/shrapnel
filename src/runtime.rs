@@ -1,29 +1,69 @@
 use crate::language::{Definition, Expr, Fields, Kind, Names, Program, Step};
 use anyhow::{Context, Result, ensure};
+pub(crate) mod calendar;
+mod cells;
+mod halt;
 mod machine;
-pub use machine::screen::{Choice, Decision, Field, Projection};
+mod sorted;
+pub(crate) mod state;
+mod trace;
+pub use cells::Cells;
+use cells::{Column, Columns};
+pub(crate) use cells::{same, tag};
+pub use halt::Halt;
+#[cfg(feature = "sessions")]
+pub(crate) use halt::{HEAVY, lifted, too_much};
+pub use machine::screen::{Choice, Decision, Field, Listed, Projection};
+#[cfg(feature = "native")]
+pub(crate) use machine::weight;
+pub use machine::{before, decimal, measured};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use state::{Clock, State, Table};
 use std::{collections::BTreeMap, sync::Arc};
+pub(crate) use trace::{Meter, Trace};
+#[cfg(feature = "native")]
+pub(crate) use trace::{Spent, Tally};
 
 pub type Row = BTreeMap<String, Value>;
-// Retain the original sorted, JSON-compatible tables. Snapshots share
-// unchanged nodes, so a one-row edit only copies its search path.
-pub type Table = rpds::RedBlackTreeMapSync<i64, Record>;
-pub type State = BTreeMap<String, Table>;
+
+/// A value the way somebody would type it in a program.
+pub fn written(value: &Value) -> String {
+    let list = |items: Vec<String>| items.join(", ");
+    match value {
+        Value::Null => "none".into(),
+        Value::String(text) => {
+            calendar::typed(text).map_or_else(|| value.to_string(), str::to_owned)
+        }
+        Value::Array(items) => format!("[{}]", list(items.iter().map(written).collect())),
+        Value::Object(fields) if !fields.is_empty() => {
+            let fields = fields.iter();
+            let fields = fields.map(|(name, value)| format!("{name}: {}", written(value)));
+            format!("{{ {} }}", list(fields.collect()))
+        }
+        _ => value.to_string(),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
     // A change keeps its identity when accepted on main. Versions are opaque.
     pub version: i64,
-    pub fields: Arc<Row>,
+    pub fields: Arc<Cells>,
 }
 
 impl Record {
     /// History, read observations and forks can share a record's values.
     /// A writer pays for a copy only when another snapshot needs the old row.
-    pub fn fields_mut(&mut self) -> &mut Row {
+    pub fn fields_mut(&mut self) -> &mut Cells {
         Arc::make_mut(&mut self.fields)
+    }
+
+    /// Rows of one table have the names of their columns only once.
+    fn share(&mut self, other: &Self) {
+        if let Some(fields) = Arc::get_mut(&mut self.fields) {
+            fields.share(&other.fields);
+        }
     }
 }
 
@@ -47,8 +87,17 @@ pub struct Observation {
     pub table: String,
     pub id: i64,
     pub version: Option<i64>,
-    pub before: Option<Arc<Row>>,
-    pub after: Option<Arc<Row>>,
+    pub before: Option<Arc<Cells>>,
+    /// What it wrote. A row that was only read has nothing here.
+    pub after: Option<Arc<Cells>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Observation {
+    pub fn wrote(&self) -> bool {
+        self.after.is_some() || self.deleted
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -62,6 +111,9 @@ pub struct Entry {
     pub table_sizes: BTreeMap<String, usize>,
     pub records: Vec<Observation>,
     pub effects: Vec<Effect>,
+    /// When it ran, for a program that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
 }
 
 impl Entry {
@@ -71,8 +123,13 @@ impl Entry {
         id: i64,
         version: Option<i64>,
     ) -> Result<()> {
+        let found = live[table].get(&id).map(|r| r.version);
         ensure!(
-            live[table].get(&id).map(|r| r.version) == version,
+            version.is_some() || found.is_none(),
+            "{table} #{id} changed since the proposal, because somebody added it. Propose this again."
+        );
+        ensure!(
+            found == version,
             "{table} #{id} changed since the proposal. Review the latest record."
         );
         Ok(())
@@ -132,10 +189,21 @@ pub struct Execution {
     pub state: State,
     pub entry: Entry,
     pub wait: Option<Wait>,
+    /// For the person who did this, right away. No journal has it.
+    pub said: Vec<String>,
 }
 
+/// An answer to a decision, with what the program says about it.
+pub(crate) fn saying(mut answer: Value, said: &[String]) -> Value {
+    if !said.is_empty() {
+        answer["said"] = said.into();
+    }
+    answer
+}
+
+/// A failure the program declares and raises by name, and where it did.
 #[derive(Debug)]
-pub struct Failure(pub String);
+pub struct Failure(pub String, pub(crate) Box<Halt>);
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
@@ -154,9 +222,18 @@ impl Kind {
                 .is_some_and(|i| (1..=9_007_199_254_740_991).contains(&i)),
             Self::Text => v.is_string(),
             Self::Bool => v.is_boolean(),
+            Self::Date => v.as_str().and_then(calendar::read_date).is_some(),
+            Self::Time => v.as_str().and_then(calendar::read_time).is_some(),
+            Self::DateTime => v.as_str().and_then(calendar::read_moment).is_some(),
+            Self::Optional(kind) => v.is_null() || kind.accepts(p, v),
+            Self::Nothing => v.is_null(),
             Self::Vector(ty) => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|item| ty.accepts(p, item))),
+            Self::Row(table) => v.as_object().is_some_and(|row| {
+                let mut columns = p.tables[table].iter();
+                columns.all(|(name, kind)| row.get(name).is_some_and(|it| kind.accepts(p, it)))
+            }),
             Self::Named(name) => match &p.types[name] {
                 Definition::Enum(names) => v.as_str().is_some_and(|n| names.contains(n)),
                 Definition::Struct(fields) => v.as_object().is_some_and(|o| {
@@ -179,7 +256,17 @@ impl Kind {
             }
             Self::Text => json!({"type":"string"}),
             Self::Bool => json!({"type":"boolean"}),
+            Self::Date => json!({"type":"string","format":"date"}),
+            Self::Time => {
+                json!({"type":"string","pattern":r"^\d{2}:\d{2}$","description":"A time of day, such as 14:05"})
+            }
+            Self::DateTime => {
+                json!({"type":"string","pattern":r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$","description":"A date and a time of day where the person is, such as 2026-07-31T14:05:00"})
+            }
+            Self::Optional(kind) => json!({"anyOf":[kind.schema(p),{"type":"null"}]}),
+            Self::Nothing => json!({"type":"null"}),
             Self::Vector(t) => json!({"type":"array","items":t.schema(p)}),
+            Self::Row(table) => p.schema(&p.tables[table]),
             Self::Named(n) => match &p.types[n] {
                 Definition::Enum(names) => json!({"type":"string","enum":names}),
                 Definition::Struct(fields) => p.schema(fields),
@@ -196,12 +283,26 @@ impl Program {
             .collect();
         json!({"type":"object","properties":properties,"required":properties.keys().collect::<Vec<_>>(),"additionalProperties":false})
     }
-    pub(crate) fn validate(&self, fields: &Fields, data: &Row) -> Result<()> {
+    pub(crate) fn validate(&self, fields: &Fields, data: &impl Columns) -> Result<()> {
         for (key, ty) in fields {
-            let v = data.get(key).with_context(|| format!("Missing {key}"))?;
-            ensure!(ty.accepts(self, v), "Expected {key} to be {ty:?}");
+            let empty = matches!(ty, Kind::Optional(_));
+            let v = data.cell(key).with_context(|| {
+                let hint = if empty {
+                    ". Write null if there is none"
+                } else {
+                    ""
+                };
+                format!("Missing {key}{hint}")
+            })?;
+            let sample = match ty.inner() {
+                Kind::Date => ", such as 2026-07-31",
+                Kind::Time => ", such as 14:05",
+                Kind::DateTime => ", such as 2026-07-31T14:05:00",
+                _ => "",
+            };
+            ensure!(ty.accepts(self, v), "Expected {key} to be {ty:?}{sample}");
         }
-        for key in data.keys() {
+        for key in data.columns() {
             ensure!(
                 fields.iter().any(|(n, _)| n == key),
                 "Unexpected field {key}"
@@ -249,7 +350,17 @@ impl Program {
         let mut state = State::new();
         for (table, fields) in &self.tables {
             let mut items = Table::new_sync();
-            for row in rows.remove(table).unwrap_or_default() {
+            let mut last = None;
+            let defaults = self.defaults.get(table);
+            for mut row in rows.remove(table).unwrap_or_default() {
+                // Not a row: every row has an ID. The table goes on from here.
+                if let (1, Some(id)) = (row.len(), row.get(state::LAST)) {
+                    last = Some(id.as_i64().context("The last ID of a table is a number")?);
+                    continue;
+                }
+                for (column, value) in defaults.into_iter().flatten() {
+                    row.entry(column.clone()).or_insert_with(|| value.clone());
+                }
                 self.validate(fields, &row)
                     .with_context(|| format!("Invalid {table} seed"))?;
                 let id = row["id"].as_i64().unwrap();
@@ -258,10 +369,11 @@ impl Program {
                     id,
                     Record {
                         version: 1,
-                        fields: row.into(),
+                        fields: Arc::new(row.into()),
                     },
                 );
             }
+            items.resume(last);
             state.insert(table.clone(), items);
         }
         ensure!(

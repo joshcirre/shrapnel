@@ -11,7 +11,7 @@ struct Proposal {
     dependencies: BTreeSet<i64>,
     prerequisites: BTreeSet<i64>,
     entry: Entry,
-    current: Vec<Option<std::sync::Arc<crate::runtime::Row>>>,
+    current: Vec<Option<std::sync::Arc<crate::runtime::Cells>>>,
 }
 
 // Every write carries the ID of the proposal that last touched it. Only an
@@ -42,7 +42,7 @@ fn graph(
                 .entry
                 .records
                 .iter()
-                .any(|w| w.table == r.table && w.id == r.id && w.after.is_some())
+                .any(|w| w.table == r.table && w.id == r.id && w.wrote())
             {
                 continue;
             }
@@ -61,7 +61,7 @@ fn graph(
             "blocked"
         } else {
             match replay(p, grants, &trial, event.id, &entry) {
-                Ok(next) => {
+                Ok((next, _)) => {
                     trial = next;
                     if prerequisites.is_empty() {
                         "ready"
@@ -108,6 +108,7 @@ impl Store {
     pub fn plan_call(&mut self, branch: &str, call: Call) -> Result<Value> {
         let tx = self.db.transaction()?;
         let (checkpoint, state) = head(&tx, branch, None)?;
+        let state = today(&self.program, &state)?;
         let preview = self
             .program
             .execute(&state, next_id(&tx)?, call, &self.grants, &[])?;

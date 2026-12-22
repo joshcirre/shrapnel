@@ -39,7 +39,7 @@ saved_dispatch replay 2
 Run IDs and checkpoint IDs are separate. Here the fork creates checkpoint 2. Finishing run 2 creates proposal 3. Applying proposal 3 creates checkpoint 4 on main. Accepting run 1 now encounters a changed row. A failed comparison never applies stale data.
 
 - `runs` lists journals. `runs ID` shows the input, accepted replies, pending request, local intents and result. A workflow that encounters an explicit `fail` persists a terminal `failed` result. Inspect `status` in automation. Bad invocations, missing grants, stale replies and conflicting records return CLI errors.
-- `resume ID --step N JSON` consumes the exact pending step. It checks the value against the declared return type, rechecks current grants and validates the original record versions. Competing writers serialize through SQLite. A stale step cannot accidentally answer the next question.
+- `resume ID --step N JSON` consumes the exact pending step. It checks the value against the declared return type, rechecks current grants and validates the original record versions. Competing writers serialize through SQLite. A stale step cannot accidentally answer the next question. If the fuse [says](syntax.md#say-what-came-of-it) something, `call` and `resume` print what came since the last reply as `said`. A run on a fork says nothing until `apply`.
 - `replay ID` starts from the original checkpoint using the stored program. It compares each request, including arguments, effect, schema, handler and step, before consuming the saved value. It checks the resulting entry and next wait or typed failure. It never publishes a result or calls a remote service.
 - `fork-run ID NAME` creates an isolated branch and a new run. It can reuse the manual answer prefix up to the first approval. Every approval is requested again. Use `--after 0` for fresh answers or `--after N` to keep N answers. Supplying new `--args` starts at zero unless you explicitly keep a matching prefix. A divergent request rejects the fork atomically.
 
@@ -58,7 +58,7 @@ Use trusted programs and recordings. Matching verifies consistency, and says not
 
 ### What survives a crash
 
-The machine evaluates against the original checkpoint and stops at an unanswered request. One SQLite transaction records each accepted reply together with the next wait or terminal outcome. A workflow can stage edits and effects before a wait. They are visible in the journal, and become part of the branch history only on successful completion. On restart the pinned program reconstructs local variables and loop position from the journal. There is no suspended process or open transaction between requests.
+The machine evaluates against the original checkpoint and stops at an unanswered request. One SQLite transaction records each accepted reply together with the next wait or terminal outcome. A workflow can stage edits and effects before a wait. They are visible in the journal, and become part of the branch history only on successful completion. On restart the pinned program reconstructs local variables and loop position from the journal. There is no suspended process or open transaction between requests. The journal keeps the moment when the run began, so `today()` is still that day when the answer comes a week later. For the day of the answer, use a separate `spark`.
 
 A successful final wake checks reads and writes against the branch tip. If other records changed, the host reruns the same proposal over the current state and checks the result before committing. Unrelated edits survive. Conflicts keep the wait pending so the old run can be inspected or forked. Start a new run against current data to make a new live decision.
 
@@ -66,7 +66,7 @@ This is deterministic replay over a small language. Runs with many waits repeat 
 
 ## Language reference
 
-New projects use [indented apps](syntax.md). The brace examples below use the original spelling. A `workflow` is a `fuse`, an `action` is a `spark`, and a `proposal` is a `draft`. For an indented app, write `answer <- Host.ask(input)` for `let answer = await Host.ask(input)`. Both forms use the same checks and runtime.
+New projects use [indented apps](syntax.md). The brace examples below use the original spelling. A `workflow` is a `fuse`, an `action` is a `spark`, and a `proposal` is a `draft`. For an indented app, write `answer <- Host.ask(input)` for `let answer = await Host.ask(input)`. Both forms use the same checks and runtime. The [syntax guide](syntax.md#types) lists the types, functions and ways to read and change rows. All of them work here too, apart from `random` in a page.
 
 Programs use declarations in dependency order. A workspace can import a sibling module with `import routing` on its own line. The compiler reads `routing.shr` at build time and embeds its declarations in `module routing { ... }`. A module holds types, functions and [screen components](screens.md). It can use names from earlier declarations. Functions cannot be recursive and imports are local to the top-level program.
 
@@ -88,13 +88,13 @@ fn validate(item: Recommendation) -> Team fails { Error } {
 }
 ```
 
-Construct a record with `Recommendation { team: Team.Identity, evidence: ["Token expired"] }`. Externally an enum is a string and a struct is a JSON object with exactly its declared fields. Vectors are homogeneous arrays. Empty JSON arrays are valid when the schema supplies their type. Literal lists in code require at least one item for inference.
+Construct a record with `Recommendation { team: Team.Identity, evidence: ["Token expired"] }`. Externally an enum is a string and a struct is a JSON object with exactly its declared fields. Vectors are homogeneous arrays. A `Date` is the text `"2026-07-31"`, and a value that is none is `null`. Empty JSON arrays are valid when the schema supplies their type. An empty list in code needs its type, as in `let names: Vec<Text> = []`.
 
-Use `let`, lexical blocks, `if`, `else if`, `else`, `for item in items`, `return` and `fail`. Comparisons include `==`, `!=`, `<`, `<=`, `>=` and `>`. Combine conditions with `and`, `or` and `not`. Integer `*` and `/` bind more tightly than `+` and `-`. Equal-precedence arithmetic operators evaluate left to right. Division truncates toward zero, so `-7 / 3` gives `-2`. Division by zero and intermediate results outside the safe integer range stop the action. Text supports interpolation and concatenation. `len(items)` counts elements and `join(lines, " · ")` combines a vector of text. Evaluation has a 100,000-instruction budget per pass. Run trusted programs only.
+Use `let`, `var` for a value that changes, lexical blocks, `if`, `else if`, `else`, `for item in items`, `break`, `continue`, `return` and `fail`. Comparisons include `==`, `!=`, `<`, `<=`, `>=` and `>`. Combine conditions with `and`, `or` and `not`. Integer `*`, `/` and `%` bind more tightly than `+` and `-`. Equal-precedence arithmetic operators evaluate left to right. Division truncates toward zero, so `-7 / 3` gives `-2` and `-7 % 3` gives `-1`. Division by zero and intermediate results outside the safe integer range stop the action. Text supports interpolation and concatenation. `len(items)` counts elements and `join(lines, " · ")` combines a vector of text. Each action and each page gets a budget of 1,000,000 small steps. Run trusted programs only.
 
-A loop over a table visits a snapshot in ID order. `issues.count(open: true)` counts open records. `items.sum(price)` sums an integer column. A scan observes all rows and the original size of the table. If a new row appears while an approval is pending, the approval is stale even when the original table was empty. For a narrower dependency, read a single row with `get(id)`.
+A loop over a table visits a snapshot in ID order, unless you add `where` or `by`. `issues.count(open: true)` counts open records. `items.sum(price, paid: false)` sums an integer column over the rows that fit. `issues.delete(id)` deletes one. A scan observes all rows and the original size of the table. If a new row appears while an approval is pending, the approval is stale even when the original table was empty. For a narrower dependency, read a single row with `get(id)`.
 
-Functions may read declared tables. Their reads join the caller’s dependency set. Writes and emissions belong in actions and workflows. Only workflows can wait. `fails { Error }` covers explicitly raised enum failures and nested calls. Host errors and legacy `require ... else "message"` guards remain runtime errors.
+Functions may read and [change](syntax.md#functions-that-change-tables) declared tables. What they read joins the caller’s dependency set. Emissions belong in actions and workflows. Only workflows can wait. `fails { Error }` covers explicitly raised enum failures and nested calls. Host errors and legacy `require ... else "message"` guards remain runtime errors.
 
 ### Capabilities and providers
 
@@ -147,7 +147,7 @@ A read must return a struct. The quoted name identifies a handler in the host's 
 
 A missing or incorrect binding, a stale step or a value outside the declared schema leaves the request pending. `drive` stops at reads. `playback --answer` only replaces a model reply. A checkpoint verifies each recorded request against the embedded code and reuses its result without invoking the reader. `--through` counts both reads and model replies. Manual replies and approvals cannot cross this boundary.
 
-A trusted host can run the same calls from WebAssembly using `./frag host-runtime`. The [host adapter](../integrations/junior/host.mjs) starts an action or workflow, inspects a digest-pinned recording and resumes a matching read or model request. Each response returns a new checkpoint or preview effects. The runtime has no network, clock or storage imports. The [Junior example](../integrations/junior/checks.md) keeps authorization, cancellation and durable writes in the host.
+A trusted host can run the same calls from WebAssembly using `./frag host-runtime`. The [host adapter](../integrations/junior/host.mjs) starts an action or workflow, inspects a digest-pinned recording and resumes a matching read or model request. Each response returns a new checkpoint or preview effects. The runtime has no network, clock or storage imports. A program that uses `today()` or `now()` gets its moment from the host, in the `clock` of the request that starts it. The [Junior example](../integrations/junior/checks.md) keeps authorization, cancellation and durable writes in the host.
 
 ### A model host
 

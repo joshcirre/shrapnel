@@ -2,9 +2,33 @@
 use crate::Command;
 use serde_json::Value;
 use std::{
+    fmt,
     io::{self, IsTerminal, Write},
     sync::OnceLock,
 };
+
+/// The ones of the standard library panic as soon as nobody reads on.
+macro_rules! print {
+    ($($text:tt)*) => { $crate::terminal::print(format_args!($($text)*)) };
+}
+macro_rules! println {
+    () => { print!("\n") };
+    ($($text:tt)*) => { print!("{}\n", format_args!($($text)*)) };
+}
+
+pub fn print(text: fmt::Arguments) {
+    write(text.to_string().as_bytes()).expect("Cannot print");
+}
+
+/// Write a report or a part of one. A consumer like grep -q or head may
+/// already have its answer. Only tolerate this for a report, never a protocol
+/// exchange.
+pub fn write(report: &[u8]) -> io::Result<()> {
+    match io::stdout().lock().write_all(report) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        done => done,
+    }
+}
 
 static EMOJI: OnceLock<bool> = OnceLock::new();
 
@@ -50,6 +74,11 @@ pub fn spelling(kind: &str) -> &str {
     }
 }
 
+/// Reports meant for a person, unless another program is reading.
+pub fn readable(json: bool, text: bool) -> bool {
+    text || (!json && (std::io::stdout().is_terminal() || EMOJI.get() == Some(&true)))
+}
+
 pub enum Output {
     Json,
     JsonLine,
@@ -71,7 +100,7 @@ impl Output {
         }
         match command {
             Command::New { json: false, .. } => Self::Created,
-            Command::Check { json: false } => Self::Checked,
+            Command::Check { json: false, .. } => Self::Checked,
             Command::Recover(opts) if opts.summary() => Self::Recovered,
             _ => Self::Json,
         }
@@ -91,12 +120,7 @@ impl Output {
                     serde_json::to_vec(value)?
                 };
                 report.push(b'\n');
-                // A consumer like grep -q may already have its answer. Only
-                // tolerate this for a final report, never a protocol exchange.
-                match io::stdout().lock().write_all(&report) {
-                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
-                    result => result?,
-                }
+                write(&report)?;
             }
             Self::Created => {
                 println!("{}Created {workspace} · {}", mark("🧨"), value["program"]);
@@ -123,6 +147,17 @@ impl Output {
                         println!("  {label:<12}{}", names.join(", "));
                     }
                 }
+                if value["page"].is_object() {
+                    let size = crate::reading::size_of(&value["page"]);
+                    let rows = value["page"]["rows"].as_str().unwrap_or("the seed");
+                    println!("  {:<12}{size} with {rows}", "Page");
+                }
+                for warning in value["warnings"].as_array().into_iter().flatten() {
+                    println!("{}", warning.as_str().unwrap_or_default());
+                }
+                crate::reading::parts(&value["page"])
+                    .iter()
+                    .for_each(|part| println!("{part}"));
                 println!("Use frag check --json for the full report.");
             }
             Self::Recovered => {

@@ -17,6 +17,8 @@ fn image() -> Image {
         source: LIVE.into(),
         seed: SEED.into(),
         grants: compile(LIVE).unwrap().grants(),
+        tenant: None,
+        drill_seed: None,
     }
 }
 fn actor(id: &str, role: Role) -> Actor {
@@ -71,6 +73,13 @@ fn serialized_commands_enforce_identity_and_only_expose_offered_choices() {
     let observation = send(&mut db, &agent(), json!({"op":"view","brief":true}), 200);
     assert_eq!(observation["choices"][0]["action"], "notify");
     assert_eq!(observation["choices"][0]["fields"][0]["default"], 2);
+    // Every time they look, they read what the page says.
+    for _ in 0..2 {
+        let observation = send(&mut db, &agent(), json!({"op":"view","brief":true}), 200);
+        let evidence = observation["evidence"].to_string();
+        assert!(evidence.contains("Synthetic monitor"), "{evidence}");
+        look(&mut db);
+    }
     assert!(observation.get("elements").is_none());
     assert!(observation.get("state").is_none());
     assert!(!observation.to_string().contains("late_batch"));
@@ -339,6 +348,8 @@ fn counter(verb: &str, visible: &str) -> Image {
         source,
         seed: r#"{"totals":[{"id":1,"amount":0}],"settings":[{"id":1,"allowed":true,"step":1}]}"#
             .into(),
+        tenant: None,
+        drill_seed: None,
     }
 }
 
@@ -513,6 +524,8 @@ fn scans_reject_reverted_edits_even_on_rows_excluded_by_a_filter() {
         seed:
             r#"{"events":[{"id":1,"count":2,"customer":true},{"id":2,"count":0,"customer":false}]}"#
                 .into(),
+        tenant: None,
+        drill_seed: None,
     };
     let path = dir.path().join("events.sqlite");
     let mut db = Database::open(&path, app).unwrap();
@@ -716,6 +729,65 @@ fn an_edited_program_is_checked_against_the_verified_original_including_forks() 
     assert!(Database::compare(&file, compile(LIVE).unwrap(), false).is_err());
 }
 
+/// A draft can be one that breaks the page if somebody approves it.
+#[test]
+fn compare_goes_on_past_a_draft_that_breaks_the_page_in_both_versions() {
+    let source = r#"app Split
+
+table pot { id: Int, people: Int }
+
+pub(web, agent) draft set(people: Int):
+    needs pot.write
+    pot.update(1, people: people)
+
+page "Split":
+    needs pot.read
+    for p in pot:
+        metric "Each" 100 / p.people
+    form "Set" -> set:
+        field people "People"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("split.sqlite");
+    let image = Image {
+        grants: compile(source).unwrap().grants(),
+        source: source.into(),
+        seed: r#"{"pot":[{"id":1,"people":4}]}"#.into(),
+        tenant: None,
+        drill_seed: None,
+    };
+    let mut db = Database::open(&file, image).unwrap();
+    let set = |people| json!({"kind":"choose","choice":"set","fields":{"people":people}});
+    send(&mut db, &agent(), change(0, set(0)), 200);
+    let no = json!({"kind":"reject","proposal":1,"reason":"Not now"});
+    send(&mut db, &reviewer(), change(1, no), 200);
+    send(&mut db, &agent(), change(2, set(5)), 200);
+    drop(db);
+
+    let compare = |from: &str, to: &str| {
+        assert!(source.contains(from));
+        Database::compare(&file, compile(&source.replace(from, to)).unwrap(), true).unwrap()
+    };
+    for same in [
+        compare("", ""),
+        compare("100 / p.people", "200 / p.people / 2"),
+    ] {
+        assert_eq!(same["matches"], true, "{same}");
+        assert_eq!(same["matched_events"], 3);
+    }
+    let line = "metric \"Each\" 100 / p.people";
+    let opens = compare(line, &format!("if p.people > 0:\n            {line}"));
+    assert_eq!(
+        opens["first_difference"],
+        json!({"kind":"screen_opens","role":"reviewer","seq":1,"room":"main","at":0,"action":"set"})
+    );
+    let first = "let first = [1, 2, 3, 4, 5][p.people - 1]";
+    let other = compare(line, &format!("{first}\n        {line}"));
+    let diff = &other["first_difference"];
+    assert_eq!(diff["kind"], "screen_blocked", "{other}");
+    assert!(diff["error"].as_str().unwrap().contains("no item -1"));
+}
+
 #[test]
 fn a_download_is_explicit_per_reviewer_and_never_granted_by_request_fields() {
     let mut members = json!([
@@ -857,4 +929,59 @@ fn restoring_checks_every_event_and_rejects_bad_inputs_before_creating_a_file() 
         send(&mut db, &reviewer(), json!({"op":"verify"}), 200),
         proof
     );
+}
+
+#[test]
+fn a_button_that_passes_on_the_time_is_the_same_button_a_moment_later() {
+    use shrapnel::runtime::Clock;
+    let source = r#"app Shift
+table marks { id: Int, at: DateTime, day: Date }
+pub(web) spark mark(at: DateTime):
+    needs marks.write
+    marks.insert(at: at, day: date(at))
+pub(web) spark plan(day: Date):
+    needs marks.write
+    marks.insert(at: datetime(day, 09:00), day: day)
+page "Shift":
+    needs marks.read
+    metric "Marks" marks.count()
+    button "Clock in" -> mark(now())
+    button "Remind me" -> mark(now() + 30)
+    button "Plan today" -> plan(today())
+"#;
+    let app = Image {
+        source: source.into(),
+        seed: r#"{"marks":[]}"#.into(),
+        grants: compile(source).unwrap().grants(),
+        tenant: None,
+        drill_seed: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Database::open(&dir.path().join("shift.sqlite"), app).unwrap();
+    let at = |now: &str| Clock {
+        now: now.into(),
+        ..Clock::fixed()
+    };
+    let names = |view: &Value| -> Vec<Value> {
+        let choices = view["choices"].as_array().unwrap();
+        choices.iter().map(|c| c["form_id"].clone()).collect()
+    };
+    let early = look(db.at(at("2026-12-18T09:00:10")));
+    let late = look(db.at(at("2026-12-18T23:59:50")));
+    let next = look(db.at(at("2026-12-19T00:00:10")));
+    assert_eq!(names(&early), names(&late));
+    assert_eq!(names(&early)[..2], names(&next)[..2]);
+    assert_ne!(names(&early)[2], names(&next)[2]);
+    assert_ne!(names(&early)[0], names(&early)[1]);
+
+    let press = |number: usize, id: &str| {
+        json!({"op":"change","room":"main","at":0,"id":id,"offer":names(&early)[number - 1],
+            "action":{"kind":"choose","choice":number}})
+    };
+    // Yesterday's plan is not today's, but clocking in means now.
+    let db = db.at(at("2026-12-19T00:00:10"));
+    let refused = send(db, &reviewer(), press(3, "plan-it-1"), 409);
+    assert_eq!(refused["code"], "stale_checkpoint");
+    let db = db.at(at("2026-12-19T00:00:10"));
+    send(db, &reviewer(), press(1, "clock-in-1"), 200);
 }

@@ -1,0 +1,72 @@
+// A few tables the way people use them, for tests/browser/tables.mjs.
+app Hours
+
+table lines { id: Int, what: Text, hours: Int, price: Int, note: Text }
+
+pub(web) spark remove(line: Int):
+    needs lines.write
+    lines.delete(line)
+    say "Removed."
+
+pub(web) spark change(line: Int, what: Text, hours: Int):
+    needs lines.write
+    require hours > 0 else "Write how many hours."
+    lines.update(line, what: what, hours: hours)
+
+pub(web) spark add(what: Text, hours: Int, price: Int):
+    needs lines.write
+    lines.insert(what: what, hours: hours, price: price, note: "")
+
+component Line(id: Int):
+    needs lines.read
+    let line = lines.get(id)
+    row line.what, line.hours, "€ {decimal(line.hours * line.price, 2)}" tone danger if line.hours > 9:
+        button "Remove" detail line.what confirm "Remove {line.what}?" tone danger -> remove(line.id)
+        if line.note != "":
+            details "Note":
+                text line.note
+        details "Change":
+            form "Save" detail line.what -> change:
+                bind line = line.id
+                field what "What" default line.what
+                field hours "Hours" default line.hours
+
+page "Hours":
+    needs lines.read
+    title "Hours"
+    form "Add" -> add:
+        field what "What"
+        field hours "Hours" default 1
+        field price "Price" decimals 2
+    tabs:
+        tab "Lines":
+            search "Find a line":
+                table "What", "Hours", "Amount":
+                    for line in lines:
+                        Line(line.id)
+        tab "Invoice":
+            print "Print the invoice":
+                heading "Invoice 12"
+                table "What", "Hours", "Price", "Amount":
+                    for line in lines where line.hours > 2:
+                        row line.what, line.hours, decimal(line.price, 2), "€ {decimal(line.hours * line.price, 2)}":
+                            details "Note":
+                                text line.note
+                    row "Together", lines.sum(hours), "", "" tone accent
+        tab "Other":
+            table "Name", "Hours":
+                row "Ana", 12
+                row "Bartholomew Featherstonehaugh", 3
+            table "Client", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec":
+                row "Fern Bakery", "€ 1,250.00", "€ 900.00", "", "-", "€ 1,250.00", "€ 900.00", "€ 12,500.00", "€ 1,250.00", "€ 900.00", "€ 0.00", "€ 1,250.00", "€ 900.00"
+            table "Client", "City", "Open":
+                row "Oak and Sons", "Zutphen", "€ 80.00" tone danger:
+                    details "More":
+                        text "They pay late."
+                    copy "Copy" "Oak"
+                row "Elm", "", "€ 1,250.00":
+                    copy "Copy" "Elm"
+                row "Both", "", "€ 1,330.00" tone accent
+            table "", "Word", "Means", "Wrong":
+                row 1, "a faca", "knife", "50%"
+                row 12, "desenvolvimento", "development", "8%"

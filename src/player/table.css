@@ -1,0 +1,75 @@
+/* A `table` with the names of its columns. Static pages have the same one. */
+.table { container-type: inline-size; width: 100%; min-width: 0 }
+.row > .table { flex: 1 1 100% }
+/* Without the width that it needs, each row is a small block. `--narrow` is
+   then empty, so that these hold. Otherwise they don't, and a table is a table. */
+.table > table {
+  --narrow: initial; --block: var(--narrow) block; --line: var(--narrow) flex; --name: var(--narrow) inline;
+  --gone: var(--narrow) none; --away: var(--narrow) absolute; --tiny: var(--narrow) 1px; --clip: var(--narrow) inset(50%);
+  --all: var(--narrow) 1 1 100%; --most: var(--narrow) 1 1 40%; --own: var(--narrow) 0 1 auto; --rest: var(--narrow) 1 1 auto; --side: var(--narrow) 0; --size: var(--narrow) auto; --wrap: var(--narrow) wrap; --words: var(--narrow) normal; --first: var(--narrow) 570;
+  --gap: 20px; display: var(--block, table); position: relative; width: 100%; border-collapse: collapse;
+  font-size: 14px; line-height: 1.45; text-align: left; color: var(--panel-ink, var(--ink, inherit));
+}
+.dense > table { --gap: 12px; font-size: 13px }
+@media screen {
+  @container (max-width: 279px) { .upto-280 > table { --narrow: ; } }
+  @container (max-width: 359px) { .upto-360 > table { --narrow: ; } .names-360 > table { --names: normal } }
+  @container (max-width: 439px) { .upto-440 > table { --narrow: ; } .names-440 > table { --names: normal } }
+  @container (max-width: 519px) { .upto-520 > table { --narrow: ; } .names-520 > table { --names: normal } }
+  @container (max-width: 599px) { .upto-600 > table { --narrow: ; } .names-600 > table { --names: normal } }
+  @container (max-width: 679px) { .upto-680 > table { --narrow: ; } .names-680 > table { --names: normal } }
+  @container (max-width: 759px) { .upto-760 > table { --narrow: ; } .names-760 > table { --names: normal } }
+  @container (max-width: 839px) { .upto-840 > table { --narrow: ; } .names-840 > table { --names: normal } }
+  @container (max-width: 919px) { .upto-920 > table { --narrow: ; } .names-920 > table { --names: normal } }
+  @container (max-width: 999px) { .upto-1000 > table { --narrow: ; } .names-1000 > table { --names: normal } }
+}
+.too-wide > table { --narrow: ; }
+/* Before that, a name with two words takes two lines. */
+.names > table { --names: normal }
+.table thead { display: var(--block, table-header-group); position: var(--away, static); width: var(--tiny, auto); height: var(--tiny, auto); overflow: clip; clip-path: var(--clip, none) }
+.table tbody { display: var(--block, table-row-group); border-top: 1px solid var(--control-edge, var(--edge, #dedfd9)) }
+.table thead + tbody { border-top-color: var(--control-edge, #b4b7ad) }
+.table tr { display: var(--line, table-row); flex-wrap: wrap; align-items: baseline; gap: 1px 14px; padding-block: 9px }
+.table :is(th, td) { padding: var(--side, 8px var(--gap) 8px 0); vertical-align: baseline; font-weight: inherit; text-align: left; overflow-wrap: anywhere }
+.table :is(th, td):last-child { padding-right: 0 }
+.table th { padding-top: 0; overflow-wrap: break-word; font-size: 12.5px; font-weight: 540; vertical-align: bottom; color: var(--panel-detail, var(--muted, #646862)) }
+.table td { display: var(--block, table-cell); color: var(--panel-ink, var(--tone, inherit)) }
+.table td:first-child { order: -4 }
+/* The first line of a block has what the row is about, and the last amount at
+   the right. The rest starts below them. */
+.table td.about { order: -3; flex: var(--most); font-weight: var(--first, inherit) }
+.table td.sum { order: -2; flex: var(--own) }
+.table tr:not(.more)::after { content: ""; order: -1; display: var(--block, none); flex: var(--all) }
+.table td.blank { display: var(--gone, table-cell) }
+.table tr:not(.more) > td[data-name]:not(.about, [data-name=""])::before { content: attr(data-name) " "; content: attr(data-name) " " / ""; display: var(--name, none); color: var(--panel-detail, var(--muted, #646862)); font-size: 12.5px; font-weight: 450 }
+.table .whole { white-space: nowrap }
+.table th.whole { white-space: var(--names, nowrap) }
+.table .number { width: var(--size, 1px); text-align: right; font-variant-numeric: tabular-nums }
+.table .lines { white-space: pre-line }
+/* The last line of an invoice, for one. */
+.table tr.accent { --tone: initial; font-weight: 650 }
+.table tbody:has(> .accent) { border-top-color: var(--panel-ink, var(--ink, currentColor)) }
+.table tr[hidden], .table tbody[hidden] { display: none }
+/* What somebody can do with a row stands at its end, and what they open below. */
+/* A red line doesn't make them dangerous. */
+.table .end { --tone: initial; width: var(--size, 1px); padding-block: var(--side, 4px); flex: var(--rest) }
+.table .end > .tools { flex-wrap: var(--wrap, nowrap); justify-content: flex-end; white-space: var(--words, nowrap) }
+.table .end .link { font-size: inherit }
+/* Their words stand on the line of the values, also after an icon. */
+.table .end :is(summary, .copy)::before { content: "\200b"; width: 0; margin-right: -5px }
+.table .end .copy::before { margin-right: -8px }
+.table .end > .tools > .details[open] { display: block; flex: none }
+.table .end .details[open] > summary { margin-left: 0 }
+.table .end .details::details-content { display: none }
+.table .more > td { flex: var(--all); padding: 4px 0 16px; font-weight: inherit }
+.table .shown:focus-within > tr { background: #fff2e8 }
+@media print {
+  .over-page > table { --narrow: ; }
+  .names-over-page > table { --names: normal }
+  .table > table { font-size: 13px }
+  .dense > table { font-size: 12px }
+  .table :is(th, td) { padding-block: var(--side, 5px) }
+  .table tbody, .table tr { break-inside: avoid }
+  .table .end > .tools > .details.details, .table:not(:has(.end .link)) .end, .table .more:not(:has(.inside > :not(.entry, .choice, .compact))) { display: none }
+  .table .more > td::before { content: attr(data-name); display: block; font-weight: 600 }
+}

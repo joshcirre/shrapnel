@@ -1,0 +1,72 @@
+app Rooms
+
+table rooms { id: Int, name: Text, guests: Int = 0, clean: Bool = false }
+table desk { id: Int, month: Int }
+table notes { id: Int, text: Text, kept: Bool = false }
+
+pub(web) spark go_to(month: Int):
+    needs desk.write
+    desk.update(1, month: month)
+
+pub(web) spark clean(room: Int):
+    needs rooms.write
+    rooms.update(room, clean: true)
+
+pub(web) spark more(room: Int):
+    needs rooms.write
+    let r = rooms.get(room)
+    rooms.update(room, guests: r.guests + 1)
+
+pub(web) spark copy(room: Int):
+    needs rooms.write
+    let r = rooms.get(room)
+    rooms.insert(name: "{r.name} copy", guests: r.guests)
+
+pub(web) spark note(text: Text):
+    needs notes.write
+    require text != "No" else "Write more than that."
+    notes.insert(text: text)
+
+pub(web) spark order(what: Text):
+    needs notes.write
+    notes.insert(text: "Order {what}")
+
+pub(web) spark remark(room: Int, text: Text):
+    needs rooms.read, notes.write
+    let r = rooms.get(room)
+    notes.insert(text: "{r.name}: {text}")
+
+pub(web) spark keep(id: Int):
+    needs notes.write
+    notes.update(id, kept: true)
+
+page "Rooms":
+    needs rooms.read, desk.read, notes.read
+    let shown = desk.get(1)
+    let month = shown.month
+    title "Month {month}"
+    row:
+        button "Month before" detail "Month {month - 1}" -> go_to(month - 1)
+        button "Next month" detail "Month {month + 1}" -> go_to(month + 1)
+    table "Room", "Guests":
+        for r in rooms where not r.clean by id:
+            row r.name, r.guests:
+                button "Clean" detail r.name -> clean(r.id)
+                button "Add 1" -> more(r.id)
+                button "Copy" -> copy(r.id)
+    form "Write down" -> note:
+        field text "Note"
+    form "Order" -> order:
+        field what "What" default "towels"
+    for n in notes by id:
+        text n.text
+    for r in rooms where r.clean by id desc:
+        details "Remarks about {r.name}":
+            form "Remark" -> remark:
+                bind room = r.id
+                field text "About {r.name}"
+            for n in notes by id:
+                row:
+                    text n.text
+                    if not n.kept:
+                        button "Keep" detail n.text confirm "Keep “{n.text}”?" -> keep(n.id)

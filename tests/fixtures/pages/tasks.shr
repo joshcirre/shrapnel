@@ -1,0 +1,71 @@
+app Tasks
+
+table tasks { id: Int, name: Text, done: Bool = false }
+
+pub(web) spark add(name: Text):
+    needs tasks.write
+    tasks.insert(name: name)
+
+pub(web) spark another(name: Text):
+    needs tasks.write
+    tasks.insert(name: name)
+
+pub(web) spark pair():
+    needs tasks.write
+    tasks.insert(name: "Left")
+    tasks.insert(name: "Right")
+
+pub(web) spark four():
+    needs tasks.write
+    for n in 1 to 4:
+        tasks.insert(name: "Step {n}")
+
+pub(web) spark finish(id: Int):
+    needs tasks.write
+    tasks.update(id, done: true)
+
+pub(web) spark rename(id: Int, name: Text):
+    needs tasks.write
+    tasks.update(id, name: name)
+
+pub(web) spark scrap(id: Int):
+    needs tasks.write
+    tasks.delete(id)
+
+// The same again, with a number of its own.
+pub(web) spark repeat(id: Int):
+    needs tasks.write
+    let old = tasks.get(id)
+    tasks.delete(id)
+    tasks.insert(name: "{old.name} again")
+
+page "Tasks":
+    needs tasks.read
+    title "Tasks"
+    if tasks.count() % 2 == 0:
+        form "Add" -> add:
+            field name "Name"
+    else:
+        form "Add another" -> another:
+            field name "Next name"
+    for t in tasks where not t.done by id:
+        row:
+            button "Finish" detail t.name -> finish(t.id)
+            button "Scrap" detail t.name -> scrap(t.id)
+            button "Repeat" detail t.name -> repeat(t.id)
+    button "Add a pair" -> pair()
+    for line in 1 to 40:
+        text "Line {line}"
+    heading "Newest first"
+    for t in tasks by id desc limit 3:
+        panel:
+            heading t.name
+    heading "All of them"
+    for t in tasks by id desc:
+        panel:
+            heading t.name
+            text "{t.done}"
+            form "Rename {t.name}" -> rename:
+                bind id = t.id
+                field name "New name for {t.name}"
+    button "Add four" -> four()

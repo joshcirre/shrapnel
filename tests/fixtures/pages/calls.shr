@@ -1,0 +1,82 @@
+app Calls
+
+table people { id: Int, name: Text }
+table calls { id: Int, week: Int, who: Int?, what: Text, minutes: Int, done: Bool }
+
+pub(web) spark meet(name: Text):
+    needs people.write
+    people.insert(name: name)
+
+pub(web) spark rename(person: Int, name: Text):
+    needs people.write
+    people.update(person, name: name)
+
+pub(web) spark gone(person: Int):
+    needs people.write
+    people.delete(person)
+
+pub(web) spark call(week: Int, who: Int?, what: Text, minutes: Int):
+    needs calls.write
+    require what != "Nothing" else "Write what it was about."
+    calls.insert(week: week, who: who, what: what, minutes: minutes, done: false)
+
+pub(web) spark again(minutes: Int):
+    needs calls.write
+    calls.insert(week: 0, what: "The same", minutes: minutes, done: true)
+
+pub(web) spark longer(id: Int):
+    needs calls.write
+    let c = calls.get(id)
+    calls.update(id, minutes: c.minutes + 1)
+
+pub(web) spark finish(id: Int):
+    needs calls.write
+    calls.update(id, done: true)
+
+pub(web) spark clear():
+    needs calls.write
+    for c in calls:
+        calls.delete(c.id)
+
+component Week(week: Int):
+    needs people.read
+    form "Add a call" -> call:
+        bind week = week
+        field who "Who" from people show name
+        field what "What"
+        field minutes "Minutes"
+
+page "Calls":
+    needs people.read, calls.read
+    header:
+        title "Calls"
+    metric "Minutes" calls.sum(minutes)
+    bar "This month" from 0 to calls.sum(minutes) of 600 unit "minutes of the whole month"
+    tabs:
+        tab "Week 30 ({calls.count(week: 30)})":
+            Week(30)
+        tab "Week 31 ({calls.count(week: 31)})":
+            Week(31)
+        tab "Week 32 ({calls.count(week: 32)})":
+            Week(32)
+    for c in calls where not c.done by id:
+        panel:
+            row:
+                heading c.what
+                if c.who == none:
+                    badge "Nobody"
+                button "Done" detail c.what -> finish(c.id)
+                button "Longer" detail "{c.what}, {c.minutes} so far" -> longer(c.id)
+    form "The same again" -> again:
+        field minutes "Length" default 5
+    button "Forget every call" confirm "Forget every call?" tone danger -> clear()
+    for person in people by name:
+        panel:
+            row:
+                heading person.name
+                button "Gone" detail person.name -> gone(person.id)
+            form "Rename {person.name}" -> rename:
+                bind person = person.id
+                field name "New name"
+    form "Meet somebody" -> meet:
+        field name "Name"

@@ -1,0 +1,28 @@
+app Book
+
+table me { id: Int, name: Text = "", street: Text = "", city: Text? }
+table hours { id: Int, what: Text, minutes: Int, rate: Int }
+
+pub(web) spark save(name: Text, street: Text, city: Text?):
+    needs me.write
+    require city != "Nowhere" else "There is no such city."
+    me.update(1, name: name, street: street, city: city)
+
+pub(web) spark work(what: Text, minutes: Int, rate: Int):
+    needs hours.write
+    hours.insert(what: what, minutes: minutes, rate: rate)
+
+page "Book":
+    needs me.read, hours.read
+    let mine = me.get(1)
+    title "Book"
+    form "Save your details" -> save:
+        field name "Name" default mine.name
+        field street "Street" default mine.street
+        field city "City" default mine.city
+    form "Add hours" -> work:
+        field what "What" default "Painting"
+        field minutes "Minutes" default 60
+        field rate "Rate" default 40 + hours.count()
+    for h in hours by id:
+        text "{h.what}, {h.minutes} at {h.rate}"

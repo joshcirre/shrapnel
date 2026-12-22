@@ -22,6 +22,15 @@ function check(ok) {
   if (!ok) throw new Error('Session identity or journal mismatch');
 }
 
+// Wasm has no clock or dice. The browser says how far its time is ahead of UTC,
+// in minutes, and no place on earth is further than this.
+const furthest = 14 * 60;
+function moment(headers) {
+  const offset = /^-?\d{1,3}$/.exec(headers.get('X-Shrapnel-Offset')) ? Number(headers.get('X-Shrapnel-Offset')) : 0;
+  const now = new Date(Date.now() + (Math.abs(offset) <= furthest ? offset : 0) * 60000);
+  return {now:now.toISOString().slice(0,19),seed:crypto.getRandomValues(new Uint32Array(1))[0]};
+}
+
 function runtime() {
   const wasm = new WebAssembly.Instance(module,{}).exports;
   check(wasm.shrapnel_room_v1() === 1);
@@ -145,7 +154,7 @@ export class SharedRoom extends DurableObject {
         if (!this.host) this.load();
         // Reuse the installed runtime's role authentication. An unchanged
         // view never renders application data or appends a command.
-        const {reply} = this.host(2,{authorization,json:true,
+        const {reply} = this.host(2,{authorization,json:true,clock:moment(request.headers),
           body:JSON.stringify({op:'view',since:this.head})});
         if (reply.status !== 200) return json(reply.status,reply.body);
         check(reply.body.unchanged === true);
@@ -159,9 +168,9 @@ export class SharedRoom extends DurableObject {
     let body;
     try { body = await readBody(request); }
     catch { return json(400,{code:'bad_request',error:'Send UTF-8 JSON.'}); }
-    if (body === null) return json(413,{code:'too_large',error:'A session request can use at most 16 KiB.'});
+    if (body === null) return json(413,{code:'too_large',error:'This is too long. A request can have at most 60 KiB. Send it in parts.'});
     try {
-      return this.dispatch({authorization,body,json:isJSON});
+      return this.dispatch({authorization,body,json:isJSON,clock:moment(request.headers)});
     } catch {
       this.host = undefined;
       return unavailable();

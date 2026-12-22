@@ -54,9 +54,18 @@ impl Image {
             self.state.keys().eq(program.tables.keys()),
             "Checkpoint tables changed"
         );
+        ensure!(
+            self.entry.clock.is_some() == program.uses_clock,
+            "Checkpoint clock changed"
+        );
         for (name, table) in &self.state {
+            let last = table.last().unwrap_or(1);
+            ensure!(
+                crate::language::Kind::Int.accepts(program, &last.into()) && last > 0,
+                "Invalid checkpoint table {name}"
+            );
             for (id, record) in table {
-                program.validate(&program.tables[name], &record.fields)?;
+                program.validate(&program.tables[name], &*record.fields)?;
                 ensure!(
                     record.fields["id"] == *id && (1..=self.base).contains(&record.version),
                     "Invalid checkpoint row in {name}"
@@ -96,7 +105,8 @@ impl Image {
 impl Checkpoint {
     pub fn recover(&self, expected: Option<&str>, through: Option<usize>) -> Result<Recovered> {
         let (bytes, repaired) = self.decode(expected)?;
-        let image: Image = serde_json::from_slice(&bytes)?;
+        let mut image: Image = serde_json::from_slice(&bytes)?;
+        image.state.clock.clone_from(&image.entry.clock);
         let program = compile(&image.source)?;
         let runtime = self.requirements(&program)?;
         image.validate(&program)?;

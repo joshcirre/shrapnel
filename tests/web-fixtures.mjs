@@ -24,6 +24,28 @@ export function playerFile() {
     '--with','tests/fixtures/fire-drill/handoff.shr','--with','tests/fixtures/fire-drill/impact.shr');
 }
 
+// Programs that ask for the date, in a file of their own and in a practice room.
+let loans;
+export function loansFile() {
+  return loans ??= process.env.LOANS_PLAYER || build('loans.html',
+    '--app','tests/fixtures/pages/loans.shr','pack','--title','Loans');
+}
+let desk;
+export function deskFile() {
+  return desk ??= process.env.DESK_PLAYER || build('desk.html',
+    '--app','tests/fixtures/pages/desk.shr','pack','--title','Desk');
+}
+let rooms;
+export function roomsFile() {
+  return rooms ??= process.env.ROOMS_PLAYER || build('rooms.html',
+    '--app','tests/fixtures/pages/rooms.shr','pack','--title','Rooms');
+}
+let practice;
+export function practiceSite() {
+  return practice ??= process.env.PRACTICE_SITE || build('practice',
+    '--app','examples/browser/editor.shr','site','--practice','/loans/=tests/fixtures/pages/loans.shr');
+}
+
 let recovery;
 export function recoverySite() {
   return recovery ??= build('recovery',

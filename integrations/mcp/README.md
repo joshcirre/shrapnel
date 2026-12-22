@@ -32,8 +32,8 @@ From the repository root, run `npm ci --prefix integrations/mcp` with Node 22 or
 
 Ask the agent to investigate the export incident, count affected customer accounts, and propose a short update with a follow-up in ten minutes. While the draft is pending, receive a late batch as the reviewer. Ask the agent to observe again and correct its draft. Only the reviewer can commit the decision.
 
-- `shrapnel_observe({})` returns a checkpoint, visible evidence, current choices with field types and defaults, reviews, recent history and metrics.
-- `shrapnel_preview` takes the same input as `shrapnel_propose`. It shows metric changes and declared effect previews without creating or replacing a draft.
+- `shrapnel_observe({})` returns a checkpoint, visible evidence, current choices with field types and defaults, reviews, recent history and metrics. A field also says if it can stay empty, if it is an amount, and which rows it can be. The tool's description says how to write each kind.
+- `shrapnel_preview` takes the same input as `shrapnel_propose`. It shows metric changes, declared effect previews and what the app would say to whoever approves it, without creating or replacing a draft.
 - `shrapnel_propose({"at":0,"choice":1,"fields":{"customers":2,"minutes":10,"message":"Investigating CSV export failures for two customers."}})` submits a draft on a fresh main room. Always use the checkpoint you actually observed. The same request recovers its prior receipt.
 
 ## Connect a keyed host

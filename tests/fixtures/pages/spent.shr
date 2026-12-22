@@ -1,0 +1,113 @@
+// The same payments in several lists that are folded, and in an order that people
+// choose. A fold stays where it is, or goes along with its row.
+app Spent
+
+table categories { id: Int, name: Text }
+table payments { id: Int, name: Text, category: Int, place: Int }
+
+pub(web) spark move(payment: Int, category: Int):
+    needs payments.write, categories.read
+    let to = categories.get(category)
+    payments.update(payment, category: to.id)
+
+pub(web) spark pass_on(payment: Int):
+    needs payments.write
+    let p = payments.get(payment)
+    payments.update(payment, category: p.category % 3 + 1)
+
+pub(web) spark rename(payment: Int, name: Text):
+    needs payments.write
+    payments.update(payment, name: name)
+
+pub(web) spark remove(payment: Int):
+    needs payments.write
+    payments.delete(payment)
+
+pub(web) spark up(payment: Int):
+    needs payments.read, payments.write
+    let p = payments.get(payment)
+    for other in payments where other.place == p.place - 1:
+        payments.update(other.id, place: p.place)
+    payments.update(payment, place: p.place - 1)
+
+pub(web) spark in_order():
+    needs payments.write
+    var place = 0
+    for p in payments:
+        place += 1
+        payments.update(p.id, place: place)
+
+component Payment(p: payments):
+    needs categories.read
+    row p.name, p.category:
+        details "Change":
+            form "Move" detail p.name -> move:
+                bind payment = p.id
+                field category "Category" from categories show name default p.category
+            details "More":
+                form "Rename" detail p.name -> rename:
+                    bind payment = p.id
+                    field name "Name" default p.name
+                button "Remove" detail p.name -> remove(p.id)
+
+component Behind(category: Int):
+    needs categories.read, payments.read
+    table "Name", "Category":
+        for p in payments where p.category == category:
+            Payment(p)
+
+component Numbered(p: payments):
+    row:
+        label "{p.place}."
+        text p.name
+        button "Up" detail p.name -> up(p.id)
+        details "Steps ({p.place})":
+            if p.name == "Cinema":
+                text "Nothing to do."
+            else:
+                button "Remove" detail p.name -> remove(p.id)
+                button "All in order again" -> in_order()
+
+page "Spent":
+    needs categories.read, payments.read
+    title "Spent"
+    tabs:
+        tab "Month":
+            table "Category", "Payments":
+                for c in categories by name:
+                    let count = payments.count(category: c.id)
+                    row c.name, count:
+                        if c.name != "Books" or count > 0:
+                            details "Payments":
+                                Behind(c.id)
+            search "Find a payment":
+                table "Name", "Category":
+                    for p in payments:
+                        Payment(p)
+        tab "Counted":
+            for c in categories by id:
+                panel:
+                    heading c.name
+                    if payments.count(category: c.id) > 0:
+                        details "Payments ({payments.count(category: c.id)})":
+                            for p in payments where p.category == c.id:
+                                row:
+                                    text p.name
+                                    button "Next category" detail p.name -> pass_on(p.id)
+        tab "In order":
+            for p in payments by place:
+                row:
+                    label "{p.place}."
+                    text p.name
+                    button "Up" detail p.name -> up(p.id)
+                    details "Edit":
+                        form "Rename" detail p.name -> rename:
+                            bind payment = p.id
+                            field name "Name" default p.name
+        tab "In two parts":
+            panel:
+                heading "Soon"
+                for p in payments where p.place < 3 by place:
+                    Numbered(p)
+            for p in payments where p.place > 2 by place:
+                Numbered(p)

@@ -1,0 +1,60 @@
+app Tab
+
+table people { id: Int, name: Text, home: Bool }
+table bills { id: Int, what: Text, dollars: Int, each: Int }
+
+fn share(dollars: Int, people: Int) -> Int:
+    return dollars / people
+
+pub(web) spark join(name: Text):
+    needs people.write
+    people.insert(id: people.count() + 1, name: name, home: true)
+
+pub(web) spark leave(person: Int):
+    needs people.write
+    people.update(person, home: false)
+
+pub(web) spark back(person: Int):
+    needs people.write
+    people.update(person, home: true)
+
+pub(web) spark add(what: Text, dollars: Int):
+    needs bills.write
+    require dollars > 0 else "Enter at least one dollar."
+    bills.insert(id: bills.count() + 1, what: what, dollars: dollars, each: 0)
+
+pub(web) spark split(bill: Int):
+    needs bills.write, people.read
+    let b = bills.get(bill)
+    let home = people.count(home: true)
+    bills.update(bill, each: share(b.dollars, home))
+
+drill "Two people split a bill":
+    human join("Ana")
+    human join("Ben")
+    human add("Groceries", 84)
+    human split(1)
+    expect "Split so far" == 42
+
+page "Tab":
+    needs people.read, bills.read
+    title "Tab"
+    metric "Split so far" bills.sum(each)
+    for p in people:
+        panel:
+            heading p.name
+            if p.home:
+                button "{p.name} is away" -> leave(p.id)
+            else:
+                button "{p.name} is back" -> back(p.id)
+    form "Add a person" -> join:
+        field name "Name"
+    for b in bills:
+        panel:
+            heading "{b.what} · ${b.dollars}"
+            if b.each > 0:
+                text "${b.each} each"
+            button "Split {b.what}" -> split(b.id)
+    form "Add a bill" -> add:
+        field what "What was it for?"
+        field dollars "Dollars"

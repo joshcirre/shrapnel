@@ -121,6 +121,11 @@ fn candidate_depth_is_a_located_error_and_independent_statements_still_compile()
         "nesting",
     );
     check(format!("let value = {}true", "not ".repeat(n)), "nesting");
+    for n in [n, 50_000] {
+        let text = format!("{}1{}", "\"{".repeat(n), "}\"".repeat(n));
+        check(format!("let value = {text}"), "nesting");
+    }
+    check(format!("let value = {}1", "- ".repeat(n)), "nesting");
     check(
         format!("let value = {}1", "1 + ".repeat(n)),
         "Operator chain",

@@ -40,7 +40,7 @@ test('a container can resume, share, persist and package a session with all sour
   try {
     // No writer can run between this completed request and the copy.
     await copyFile(host.db,copy);
-    const result = await container(dir,keys,url=>scenario.run(host.url,url));
+    const result = await container(dir,keys,url=>scenario.run(host.url,url,{attempts:true}));
     await container(dir,keys,async url=>{
       const peer = listen(url,await ticket(url,'Bearer '+keys[0].key));
       try {
@@ -54,7 +54,7 @@ test('a container can resume, share, persist and package a session with all sour
       '--user',process.getuid()+':'+process.getgid(),'-v',dir+':/work',image,'--app','/work/portable.sqlite',
       'worker','--out','/work/worker']));
     assert.equal(bundled.base_digest,report.digest);
-    assert.equal(bundled.events,10);
+    assert.equal(bundled.events,12);
   } finally {
     await rm(dir,{recursive:true,force:true});
   }

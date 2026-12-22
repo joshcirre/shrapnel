@@ -1,0 +1,111 @@
+app Chores
+
+enum Kind { Once, Weekly }
+enum Problem { Full }
+
+table chores { id: Int, title: Text, kind: Kind, due: Date, left: Int, done: Bool }
+table log { id: Int, chore: Int, text: Text }
+
+fn note(chore: Int, text: Text):
+    needs log.write
+    log.insert(chore: chore, text: text)
+
+fn must_be_open(id: Int):
+    needs chores.read
+    let chore = chores.get(id)
+    require not chore.done else "{chore.title} is done already."
+
+fn add(title: Text, kind: Kind, due: Date) -> Int:
+    needs chores.write, log.write
+    fails { Problem }
+    if chores.count(done: false) >= 4:
+        fail Problem.Full
+    let id = chores.insert(title: trim(title), kind: kind, due: due, left: 2, done: false)
+    note(id, "Added {trim(title)}")
+    return id
+
+fn finish(id: Int):
+    needs chores.write, log.write
+    fails { Problem }
+    must_be_open(id)
+    let chore = chores.get(id)
+    if chore.left > 1:
+        chores.update(id, left: chore.left - 1)
+        return
+    chores.update(id, done: true, left: 0)
+    if chore.kind == Kind.Weekly:
+        add(chore.title, Kind.Weekly, chore.due + 7)
+    note(id, "Finished {chore.title}")
+
+fn forget(id: Int):
+    needs chores.write, log.write
+    for line in log where line.chore == id:
+        log.delete(line.id)
+    chores.delete(id)
+
+fn pace(id: Int, days: Int) -> Int:
+    needs chores.write
+    let chore = chores.get(id)
+    chores.update(id, left: days / chore.left)
+    return days / chore.left
+
+pub(web) spark plan(title: Text, kind: Kind, due: Date):
+    needs chores.write, log.write
+    fails { Problem }
+    add(title, kind, due)
+
+pub(web) spark do(id: Int):
+    needs chores.write, log.write
+    fails { Problem }
+    finish(id)
+
+// It goes through the rows that it changes, adds to and deletes from.
+pub(web) spark do_all():
+    needs chores.write, log.write
+    fails { Problem }
+    for chore in chores:
+        if chore.done:
+            forget(chore.id)
+        else:
+            finish(chore.id)
+
+pub(web) spark hurry(id: Int, days: Int):
+    needs chores.write
+    let each = pace(id, days)
+    require each < 9 else "{each} times is too much."
+
+pub(web, agent) draft tidy():
+    needs chores.write, log.write
+    for chore in chores where chore.done:
+        forget(chore.id)
+
+drill "A weekly chore comes back":
+    human plan("Plants", Kind.Weekly, 2026-01-05)
+    human do(1)
+    human do(1)
+    expect "Open" == 1
+    expect "Lines" == 3
+    agent tidy()
+    expect "Lines" == 3
+    approve
+    expect "Lines" == 1
+
+page "Chores":
+    needs chores.read, log.read
+    metric "Open" chores.count(done: false)
+    metric "Lines" log.count()
+    for chore in chores by due:
+        text "{chore.id} {chore.title} {chore.due} {chore.left}"
+        if not chore.done:
+            button "Do" detail chore.title -> do(chore.id)
+        form "Hurry {chore.id}" -> hurry:
+            bind id = chore.id
+            field days "Days"
+    for line in log:
+        text "{line.id} {line.text}"
+    button "Do all" -> do_all()
+    button "Tidy up" -> tidy()
+    form "Plan" -> plan:
+        field title "What"
+        field kind "How often" default Kind.Once
+        field due "When" default today()

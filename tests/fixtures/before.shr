@@ -1,0 +1,64 @@
+app Before
+
+// Written before there were dates, and for a Frag that knew nothing of them.
+enum Time { Early, Late }
+struct Date { day: Int, where: Text }
+table random { id: Int, by: Text, var: Int, desc: Time, none: Bool }
+table now { id: Int, today: Int }
+
+fn pad(text: Text) -> Text:
+    return "[{text}]"
+fn today(at: Date) -> Int:
+    return at.day
+fn min(a: Int) -> Int:
+    return a - 1
+fn format(n: Int) -> Text:
+    if n - 2026 - 7 - 31 == 0:
+        return pad(raw "{zero}")
+    return pad("{n}")
+
+pub(web) spark add(id: Int, by: Text, desc: Time):
+    needs random.write, now.write
+    random.insert(id: id, by: by, var: today(Date { day: id * 7 / 2, where: "here" }), desc: desc, none: false)
+    for date in now:
+        now.update(date.id, today: min(date.today))
+
+pub(web) draft turn(id: Int, none: Bool):
+    needs random.write
+    let var = random.get(id)
+    random.update(id, none: none, var: var.var - id)
+
+drill "Two people add and one turns it":
+    human add(9, "a \"b\" \\ é", Time.Late)
+    human add(4, "B", Time.Early)
+    expect "Sum" == 45
+    human turn(9, true)
+    expect pending
+    approve
+    expect "Sum" == 36
+
+page "Before":
+    needs random.read, now.read
+    let var = [3, 2]
+    let delete = Date { day: 1988, where: "a - b" }
+    metric "Sum" random.sum(var)
+    metric "Rows" random.count()
+    metric "Year" 2026 - 7 - 31
+    text format(1988)
+    text "{delete.where} {delete.day}. \"{delete.where}\" // not a comment"
+    for tabs in now:
+        text "{tabs.today} {tabs.id}"
+    for by in var:
+        text "{by}"
+    for search in random:
+        panel:
+            heading search.by
+            if search.none and search.desc == Time.Late:
+                text "Turned {search.var}"
+            else:
+                text "{search.by} {search.var}"
+            button "Turn {search.id}" -> turn(search.id, true)
+    form "Add" -> add:
+        field id "Number" default len(var) + 1
+        field by "By"
+        field desc "When"

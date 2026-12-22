@@ -80,7 +80,13 @@ test('local practice is loopback only and the API enforces its transport contrac
     assert.equal(res.headers.get('cache-control'),'no-store');
     assert.match(res.headers.get('content-security-policy'),/frame-ancestors 'none'/);
     assert.doesNotMatch(res.headers.get('content-security-policy'),/script-src [^;]*'unsafe/);
-    await res.text();
+    const text = await res.text();
+    if (path !== '/app.js') continue;
+    // It is several files in one, so a name can only be in one of them.
+    const checked = spawnSync(process.execPath,['--check','--input-type=module','-'],{input:text,encoding:'utf8'});
+    assert.equal(checked.status,0,checked.stderr);
+    const names = [...text.matchAll(/^(?:async )?function (\w+)/gm)].map(found => found[1]);
+    assert.deepEqual(names.filter((name,at) => names.indexOf(name) < at),[]);
   }
   assert.equal((await fetch(url+'/api')).status,404);
   for (const [auth,payload,headers,status] of [
@@ -88,7 +94,7 @@ test('local practice is loopback only and the API enforces its transport contrac
     ['Demo lead',view,{origin:'https://example.org'},403],
     ['Demo lead',view,{'content-type':'text/plain'},415],
     ['Demo lead','{',{},400],
-    ['Demo lead',' '.repeat(16385),{},413],
+    ['Demo lead',' '.repeat(60 * 1024 + 1),{},413],
     ['Demo lead',{op:'view',actor:'Lead'}, {},400],
     ['Demo lead',{op:'verify',role:'agent'}, {},400],
     ['Demo agent',change(0,'try',{kind:'fork',name:'sneaky'}),{},403],
@@ -148,6 +154,15 @@ test('keyed clients share a durable room, rotated credentials resume it and retr
   assert.equal(verification.body.events,2);
   assert.deepEqual(verification.body,JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})));
 });
+
+test('people can go on while several of them check the history',
+  {timeout:15000},async t => {
+    const {url} = await start(t);
+    const check = () => send(url,'Demo lead',{op:'verify'});
+    const checks = Promise.all(Array.from({length:12},check));
+    assert.equal((await send(url,'Demo lead',{op:'view'})).status,200);
+    for (const {status} of await checks) assert.equal(status,200);
+  });
 
 test('an independent responder recounts only a stale draft and leaves the decision to the reviewer',
   {timeout:20000},async t => {

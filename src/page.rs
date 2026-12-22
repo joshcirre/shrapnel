@@ -4,10 +4,11 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{compile_file, read_seed, section_id, site_link, site_path},
+    address,
+    language::{compile_file, read_drill_seed, read_seed, section_id, site_link, site_path},
     play::Request,
     room::App,
-    runtime::Projection,
+    runtime::{Projection, measured},
 };
 use std::{
     collections::BTreeSet,
@@ -15,6 +16,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+mod table;
 
 #[derive(Args)]
 pub struct Options {
@@ -80,8 +83,9 @@ fn render(
         let text = escape(node["text"].as_str().unwrap_or_default());
         let class = format!(r#"class="{kind}" data-tone="{tone}""#);
         match kind {
+            // A browser prints this page itself, so `print` is only its content.
             "section" | "nav" | "header" | "footer" | "row" | "grid" | "stack" | "split"
-            | "panel" | "notice" => {
+            | "panel" | "notice" | "print" => {
                 let tag = match kind {
                     "section" | "nav" | "header" | "footer" => kind,
                     _ => "div",
@@ -120,15 +124,19 @@ fn render(
             }
             "code" => write!(out, "<pre {class}><code>{text}</code></pre>")?,
             "rule" => out.push_str("<hr>"),
+            "table" => table::table(out, node, projection, first_child, sections)?,
             "image" | "link" => {
                 let image = kind == "image";
                 if image {
                     let path = site_path(node["src"].as_str().context("Missing site path")?)?;
                     write!(out, r#"<img {class} src="{path}" alt="{text}">"#)?;
+                } else if node.get("href").is_none() {
+                    // There was no address to go to.
+                    write!(out, "<span {class}>{text}</span>")?;
                 } else {
                     let target = node["href"].as_str().context("Missing link target")?;
-                    let mut path = if target.starts_with("https://") {
-                        shrapnel::language::external_link(target)?
+                    let mut path = if address::opens(target) {
+                        escape(target)
                     } else {
                         site_link(target)?
                     };
@@ -142,7 +150,16 @@ fn render(
             "fact" | "metric" => {
                 let value = match &node["value"] {
                     Value::String(s) => escape(s),
-                    Value::Number(n) => n.to_string(),
+                    Value::Number(n) => {
+                        let digits = node["decimals"].as_u64().map(|digits| digits as u32);
+                        let unit = node["unit"].as_str();
+                        match n.as_i64() {
+                            Some(n) if digits.is_some() || unit.is_some() => {
+                                escape(&measured(n, digits, unit.unwrap_or_default()))
+                            }
+                            _ => n.to_string(),
+                        }
+                    }
                     _ => bail!("Missing {kind} value"),
                 };
                 write!(
@@ -153,17 +170,49 @@ fn render(
             "button" => {
                 let i = node["index"].as_u64().context("Missing button index")? as usize;
                 let choice = projection.choices.get(i).context("Missing choice")?;
+                let label = escape(&choice.label);
+                let tone = match &choice.tone {
+                    Some(tone) => format!(" data-tone={}", json!(tone)),
+                    None => String::new(),
+                };
+                // Nothing runs on this page, so it asks with what HTML has.
+                if let Some(question) = &choice.confirm {
+                    let question = escape(question);
+                    write!(
+                        out,
+                        r#"<details class="ask"{tone}><summary>{label}</summary><p>{question}</p>"#
+                    )?;
+                }
+                let step = first_child + i;
                 write!(
                     out,
-                    r##"<a class="button" href="#step-{}"><strong>{}</strong>"##,
-                    first_child + i,
-                    escape(&choice.label)
+                    r##"<a class="button"{tone} href="#step-{step}"><strong>{label}</strong>"##
                 )?;
                 if let Some(detail) = &choice.detail {
                     write!(out, "<span>{}</span>", escape(detail))?;
                 }
                 out.push_str("</a>");
+                if choice.confirm.is_some() {
+                    out.push_str("</details>");
+                }
             }
+            // Nothing runs on this page, so somebody selects the text.
+            "copy" => {
+                let value = escape(node["value"].as_str().unwrap_or_default());
+                write!(
+                    out,
+                    r#"<details class="copy"><summary>{text}</summary><pre>{value}</pre></details>"#
+                )?;
+            }
+            "details" => {
+                write!(out, "<details {class}><summary>{text}</summary>")?;
+                let children = node["children"].as_array().context("Missing children")?;
+                render(out, children, projection, first_child, sections)?;
+                out.push_str("</details>");
+            }
+            "tabs" | "search" => bail!(
+                "Static pages do not support {kind}, because nothing runs in them. Use `section` with links to it, or use pack for the full player."
+            ),
             _ => bail!("Static pages do not support {kind}. Use pack for the full player."),
         }
         ensure!(
@@ -214,12 +263,19 @@ fn document(path: &Path, options: &Options) -> Result<(String, usize, usize)> {
         "Write pages to an .html file"
     );
     let program = compile_file(path)?;
-    let state = program.seed(&read_seed(path)?)?;
+    ensure!(
+        !program.uses_clock,
+        "A static page is made once, so it can't show the date or roll dice. Use pack for the full player."
+    );
     let grants = program.grants();
-    let app = App::new(program, state, grants)?;
-    app.scenarios()?;
+    let own = read_drill_seed(path)?;
+    let (app, _) = App::checked(program, grants, &read_seed(path)?, own.as_deref(), None)?;
     let player = app.into_player()?;
-    let tests = player.examples()?.len();
+    // Examples were written for the app's rows, not for a customer's own.
+    let tests = match own {
+        Some(_) => 0,
+        None => player.examples()?.len(),
+    };
     let mut html = String::from(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
     );
@@ -285,6 +341,9 @@ fn document(path: &Path, options: &Options) -> Result<(String, usize, usize)> {
             next.push(pick);
             paths.push((next, Some(step)));
         }
+    }
+    if pages.iter().any(|section| section.contains("<table ")) {
+        html = html.replacen("</style>", &format!("{}</style>", table::STYLE), 1);
     }
     for section in pages.iter().rev() {
         html.push_str(section);

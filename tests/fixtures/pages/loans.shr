@@ -1,0 +1,148 @@
+app Loans
+
+enum Kind { Tool, Book, Other }
+
+table friends { id: Int, name: Text }
+table loans {
+    id: Int, item: Text, kind: Kind, friend: Int
+    since: Date, due: Date?, returned: Date?, note: Text?, value: Int
+}
+
+fn days(n: Int) -> Text:
+    if n == 1:
+        return "1 day"
+    return "{n} days"
+
+pub(web) spark befriend(name: Text):
+    needs friends.write
+    require trim(name) != "" else "Enter a name."
+    require friends.count(name: trim(name)) == 0 else "You already know {trim(name)}."
+    friends.insert(name: trim(name))
+
+pub(web) spark lend(item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?, value: Int):
+    needs loans.write, friends.read
+    let person = friends.get(friend)
+    require since <= today() else "The day you lent it can't be in the future."
+    require due == none or due >= since else "The due date is before the day you lent it."
+    loans.insert(item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note, value: value)
+
+pub(web) spark edit(id: Int, item: Text, due: Date?, note: Text?):
+    needs loans.write
+    loans.update(id, item: item, due: due, note: note)
+
+pub(web) spark extend(id: Int):
+    needs loans.write
+    let loan = loans.get(id)
+    require loan.returned == none else "{loan.item} is already back."
+    if loan.due == none:
+        loans.update(id, due: today() + 7)
+    else:
+        loans.update(id, due: max(loan.due, today()) + 7)
+
+pub(web) spark give_back(id: Int):
+    needs loans.write
+    loans.update(id, returned: today())
+
+pub(web) spark remove(id: Int):
+    needs loans.write
+    loans.delete(id)
+
+pub(web) spark forget(friend: Int):
+    needs friends.write, loans.write
+    require loans.count(friend: friend, returned: none) == 0 else "They still have something of yours."
+    for loan in loans where loan.friend == friend:
+        loans.delete(loan.id)
+    friends.delete(friend)
+
+pub(web) spark lucky():
+    needs loans.write
+    let pick = random(1, 1000)
+    loans.insert(item: "Lucky {pick}", kind: Kind.Other, friend: 1, since: today(), value: pick)
+
+component Loan(id: Int):
+    needs loans.read, friends.read
+    let loan = loans.get(id)
+    let friend = friends.get(loan.friend)
+    panel:
+        row:
+            heading loan.item
+            badge "{loan.kind}"
+            if loan.due == none:
+                badge "No date agreed"
+            else if loan.due < today():
+                badge "{days(today() - loan.due)} late" tone danger
+            else:
+                badge "{days(loan.due - today())} left" tone good
+        fact "With" friend.name
+        fact "Since" format(loan.since, "D MMMM YYYY")
+        fact "Worth" "{decimal(loan.value, 2)}"
+        if loan.note != none:
+            text loan.note
+        row:
+            button "It's back" detail "{loan.item} from {friend.name}" -> give_back(loan.id)
+            button "One more week" detail loan.item -> extend(loan.id)
+            button "Delete" detail loan.item confirm "Delete {loan.item}? Its history goes too." tone danger -> remove(loan.id)
+        details "Edit {loan.item}":
+            form "Save {loan.item}" -> edit:
+                bind id = loan.id
+                field item "What" default loan.item
+                field due "Due back" default loan.due
+                field note "Note" default loan.note lines 4
+
+drill "Extending a late loan":
+    today 2026-03-20
+    human befriend("Ana")
+    human lend("Cordless drill", Kind.Tool, 1, 2026-03-01, 2026-03-15, none, 8900)
+    expect "Overdue" == 1
+    expect "Worth out there" == 8900
+    human extend(1)
+    expect "Overdue" == 0
+    today 2026-03-28
+    expect "Overdue" == 1
+    expect "Since" == "1 March 2026"
+
+drill "A typo can go":
+    today 2026-03-20
+    human befriend("Ana")
+    human lend("Cordles dril", Kind.Tool, 1, 2026-03-01, none, none, 100)
+    expect "Out now" == 1
+    human remove(1)
+    expect "Out now" == 0
+
+page "Loans":
+    needs loans.read, friends.read
+    header:
+        label format(today(), "dddd, D MMMM")
+        title "Lent out"
+    grid:
+        metric "Out now" loans.count(returned: none)
+        metric "Overdue" loans.count(returned: none, due < today()) tone danger
+        metric "Worth out there" loans.sum(value, returned: none) decimals 2
+    tabs:
+        tab "Out":
+            search "Find a loan":
+                for loan in loans where loan.returned == none by due, item:
+                    Loan(loan.id)
+            if loans.count(returned: none) == 0:
+                notice:
+                    text "Nothing is lent out."
+        tab "Came back":
+            for loan in loans where loan.returned != none by returned desc:
+                row:
+                    text "{loan.item} came back on {format(loan.returned, "D MMM")}"
+        tab "Friends":
+            for friend in friends by name:
+                row:
+                    text "{friend.name} has {loans.count(friend: friend.id, returned: none)}"
+                    button "Forget" detail friend.name confirm "Forget {friend.name} and everything they borrowed?" -> forget(friend.id)
+            form "Add a friend" -> befriend:
+                field name "Name"
+    form "Lend something" -> lend:
+        field item "What"
+        field kind "Kind" default Kind.Book
+        field friend "Who" from friends show name
+        field since "Since" default today()
+        field due "Due back" default today() + 14
+        field note "Note"
+        field value "Worth" decimals 2 default 0
+    button "Feeling lucky" -> lucky()

@@ -73,7 +73,7 @@ details summary{cursor:pointer;font-weight:550;padding-block:4px}
 details[open] summary{margin-bottom:12px}
 .intent,.field{padding:12px 14px;background:var(--paper);border-radius:7px;display:grid;gap:5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .field{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
-.field del{color:var(--muted)}
+.field del,.intent del{color:var(--muted)}
 dialog{width:min(92%,480px);box-shadow:0 18px 60px #18231f29;color:var(--ink);border:0;border-radius:14px}
 dialog::backdrop{background:#1f302b57}
 [role=alert]:not(:empty){color:var(--warn);padding:12px;border:1px solid #d68d7a;background:#fff0e9;border-radius:7px;margin-block:12px}
@@ -90,6 +90,7 @@ dialog::backdrop{background:#1f302b57}
 @media(pointer:coarse){button,input,select{min-height:44px}input:not([type=checkbox]),select{font-size:16px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 textarea{font:inherit;color:inherit;border:1px solid #c9cdc4;border-radius:7px;min-height:74px;resize:vertical;padding:9px 10px}
+textarea.line-field{min-height:38px;resize:none;field-sizing:content;padding-block:8px}
 textarea:focus-visible{outline:3px solid #498670;outline-offset:2px}
 nav{overflow:auto}
 nav button{white-space:nowrap}
@@ -132,7 +133,7 @@ function el(tag, cls, ...children) {
 const box = (...c) => el("div","stack",...c)
 const line = (...c) => el("div","flex between",...c)
 const words = s => (s[0].toUpperCase()+s.slice(1)).replaceAll("_"," ")
-const readable = value => typeof value==="object"?JSON.stringify(value):typeof value === "boolean" ? value ? "Yes" : "No" : String(value)
+const readable = value => value==null?"Empty":typeof value==="object"?JSON.stringify(value):typeof value === "boolean" ? value ? "Yes" : "No" : String(value)
 function button(label, action, cls) {
   const item = el("button",cls,label)
   item.type = "button"
@@ -161,13 +162,22 @@ function form(label, onSubmit, ...children) {
   f.onsubmit = e => {e.preventDefault();run(onSubmit)}
   return f
 }
+// A dialog over another one goes back to it, with what they typed there.
 function openDialog(text,...parts) {
   const h=title(text)
   h.id="dialog-title"
-  modal.replaceChildren(box(line(h,button("Cancel",()=>modal.close())),...parts),el("div"))
+  const before=modal.open?[...modal.childNodes]:null
+  const back=()=>{
+    modal.oncancel=null
+    modal.replaceChildren(...before)
+    modal.querySelector("input,textarea")?.focus()
+  }
+  modal.replaceChildren(box(line(h,button(before?"Back":"Cancel",before?back:()=>modal.close())),...parts),el("div"))
   modal.lastChild.setAttribute("role","alert")
-  modal.showModal()
-  modal.querySelector("input,textarea")?.focus()
+  modal.oncancel=before?e=>{e.preventDefault();back()}:null
+  if(!before)modal.showModal()
+  const first=modal.querySelector("input,textarea")??modal.querySelector("button")
+  first.focus()
 }
 async function run(action) {
   if (busy) return
@@ -188,6 +198,7 @@ async function run(action) {
 }
 async function api(op, params) {
   const result = await fetch("/api", {method:"POST",headers:{"Content-Type":"application/json","X-Shrapnel":"local"},body:JSON.stringify({op,...params})})
+    .catch(()=>{throw new Error("There is no answer. Is frag dev still running?")})
   const body=await result.json()
   if (!result.ok) throw new Error(body.error)
   return body
@@ -261,13 +272,13 @@ function inbox() {
       panel.focus({preventScroll:true})
       if(matchMedia("(max-width:810px)").matches)panel.scrollIntoView({block:"start"})
     },"row")
-    b.append(el("span","",el("b","",String(item[view.title])),el("small","",String(item[view.subtitle]))),tail)
+    b.append(el("span","",el("b","",readable(item[view.title])),el("small","",readable(item[view.subtitle]))),tail)
     b.setAttribute("aria-pressed",String(selected===item.id))
     list.append(b)
   }
   const details=el("section","panel pad stack",
     line(code(view.table+" #"+selected),pill(data.branch,"good")),
-    el("div","",title(String(row[view.title])),note(String(row[view.subtitle]))),
+    el("div","",title(readable(row[view.title])),note(readable(row[view.subtitle]))),
     el("div","flex",...view.show.map(k=>pill(display(k,row,true)))),el("div","rule"))
   details.id="detail"
   details.tabIndex=-1
@@ -283,7 +294,34 @@ function inbox() {
   } else details.append(note("Read only with the current grants."))
   return el("div","split",list,details)
 }
-function typedField(label,schema,initial) {
+/* fields */
+// Dates, amounts and values that may stay empty work as they do on a page.
+function plainField(label,schema,initial,decimals) {
+  const optional=Boolean(schema.anyOf)
+  const inner=optional?schema.anyOf[0]:schema
+  const kind=inner.enum?"Enum":inner.type==="integer"?"Int":inner.type==="boolean"?"Bool":
+    inner.format==="date"?"Date":inner.pattern?inner.pattern.includes("T")?"DateTime":"Time":"Text"
+  const about={label,kind,optional,decimals,options:inner.enum}
+  const field=control(about,initial)
+  const read=()=>optional && !field.value.trim() && !field.validity.badInput?null:readField(about,field)
+  // The browser shows this at the field, before anything is sent.
+  const check=()=>{
+    field.setCustomValidity("")
+    try { read() } catch(e) { field.setCustomValidity(e.message) }
+  }
+  field.addEventListener("input",check)
+  field.addEventListener("change",check)
+  check()
+  return {field,read,node:el("label","",optional?el("span","",label+" ",el("small","","optional")):label,field)}
+}
+function typedField(label,schema,initial,decimals) {
+  const inner=schema.anyOf?.[0].type
+  if (inner==="object") {
+    const field=el("textarea")
+    field.placeholder="JSON object, or nothing"
+    return {field,node:el("label","",label,field),read:()=>field.value.trim()?JSON.parse(field.value):null}
+  }
+  if (inner || decimals || schema.format || schema.pattern) return plainField(label,schema,initial,decimals)
   if (schema.type==="object") {
     const items=Object.entries(schema.properties).map(([k,v])=>[k,typedField(words(k),v)])
     return {node:box(label?el("b","",label):null,...items.map(([,control])=>control.node)),
@@ -309,9 +347,12 @@ function typedField(label,schema,initial) {
 function summary(values) {
   return el("div","intent",...Object.entries(values).map(([k,v])=>el("div","",el("small","",words(k)+" · "),readable(v))))
 }
+function told(note,{said=[]}) {
+  return [...said,note].join(" ")
+}
 function runNote(r) {
   if(r.failure)return "Run #"+r.id+" stopped · "+r.failure
-  return "Run #"+r.id+(r.wait?" is waiting for "+r.wait.effect: " finished at checkpoint #"+r.checkpoint)+"."
+  return told("Run #"+r.id+(r.wait?" is waiting for "+r.wait.effect: " finished at checkpoint #"+r.checkpoint)+".",r)
 }
 async function askModel(r) {
   const branch=data.branch
@@ -396,7 +437,7 @@ function editor(action,row) {
     const name=action+"."+key
     const value=data.view.defaults?.[name]
     const initial=value?.from?row?.[value.from]:value
-    const control=typedField(data.view.labels[name]??words(key),data.inputs[action].properties[key],initial)
+    const control=typedField(data.view.labels[name]??words(key),data.inputs[action].properties[key],initial,data.amounts?.[name])
     const field=control.field
     if(!row && key==="id" && type==="Int") {
       const ids=Object.keys(data.state[data.view.table])
@@ -413,19 +454,18 @@ function editor(action,row) {
     const params={branch,action,args,at:checkpoint}
     const preview=await api("preview",params)
     const model=preview.wait?.provider==="model" && data.model_connected
-    if(modal.open)modal.close()
     openDialog(words(action)+" on "+branch,changes(preview),preview.wait?box(code("First wait · "+preview.wait.effect),summary(preview.wait.args)):null,note(model?"The model receives the inputs selected by this workflow. Outgoing effects stay in this workspace.":"Effects will be recorded locally. Nothing is sent."),
       button(model?"Ask local model":preview.wait?"Start workflow":branch==="main"?"Save to main":"Save to fork",async()=>{
         const result=await api("call",params)
         modal.close()
-        selected=args.id
+        selected=args.id??preview.records.find(r=>r.table===data.view.table && !r.before)?.id
         if(result.status){
           tab="runs"
           await load(branch,runNote(result))
           if(model && result.wait?.provider==="model")await askModel(result)
           return
         }
-        await load(branch,"Saved on "+branch+" at #"+result.checkpoint+".")
+        await load(branch,told("Saved on "+branch+" at #"+result.checkpoint+".",result))
       },"primary"))
   },...controls.map(c=>c.node))
 }
@@ -434,13 +474,18 @@ function changes(entry,current) {
   entry.records.forEach(({before,after,table,id},i)=>{
     const changed=Object.keys(after||{}).filter(k=>before?.[k]!==after[k])
     group.append(code(table+" #"+id))
+    if(!after) {
+      const row=Object.entries(before||{}).filter(([k])=>k!=="id")
+      group.append(el("div","field",el("b","","Deleted")),el("div","intent",...row.map(([k,v])=>el("div","",el("small","",words(k)+" · "),el("del","",readable(v))))))
+    }
     for(const k of changed) {
       group.append(el("div","field",el("small","",words(k)),before?el("del","",readable(before[k])):null,"→",el("b","",readable(after[k]))))
     }
     if(current) {
       const now=current[i]
       const keys=Object.keys(now||{}).filter(k=>now[k]!==before?.[k])
-      if(keys.length)group.append(note("On main · "+keys.map(k=>words(k)+" = "+readable(now[k])).join(", ")))
+      if(before && !now)group.append(note("On main · Deleted"))
+      else if(keys.length)group.append(note("On main · "+keys.map(k=>words(k)+" = "+readable(now[k])).join(", ")))
     }
   })
   for(const {effect,args} of entry.effects) {
@@ -469,7 +514,7 @@ function review() {
   }
   const apply=button("Apply to main",async()=>{
     const result=await api("apply",{branch,proposals:[...selection]})
-    await load(branch,"Applied "+result.applied.length+" to main at #"+result.checkpoint+".")
+    await load(branch,told("Applied "+result.applied.length+" to main at #"+result.checkpoint+".",result))
   },"primary")
   apply.disabled=true
   const list=box(line(note("Compared with main at #"+diff.main),apply))

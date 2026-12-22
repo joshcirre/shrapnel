@@ -85,6 +85,11 @@ fn embed() -> anyhow::Result<()> {
         "SHRAPNEL_EMBED must point at a trusted .shr file"
     );
     let app = bundle::read(&file)?;
+    // Compiling a customer's file needs the language itself.
+    anyhow::ensure!(
+        !app.source.lines().any(|line| line.starts_with("tenant ")),
+        "SHRAPNEL_EMBED takes an app, not a customer's version of one"
+    );
     for path in app
         .lines
         .iter()

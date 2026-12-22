@@ -1,0 +1,10 @@
+{"bookings":[
+  {"id":1,"name":"Ada O’Brien","phone":"06-12345678"},
+  {"id":2,"name":"Bo O'Neill","phone":"0612345678"},
+  {"id":3,"name":"Cas","phone":"0294 911889"},
+  {"id":4,"name":"Dee","phone":"0294/911.889"},
+  {"id":5,"name":"Eva","phone":"Room 12 2026-12-30"},
+  {"id":6,"name":"Finn","phone":"4 people"},
+  {"id":7,"name":"Gus","phone":"None"},
+  {"id":8,"name":"Hana","phone":"None"}
+]}

@@ -1,7 +1,7 @@
 //! An event clock for an offline-capable Shrapnel app. The host authenticates
 //! actors and stamps elapsed milliseconds. No I/O or wall clock enters replay.
 use super::{
-    Decision, FORMAT, Kind, MAX_RUN_BYTES, MAX_STEPS, Player, Projection, Row, Run, State,
+    Clock, Decision, FORMAT, Kind, MAX_RUN_BYTES, MAX_STEPS, Player, Projection, Row, Run, State,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,10 @@ pub struct Settings {
     pub players: u8,
     pub duration_ms: u32,
     pub min_gap_ms: u32,
+    /// When the round is, for a program that asks for the date. Everybody in
+    /// the room has the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -85,7 +89,17 @@ fn time(d: &Decision) -> u32 {
 }
 
 impl Timeline {
-    pub fn new(player: Player, settings: Settings) -> Result<Self> {
+    pub fn new(mut player: Player, settings: Settings) -> Result<Self> {
+        ensure!(
+            settings.clock.is_some() == player.app.uses_clock,
+            "{}",
+            if player.app.uses_clock {
+                "This program asks for the date or rolls dice. Add a clock to the settings, as in {\"now\":\"2026-07-31T14:05:00\"}"
+            } else {
+                "This program never asks for the date. Leave the clock out of the settings."
+            }
+        );
+        player.seed.clock.clone_from(&settings.clock);
         ensure!((2..=8).contains(&settings.players), "Use 2 to 8 players");
         ensure!(
             settings.duration_ms > 0 && settings.min_gap_ms > 0,
@@ -124,6 +138,8 @@ impl Timeline {
             workspace: player.app.workspace.clone(),
             fingerprint: player.fingerprint.clone(),
             steps: Vec::new(),
+            clock: player.seed.clock.clone(),
+            others: BTreeMap::new(),
         };
         let projection = player
             .app
@@ -212,13 +228,13 @@ impl Timeline {
             .context("Input not offered at this checkpoint")?;
         let p = &self.player;
         p.app.validate_fields(choice, &decision)?;
-        let state = p.app.play_step(
-            last.state.clone(),
-            steps.len() as i64 + 2,
-            &decision,
-            "agent",
-            &p.grants,
-        )?;
+        let mut state = last.state.clone();
+        if let Some(clock) = &mut state.clock {
+            clock.seed = clock.seed.wrapping_add(1);
+        }
+        let (state, _) =
+            p.app
+                .play_step(state, steps.len() as i64 + 2, &decision, "agent", &p.grants)?;
         let projection = p.app.project_frame(&state, &p.grants, "agent", true)?;
         // Nothing is accepted until both the action and its view succeeded.
         self.points.push(Arc::new(Point { state, projection }));
@@ -247,6 +263,10 @@ impl Timeline {
                 && run.workspace == self.run.workspace
                 && run.fingerprint == self.run.fingerprint,
             "Wrong program or seed"
+        );
+        ensure!(
+            run.clock == self.run.clock,
+            "That round was at another moment"
         );
         ensure!(
             run.steps.len() <= MAX_STEPS && serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,

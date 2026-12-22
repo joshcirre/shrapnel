@@ -1,0 +1,5 @@
+{"goals":[
+  {"id":1,"name":"Bike","cents":100000,"saved":90000},
+  {"id":2,"name":"Trip","cents":50000,"saved":0},
+  {"id":3,"name":"Whatever is left","cents":0,"saved":2500}
+]}

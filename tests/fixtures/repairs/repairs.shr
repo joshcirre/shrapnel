@@ -1,0 +1,110 @@
+app Repairs
+
+enum State { Waiting, Ready, Collected }
+
+table repairs {
+    id: Int, item: Text, owner: Text, due: Date?, state: State = State.Waiting, cents: Int = 0, urgent: Bool = false
+}
+table lines { id: Int, repair: Int, text: Text, cents: Int = 0 }
+
+fn euros(cents: Int) -> Text:
+    return "€ {decimal(cents, 2)}"
+
+fn must_be(id: Int, state: State):
+    needs repairs.read
+    let repair = repairs.get(id)
+    require repair.state == state else "The {repair.item} is {lower("{repair.state}")} already."
+
+// Every amount goes through here, so a repair always costs what its lines do.
+fn bill(repair: Int, text: Text, cents: Int) -> Int:
+    needs repairs.write, lines.write
+    require cents >= 0 else "{euros(cents)} is no price."
+    lines.insert(repair: repair, text: trim(text), cents: cents)
+    let total = lines.sum(cents, repair: repair)
+    repairs.update(repair, cents: total)
+    return total
+
+fn forget(id: Int):
+    needs repairs.write, lines.write
+    let repair = repairs.get(id)
+    for line in lines where line.repair == id:
+        lines.delete(line.id)
+    repairs.delete(id)
+    say "The {repair.item} of {repair.owner} is gone from the list."
+
+pub(web) spark take_in(item: Text, owner: Text, due: Date?, urgent: Bool):
+    needs repairs.write, lines.write
+    let id = repairs.insert(item: trim(item), owner: trim(owner), due: due, urgent: urgent)
+    if urgent:
+        bill(id, "Today", 1000)
+        say "That is {euros(1000)} more, for today."
+    say "Write {id} on the {trim(item)}."
+
+pub(web) spark add_work(repair: Int, text: Text, cents: Int):
+    needs repairs.write, lines.write
+    must_be(repair, State.Waiting)
+    let total = bill(repair, text, cents)
+    say "That makes {euros(total)}."
+
+pub(web) spark finish(id: Int):
+    needs repairs.write
+    must_be(id, State.Waiting)
+    let repair = repairs.get(id)
+    repairs.update(id, state: State.Ready)
+    say "Tell {repair.owner} that the {repair.item} is ready."
+
+pub(web) spark collect(id: Int):
+    needs repairs.write
+    must_be(id, State.Ready)
+    let repair = repairs.get(id)
+    repairs.update(id, state: State.Collected)
+    say "{repair.owner} pays {euros(repair.cents)}."
+
+pub(web, agent) draft clear():
+    needs repairs.write, lines.write
+    for repair in repairs where repair.state == State.Collected:
+        forget(repair.id)
+
+drill "A repair costs what its lines do":
+    human take_in("bike", "Ana", none, true)
+    human add_work(1, "New chain", 2450)
+    expect "To collect" == 0
+    human finish(1)
+    expect "To collect" == 3450
+    human collect(1)
+    expect "To collect" == 0
+    expect "Repairs" == 1
+    agent clear()
+    expect "Repairs" == 1
+    approve
+    expect "Repairs" == 0
+
+drill "A price can't be less than nothing":
+    human take_in("kettle", "Bo", 2026-03-05, false)
+    human add_work(1, "Gift", -100) expect blocked "€ -1.00 is no price."
+
+page "Repairs":
+    needs repairs.read, lines.read
+    metric "Repairs" repairs.count()
+    metric "To collect" repairs.sum(cents, state: State.Ready) decimals 2
+    form "Take in" -> take_in:
+        field item "What"
+        field owner "Whose"
+        field due "Needed by"
+        field urgent "Today"
+    for repair in repairs by state, due:
+        panel:
+            heading "{repair.item} · {repair.owner}"
+            badge "{repair.state}"
+            for line in lines where line.repair == repair.id:
+                fact line.text euros(line.cents)
+            if repair.state == State.Waiting:
+                form "Add work {repair.id}" -> add_work:
+                    bind repair = repair.id
+                    field text "Work"
+                    field cents "Price" decimals 2
+                button "Finish" detail repair.item -> finish(repair.id)
+            if repair.state == State.Ready:
+                button "Collect" detail repair.item -> collect(repair.id)
+    if repairs.count(state: State.Collected) > 0:
+        button "Clear" -> clear()

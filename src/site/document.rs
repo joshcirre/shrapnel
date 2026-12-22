@@ -18,8 +18,8 @@ pub(super) fn headers(name: &str, options: &super::Options, spec: &Browser) -> S
     let (mut script, mut style) = (String::new(), String::new());
     let image = if projects || practice { " data:" } else { "" };
     for (enabled, js, css) in [
-        (projects, pack::SCRIPT, pack::STYLE),
-        (practice, crate::live::PRACTICE, super::practice::STYLE),
+        (projects, pack::SCRIPT.as_str(), pack::STYLE),
+        (practice, &crate::live::PRACTICE, &super::practice::STYLE),
     ] {
         if enabled {
             script.push_str(&format!(" {}", digest(js)));

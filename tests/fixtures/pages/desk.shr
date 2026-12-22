@@ -1,0 +1,53 @@
+app Desk
+
+table clients { id: Int, name: Text, email: Text }
+table jobs { id: Int, client: Int, what: Text, cents: Int, paid: Bool = false }
+
+pub(web) spark add(client: Int, what: Text, cents: Int):
+    needs jobs.write, clients.read
+    let found = clients.get(client)
+    jobs.insert(client: client, what: what, cents: cents)
+    say "{found.name} has {jobs.count(client: client)} jobs now, together € {decimal(jobs.sum(cents, client: client), 2)}."
+    if cents == 0:
+        say "This one is for free. If that wasn't meant, change it below."
+
+pub(web) spark pay(job: Int):
+    needs jobs.write
+    jobs.update(job, paid: true)
+
+pub(web) spark change(job: Int, what: Text):
+    needs jobs.write
+    jobs.update(job, what: what)
+
+pub(web) spark drop(job: Int):
+    needs jobs.write
+    jobs.delete(job)
+
+component Job(id: Int):
+    needs jobs.read, clients.read
+    let job = jobs.get(id)
+    let client = clients.get(job.client)
+    panel:
+        heading job.what
+        badge "Open"
+        metric "Amount {id}" job.cents decimals 2 unit "€"
+        button "Paid" detail job.what -> pay(id)
+        button "Delete" detail job.what confirm "Delete {job.what}?" tone danger -> drop(id)
+        link "Write to {client.name}" to "mailto:{client.email}?subject={job.what}"
+        details "Change it":
+            form "Save {job.what}" -> change:
+                bind job = id
+                field what "New name" default job.what
+
+page "Desk":
+    needs jobs.read, clients.read
+    header:
+        title "Desk"
+        text "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft"
+    form "Add a job" -> add:
+        field client "Client" from clients show name
+        field what "What"
+        field cents "Amount" decimals 2
+    search "Find a job":
+        for job in jobs where not job.paid by id:
+            Job(job.id)

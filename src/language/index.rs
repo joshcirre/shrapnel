@@ -10,9 +10,12 @@ pub enum Operation {
     Get,
     Count,
     Sum,
+    Min,
+    Max,
     Scan,
     Insert,
     Update,
+    Delete,
     Await,
     Emit,
     Call,
@@ -34,12 +37,16 @@ pub struct Declaration {
     pub name: String,
     pub location: Location,
     pub references: Vec<Reference>,
+    /// The line of every statement in the body, outer ones first.
+    #[serde(skip)]
+    pub steps: Vec<usize>,
 }
 
 #[derive(Default)]
 pub(super) struct Index {
     items: Vec<Declaration>,
     sites: Vec<(usize, Reference)>,
+    steps: Vec<(usize, usize)>,
 }
 
 impl Bundle {
@@ -48,12 +55,25 @@ impl Bundle {
         let mut index = Index::default();
         let program = parse(
             self.source(),
-            &self.lines,
+            self.origin(),
             SourceKind::Application,
             Some(&mut index),
         )?;
         Ok((program, index.items))
     }
+}
+
+/// Declarations of an expanded program, such as one stored in a session.
+#[cfg(feature = "native")]
+pub(crate) fn outline(source: &str) -> Result<Vec<Declaration>> {
+    let mut index = Index::default();
+    parse(
+        source,
+        (&[], None),
+        SourceKind::Application,
+        Some(&mut index),
+    )?;
+    Ok(index.items)
 }
 
 impl Index {
@@ -73,7 +93,7 @@ impl Parser<'_> {
         if let Some(index) = &mut self.index {
             let (line, _, column) = self.words[start];
             index.sites.push((
-                start,
+                self.inside.unwrap_or(start),
                 Reference {
                     op,
                     target: target.to_owned(),
@@ -84,6 +104,23 @@ impl Parser<'_> {
                     },
                 },
             ));
+        }
+    }
+
+    /// How many places there are by now, to go back to with `forget`.
+    pub(super) fn sites(&self) -> usize {
+        self.index.as_ref().map_or(0, |index| index.sites.len())
+    }
+
+    pub(super) fn forget(&mut self, sites: usize) {
+        if let Some(index) = &mut self.index {
+            index.sites.truncate(sites);
+        }
+    }
+
+    pub(super) fn statement(&mut self, start: usize) {
+        if let Some(index) = &mut self.index {
+            index.steps.push((start, self.words[start].0));
         }
     }
 
@@ -98,7 +135,13 @@ impl Parser<'_> {
                 .drain(..)
                 .filter_map(|(position, site)| (position >= start).then_some(site))
                 .collect();
+            let steps = index
+                .steps
+                .drain(..)
+                .filter_map(|(position, line)| (position >= start).then_some(line))
+                .collect();
             index.items.push(Declaration {
+                steps,
                 kind,
                 name: name.to_owned(),
                 location: Location {

@@ -1,0 +1,88 @@
+app Invoices
+
+table invoices { id: Int, number: Text, client: Text, address: Text, email: Text, sent: Date, due: Date, paid: Date? }
+table lines { id: Int, invoice: Int, what: Text, cents: Int }
+
+fn money(cents: Int) -> Text:
+    return "€ {decimal(cents, 2)}"
+
+pub(web) spark pay(id: Int):
+    needs invoices.write
+    invoices.update(id, paid: today())
+
+pub(web) spark rename(id: Int, client: Text):
+    needs invoices.write
+    invoices.update(id, client: client)
+
+fn table() -> Text:
+    needs invoices.read
+    var lines = "Number\tClient\tSent"
+    for i in invoices by number:
+        lines += "\n{i.number}\t{i.client}\t{i.sent}"
+    return lines
+
+component Invoice(id: Int):
+    needs invoices.read, lines.read
+    let i = invoices.get(id)
+    let net = lines.sum(cents, invoice: id)
+    let vat = (net * 21 + 50) / 100
+    print "Print {i.number}":
+        split:
+            stack:
+                heading "Kade Bicycles"
+                text "Kade 4\n3011 AB Rotterdam\nVAT NL001234567B01"
+            stack:
+                label "Invoice for"
+                text "{i.client}\n{i.address}"
+        title "Invoice {i.number}"
+        grid:
+            fact "Date" format(i.sent, "D MMMM YYYY")
+            fact "To be paid by" format(i.due, "D MMMM YYYY") tone danger if i.paid == none and i.due < today()
+        stack:
+            for line in lines where line.invoice == id:
+                fact line.what money(line.cents)
+        stack:
+            fact "Without VAT" money(net)
+            fact "VAT 21%" money(vat)
+            fact "Total" money(net + vat) tone accent
+        details "How to pay {i.number}":
+            text "Please pay to NL00 BANK 0123 4567 89 and write {i.number} with it."
+        button "Paid today" detail i.number -> pay(id)
+        details "Change {i.number}":
+            form "Save" detail i.number -> rename:
+                bind id = id
+                field client "Client" default i.client
+
+page "Invoices":
+    needs invoices.read, lines.read
+    header:
+        title "Invoices"
+        text "Everything you sent."
+    let open = lines.sum(cents)
+    grid:
+        metric "Still to get" open decimals 2 unit "€"
+        metric "Change" 13700 - open decimals 2 unit "€" tone danger if open > 13700
+        metric "Weight" open unit "g"
+        metric "In dollars" open decimals 2 unit "$"
+    bar "This month" from 0 to open of 100000 decimals 2 unit "€"
+    tabs:
+        tab "Sent":
+            for i in invoices by number desc:
+                panel:
+                    Invoice(i.id)
+        tab "Clients":
+            row:
+                text "Everything for a spreadsheet"
+                copy "Copy all" table()
+            for i in invoices by client:
+                fact i.client i.email
+                row:
+                    link i.email to "mailto:{i.email}?subject=Invoice {i.number}&body=Dear {i.client},\n\n"
+                    link "Map for {i.number}" to "https://example.com/map?q={i.address}"
+            link "Help" external "https://example.com/help"
+            copy "Copy nothing" ""
+
+drill "What is on paper is also on the page":
+    today 2026-12-18
+    expect "Without VAT" == "€ 161.45"
+    human pay(1)

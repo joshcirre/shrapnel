@@ -25,16 +25,17 @@ main { padding-top: 14px }
 #screen .panel .metric { padding: 9px 13px; flex-direction: row; gap: 16px; align-items: center; justify-content: space-between }
 #screen .panel .metric .value { font-size: 20px }
 #screen .panel.interactive {
-  --panel-ink: var(--ink); --panel-detail: var(--muted); --panel-label: var(--rust);
+  --panel-ink: var(--ink); --panel-detail: var(--muted); --panel-label: var(--rust); --control: initial; --control-edge: initial;
   background: var(--paper); border-color: var(--edge); box-shadow: var(--shadow);
 }
 #screen .interactive > .heading { font-size: 20px }
 #screen .interactive > .label { color: var(--rust) }
 #screen .interactive > .choice { background: #353732; border-color: #282a24 }
-#screen .entry textarea { height: 56px }
-#screen .entry .solid { background: #262724; color: white }
-#screen .entry .solid:hover { background: #40433c }
-#screen .entry input:focus-visible, #screen .entry textarea:focus-visible, #screen .interactive button:focus-visible { outline-color: var(--rust) }
+#screen .entry .solid:not(.danger,.good) { background: #262724; color: white }
+#screen .entry .solid:not(.danger,.good):hover { background: #40433c }
+#screen .entry :is(input,textarea,select):focus-visible, #screen .interactive :is(button,summary):focus-visible { outline-color: var(--rust) }
+#screen .interactive .compact.danger { color: var(--red) }
+#screen .interactive .compact.good { color: var(--green) }
 #screen .interactive .entry-error { color: var(--red) }
 #screen .entry + .entry { border-top: 1px solid var(--edge); padding-top: 16px; margin-top: 4px }
 #reviews .review > .text { font-size: 17px; color: var(--ink); overflow-wrap: anywhere }

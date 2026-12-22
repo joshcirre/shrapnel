@@ -1,0 +1,35 @@
+app Shelf
+
+table books { id: Int, title: Text, lent: Bool = false }
+
+pub(web) spark add(title: Text):
+    needs books.write
+    books.insert(title: title)
+
+pub(web) spark lend(id: Int, to: Bool):
+    needs books.write
+    books.update(id, lent: to)
+
+pub(web) spark give(id: Int):
+    needs books.read, books.write
+    let book = books.get(id)
+    require not book.lent else "Get it back first."
+    books.delete(id)
+
+pub(web) spark say_hello():
+    say "Hello."
+
+page "Shelf":
+    needs books.read
+    metric "Books" books.count()
+    button "Hello" -> say_hello()
+    for book in books by title:
+        panel:
+            heading book.title
+            if book.lent:
+                button "It is back" detail book.title -> lend(book.id, false)
+            else:
+                button "Lend" detail book.title -> lend(book.id, true)
+            button "Give away" detail book.title -> give(book.id)
+    form "Add a book" -> add:
+        field title "Title"

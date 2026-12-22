@@ -1,0 +1,36 @@
+// One question after another, for somebody who types the next answer at once.
+app Round
+
+enum Kind { Word, Begun, Story }
+table questions { id: Int, front: Text, kind: Kind, answer: Text? }
+
+pub(web) spark answer(id: Int, typed: Text, sure: Text):
+    needs questions.write
+    require typed != "no" else "Write more than that."
+    questions.update(id, answer: typed)
+
+pub(web) spark tell(id: Int, typed: Text):
+    needs questions.write
+    questions.update(id, answer: typed)
+
+page "Round":
+    needs questions.read
+    title "Round"
+    for q in questions where q.answer == none limit 1:
+        heading q.front
+        if q.kind == Kind.Story:
+            form "Tell" detail q.front -> tell:
+                bind id = q.id
+                field typed "Tell something about it"
+        else if q.kind == Kind.Begun:
+            form "Check" detail q.front -> answer:
+                bind id = q.id
+                field typed "What does it mean?" default "to "
+                field sure "How sure are you?"
+        else:
+            form "Check" detail q.front -> answer:
+                bind id = q.id
+                field typed "What is {q.front}?"
+                bind sure = ""
+    for q in questions where q.answer != none:
+        fact q.front q.answer

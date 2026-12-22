@@ -1,5 +1,5 @@
-use super::*;
-use crate::runtime::Call;
+use super::{way::Way, *};
+use crate::runtime::Field;
 
 pub(super) struct Outcome {
     pub snapshot: Snapshot,
@@ -8,6 +8,7 @@ pub(super) struct Outcome {
     // The transient state lets a preview render the result without
     // executing the proposal twice. Never retained in a room or event.
     pub projected: Option<State>,
+    pub said: Vec<String>,
 }
 
 impl Proposal {
@@ -20,6 +21,7 @@ impl Proposal {
             effects,
             table_sizes,
             records,
+            clock,
         } = entry;
         Entry {
             call: call.clone(),
@@ -28,13 +30,14 @@ impl Proposal {
             table_sizes: table_sizes.clone(),
             records: records
                 .iter()
-                .filter(|row| row.after.is_some() || !table_sizes.contains_key(&row.table))
+                .filter(|row| row.wrote() || !table_sizes.contains_key(&row.table))
                 .cloned()
                 .collect(),
+            clock: clock.clone(),
         }
     }
 
-    fn check_reads(&self, live: &State) -> Result<()> {
+    pub(super) fn check_reads(&self, live: &State) -> Result<()> {
         self.entry.check_observations(live)?;
         for (name, original) in &self.scans {
             // The membership size is checked above. The common case needs
@@ -56,36 +59,97 @@ impl Proposal {
     }
 }
 
+/// What somebody filled in. A form that changes a row suggests what it has, so
+/// only what is new counts, unless they took all of it as it was. The label only
+/// tells one value from the next, so it stays out where there is one value, or
+/// where it is a whole question.
+fn filled(fields: &[Field], args: &Row) -> Option<String> {
+    const MOST: usize = 4;
+    const SHORT: usize = 24;
+    let new = |field: &Field| {
+        let value = args.get(&field.name).unwrap_or(&Value::Null);
+        match &field.default {
+            Some(suggested) => suggested != value,
+            None => field.says(value).is_some(),
+        }
+    };
+    let left = !fields.iter().any(new);
+    let fields = fields.iter().filter(|field| left || new(field));
+    let said = fields.filter_map(|field| {
+        let value = args.get(&field.name)?;
+        let text = field.says(value);
+        // Without any of its label, “Yes” or “left empty” could be about anything.
+        let bare = text.is_some() && !value.is_boolean();
+        let empty = (!left).then(|| "left empty".into());
+        Some((&field.label, text.or(empty)?, bare))
+    });
+    let said: Vec<_> = said.collect();
+    let one = said.len() == 1;
+    let said = said.into_iter().map(|(label, text, bare)| {
+        let long = label
+            .char_indices()
+            .nth(SHORT)
+            .map(|(end, _)| &label[..end]);
+        match long {
+            _ if bare && (one || long.is_some()) => text,
+            Some(start) => format!("{}… {text}", start.trim_end()),
+            None if label.ends_with('?') => format!("{label} {text}"),
+            None => format!("{label}: {text}"),
+        }
+    });
+    let mut said: Vec<_> = said.collect();
+    if said.len() > MOST {
+        said.truncate(MOST);
+        said.push("…".into());
+    }
+    (!said.is_empty()).then(|| said.join(" · "))
+}
+
+pub(super) const NO_UNDO: &str = "There is nothing to undo here. You can take back your own latest changes, until somebody else decides something.";
+
+impl Projection {
+    /// Whether this is still what somebody pressed.
+    fn offers(&self, pick: &Pick, seen: &str, state: &State) -> Result<bool> {
+        let choice = match pick {
+            Pick::Number(n) => n.checked_sub(1).and_then(|i| self.choices.get(i)),
+            Pick::Name(name) => self.choices.iter().find(|c| c.decision.action == *name),
+        };
+        let day = state.clock.as_ref().map_or("", Clock::day);
+        choice.map_or(Ok(false), |choice| choice.holds(seen, day))
+    }
+}
+
 impl App {
     // Both the original action reads and the control that offered it matter.
     // Recheck the actor's grants, fixed arguments, defaults and exact output.
-    pub(super) fn recheck(&self, pending: &Proposal, state: &State) -> Result<Execution> {
-        pending.check_reads(state)?;
+    // That is at the moment of the draft. Somebody approves on Wednesday what
+    // was written on Monday, with Monday's date in it.
+    pub(super) fn recheck(&self, pending: &Proposal, live: &State) -> Result<Execution> {
+        pending.check_reads(live)?;
+        let then = pending.entry.clock.as_ref();
+        let state = &match then {
+            Some(clock) => Cow::Owned(live.at(Some(clock.clone()))),
+            None => Cow::Borrowed(live),
+        };
         let projection = self.screen(state, pending.author.role, false)?;
         let decision = pending.decision();
-        let choice = projection
-            .choices
-            .iter()
-            .find(|c| c.matches(&decision))
-            .context("This action is no longer offered.")?;
-        ensure!(
-            digest(choice)? == pending.choice_hash,
-            "The form or its suggested values changed."
-        );
+        let choices = projection.choices.iter();
+        let mut same = choices.filter(|c| c.matches(&decision)).peekable();
+        ensure!(same.peek().is_some(), "This action is no longer offered.");
+        // Two buttons that do the same can have other words.
+        let sealed = |c: &&Choice| c.seal().is_ok_and(|seal| seal == pending.choice_hash);
+        let choice = same
+            .find(sealed)
+            .context("The form or its suggested values changed.")?;
         self.program.validate_fields(choice, &decision)?;
         // Preserve the logical write identity used during the proposal, as
         // the SQLite workspace does when applying a reviewed fork.
-        let trial = self.program.simulate(
-            state,
-            pending.id as i64 + 1,
-            pending.entry.call.clone(),
-            &self.grants,
-            &[],
-        )?;
+        let mut trial = self.simulate(state, pending.id as i64 + 1, pending.entry.call.clone())?;
         ensure!(
             trial.wait.is_none() && Proposal::retain(&trial.entry) == pending.entry,
             "This proposal would produce different changes. Request a fresh draft."
         );
+        trial.state.clock = live.clock.clone();
         Ok(trial)
     }
 
@@ -104,7 +168,7 @@ impl App {
                     .filter(|c| c.decision.action == *name);
                 let first = matches.next();
                 ensure!(
-                    matches.next().is_none(),
+                    matches.all(|other| first.is_some_and(|first| first.stands_for(other))),
                     "More than one choice calls {name}. Use a choice number."
                 );
                 first
@@ -113,11 +177,9 @@ impl App {
         .context("Choose an action offered at this checkpoint.")?;
         let mut decision = choice.decision.clone();
         for (name, value) in fields {
-            ensure!(
-                choice.fields.iter().any(|f| f.name == *name),
-                "{name} is not editable here."
-            );
-            decision.args.insert(name.clone(), value.clone());
+            let field = choice.fields.iter().find(|f| f.name == *name);
+            let field = field.with_context(|| format!("{name} is not editable here."))?;
+            decision.args.insert(name.clone(), field.entered(value));
         }
         self.program.validate_fields(choice, &decision)?;
         Ok((choice, decision))
@@ -129,34 +191,130 @@ impl App {
         request: &Mutation,
         base: &Snapshot,
     ) -> Result<Outcome> {
+        let next = self.attempt_on(actor, request, base, None)?;
+        let kind = next.snapshot.stamp.as_ref().map(|stamp| &*stamp.kind);
+        if matches!(kind, Some("applied" | "approved")) {
+            self.every_page(&base.state, &next.snapshot.state, actor.role)?;
+        }
+        Ok(next)
+    }
+
+    /// Never advance into a checkpoint whose screen cannot be opened. Whoever
+    /// is `here` sees it next, or goes on from it.
+    fn every_page(&self, before: &State, state: &State, here: Role) -> Result<()> {
+        for role in [Role::Reviewer, Role::Agent, Role::Observer] {
+            match role == here {
+                // Somebody looks at it now, and at what is new on it.
+                true if state.limited => {
+                    let mut now = state.clone();
+                    now.added = state.added_since(before);
+                    self.screen(&now, role, true).map(|_| ())?;
+                }
+                true => self.screen(state, role, false).map(|_| ())?,
+                false => self.try_page(state, role)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Take back a decision, or do it again. None of the program runs for
+    /// this, only the pages that show the rows that come back.
+    pub(super) fn undo(
+        &self,
+        actor: &Actor,
+        request: &Mutation,
+        base: &Snapshot,
+        to: usize,
+        then: Result<&Snapshot>,
+    ) -> Result<Outcome> {
+        let way = base.way.go(actor, to);
+        let (way, kind, mark) = way.ok_or_else(|| base.way.closed(actor))?;
+        let state = then?.state.again(&base.state);
+        self.every_page(&base.state, &state, actor.role)?;
+        Ok(Outcome {
+            snapshot: Snapshot {
+                stamp: Some(Stamp {
+                    at: request.at + 1,
+                    actor: actor.clone(),
+                    kind: kind.into(),
+                    label: mark.label.clone(),
+                    proposal: None,
+                    reason: None,
+                    note: Note {
+                        detail: mark.detail.clone(),
+                        filled: mark.filled.clone(),
+                        when: state.clock.as_ref().map(|clock| clock.now.clone()),
+                    },
+                }),
+                state,
+                pending: base.pending.clone(),
+                era: base.era,
+                way,
+            },
+            decision: None,
+            evidence: None,
+            projected: None,
+            said: vec![],
+        })
+    }
+
+    /// The decision alone, on a screen the caller may already have. Whether
+    /// the next screen opens is still to be checked.
+    pub(super) fn attempt_on(
+        &self,
+        actor: &Actor,
+        request: &Mutation,
+        base: &Snapshot,
+        seen: Option<&Projection>,
+    ) -> Result<Outcome> {
         let mut next = base.clone();
         let mut stamp = Stamp {
             at: request.at + 1,
             actor: actor.clone(),
-            kind: "applied",
+            kind: "applied".into(),
             label: String::new(),
             proposal: None,
             reason: None,
+            note: Note {
+                when: base.state.clock.as_ref().map(|clock| clock.now.clone()),
+                ..Note::default()
+            },
         };
         let mut evidence = None;
         let mut resolved = None;
         let mut projected = None;
+        let mut said = vec![];
         match &request.action {
             Operation::Choose { choice, fields } => {
-                let view = self.screen(&base.state, actor.role, false)?;
-                let (option, decision) = self.choose(&view, choice, fields)?;
+                let fresh;
+                let view = match seen {
+                    Some(view) => view,
+                    None => {
+                        fresh = self.screen(&base.state, actor.role, false)?;
+                        &fresh
+                    }
+                };
+                // Their page can be from before midnight.
+                if let Some(offer) = &request.offer
+                    && !view.offers(choice, offer, &base.state)?
+                {
+                    return Err(Problem {
+                        status: 409,
+                        code: "stale_checkpoint",
+                        current: Some(request.at),
+                        message: view.lacks(choice).unwrap_or_else(|| {
+                            "The page changed with the time. Look at it again first.".into()
+                        }),
+                    }
+                    .into());
+                }
+                let (option, decision) = self.choose(view, choice, fields)?;
                 let call = Call {
                     channel: actor.role.channel().into(),
                     action: decision.action.clone(),
                     args: decision.args.clone(),
                 };
-                let trial = self.program.simulate(
-                    &base.state,
-                    stamp.at as i64 + 1,
-                    call,
-                    &self.grants,
-                    &[],
-                )?;
+                let trial = self.simulate(&base.state, stamp.at as i64 + 1, call)?;
                 ensure!(
                     trial.wait.is_none(),
                     "Waiting workflows need the SQLite workflow host."
@@ -164,28 +322,38 @@ impl App {
                 let is_proposal =
                     actor.role == Role::Agent || self.program.actions[&decision.action].proposal;
                 stamp.label = option.label.clone();
+                stamp.note.detail.clone_from(&option.detail);
+                stamp.note.filled = filled(&option.fields, &decision.args);
                 if is_proposal {
                     // One draft per participant. A revision replaces its
                     // predecessor but never changes the main records.
-                    stamp.kind = "proposed";
+                    stamp.kind = "proposed".into();
                     if let Some(index) = next.pending.iter().position(|p| p.author == *actor) {
                         stamp.proposal = Some(next.pending.remove(index).id);
-                        stamp.kind = "revised";
+                        stamp.kind = "revised".into();
                     }
                     ensure!(
                         next.pending.len() < MAX_REVIEWS,
                         "Review an existing draft before proposing another."
                     );
-                    let fields = option.fields.iter().map(|field|json!({
-                        "label":field.label, "name":field.name, "value":decision.args[&field.name]
-                    })).collect();
+                    let fields = option.fields.iter().map(|field| {
+                        let value = &decision.args[&field.name];
+                        let mut entry =
+                            json!({"label":field.label, "name":field.name, "value":value});
+                        if let Some(text) = field.reads(value) {
+                            entry["text"] = json!(text);
+                        }
+                        entry
+                    });
+                    let fields = fields.collect();
                     next.pending.push(Arc::new(Proposal {
                         id: stamp.at,
                         author: actor.clone(),
                         label: option.label.clone(),
                         detail: option.detail.clone(),
+                        filled: stamp.note.filled.clone(),
                         fields,
-                        choice_hash: digest(option)?,
+                        choice_hash: option.seal()?,
                         scans: trial
                             .entry
                             .table_sizes
@@ -198,6 +366,7 @@ impl App {
                 } else {
                     next.state = trial.state;
                 }
+                said = trial.said;
                 resolved = Some(decision);
                 evidence = Some(trial.entry);
             }
@@ -230,21 +399,24 @@ impl App {
                 }
                 stamp.proposal = Some(*proposal);
                 stamp.label = pending.label.clone();
+                stamp.note.detail.clone_from(&pending.detail);
+                stamp.note.filled.clone_from(&pending.filled);
                 match &request.action {
                     Operation::Reject { reason, .. } => {
                         ensure!(
                             !reason.trim().is_empty() && reason.chars().count() <= 500,
                             "Give a reason in 1 to 500 characters."
                         );
-                        stamp.kind = "rejected";
+                        stamp.kind = "rejected".into();
                         stamp.reason = Some(reason.trim().to_owned());
                     }
                     _ => {
                         let approved = self
                             .recheck(&pending, &base.state)
                             .map_err(|e| problem(409, "stale_proposal", format!("{e:#}")))?;
-                        stamp.kind = "approved";
+                        stamp.kind = "approved".into();
                         next.state = approved.state;
+                        said = approved.said;
                         evidence = Some(approved.entry);
                     }
                 }
@@ -258,22 +430,50 @@ impl App {
                     ));
                 }
                 next.pending.clear();
-                stamp.kind = "forked";
+                stamp.kind = "forked".into();
                 stamp.label = format!("Forked from {} at step {}", request.room, request.at);
             }
+            Operation::Undo { .. } => return Err(problem(409, "no_undo", NO_UNDO)),
         }
-        if matches!(stamp.kind, "applied" | "approved") {
-            // Never advance into a checkpoint whose screen cannot be opened.
-            for role in [Role::Reviewer, Role::Agent, Role::Observer] {
-                self.screen(&next.state, role, false)?;
-            }
-        }
+        next.way = match (&*stamp.kind, &evidence) {
+            ("applied", Some(entry)) => base.way.after(&stamp, entry),
+            _ => Way::default(),
+        };
         next.stamp = Some(stamp);
         Ok(Outcome {
             snapshot: next,
             decision: resolved,
             evidence,
             projected,
+            said,
         })
+    }
+}
+
+impl Projection {
+    /// Why nothing on the page has this number or name. Whoever sent it may
+    /// have made it up, so don't only blame the time.
+    fn lacks(&self, pick: &Pick) -> Option<String> {
+        let count = self.choices.len();
+        let found = match pick {
+            Pick::Number(n) => (1..=count).contains(n),
+            Pick::Name(name) => self.choices.iter().any(|c| c.decision.action == *name),
+        };
+        let sent = match pick {
+            _ if found => return None,
+            Pick::Number(number) => number.to_string(),
+            Pick::Name(name) if name.parse::<usize>().is_ok() => {
+                return Some("Send the number of a choice without quotes, such as 1.".into());
+            }
+            Pick::Name(name) => name.clone(),
+        };
+        let has = match count {
+            0 => "no choices".into(),
+            1 => "one choice".into(),
+            _ => format!("choices 1 to {count}"),
+        };
+        Some(format!(
+            "There is no choice {sent} on the page now. It has {has}. Look at it again first."
+        ))
     }
 }

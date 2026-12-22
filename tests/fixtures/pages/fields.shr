@@ -1,0 +1,83 @@
+app Fields
+
+enum Size { Small, Very_Large }
+
+table people { id: Int, name: Text, away: Bool }
+table visits {
+    id: Int, title: Text, notes: Text, about: Text?, size: Size, kind: Size?
+    day: Date, end: Date?, at: Time, seen: DateTime, cents: Int, rate: Int?, count: Int, host: Int?, sure: Bool
+}
+table tips { id: Int, cents: Int, day: Date }
+table diary { id: Int, day: Date, text: Text }
+
+pub(web) spark add(title: Text, notes: Text, about: Text?, size: Size, kind: Size?, day: Date, end: Date?, at: Time, seen: DateTime, cents: Int, rate: Int?, count: Int, host: Int?, sure: Bool):
+    needs visits.write
+    require count != 13 else "Not thirteen."
+    visits.insert(title: title, notes: notes, about: about, size: size, kind: kind, day: day, end: end, at: at, seen: seen, cents: cents, rate: rate, count: count, host: host, sure: sure)
+
+pub(web) spark tip(cents: Int, day: Date):
+    needs tips.write
+    tips.insert(cents: cents, day: day)
+
+pub(web) spark big_tip(cents: Int):
+    needs tips.write
+    tips.insert(cents: cents, day: today())
+
+pub(web, agent) draft suggest(cents: Int, day: Date):
+    needs tips.write
+    tips.insert(cents: cents, day: day)
+
+pub(web) spark write(day: Date, text: Text):
+    needs diary.write
+    diary.insert(day: day, text: text)
+
+pub(web) spark clear():
+    needs tips.write
+    for tip in tips:
+        tips.delete(tip.id)
+
+page "Fields":
+    needs visits.read, tips.read, people.read, diary.read
+    header:
+        title "Visits"
+    grid:
+        metric "Visits" visits.count()
+        metric "Tips" tips.count()
+        metric "Total" tips.sum(cents) decimals 2
+    bar "Tips so far" from 0 to tips.sum(cents) of 1000000 decimals 2
+    form "Add a visit" -> add:
+        field title "Title"
+        field notes "Notes" lines 3 optional
+        field about "About"
+        field size "Size"
+        field kind "Kind"
+        field day "Day"
+        field end "End"
+        field at "At"
+        field seen "Seen"
+        field cents "Price" decimals 2
+        field rate "Rate" decimals 3
+        field count "Count"
+        field host "Host" from people(away: false) show name
+        field sure "Sure"
+    form "Give a tip" -> tip:
+        field cents "Tip" decimals 2 default 500
+        field day "Tip day" default today()
+    form "Give a big tip" confirm "Give this big tip?" tone good -> big_tip:
+        field cents "Big tip" decimals 2 default 10000
+    form "Suggest a tip" -> suggest:
+        field cents "Suggested tip" decimals 2
+        field day "For" default today()
+    form "Write about {format(today(), "D MMMM")}" -> write:
+        bind day = today()
+        field text "Diary"
+    button "Clear the tips" detail "All of them" confirm "Clear every tip?" tone danger -> clear()
+    for page in diary:
+        fact "{page.day}" page.text
+    for visit in visits by id desc:
+        panel:
+            heading visit.title
+            text visit.notes
+            row:
+                badge "{visit.day}"
+                badge decimal(visit.cents, 2)

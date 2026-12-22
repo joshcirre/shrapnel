@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::json;
-use shrapnel::room::{MAX_REQUEST, storage::Database, trial::Answer};
+use shrapnel::room::{MAX_ANSWER, storage::Database, trial::Answer};
 use std::{
     io::{self, BufRead, Read, Write},
     path::PathBuf,
@@ -28,7 +28,7 @@ pub struct Options {
 fn answer(input: &mut impl BufRead) -> Result<Answer> {
     let mut data = vec![];
     let read = input
-        .take((MAX_REQUEST + 2) as u64)
+        .take((MAX_ANSWER + 2) as u64)
         .read_until(b'\n', &mut data)?;
     ensure!(read > 0, "Expected one JSON answer on stdin.");
     if data.last() == Some(&b'\n') {
@@ -36,11 +36,11 @@ fn answer(input: &mut impl BufRead) -> Result<Answer> {
         if data.last() == Some(&b'\r') {
             data.pop();
         }
-    } else if read > MAX_REQUEST {
+    } else if read > MAX_ANSWER {
         input.skip_until(b'\n')?;
     }
     ensure!(
-        data.len() <= MAX_REQUEST,
+        data.len() <= MAX_ANSWER,
         "An answer can use at most 16 KiB."
     );
     serde_json::from_slice(&data).context("Reply with at, choice and any editable fields")
@@ -60,7 +60,7 @@ pub fn run(
         "Trials always start from a .shr program and its seed. Omit --db."
     );
     let image = crate::live::image(&path, allow)?;
-    let app = image.compile()?;
+    let app = image.checked()?;
     let choices = app.challenges();
     if options.list {
         crate::terminal::Output::JsonLine.print(&json!({"scenarios":choices}))?;

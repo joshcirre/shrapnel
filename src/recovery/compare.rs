@@ -92,11 +92,9 @@ impl Side {
 
 fn changed(records: Vec<Observation>) -> Vec<Observation> {
     // A write advances the row revision even if it restores the same field
-    // values. Only observations without an after image are pure reads.
-    records
-        .into_iter()
-        .filter(|row| row.after.is_some())
-        .collect()
+    // values. Only observations without an after image are pure reads, unless
+    // the row is gone.
+    records.into_iter().filter(Observation::wrote).collect()
 }
 
 impl Image {

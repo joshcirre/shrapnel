@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{Bundle, optional_seed},
+    language::{Bundle, optional_seed, read_drill_seed},
     room::App,
 };
 use std::path::{Path, PathBuf};
@@ -36,24 +36,32 @@ struct Suite {
     #[serde(skip)]
     uses_layout: bool,
     tests: Vec<Case>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 struct Inputs {
     bundle: Bundle,
     seed: Option<String>,
+    /// A customer's own starting rows. Drills use the base app's.
+    own: Option<String>,
     recording: Option<Result<Vec<u8>>>,
 }
 
 impl Inputs {
     fn load(path: &Path) -> Result<Self> {
         let bundle = Bundle::read(path)?;
-        let seed = optional_seed(path)?;
+        let (seed, own) = match read_drill_seed(path)? {
+            Some(base) => (Some(base), optional_seed(path)?),
+            None => (optional_seed(path)?, None),
+        };
         let recording = path.with_extension("test.json");
         let has_recording =
             path.extension().is_some_and(|ext| ext == "shr") && recording.try_exists()?;
         Ok(Self {
             bundle,
             seed,
+            own,
             recording: has_recording
                 .then(|| crate::transfer::read(&recording, shrapnel::recovery::MAX_INPUT)),
         })
@@ -62,7 +70,8 @@ impl Inputs {
 
 fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite> {
     let program = inputs.bundle.compile()?;
-    let state = program.seed(inputs.seed.as_deref().unwrap_or("{}"))?;
+    let mut state = program.seed(inputs.seed.as_deref().unwrap_or("{}"))?;
+    state.limited = true;
     let mut grants = program.grants();
     if let Some(subset) = allow {
         ensure!(
@@ -76,6 +85,7 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
         workspace: Some(program.workspace.clone()),
         uses_layout: program.uses_layout,
         tests: vec![],
+        notes: program.notes(),
     };
     if let Some(recording) = inputs.recording {
         let check = || -> Result<()> {
@@ -93,10 +103,23 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
         let examples = program.examples.keys().cloned().collect::<Vec<_>>();
         let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
         let app = App::new(program, state, grants)?;
+        let empty = app.opens_empty();
+        let empty = empty.unwrap_or_else(|error| Some(format!("{error:#}")));
+        result.notes.extend(empty);
         for name in scenarios {
-            result
-                .tests
-                .push(Case::run("scenario", &name, app.scenario(&name)));
+            let outcome = app.test(&name);
+            let outcome = match &inputs.bundle.tenant {
+                Some(tenant) => tenant.explain(&name, outcome),
+                None => outcome,
+            };
+            result.tests.push(Case::run("scenario", &name, outcome));
+        }
+        if let Some(rows) = &inputs.own {
+            result.tests.push(Case::run(
+                "rows",
+                &path.with_extension("seed.json").display().to_string(),
+                app.fits(rows),
+            ));
         }
         if !examples.is_empty() {
             let player = app.into_player()?;
@@ -155,6 +178,7 @@ pub fn run(
                 workspace: None,
                 uses_layout: false,
                 tests: vec![Case::run("check", "Load workspace", Err(error))],
+                notes: vec![],
             });
         if let (Some(cache), Some(key)) = (&mut cache, key)
             && result.tests.iter().all(|test| test.passed)
@@ -191,6 +215,9 @@ pub fn run(
             println!("{}  {}", suite.path.display(), name);
             if suite.tests.is_empty() {
                 println!("  checked  program and seed");
+            }
+            for note in &suite.notes {
+                println!("  note  {note}");
             }
             for test in &suite.tests {
                 println!(

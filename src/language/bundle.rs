@@ -8,16 +8,16 @@ pub(super) fn identifier_token(s: &str) -> bool {
         && !matches!(s, "true" | "false" | "__proto__")
 }
 
-fn ident(s: &str) -> bool {
+pub(super) fn ident(s: &str) -> bool {
     identifier_token(s) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-pub struct Bundle {
-    pub(super) source: String,
-    pub(super) lines: Vec<(String, usize)>,
+pub(super) struct Files {
+    pub source: String,
+    pub lines: Vec<(String, usize)>,
 }
 
-pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
+pub(super) fn read(path: &std::path::Path) -> Result<Files> {
     let source = std::fs::read_to_string(path)?;
     // The parent of a bare "app.shr" is an empty path. Resolve sibling
     // modules against the current directory in that case.
@@ -67,7 +67,7 @@ pub(super) fn read(path: &std::path::Path) -> Result<Bundle> {
             emit(path, n + 1, line);
         }
     }
-    Ok(Bundle {
+    Ok(Files {
         source: bundled,
         lines,
     })

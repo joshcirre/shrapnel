@@ -39,14 +39,14 @@ test('the example printed in the screen guide builds and replays outside Fire Dr
   t.after(() => rmSync(dir,{recursive:true,force:true}));
   const app = resolve(dir,'counter.shr');
   const build = (...args) => JSON.parse(execFileSync('target/debug/frag',['--app',app,...args]));
-  writeFileSync(app,fenced('text'));
+  writeFileSync(app,fenced('shrapnel'));
   writeFileSync(resolve(dir,'counter.seed.json'),fenced('json'));
   assert.deepEqual(build('check').verified_examples,['Two clicks']);
   const final = build('play','--brief','1','1');
   assert.deepEqual(final.metrics,{Count:2});
   assert.deepEqual(final.origins,{Count:1});
   // Template data is embedded as JSON. It must never introduce a script tag.
-  writeFileSync(app,fenced('text').replace('Count to two','</script><script>untrusted</script>'));
+  writeFileSync(app,fenced('shrapnel').replace('Count to two','</script><script>untrusted</script>'));
   const wasm = resolve(dir,'player.wasm');
   const out = resolve(dir,'counter.html');
   writeFileSync(wasm,bytes);
@@ -105,6 +105,22 @@ for (const app of manifest.apps) {
     assert.deepEqual(call(1,{}),first);
   });
 }
+
+test('a step in a browser says what it says on the command line', () => {
+  const app = 'tests/fixtures/repairs/talk.shr';
+  call(0,{source:readFileSync(app,'utf8'),seed:'{}'});
+  const names = ['Ana','Bo'].map(name => ({name}));
+  const first = call(2,{picks:[1],submissions:names.slice(0,1)});
+  assert.deepEqual(first.said,['Hello Ana.','Ana']);
+  const next = call(2,{run:first.run,picks:[1],submissions:names.slice(1)});
+  assert.deepEqual(next.said,['Hello Ana.','Hello Bo.','Bo']);
+  const native = JSON.parse(execFileSync('target/debug/frag',
+    ['--app',app,'play','--agent','--brief',...names.map(name => '1='+JSON.stringify(name))]));
+  assert.deepEqual(next,native);
+  assert.ok(!('said' in call(2,{})));
+  // What it said is not in the steps that somebody saves.
+  assert.ok(!JSON.stringify(next.run).includes('Hello'));
+});
 
 test('typed forms and selected evidence survive a WebAssembly round trip', () => {
   const app = 'src/templates/inbox.shr';

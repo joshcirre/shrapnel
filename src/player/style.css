@@ -23,6 +23,7 @@
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 body, h1, h2, h3, p, hr, pre { margin: 0 }
 body { line-height: 1.45; font-size: 15px }
 button, input, select, textarea { color: inherit; font: inherit; letter-spacing: inherit }
@@ -106,12 +107,12 @@ main { padding-block: 42px 24px }
 
 /* Shrapnel layout and typography elements */
 #screen .nav, #screen .footer { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between }
-#screen, .stack, .panel, .notice { display: flex; flex-direction: column; min-width: 0; gap: 18px }
-#screen > *, .stack > *, .split > *, .grid > *, .panel > *, .row > * { min-width: 0; overflow-wrap: anywhere }
+#screen, .stack, .panel, .notice, .tabs, .tab, .search, .inside, .print { display: flex; flex-direction: column; min-width: 0; gap: 18px }
+#screen > *, .header > *, .stack > *, .split > *, .grid > *, .panel > *, .row > *, .tab > *, .search > *, .inside > *, .print > * { min-width: 0; overflow-wrap: anywhere }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px,100%),1fr)); gap: 10px }
 .split { display: grid; grid-template-columns: minmax(0,1.16fr) minmax(0,1fr); align-items: start; gap: 24px }
-.panel, .notice { --panel-ink:initial; --panel-detail:initial; --panel-label:initial }
+.panel, .notice { --panel-ink:initial; --panel-detail:initial; --panel-label:initial; --control:initial; --control-edge:initial }
 .panel {
   color:var(--ink);
   padding: 25px 27px;
@@ -122,8 +123,45 @@ main { padding-block: 42px 24px }
   gap: 16px;
 }
 .panel > .row { justify-content: space-between }
+.panel > .row > .heading:first-child { margin-right: auto }
+.panel > .row:has(> .heading:first-child) { justify-content: flex-start }
+/* Words take the room that is left, so the buttons of a list line up. */
+.row.with-buttons { justify-content: flex-start }
+.row.with-buttons > :first-child:not(.compact,.ask,.link) { flex: 1 1 160px }
 .rule { border: 0; border-top: 1px solid var(--subtle) }
+/* A thing in a list. What fits next to each other shares a line. */
+.panel.listed { flex-flow: row wrap; align-items: center; gap: 6px 10px; padding: 11px 18px; border-radius: 12px }
+.listed > * { flex: 1 1 100% }
+.panel.listed > :not(.entry) { margin-top: 0 }
+.listed > .beside { flex: 0 1 auto; margin-left: auto }
+.listed > :is(.badge, .link) { flex: 0 1 auto }
+.listed > :has(+ .beside) { flex: 0 1 auto }
+.listed > .row { justify-content: flex-start; gap: 4px 10px }
+.listed > .row:has(+ .beside):not(.with-buttons) { display: contents }
+.listed > .with-buttons:has(+ .beside) { flex: 1 1 260px }
+.listed > .row > .heading:first-child { margin-right: 0 }
+.listed > .heading, .listed > .row > .heading { font-size: 17px }
+.listed > .metric { padding: 10px 14px }
+.listed .stack { gap: 7px }
+.listed > .entry { margin-top: 4px }
+.listed > .entry + .entry { margin-top: 10px }
+.listed :is(.fact + .fact, .grid > .fact) { padding-top: 7px; margin-top: 0 }
+.panel.listed:not([hidden]) + .listed { margin-top: -8px }
+.facts, .tools { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 20px }
+.facts > .fact .name { flex: 0 1 auto }
+.listed > .facts > .fact { border: 0; padding: 0; margin: 0; justify-content: flex-start; gap: 8px }
+.tools { gap: 4px 10px }
+.tools > .row { display: contents }
+/* An open one keeps its name in the line. What is in it comes below the line. */
+:is(.tools, .row, .listed) > .details[open] { flex: 1 1 100% }
+@supports selector(::details-content) {
+  :is(:is(.tools, .row) > .details, .listed > .beside.details)[open] { display: contents }
+  :is(.tools, .row) > .details[open] > summary { margin-left: -7px }
+  :is(:is(.tools, .row) > .details, .listed > .beside.details)::details-content { order: 1; flex: 1 1 100%; min-width: 0 }
+}
 .notice { padding: 14px 16px; border-radius: 9px; background: var(--wash, var(--canvas)); color: var(--tone, var(--ink)); gap: 6px }
+/* On the page itself it would be as light as what is around it. */
+:is(.tab, .search) > .notice { --canvas: #ecede7 }
 .notice .text { font-size: 14px; color: inherit }
 .title, .heading, h2, h3 { line-height: 1.15; text-wrap: balance; font-weight: 650; letter-spacing: -.036em }
 .title { margin-top: 3px; font-size: clamp(32px, 3.4vw, 46px); letter-spacing: -.054em }
@@ -135,10 +173,12 @@ h3 { font-size: 17px }
 .label { width: fit-content; font-size: 11.5px; text-transform: uppercase; letter-spacing: .085em; font-weight: 590; color: var(--panel-label, var(--tone, #5f635b)) }
 .header .caption { display: flex; gap: 12px; align-items: center; font-size: 12px; line-height: 1 }
 .header .caption::before { content:''; width: 3px; height: 3px; border-radius: 100%; background: #a4a79f }
-.badge { width: fit-content; font-size: 12px; font-weight: 560; white-space: nowrap; color: var(--tone, var(--ink)); padding: 4px 8px; border-radius: 6px; background: var(--wash, var(--subtle)); line-height: 1.35 }
+.badge { width: fit-content; max-width: 100%; font-size: 12px; font-weight: 560; overflow-wrap: anywhere; color: var(--tone, var(--ink)); padding: 4px 8px; border-radius: 6px; background: var(--wash, var(--subtle)); line-height: 1.35 }
 .header .badge { letter-spacing: .035em }
 .caption { color: var(--panel-detail, var(--tone, var(--muted))); font-size: 13.5px; line-height: 1.5 }
 .code { font-size: 13px; white-space: pre-wrap }
+/* WebKit breaks the last line once more if it may choose where. */
+.lines:not(.code) { white-space: pre-line; text-wrap: wrap }
 .heading, .title, .code { color: var(--panel-ink, var(--tone, inherit)) }
 .good { --tone: var(--green); --wash: #e4f4e9; --paint: #37a17a }
 .danger { --tone: var(--red); --wash: #fdeae6; --paint: var(--accent) }
@@ -146,38 +186,108 @@ h3 { font-size: 17px }
 .accent { --tone: var(--rust); --wash: #ffeadf; --paint: var(--accent) }
 .muted { --tone: var(--muted); --wash: #eeefea; --paint: #aaada3 }
 .row + .caption, .heading + .text, .fact + .caption, .label + .heading, .label + .text { margin-top: -7px }
-.fact { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px }
-.fact + .fact { border-top: 1px solid var(--subtle); padding-top: 13px; margin-top: -3px }
-.fact .name { font: 520 13px/1.5 var(--mono); letter-spacing: -.015em; white-space: pre-wrap }
-.fact .value { color: var(--panel-detail, var(--tone, #666960)); font-weight: 530; font-size: 14px; text-align: right }
+/* The name gives way first. What doesn't fit beside it goes below. */
+.fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; align-content: flex-start; gap: 0 12px; font-size: 14px }
+.fact + .fact, .grid > .fact { border-top: 1px solid var(--subtle); padding-top: 13px; margin-top: -3px }
+.grid > .fact { padding-top: 10px; margin-top: 0 }
+.fact .name { flex: 1 1 5.5rem; min-width: 0; font: 520 13px/1.5 var(--mono); letter-spacing: -.015em; white-space: pre-wrap }
+.fact .value { color: var(--panel-detail, var(--tone, #666960)); font-weight: 530; font-size: 14px; text-align: right; min-width: 0; max-width: 100%; margin-left: auto }
+.fact .long { flex-basis: 100%; white-space: pre-line; text-align: left; line-height: 1.5 }
+.value.whole { white-space: nowrap }
+.grid:has(> :is(.fact,.bar)) { column-gap: 26px }
 .metric { display: flex; flex-direction: column-reverse; align-items: flex-start; justify-content: flex-end; gap: 4px; padding: 15px; background: #f6f7f4; border-radius: 10px }
 .metric .name { font-size: 13px; font-weight: 510; color: #565b53 }
 .metric .value { color: var(--tone, var(--ink)); font-weight: 620; font-size: 28px; line-height: 1.1; letter-spacing: -.05em }
+.amount { white-space: nowrap }
+.metric .unit { font-size: .62em; font-weight: 560; letter-spacing: -.01em }
+/* A long number gets smaller before it would break. */
+:not(.row) > .metric { container-type: inline-size }
+:not(.row) > .metric .value { font-size: clamp(15px, 170cqi / var(--length), 28px) }
 .metric.danger { background: var(--wash) }
 .metric.linked { position: relative; width: 100%; line-height: 1.45 }
 .metric.linked .icon { position: absolute; top: 14px; right: 14px; color: var(--tone,var(--muted)); width: 15px; height: 15px }
 .results td:has(.result-link) { padding: 0 }
 .result-link { min-width: 50px; color: var(--rust); border-radius: 6px }
 .result-link .icon { width: 13px; height: 13px }
-.bar { display: grid; grid-template-columns: 145px 1fr 72px; gap: 10px; align-items: center; font-size: 12.5px; font-weight: 480; line-height: 1.5; letter-spacing: -.02em }
-.bar .duration { text-align: right; color: var(--panel-ink, var(--tone, var(--ink))); white-space: nowrap }
+.bar { display: grid; grid-template-columns: minmax(0,145px) 1fr 72px; gap: 5px 10px; align-items: center; font-size: 12.5px; font-weight: 480; line-height: 1.5; letter-spacing: -.02em }
+.bar.money { grid-template-columns: minmax(0,145px) 1fr 84px }
+.bar .duration { text-align: right; color: var(--panel-ink, var(--tone, var(--ink))); overflow-wrap: anywhere }
 .track { position: relative; background: #eeefeb; height: 9px; border-radius: 3px; overflow: hidden }
 .fill { position: absolute; top: 0; bottom: 0; left: min(var(--offset),100% - 3px); width: max(var(--width), 3px); border-radius: 3px; background: var(--paint, #62685f) }
 .bar + .bar { margin-top: -3px }
+.grid > .bar { margin-top: 0; align-content: start }
+.grid:has(> .bar) { row-gap: 14px }
+/* Without room beside the name and the amount, the track goes below them. */
+:not(.row) > .bar { container-type: inline-size }
+@container (max-width: 279px) {
+  .bar > .name { grid-column: 1 / 3 }
+  .bar > .track { grid-column: 1 / -1; order: 1 }
+}
+@container (max-width: 159px) {
+  .bar > :is(.name,.duration) { grid-column: 1 / -1 }
+}
 
 /* Bound actions share one visual and keyboard order with agent choices. */
-.panel.interactive { --panel-ink:#fafaf7; --panel-detail:#d3d6ce; --panel-label:#ff9975; background: #222522; color: var(--panel-ink); padding: 28px; gap: 12px; border-color: #202320; box-shadow: inset 0 1px #ffffff10,0 3px 6px -2px #20241d20 }
+.panel.interactive { --panel-ink:#fafaf7; --panel-detail:#d3d6ce; --panel-label:#ff9975; --control:#313430; --control-edge:#51544f; background: #222522; color: var(--panel-ink); padding: 28px; gap: 12px; border-color: #202320; box-shadow: inset 0 1px #ffffff10,0 3px 6px -2px #20241d20 }
 .interactive > .label { color: #ff9067; display: flex; align-items: center; gap: 9px }
 .interactive > .label::before { content: ''; width: 16px; border-top: 2px solid currentColor }
 .interactive > .heading { margin: 0 0 10px; font-size: 27px; font-weight: 570; letter-spacing: -.04em; line-height: 1.22 }
 .choice { width: 100%; border: 1px solid #51544f; border-radius: 11px; background: #313430; color: white; padding: 17px 16px; align-items: flex-start; justify-content: flex-start; gap: 14px; line-height: 1.35 }
-.choice:focus-visible { outline-color: white }
+.panel.interactive :is(.choice,.compact,summary):focus-visible { outline-color: white }
+.choice.good strong { color: #a6e3c0 }
+.choice.danger strong { color: #ffb5a5 }
+.choice.warning strong { color: #ffd591 }
+.choice.accent strong { color: #ffb392 }
+.choice.muted strong { color: #c6cac1 }
 .choice-copy, .menu-item > span { display: grid; gap: 5px; min-width: 0; flex: 1; overflow-wrap: anywhere }
 .choice strong { font-size: 16px; font-weight: 590; letter-spacing: -.018em }
 .detail { font-weight: 420; font-size: 13.5px; line-height: 1.5; color: var(--muted); letter-spacing: -.002em }
 .choice .detail { color: #c6cac1; text-wrap: pretty }
 kbd { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 520; line-height: 1; border: 1px solid #62665f; border-bottom-width: 2px; border-radius: 5px; width: 23px; height: 23px; flex: none; color: #eceee8; background: #3e423d }
+kbd:empty { visibility: hidden }
 .choice .icon { color: #b4bab0; width: 16px; margin-top: 3px; transition: transform .15s ease-out, color .15s ease-out }
+/* In a row, buttons are as small as in any desktop app. */
+.compact { min-height: 36px; max-width: 100%; border: 1px solid var(--control-edge, #cfd2ca); border-radius: 8px; background: var(--control, var(--paper)); color: var(--panel-ink, var(--tone, var(--ink))); box-shadow: var(--shadow); font-size: 14px; line-height: 1.3; font-weight: 560; letter-spacing: -.012em }
+.compact-label { padding: 7px 13px; overflow-wrap: anywhere }
+:is(.search, .stack) > .compact { align-self: flex-start }
+.panel.interactive .compact.danger { color: #ffb5a5 }
+.panel.interactive .compact.good { color: #a6e3c0 }
+.compact:disabled { opacity: .55 }
+/* A question stands where its button was. */
+.ask { --panel-ink:initial; --panel-detail:initial; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 14px; border: 1px solid #c9ccc3; border-radius: 11px; background: var(--paper); color: var(--ink); box-shadow: 0 3px 12px -4px #0002 }
+:is(.row, .tools) > .ask { flex: 1 1 100% }
+.question { flex: 1 1 200px; min-width: 0; font-size: 15px; line-height: 1.45; font-weight: 530; overflow-wrap: anywhere }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto }
+.ask-actions button { width: auto; min-height: 40px; white-space: normal; overflow-wrap: anywhere }
+.tabs { gap: 16px }
+#screen > .tabs + .entry { margin-top: 6px; padding-top: 24px; border-top: 1px solid var(--edge) }
+.tab-list { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; width: fit-content; max-width: 100%; border-radius: 11px; background: #e6e8e1 }
+.tab-name { min-height: 34px; max-width: 100%; padding: 6px 14px; border-radius: 8px; color: #4c5147; font-size: 14px; line-height: 1.3; font-weight: 560; letter-spacing: -.012em; overflow-wrap: anywhere }
+.tab-name[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px #0002 }
+.tab-name:focus-visible { outline-offset: 1px }
+.details > summary { display: flex; align-items: center; gap: 5px; width: fit-content; max-width: 100%; min-height: 36px; margin-left: -7px; padding: 5px 11px 5px 6px; border-radius: 8px; color: var(--panel-detail, #54594f); font-size: 14px; line-height: 1.3; font-weight: 560; letter-spacing: -.012em; cursor: pointer; list-style: none }
+:is(.tools, .row) > .details { margin-left: -7px }
+:is(:is(.tools, .row) > .details, .beside) > summary { margin-left: 0 }
+:is(:is(.tools, .row) > .details, .beside)[open] > .inside { padding-top: 14px; border-top: 1px solid var(--subtle) }
+:is(:is(.tools, .row) > .details, .beside)[open] > summary { color: var(--panel-ink, var(--ink)) }
+.panel:not(.listed) > .details { margin-top: -5px }
+.panel:not(.listed) > .details:last-child:not([open]) { margin-bottom: -9px }
+.details > summary::-webkit-details-marker { display: none }
+.details > summary:focus-visible { outline: 2px solid #161716; outline-offset: 1px }
+.details > summary span { min-width: 0; overflow-wrap: anywhere }
+.details > summary .icon { width: 15px; height: 15px; stroke-width: 2.1; transition: transform .15s ease-out }
+.details[open] > summary .icon { transform: rotate(90deg) }
+.inside { gap: 14px; padding: 8px 0 4px }
+.search { gap: 14px }
+.elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--muted); font-size: 13.5px }
+.elsewhere:not([hidden]) ~ .caption { display: none }
+.search-bar { display: grid; gap: 7px; font-size: 14px }
+.search-bar label { width: fit-content; font-weight: 560; cursor: text }
+.search-field { position: relative }
+.search-field > .icon { position: absolute; inset: 13px auto auto 12px; width: 18px; height: 18px; color: var(--muted) }
+.search-field input { appearance: none; width: 100%; min-height: 44px; padding: 9px 46px 9px 38px; font-size: 16px; color: var(--ink); background: var(--paper); border: 1px solid #90958c; border-radius: 8px }
+.search-field input::-webkit-search-cancel-button { display: none }
+.search-field button { position: absolute; inset: 2px 2px auto auto }
 /* Keep a short grid of choices aligned when a choice becomes a status badge. */
 .grid:not(:has(> :nth-child(5), > :not(.choice,.badge))) {
   grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 6px;
@@ -188,7 +298,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; font-s
   text-align: center; border-radius: 9px; width: 100%; white-space: normal;
 }
 .grid > .choice :is(kbd,.icon) { display: none }
-.grid > .choice:focus-visible { outline-color: var(--ink) }
+.grid > .choice:focus-visible { outline-color: var(--ink) !important }
 .grid > .badge.muted { color: #63655e }
 .grid > .badge.good { border: 1px solid #9ed9b6 }
 .entry { display: grid; gap: 16px; font-size: 14px }
@@ -199,16 +309,31 @@ kbd { display: inline-flex; align-items: center; justify-content: center; font-s
   color: var(--ink); background: var(--paper); border: 1px solid #90958c; border-radius: 8px;
 }
 .entry textarea { resize: vertical; line-height: 1.45 }
+.entry .line-field { resize: none; field-sizing: content; max-height: 40vh }
+.entry input[type^="date"], .entry input[type="time"] { display: block; appearance: none; line-height: 1.45 }
+.entry input::-webkit-date-and-time-value { text-align: left }
+.entry input::-webkit-datetime-edit, .entry input::-webkit-datetime-edit-fields-wrapper { padding: 0 }
+.entry ::placeholder { color: #6d726a; opacity: 1 }
+.entry-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px }
+.optional { color: var(--panel-detail, var(--muted)); font-size: 13px }
 .entry label:has(+ select) { cursor: pointer }
-.entry .solid { width: 100%; min-height: 46px; font-size: 15px }
+/* WebKit draws its own select at half this height. */
+.entry select { appearance: none; padding-right: 36px; text-overflow: ellipsis; background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2354594f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 9.5 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 11px center / 18px }
+.entry .solid { width: 100%; min-height: 46px; font-size: 15px; white-space: normal; overflow-wrap: anywhere }
+:is(.listed, .tab, .inside) .entry .solid { width: fit-content; max-width: 100%; min-height: 40px; padding-inline: 18px; font-size: 14px }
+.entry .ask .solid { width: auto; min-height: 40px; font-size: 14px }
+.solid.good { background: var(--green) }
+.solid.danger { background: var(--red) }
+.solid.warning { background: var(--amber) }
+.solid.accent { background: var(--rust) }
 .entry-error { font-size: 14px; color: var(--red) }
 .entry-error:empty { display: none }
 .entry [aria-invalid] { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) }
 .panel.interactive .entry-error { color: #ffb39f }
 .panel.interactive .entry .detail { color: #d3d6ce }
-.panel.interactive .entry .solid { background: #ff936b; color: var(--ink) }
+.panel.interactive .entry > .solid:not(.danger,.good), .panel.interactive .entry-actions .solid:not(.danger,.good) { background: #ff936b; color: var(--ink) }
 .panel.interactive .entry :focus-visible { outline-color: white }
-.notice .text { white-space: pre-wrap }
+.panel.interactive .ask :focus-visible { outline-color: var(--ink) }
 .finish { gap: 13px }
 .finish-controls { gap: 8px; flex-wrap: wrap }
 .finish-controls :is(.line,.solid) { flex: 1; min-height: 44px }
@@ -244,7 +369,19 @@ body:has(dialog[open]) { overflow: hidden }
 .string { color: #c8e9b2 }
 .keyword { color: #ffa97b }
 .comment { color: #aeb4a8 }
-.feedback:not(:empty):not([hidden]) { padding: 12px 16px; max-width: calc(100% - 28px); background: #20221f; color: white; font-size: 14px; font-weight: 500; line-height: 1.4; border-radius: 10px; width: max-content; position: fixed; inset: auto 0 22px; margin-inline: auto; box-shadow: 0 3px 12px #0002; pointer-events: none; overflow-wrap: anywhere }
+/* What a page says by itself. This is a part of the page, so it takes room. */
+#notices { position: sticky; bottom: calc(10px + var(--keyboard, 0px)); z-index: 1; width: fit-content; max-width: min(100%, 72ch); margin: 14px auto 0; border-radius: 10px; background: #20221f; color: white; font-size: 14px; font-weight: 500; line-height: 1.4; box-shadow: 0 0 0 1px #fff4, 0 3px 12px #0002; overflow-wrap: anywhere }
+#notices:not(:has(p)), #notices > :empty { display: none }
+#notices > * { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 6px; padding: 5px 5px 5px 14px }
+.words { display: flex; flex-flow: wrap; gap: 3px 14px; flex: 1 1 18ch; max-height: 30dvh; overflow-y: auto; padding-block: 5px; white-space: pre-line }
+#notices button { min-height: 30px }
+#notices :is(.line, .copy) { padding: 4px 12px; border: 1px solid #62665f; border-radius: 8px; color: white; background: #3e423d; box-shadow: none; font-size: 13.5px }
+#notices .square { width: 30px; color: #d3d5cf }
+#notices :is(button, .words):focus-visible { outline-color: white; outline-offset: -3px }
+dialog > #notices { position: static; flex: none; margin: 0 16px 16px }
+/* What the cursor gets to, with Tab as well, isn't under it. */
+:root { scroll-padding-bottom: calc(var(--bar, 0px) + 10px) }
+:is(#notices, .personal footer) * { scroll-margin-bottom: calc(-10px - var(--bar, 0px)) }
 .comparison { display: grid; gap: 14px; min-width: 0; padding: 6px }
 .comparison > p { margin: 0 }
 .results { border-collapse: collapse; font-size: 14px; text-align: left; width: 100%; table-layout: fixed }
@@ -270,7 +407,15 @@ body:has(dialog[open]) { overflow: hidden }
   .result-link:hover { text-decoration: underline }
   .flat:enabled:hover, .point:hover, .step-link:hover, .menu-item:hover, .line:hover { background: var(--subtle); color: var(--ink) }
   .solid:enabled:hover { background: #3a3e38 }
+  .solid.danger:enabled:hover { background: #962a1d }
+  .solid.good:enabled:hover { background: #105239 }
+  .solid.warning:enabled:hover { background: #75430c }
+  .solid.accent:enabled:hover { background: #942909 }
+  .compact:enabled:hover { background: color-mix(in srgb, var(--control, var(--paper)) 92%, var(--panel-ink, var(--ink))) }
+  .tab-name:not([aria-selected="true"]):hover { color: var(--ink); background: #ffffff8c }
+  .details > summary:hover { color: var(--panel-ink, var(--ink)); background: color-mix(in srgb, transparent 93%, currentColor) }
   .accent-fill:enabled:hover { background: #942909 }
+  #notices button:hover { color: white; background: #4d524b }
   .choice:hover { border-color: #909687; background: #3d413b }
   .choice:hover .icon { transform: translateX(2px); color: white }
 }
@@ -279,7 +424,7 @@ body:has(dialog[open]) { overflow: hidden }
   .split { gap: 18px; grid-template-columns: 1.08fr 1fr }
   .panel, .panel.interactive { padding: 20px }
   .choice { padding: 14px 13px; gap: 10px }
-  .bar { grid-template-columns: 132px 1fr 66px; font-size: 12px }
+  .bar { grid-template-columns: minmax(0,132px) 1fr 66px; font-size: 12px }
   .choice .icon { display: none }
 }
 @media (max-width: 800px) {
@@ -306,6 +451,7 @@ body:has(dialog[open]) { overflow: hidden }
   .rewind-control { margin-right: 0; min-width: 44px }
   #rail { gap: 6px; margin-bottom: 16px }
   .choice, .menu-item, .flat, .solid, .line, .point, .step-link { min-height: 44px }
+  .search-field .flat { min-height: 40px }
   .finish-controls .flat { margin-left: 0 }
   .point { white-space: normal; max-width: 185px; line-height: 1.32 }
   .point + .point::before { flex: none }
@@ -335,6 +481,15 @@ body:has(dialog[open]) { overflow: hidden }
   .rewind-control { display: none }
   .point { padding-inline: 6px; font-size: 12px; max-width: 145px }
   .panel, .panel.interactive { padding: 17px; gap: 13px; border-radius: 13px }
+  .panel.listed { padding: 10px 14px; gap: 4px 10px; justify-content: space-between }
+  .listed > .beside { margin-left: 0 }
+  .listed > :is(.badge, .link):not(:has(+ :is(.badge, .link))) { margin-right: auto }
+  .listed > .beside.details { margin-left: -7px }
+  .listed > .row > :first-child:not(:last-child) { margin-right: auto }
+  .tools { column-gap: 6px }
+  .tools > .details > summary { padding-right: 6px }
+  :is(.listed, .tab, .inside) .entry .solid { min-height: 44px }
+  :is(.listed, .tab, .inside) .entry > .solid { width: 100% }
   .panel.interactive { gap: 10px }
   .interactive > .heading { font-size: 23px; margin-bottom: 6px }
   .heading { font-size: 18px }
@@ -345,7 +500,7 @@ body:has(dialog[open]) { overflow: hidden }
   .choice .detail { font-size: 13px }
   .grid { grid-template-columns: repeat(2, minmax(0,1fr)) }
   .metric { padding: 11px }
-  .bar { grid-template-columns: 116px minmax(18px,1fr) 59px; font-size: 11px; gap: 6px }
+  .bar { grid-template-columns: minmax(0,116px) minmax(18px,1fr) 59px; font-size: 11px; gap: 6px }
   .duration { font-size: 11px }
   .bar + .bar { margin-top: -1px }
   .split, .stack { gap: 14px }
@@ -371,7 +526,62 @@ body:has(dialog[open]) { overflow: hidden }
   .jump-choices { padding-inline: 8px }
   .mobile-trail { padding-inline: 4px }
 }
+@media (pointer:coarse) {
+  .compact, .tab-name, .details > summary, .ask-actions button, #notices button { min-height: 44px }
+  .listed :is(.compact, .details > summary) { min-height: 40px }
+}
 @media (prefers-reduced-motion:reduce) {
-  button, .choice .icon { transition: none }
+  button, .choice .icon, .details > summary .icon { transition: none }
   button:enabled:active, .choice:hover .icon { transform: none }
+}
+#paper { display: none }
+.print > .compact, .copy { align-self: flex-start; flex: none; width: fit-content }
+.row > .copy { align-self: auto }
+.link { align-self: flex-start; max-width: 100%; width: fit-content; padding: 3px 0; margin: -3px 0; border-radius: 4px; color: var(--panel-detail, var(--tone, var(--muted))); font-size: 14.5px; font-weight: 520; line-height: 1.5 }
+a.link { color: var(--panel-ink, var(--tone, var(--rust))); text-underline-offset: .22em; text-decoration-thickness: from-font }
+.row > .link { align-self: auto }
+.row:has(> .link) { justify-content: flex-start; column-gap: 20px }
+.split > .fact + .fact { margin: 0; padding: 0; border: 0 }
+.compact > .icon { width: 17px; margin: 0 -12px 0 12px }
+.to-copy { width: 100%; min-height: 120px; padding: 9px 12px; color: var(--ink); background: var(--paper); border: 1px solid #90958c; border-radius: 8px }
+/* Paper is white, nobody presses it, and a printer leaves backgrounds out. */
+@page { margin: 16mm }
+@media print {
+  :root, .panel, .panel.interactive, .notice { --ink: #000; --muted: #474a45; --edge: #b9bcb4; --subtle: #d4d6cf; --canvas: #fff; --paper: #fff; --wash: transparent; --shadow: none; --panel-ink: initial; --panel-detail: initial; --panel-label: initial }
+  #paper ~ *, .topbar, #rail, .rewind, .entry, .ask, .search-bar, .tab-list, .elsewhere, .choice, .compact, #notices, #announce, footer { display: none !important }
+  .details:not([open]), .details:not(:has(.inside > :not(.entry,.choice,.compact))) { display: none }
+  body { background: none; color: var(--ink) }
+  main, .wrap { width: auto; max-width: none; padding: 0 }
+  #paper, .stack, .panel, .tabs, .tab, .search, .inside, .print, #screen { display: block }
+  .link, a.link { display: block; color: inherit; text-decoration: none }
+  :is(#paper, .stack, .panel, .tab, .search, .inside, .print, #screen) > * + * { margin-top: 12px }
+  :is(#paper, .stack, .tab, .search, .inside, .print, #screen) > * + .heading { margin-top: 22px }
+  :is(#paper, .stack, .panel, .tab, .search, .inside, .print, #screen) > .fact + .fact { margin-top: 5px; padding-top: 5px }
+  .panel, .panel.interactive { padding: 12px 14px; background: none; box-shadow: none; border-color: var(--edge); border-radius: 8px; color: var(--ink) }
+  .notice { padding: 0; border-radius: 0 }
+  .title { margin: 0; font-size: 28px }
+  .heading, .interactive > .heading { margin-bottom: 0; font-size: 18px; font-weight: 650 }
+  .accent { --tone: var(--ink) }
+  .text, .header .text, .fact .value { color: var(--tone, var(--ink)) }
+  .label { color: var(--tone, var(--muted)) }
+  .fact .name { font: inherit; letter-spacing: 0 }
+  .bar, .badge { font-family: inherit }
+  .fact.accent > * { font-weight: 680 }
+  .badge { padding: 2px 7px; border: 1px solid currentColor }
+  .metric { padding: 10px 12px; border: 1px solid var(--edge); background: none }
+  .metric.linked .icon, .details > summary .icon { display: none }
+  .track, .fill { print-color-adjust: exact }
+  .split { grid-template-columns: 1fr 1fr }
+  .details > summary { min-height: 0; margin: 0; padding: 0; color: var(--ink) }
+  .inside { padding: 8px 0 0 }
+  /* A row of a list stays in one piece. A long list doesn't. */
+  .row, .fact, .metric, .bar, .notice, .code, .panel:not(:has(:nth-child(12))) { break-inside: avoid }
+  .title, .heading, .label, summary { break-after: avoid }
+}
+/* Windows takes every background away in high contrast. */
+@media (forced-colors: active) {
+  .tab-name[aria-selected="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none }
+  .track { outline: 1px solid }
+  .fill { background: Highlight; forced-color-adjust: none }
+  #notices { outline: 1px solid }
 }

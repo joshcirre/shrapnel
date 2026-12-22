@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::{Answer, Call, Execution, Failure, Wait};
+use crate::runtime::{Answer, Call, Execution, Failure, HEAVY, Wait};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,13 +63,30 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
     let (_, base) = head(tx, &run.branch, Some(run.base))?;
     let (tip, current) = head(tx, &run.branch, None)?;
     let version = next_id(tx)?;
-    let result = p.execute(
-        &base,
-        version,
-        run.entry.call.clone(),
-        grants,
-        &run.entry.answers,
-    );
+    // All of a run happens at the moment it started, however long it waits.
+    let mut base = match run.entry.clock.take() {
+        Some(clock) => base.at(Some(clock)),
+        None => today(p, &base)?,
+    };
+    run.entry.clock.clone_from(&base.clock);
+    base.limited = true;
+    let go = |base: &State, answers| {
+        let call = run.entry.call.clone();
+        p.execute(base, version, call, grants, answers)
+    };
+    let heavy = |result: &Result<Execution>| {
+        let error = result.as_ref().err().map(|error| format!("{error:#}"));
+        error.is_some_and(|error| error.ends_with(HEAVY))
+    };
+    let mut result = go(&base, &run.entry.answers);
+    // It can wait since before there were limits, and then it may finish.
+    if heavy(&result)
+        && let Some((_, before)) = run.entry.answers.split_last()
+        && heavy(&go(&base, before))
+    {
+        base.limited = false;
+        result = go(&base, &run.entry.answers);
+    }
     let execution = match result {
         Ok(execution) => execution,
         Err(e) if e.is::<Failure>() => {
@@ -103,7 +120,7 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
         let updated = if run.base == tip {
             execution.state
         } else {
-            replay(p, grants, &current, version, &run.entry)?
+            replay(p, grants, &current, version, &run.entry)?.0
         };
         run.checkpoint = Some(append(
             tx,
@@ -115,7 +132,7 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
         )?);
         run.status = "completed".into();
     }
-    save(tx, &run)
+    Ok(told(&run.branch, save(tx, &run)?, &execution.said))
 }
 
 pub(super) fn start(
@@ -138,6 +155,7 @@ pub(super) fn start(
             answers: vec![],
             records: vec![],
             effects: vec![],
+            clock: None,
         },
         wait: None,
         checkpoint: None,
@@ -158,6 +176,7 @@ impl Store {
         );
         let mut run = read(&self.db, id)?;
         let (_, state) = head(&self.db, &run.branch, Some(run.base))?;
+        let state = state.at(run.entry.clock.clone());
         if let Some(keep) = through {
             self.verify_run(&run, &state)?;
             let replies = run
@@ -298,7 +317,7 @@ impl Store {
     fn verify_run(&self, run: &Run, base: &State) -> Result<()> {
         let version = run.checkpoint.unwrap_or(next_id(&self.db)?);
         let result = self.program.execute(
-            base,
+            &base.at(run.entry.clock.clone()),
             version,
             run.entry.call.clone(),
             &self.grants,

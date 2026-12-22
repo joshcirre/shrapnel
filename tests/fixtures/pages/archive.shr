@@ -1,0 +1,58 @@
+// A search around folded parts and tabs, with folded parts in the rows too.
+app Archive
+
+table boxes { id: Int, name: Text, year: Int, holds: Text, gone: Bool = false }
+
+pub(web) spark add(name: Text, year: Int, holds: Text):
+    needs boxes.write
+    require boxes.count(name: name) == 0 else "{name} is there already."
+    boxes.insert(name: name, year: year, holds: holds)
+
+pub(web) spark give(id: Int):
+    needs boxes.write
+    boxes.update(id, gone: true)
+
+pub(web) spark rename(id: Int, holds: Text):
+    needs boxes.write
+    boxes.update(id, holds: holds)
+
+component Table(gone: Bool, year: Int):
+    needs boxes.read
+    table "Box", "Year":
+        for b in boxes where b.gone == gone and b.year == year:
+            row b.name, "{b.year}":
+                button "Give away" detail b.name -> give(b.id)
+                details "Inside":
+                    text b.holds
+                    form "Save {b.name}" -> rename:
+                        bind id = b.id
+                        field holds "What is in it" default b.holds
+
+page "Archive":
+    needs boxes.read
+    title "Archive"
+    search "Find a box":
+        tabs:
+            tab "Kept":
+                for b in boxes where not b.gone and b.year == 2026:
+                    panel:
+                        heading b.name
+                        details "Inside {b.name}":
+                            text b.holds
+                details "Kept from 2025":
+                    Table(false, 2025)
+            tab "Gone":
+                tabs:
+                    tab "2026":
+                        Table(true, 2026)
+                    tab "2025":
+                        Table(true, 2025)
+            tab "Add":
+                form "Add a box" -> add:
+                    field name "Name"
+                    field year "Year" default 2026
+                    field holds "What is in it"
+    row:
+        text "{boxes.count()} boxes"
+        details "Change":
+            text "Open a box to change what is in it."

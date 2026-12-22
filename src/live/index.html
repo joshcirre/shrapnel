@@ -41,11 +41,10 @@
         <button class="solid" type="submit">Join room</button>
       </form>
     </section>
-    <div role="alert" id="error"></div>
     <div id="workspace" hidden>
       <div id="intro"></div>
       <div id="rail" aria-label="Checkpoints" role="region"></div>
-      <div id="refresh" role="status"></div>
+      <div id="held"></div>
       <div id="layout">
         <div id="screen"></div>
         <aside class="stack" aria-label="Review and history">
@@ -56,10 +55,21 @@
       <footer>
         <span id="storage"></span>
         <div class="footer-tools">
+          <button class="flat" type="button" id="past" aria-expanded="false" aria-controls="history" hidden>History</button>
+          <button class="flat" type="button" id="hand-out" hidden>Save a copy</button>
           <button class="flat" type="button" id="verify">Verify replay</button>
           <button class="flat" type="button" id="source" hidden>View Shrapnel</button>
         </div>
+        <div id="ways" hidden></div>
       </footer>
+    </div>
+    <div id="notices">
+      <div id="said"></div>
+      <div role="alert" id="error"></div>
+      <div role="status" id="lost"></div>
+      <div role="status" id="waiting"></div>
+      <div role="status" id="refresh"></div>
+      <div id="unfinished"></div>
     </div>
   </main>
   <noscript>Enable JavaScript to participate in this room.</noscript>
@@ -70,7 +80,6 @@
     </div>
     <div id="dialog-body"></div>
   </dialog>
-  <div class="feedback" role="status" id="feedback"></div>
   <div class="sr-only" role="status" id="announce"></div>
 </body>
 </html>

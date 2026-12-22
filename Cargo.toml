@@ -24,7 +24,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["sessions", "dep:sha2", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile", "dep:axum", "dep:tokio"]
+native = ["sessions", "dep:sha2", "dep:base64", "dep:clap", "dep:rusqlite", "dep:tiny_http_dh", "dep:getrandom", "dep:wasmparser", "dep:miniz_oxide", "dep:tempfile", "dep:axum", "dep:tokio", "dep:ureq", "dep:muda", "dep:tao", "dep:wry"]
 sessions = ["dep:subtle"]
 realtime = []
 playback = ["dep:base64"]
@@ -51,11 +51,16 @@ serde_json = "1"
 sha2 = "0.11"
 subtle = { version = "2.6", optional = true }
 tempfile = { version = "3", optional = true }
-rpds = { version = "1.2.1", features = ["serde"] }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 # Account for already-queued connections when dispatching a keep-alive burst.
 tiny_http_dh = { version = "=0.12.4", optional = true }
 miniz_oxide = { version = "0.8.9", optional = true }
 wasmparser = { version = "0.245.1", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+muda = { version = "0.17", default-features = false, optional = true }
+tao = { version = "0.34", default-features = false, features = ["rwh_06"], optional = true }
+wry = { version = "0.53", default-features = false, features = ["os-webview"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

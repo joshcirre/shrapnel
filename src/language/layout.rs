@@ -1,12 +1,12 @@
 //! Lower the indented `app` spelling into the existing grammar. This runs
 //! after lexing, so quoted code, comments and ordinary identifiers are opaque.
 //! All tokens keep a position in the original (possibly imported) source.
-use super::{Location, Program, Token, identifier_token};
+use super::{Location, Program, Token, hints, identifier_token};
 use anyhow::{Context, Result, bail, ensure};
 
 impl Program {
     // Keep compiler suggestions in the same syntax as the source file.
-    pub(super) fn wording(&self, classic: &'static str, indented: &'static str) -> &'static str {
+    pub(crate) fn wording(&self, classic: &'static str, indented: &'static str) -> &'static str {
         if self.uses_layout { indented } else { classic }
     }
 }
@@ -40,6 +40,31 @@ pub(super) fn expand<'a>(
     Ok(layout.out)
 }
 
+/// Whether the next declaration starts here, so that a comma before it was the
+/// last one of a table or an enum.
+fn declares(line: Token, rest: &[Token]) -> bool {
+    let words = [
+        "page",
+        "table",
+        "struct",
+        "enum",
+        "fn",
+        "open",
+        "pub",
+        "component",
+        "drill",
+        "signal",
+        "wire",
+        "layer",
+    ];
+    let [(_, word, column), (_, next, _), ..] = rest else {
+        return false;
+    };
+    *column < line.2 && words.contains(word) && *next != "desc" && {
+        identifier_token(next) || next.starts_with('"') || *next == "("
+    }
+}
+
 struct Layout<'a, 's> {
     source: &'s [&'s str],
     locate: &'s dyn Fn(usize, usize) -> Location,
@@ -57,6 +82,12 @@ impl<'a> Layout<'a, '_> {
             );
         }
         Ok(())
+    }
+
+    /// Whether the `:` at the end of this line is in a comment.
+    fn hidden(&self, line: usize) -> bool {
+        let text = line.checked_sub(1).map_or("", |at| self.source[at]);
+        text.trim_end().ends_with(':')
     }
 
     // Parentheses, literal records and explicit braces may cover many lines.
@@ -78,17 +109,25 @@ impl<'a> Layout<'a, '_> {
                 }
                 _ => {}
             }
+            let goes_on = matches!(
+                token.1,
+                "+" | "-" | "*" | "/" | "%" | "+=" | "-=" | "??" | ","
+            );
             if open.is_empty()
-                && !matches!(token.1, "+" | "-" | "*" | "/" | ",")
+                && (!goes_on || token.1 == "," && declares(input[0], &input[i + 1..]))
                 && input.get(i + 1).is_none_or(|next| next.0 != token.0)
             {
                 return Ok(i + 1);
             }
         }
         if let Some(token) = open.pop() {
-            return Err(
-                anyhow::anyhow!("Unclosed `{}`", token.1).context((self.locate)(token.0, token.2))
-            );
+            let comment = self.source[token.0 - 1][token.2 - 1..].contains("//");
+            let advice = match comment {
+                true => ". Everything after `//` is a comment. To divide, write `/`.",
+                false => "",
+            };
+            return Err(anyhow::anyhow!("Unclosed `{}`{advice}", token.1)
+                .context((self.locate)(token.0, token.2)));
         }
         Ok(input.len())
     }
@@ -103,6 +142,8 @@ impl<'a> Layout<'a, '_> {
         let mut columns = vec![base];
         let mut pending: Option<Token> = None;
         let mut contract = false;
+        let mut above = end;
+        let mut before = 0;
         while let Some(&first) = input.first() {
             let (line, rest) = input.split_at(self.line_len(input)?);
             input = rest;
@@ -121,9 +162,14 @@ impl<'a> Layout<'a, '_> {
                     self.out.push(at(first, "}"));
                 }
                 if first.2 != *columns.last().unwrap() {
-                    return Err(anyhow::anyhow!("Unexpected indentation. Align with an enclosing block or end the previous line with `:`").context(here()));
+                    let hidden = self.hidden(before);
+                    return Err(anyhow::anyhow!("Unexpected indentation. {}", match hidden {
+                        true => "The line above this ends in a comment, so its `:` doesn't count. To divide, write `/`.",
+                        false => "Align with an enclosing block or end the previous line with `:`",
+                    }).context(here()));
                 }
             }
+            before = line.last().map_or(0, |word| word.0);
             let top = columns.len() == 1;
             if top
                 && !module
@@ -153,6 +199,15 @@ impl<'a> Layout<'a, '_> {
                 continue;
             }
 
+            // `open` marks the declaration that follows on the same line.
+            let (line, first) = match line {
+                [word @ (_, "open", _), rest @ ..] if top && !module && !rest.is_empty() => {
+                    self.out.push(*word);
+                    (rest, rest[0])
+                }
+                _ => (line, first),
+            };
+
             // Contracts are checked before any body statements. Move the
             // virtual opening brace past the leading needs/fails clauses.
             if !top
@@ -162,6 +217,12 @@ impl<'a> Layout<'a, '_> {
                     .is_none_or(|w| identifier_token(w.1) || w.1 == "{")
             {
                 if !contract || columns.len() != 2 {
+                    // It can be right, under a word that begins no declaration.
+                    if let Some(advice) = hints::undeclared(above.1).filter(|_| columns.len() == 2)
+                    {
+                        return Err(anyhow::anyhow!("Expected an app declaration.{advice}")
+                            .context((self.locate)(above.0, above.2)));
+                    }
                     return Err(anyhow::anyhow!(
                         "Place `{}` at the start of the declaration's body",
                         first.1
@@ -183,6 +244,7 @@ impl<'a> Layout<'a, '_> {
             contract =
                 top && opens && matches!(first.1, "pub" | "fn" | "page" | "component" | "screen");
             if top {
+                above = first;
                 self.declaration(head, opens).with_context(here)?;
             } else if let [name, left @ (_, "<", col), (_, "-", next), reply @ ..] = head
                 && *next == col + 1
@@ -214,6 +276,10 @@ impl<'a> Layout<'a, '_> {
         match first.1 {
             "pub" => {
                 let usage = "Use `pub(cli) fuse name(...):`, `pub(web) spark name(...):` or `pub(agent) draft name(...):`";
+                ensure!(
+                    line.get(1).is_none_or(|word| word.1 != "fn"),
+                    "Leave out `pub`. Everything below a `fn` can use it."
+                );
                 let close = line.iter().position(|w| w.1 == ")").context(usage)?;
                 ensure!(opens && close > 2 && line[1].1 == "(", "{usage}");
                 ensure!(

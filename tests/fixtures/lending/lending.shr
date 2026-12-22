@@ -1,0 +1,83 @@
+app Lending
+
+enum Kind { Tool, Book, Other }
+
+table friends { id: Int, name: Text }
+table loans {
+    id: Int, item: Text, kind: Kind, friend: Int
+    since: Date, due: Date?, returned: Date?, note: Text?, value: Int
+}
+
+pub(web) spark befriend(name: Text):
+    needs friends.write
+    let known = trim(name)
+    require known != "" else "Enter a name."
+    friends.insert(name: known)
+
+pub(web) spark lend(item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?, value: Int):
+    needs loans.write, friends.read
+    let person = friends.get(friend)
+    require due == none or due >= since else "The due date is before the day you lent it."
+    let id = loans.insert(item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note, value: value)
+    require id > 0 else "That can't happen."
+
+pub(web) spark extend(id: Int, days: Int):
+    needs loans.write
+    let loan = loans.get(id)
+    require loan.returned == none else "{loan.item} is already back."
+    if loan.due == none:
+        loans.update(id, due: today() + days)
+    else:
+        loans.update(id, due: max(loan.due, today()) + days)
+
+pub(web) spark give_back(id: Int):
+    needs loans.write
+    loans.update(id, returned: today())
+
+pub(web) spark remove(id: Int):
+    needs loans.write
+    loans.delete(id)
+
+pub(web) spark forget(friend: Int):
+    needs friends.write, loans.write
+    require loans.count(friend: friend, returned: none) == 0 else "They still have something of yours."
+    var gone = 0
+    for loan in loans where loan.friend == friend:
+        loans.delete(loan.id)
+        gone += 1
+    require gone < 100 else "That is a lot of loans."
+    friends.delete(friend)
+
+page "Lending":
+    needs loans.read, friends.read
+    title "Lent out"
+    metric "Out now" loans.count(returned: none)
+    metric "Overdue" loans.count(returned: none, due < today())
+    metric "Worth out there" loans.sum(value, returned: none) decimals 2
+    tabs:
+        tab "Out":
+            search "Find a loan":
+                for loan in loans where loan.returned == none by due, item:
+                    row:
+                        text loan.item
+                        button "{loan.item} is back" -> give_back(loan.id)
+                        button "Delete {loan.item}" confirm "Delete {loan.item}?" tone danger -> remove(loan.id)
+                        form "More time for {loan.item}" -> extend:
+                            bind id = loan.id
+                            field days "Days" default 7
+        tab "Came back":
+            for loan in loans where loan.returned != none by returned desc:
+                text "{loan.item} came back on {format(loan.returned, "D MMM")}"
+    for friend in friends by name:
+        button "Forget {friend.name}" -> forget(friend.id)
+    form "Add a friend" -> befriend:
+        field name "Name"
+    form "Lend something" -> lend:
+        field item "What"
+        field kind "Kind" default Kind.Book
+        field friend "Who" from friends show name
+        field since "Since" default today()
+        field due "Due back" default today() + 14
+        field note "Note"
+        field value "Worth" decimals 2 default 0
+    caption "Everything stays on this computer."

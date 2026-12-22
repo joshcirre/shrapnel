@@ -2,19 +2,12 @@ const pack = JSON.parse(byId('manifest').textContent);
 const dialog = byId('dialog');
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-let wasm, original, app, initial, book, frame, storageKey, savedData, feedbackTimer;
+let wasm, original, app, initial, book, frame, storageKey, savedData;
 const maxRunBytes = 256 * 1024;
 const maxRuns = 32;
 const lastAppKey = 'shrapnel.recent.' + pack.apps.map(a => a.workspace).join('.');
 
-function feedback(message) {
-  const toast = byId('feedback');
-  clearTimeout(feedbackTimer);
-  (dialog.open ? dialog : document.body).append(toast);
-  toast.textContent = message;
-  toast.hidden = false;
-  feedbackTimer = setTimeout(() => { toast.hidden = true; }, 4600);
-}
+const feedback = message => tell([message]);
 function attempt(fn) {
   try {
     const result = fn();
@@ -53,6 +46,10 @@ function call(op, data) {
 const replay = (run, at, choose = []) => call(1, {run, at, choose});
 const currentRun = () => book.runs[book.selected];
 const runTitle = n => 'Run ' + padded(n + 1);
+// A program that asks for the date starts each run at the moment it begins. It
+// is saved with the run, so that ends the same way on any other day.
+const begin = () => initial.run.clock ? call(1, {clock:moment()}).run : initial.run;
+const began = run => run.clock.now.replace('T', ' ').slice(0, 16);
 const identical = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function persist() {
@@ -92,15 +89,18 @@ function setup(target, incoming) {
         Number.isInteger(data.at) && data.at >= 0 && data.at <= data.runs[data.selected].steps.length) {
       // Only replayed decisions are retained, including when restoring offline.
       restored = {runs:data.runs.map(run => replay(run).run), selected:data.selected, at:data.at};
+      // One where nothing happened yet can start today.
+      restored.runs = restored.runs.map(run => run.clock && !run.steps.length ? call(1, {clock:moment()}).run : run);
     }
   } catch {
-    if (prior) feedback('Saved progress could not be read. Starting a fresh run.');
+    if (prior) tell(['Saved progress could not be read. Starting a fresh run.'], {until:'close'});
   }
+  if (app !== target) blocks = [];
   app = target;
   initial = first;
   storageKey = key;
   savedData = prior;
-  book = restored || {runs:[first.run], selected:0, at:0};
+  book = restored || {runs:[begin()], selected:0, at:0};
   if (imported) {
     const match = book.runs.findIndex(run => identical(run, imported.run));
     if (match >= 0) book.selected = match;
@@ -116,7 +116,16 @@ function setup(target, incoming) {
   refresh();
 }
 
-function refresh(next) {
+// What somebody typed at a step is there again when they come back to it.
+const drafts = new WeakMap();
+let shown;
+
+// `saved` is the form that was just sent, and `note` says what else happened.
+// Returns whether the cursor is back in that form.
+function refresh(next, saved, edited = new Map(), note) {
+  moveBack();
+  const seen = textInSight();
+  shown = {run:currentRun(), at:book.at};
   frame = next || replay(currentRun(), book.at);
   const end = frame.choices.length === 0;
   const earlier = book.at < currentRun().steps.length;
@@ -126,10 +135,13 @@ function refresh(next) {
   else byId('library').disabled = true;
 
   const previous = currentRun().steps[book.at];
-  const nodes = frame.elements.map(part => render(part, frame, pick, jump, previous));
-  const intro = nodes[0]?.classList.contains('header') ? nodes.shift() : null;
-  byId('intro').replaceChildren(...(intro ? [intro] : []));
-  byId('screen').replaceChildren(...nodes);
+  const stays = draw(frame, {pick, trace:jump, previous, saved,
+    needed:[...edited.keys()].map(key => JSON.parse(key)[0])});
+  for (const {input,key} of entries()) {
+    if (!edited.has(key)) continue;
+    input.value = edited.get(key);
+    if (input.matches('textarea')) grow(input);
+  }
   renderRail(earlier);
 
   if (earlier) {
@@ -156,8 +168,10 @@ function refresh(next) {
     } else if (buttons.childElementCount) byId('screen').append(finish);
   }
   persist();
-  byId('announce').textContent = [frame.title, runTitle(book.selected), 'Checkpoint ' + book.at,
-    frame.history.at(-1), frame.choices.length ? frame.choices.length + ' choices' : 'Complete'].filter(Boolean).join('. ');
+  hush();
+  tell([...next?.said ?? [], note, next && stillThere(seen)].filter(Boolean), {first:[frame.title, runTitle(book.selected), 'Checkpoint ' + book.at,
+    frame.history.at(-1), frame.choices.length ? frame.choices.length + ' choices' : 'Complete'].filter(Boolean).join('. ') + '.'});
+  return stays;
 }
 
 function renderRail(earlier) {
@@ -195,7 +209,9 @@ function renderRail(earlier) {
   }
   if (frame.choices.length) {
     const skip = button('line jump-choices', () => {
-      const first = byId('screen').querySelector('.choice, .entry input, .entry textarea, .entry select');
+      const first = [...onPage(':is(.choice,.compact,.entry [data-field],.details>summary,[role=tab])')]
+        .find(node => node.checkVisibility?.() ?? node.offsetParent);
+      if (!first) return;
       const group = first.closest('.interactive') || first;
       group.scrollIntoView({block:'start'});
       first.focus({preventScroll:true});
@@ -208,6 +224,7 @@ function changePosition() {
   dialog.close();
   const rail = byId('rail');
   if (rail.getBoundingClientRect().top < -4) rail.scrollIntoView({block:'start'});
+  stir();
   const focus = document.querySelector('#screen h2, #intro h1');
   if (focus) {
     focus.tabIndex = -1;
@@ -216,8 +233,9 @@ function changePosition() {
 }
 
 function jump(at) {
+  drafts.set(shown.run, (drafts.get(shown.run) ?? new Map()).set(shown.at, edits()));
   book.at = at;
-  refresh();
+  refresh(undefined, undefined, drafts.get(currentRun())?.get(at));
   changePosition();
 }
 
@@ -227,18 +245,48 @@ function addRun(run) {
   book.at = run.steps.length;
 }
 
-function pick(choice, request = {choose:[choice.decision]}) {
-  const next = call(1, {run:currentRun(), at:book.at, ...request});
+// Every field on the page, with a name that stays the same when the page is
+// drawn again. A form about another row has other names.
+function entries() {
+  return Array.from(onPage('[data-field]'), input => {
+    const {fields} = frame.choices[Number(input.id.split('-')[1])];
+    const field = fields.find(field => field.name === input.dataset.field);
+    const {key} = input.dataset;
+    return {input,key,form:JSON.parse(key)[0],suggested:typedText(field, field.default, input.type !== 'text')};
+  });
+}
+
+// What they typed in every form but the one they send, with the earlier answers
+// around it. Suggestions follow the new page.
+function edits(saved) {
+  const all = entries();
+  const touched = new Set(all.filter(({input}) => input.value !== input.dataset.initial).map(({form}) => form));
+  touched.delete(saved);
+  return new Map(all
+    .filter(({input,form,suggested}) => touched.has(form) &&
+      (input.value !== suggested || input.value !== input.dataset.initial))
+    .map(({input,key}) => [key,input.value]));
+}
+
+// Its number, because two buttons can do the same.
+function pick(choice, request = {picks:[frame.choices.indexOf(choice) + 1]}) {
+  const {form:saved, ...decided} = request;
+  const edited = edits(saved);
+  const next = call(1, {run:currentRun(), at:book.at, ...decided});
   const fork = book.at < currentRun().steps.length;
+  const elsewhere = drafts.get(currentRun());
+  elsewhere?.delete(book.at);
+  let note;
   if (fork) {
     addRun(next.run);
-    feedback('Forked at checkpoint ' + (next.run.steps.length - 1) + ' · ' + runTitle(book.selected));
+    note = 'Forked at checkpoint ' + (next.run.steps.length - 1) + ' · ' + runTitle(book.selected);
   } else {
+    if (elsewhere) drafts.set(next.run, elsewhere);
     book.runs[book.selected] = next.run;
     book.at = next.run.steps.length;
   }
-  refresh(next);
-  changePosition();
+  const stays = refresh(next, saved, edited, note);
+  if (!stays) changePosition();
 }
 
 function library() {
@@ -253,14 +301,15 @@ function runs() {
   const items = book.runs.map((run, n) => {
     const state = replay(run);
     const title = runTitle(n) + (state.choices.length ? '' : '  ·  Complete');
-    const detail = state.history.length ? state.history.length + ' decisions  ·  ' + state.history.at(-1) : 'Start';
+    const done = state.history.length ? state.history.length + ' decisions  ·  ' + state.history.at(-1) : 'Start';
+    const detail = run.clock ? done + '  ·  Set on ' + began(run) : done;
     return menuItem('fork', title, detail, () => {
       book.selected = n;
       jump(run.steps.length);
     }, n === book.selected);
   });
   items.push(menuItem('plus', 'New run', 'Start again and keep the runs above.', () => {
-    addRun(initial.run);
+    addRun(begin());
     jump(0);
   }));
   if (book.runs.length > 1) {
@@ -288,6 +337,9 @@ function comparisons() {
   return [...saved, ...examples.filter(x => !identical(x.run, frame.run))];
 }
 
+// Which metrics people read as 12.50 or as 5 kg.
+const amounts = parts => parts.flatMap(part => part.children ? amounts(part.children) :
+  part.kind === 'metric' && (part.decimals || part.unit) ? [[part.text, part]] : []);
 function compare() {
   const options = comparisons();
   const select = el('select', 'line');
@@ -304,8 +356,10 @@ function compare() {
     const table = el('table', 'results');
     const tr = (...cols) => el('tr','', ...cols);
     const th = s => el('th','',s);
+    const units = new Map([frame, right].flatMap(({elements}) => amounts(elements)));
     function result(state, key, own) {
-      const value = String(state.metrics[key] ?? '—');
+      const number = state.metrics[key];
+      const value = number === undefined ? '—' : units.has(key) ? measured(number, units.get(key).decimals, units.get(key).unit) : String(number);
       if (!Object.hasOwn(state.origins, key)) return el('td','',value);
       const index = state.origins[key];
       const go = button('result-link', () => visit(state,own,index),value,icon('back'));
@@ -321,9 +375,10 @@ function compare() {
       if (a !== b) row.classList.add('different');
       rows.append(row);
     }
-    const summary = el('p', '', other.scripted
-      ? 'The other run follows a script. Both runs start with the same evidence.'
-      : 'These runs started from the same evidence.');
+    const apart = frame.run.clock?.now !== right.run.clock?.now;
+    const summary = el('p', '', (other.scripted ? 'The other run follows a script. ' : '') + (apart
+      ? leftName + ' is set on ' + began(frame.run) + ' and ' + other.title + ' on ' + began(right.run) + ', so the same decisions can end differently.'
+      : other.scripted ? 'Both runs start with the same evidence.' : 'These runs started from the same evidence.'));
     const left = el('div', 'path', el('strong', '', leftName));
     const rightPath = el('div', 'path', el('strong', '', other.title));
     function visit(state, own, index) {
@@ -345,10 +400,11 @@ function compare() {
           const list = el('dl', 'submitted');
           const step = state.run.steps[i];
           const peer = (own ? right : frame).run.steps[i];
-          for (const {label, name} of fields) {
+          for (const field of fields) {
+            const {label, name} = field;
             const value = step.args[name];
             const changed = peer?.action === step.action && value !== peer.args?.[name];
-            list.append(el('dt','',label),el('dd',changed ? 'changed-answer' : '',String(value)));
+            list.append(el('dt','',label),el('dd',changed ? 'changed-answer' : '',reading(field, value)));
           }
           parent.append(list);
         }
@@ -471,6 +527,7 @@ async function start() {
   byId('open').onclick = () => byId('file').click();
   byId('source').onclick = () => attempt(source);
   byId('dismiss').onclick = () => dialog.close();
+  keepRoom();
   dialog.addEventListener('click', e => {
     if (e.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
@@ -489,10 +546,10 @@ async function start() {
   window.addEventListener('keydown', e => {
     if (dialog.open || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !frame) return;
     if (e.target.matches('input,textarea,select,[contenteditable]')) return;
-    const item = /^[1-9]$/.test(e.key) && frame.choices[Number(e.key)-1];
-    if (item && !item.fields) {
+    const option = /^[1-9]$/.test(e.key) && numbered(e.key);
+    if (option) {
       e.preventDefault();
-      attempt(() => pick(item));
+      option.click();
     }
   });
   window.addEventListener('hashchange', () => attempt(fromHash));
@@ -500,12 +557,12 @@ async function start() {
   try {
     if (fromHash()) return;
     if (embedded) return importRun(embedded);
-  } catch (error) { feedback(error.message); }
+  } catch (error) { tell([error.message], {until:'close'}); }
   let last;
   try { last = localStorage.getItem(lastAppKey); } catch { /* file storage can be unavailable */ }
   setup(pack.apps.find(item => item.workspace === last) || pack.apps[0]);
 }
 
-window.addEventListener('DOMContentLoaded', () => start().catch(error => {
+window.addEventListener('DOMContentLoaded', () => start().then(firstField).catch(error => {
   byId('screen').replaceChildren(el('div','panel',el('h1','heading','The player could not start'),el('p','',error.message)));
 }));

@@ -22,9 +22,11 @@ export function shrapnelHost(wasm) {
     return result;
   }
   return {
-    // seed is optional JSON text for the starting tables.
-    start(source, action, args, seed) {
-      return call(8, { op: 'start', source, action, args, ...(seed !== undefined && { seed }) });
+    // seed is optional JSON text for the starting tables. A program that asks
+    // for the date needs a clock, because this runtime has none.
+    start(source, action, args, seed, clock) {
+      const request = { op: 'start', source, action, args };
+      return call(8, { ...request, ...(seed !== undefined && { seed }), ...(clock !== undefined && { clock }) });
     },
     inspect({ checkpoint, digest }, through) {
       return call(7, { checkpoint, digest, through });

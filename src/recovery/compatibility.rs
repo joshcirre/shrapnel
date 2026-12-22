@@ -12,7 +12,8 @@ const READ: &str = "bound-read/v1";
 const MODEL: &str = "model/v1";
 const WORKFLOW: &str = "workflow/v1";
 const LAYOUT: &str = "layout/v1";
-pub const FEATURES: &[&str] = &[WORKFLOW, MODEL, READ, LAYOUT];
+const CLOCK: &str = "clock/v1";
+pub const FEATURES: &[&str] = &[WORKFLOW, MODEL, READ, LAYOUT, CLOCK];
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +35,9 @@ impl Requirements {
         }
         if program.uses_layout {
             requires.push(LAYOUT.to_owned());
+        }
+        if program.uses_clock {
+            requires.push(CLOCK.to_owned());
         }
         let bindings: BTreeSet<_> = program.read_bindings.values().cloned().collect();
         Self {

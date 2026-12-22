@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {mkdtemp,rm,stat} from 'node:fs/promises';
+import {mkdtemp,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -59,7 +59,7 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
     assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
     const verify = async url=>(await send(url,human,{op:'verify'})).body;
     const result = await verify(a.url);
-    assert.equal(result.events,13);
+    assert.equal(result.events,15);
     assert.deepEqual(await verify(ipv6),result);
     await Promise.all([a.close(),b.close()]);
 
@@ -71,7 +71,7 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
     assert.deepEqual(JSON.parse(execFileSync(bin,['--app',out,'verify-session'],{cwd})),result);
     const regression = JSON.parse(execFileSync(binary,['--app','@embedded','compare','--from',out],{cwd}));
     assert.equal(regression.matches,true);
-    assert.equal(regression.matched_events,13);
+    assert.equal(regression.matched_events,15);
     assert.deepEqual(regression.recording,result);
     assert.ok(spawnSync(binary,['snapshot','--out',out],{env,cwd}).status>0);
     const reopened = await start(t,{db:out,restart:true,keys});
@@ -85,6 +85,20 @@ test('an embedded app resumes on two Postgres replicas and returns a verified po
       {env:{...env,DATABASE_URL:postgres.DATABASE_URL.replace('127.0.0.1','invalid.example')},cwd,timeout:4000,encoding:'utf8'});
     assert.ok(insecure.status>0);
     assert.match(insecure.stderr,/requires TLS/);
+    const heavy = join(cwd,'heavy.shr');
+    await writeFile(heavy,`app Heavy
+page "Heavy":
+    var text = "0123456789abcdef"
+    for i in 1 to 16:
+        text += text
+    var list = [text]
+    for i in 1 to 5:
+        list += list
+    metric "Texts" len(list)
+`);
+    const stopped = spawnSync(binary,['--app',heavy,'serve','--postgres','--port','0'],
+      {env:{...env,SHRAPNEL_SESSION:'heavy'},cwd,timeout:4000,encoding:'utf8'});
+    assert.match(stopped.stderr,/Too much text/);
     for (const child of [insecure,wrong]) assert.ok(!child.stderr.includes(password));
     const again = await start(t,{...options,app:'@embedded'});
     assert.deepEqual(await verify(again.url),result);

@@ -1,4 +1,11 @@
 /** Trusted installation boundary. Inspect workflow-specific data with a schema. */
+/** When a run happens, for a program that asks for the date or rolls dice. */
+export type Clock = {
+  /** What the clock on the wall says, as in 2026-07-31T14:05:00. */
+  now: string;
+  /** Where the dice begin. The same seed rolls the same. */
+  seed?: number;
+};
 export type Saved = { checkpoint: Record<string, unknown> & { digest: string }; digest: string };
 type Frame = {
   committed: false;
@@ -8,7 +15,8 @@ type Frame = {
   checkpoint?: Saved['checkpoint'];
 };
 export function shrapnelHost(wasm: Uint8Array | WebAssembly.Module): {
-  start(source: string, action: string, args: object, seed?: string): Frame;
+  /** Pass a clock exactly when the program asks for the date. A saved run keeps it. */
+  start(source: string, action: string, args: object, seed?: string, clock?: Clock): Frame;
   inspect(
     saved: Saved,
     through?: number
@@ -22,7 +30,9 @@ export type Observation = {
   table: string;
   id: number;
   version: number | null;
+  /** Null for a row that was not there. */
   before: Record<string, unknown> | null;
+  /** Null for a row that is deleted. */
   after: Record<string, unknown> | null;
 };
 export type Side = {

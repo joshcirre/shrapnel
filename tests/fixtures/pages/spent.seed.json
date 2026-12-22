@@ -1,0 +1,13 @@
+{
+  "categories": [
+    { "id": 1, "name": "Car" },
+    { "id": 2, "name": "Fun" },
+    { "id": 3, "name": "Books" }
+  ],
+  "payments": [
+    { "id": 1, "name": "Fuel", "category": 1, "place": 1 },
+    { "id": 2, "name": "Parking", "category": 1, "place": 2 },
+    { "id": 3, "name": "Tyres", "category": 1, "place": 3 },
+    { "id": 4, "name": "Cinema", "category": 2, "place": 4 }
+  ]
+}

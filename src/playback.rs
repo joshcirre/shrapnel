@@ -36,6 +36,10 @@ pub struct Playback {
 impl Recording {
     pub fn verify(&self, program: &Program, seed: &State, grants: &Names) -> Result<()> {
         ensure!(
+            !program.uses_clock,
+            "A recording has no clock. Record a program that doesn't ask for the date."
+        );
+        ensure!(
             self.answers.iter().all(|a| a.request.portable()),
             "Only recorded model replies and bound reads can be reused"
         );

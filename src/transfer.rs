@@ -74,8 +74,17 @@ fn fresh(path: &Path) -> Result<fs::File> {
         .with_context(|| format!("Use a new file for {}", path.display()))
 }
 
+/// Write a new private file.
+pub(super) fn create(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = fresh(path)?;
+    file.write_all(bytes)?;
+    Ok(file.sync_all()?)
+}
+
 pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let metadata = path.metadata()?;
+    let metadata = path
+        .metadata()
+        .with_context(|| path.display().to_string())?;
     ensure!(
         metadata.is_file() && metadata.len() <= limit as u64,
         "Expected a regular file up to {limit} bytes"

@@ -51,6 +51,28 @@ fn a_closed_report_pipe_preserves_the_command_status() {
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(out.stderr.is_empty());
     }
+    // So does what a person reads, as with `| head`.
+    let example = |name: &str| format!("{}/examples/{name}", env!("CARGO_MANIFEST_DIR"));
+    let (tab, fixed) = (example("tab/tab.shr"), example("tab/v2/tab.shr"));
+    for (args, status) in [
+        (&["boom"][..], 0),
+        (&["demo"], 0),
+        (&["recover", "--demo", "--emoji"], 0),
+        (&["test", "--flak"], 0),
+        (&["version"], 0),
+        (&["new", "inbox", "--emoji"], 0),
+        (&["check", &fixed, "--emoji"], 0),
+        (&["test", &fixed], 0),
+        (&["query", "--reads", "bills", &fixed], 0),
+        (&["blast", "bills", &fixed], 0),
+        (&["--app", &tab, "hunt", "--text", "--tries", "500"], 1),
+        (&["--app", &fixed, "hunt", "--text", "--tries", "500"], 0),
+    ] {
+        let out = closed(args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{args:?}: {said}");
+        assert!(said.is_empty(), "{args:?}: {said}");
+    }
     fs::write(root.path().join(".shrapnel-version"), "99.9.9\n").unwrap();
     let out = closed(&["doctor", "--json"]);
     assert_eq!(out.status.code(), Some(1));

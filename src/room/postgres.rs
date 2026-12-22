@@ -133,7 +133,9 @@ fn append(client: &mut impl GenericClient, name: &str, event: &Event) -> Result<
 impl Postgres {
     pub fn open(image: Image, initial: Vec<Event>) -> Result<Self> {
         let name = namespace()?;
-        let app = image.compile()?;
+        let mut app = image.still()?;
+        // What is in the session already can be from before the limits.
+        app.seed.limited = false;
         let mut db = connection()?;
         let mut tx = db.transaction()?;
         // Serialize first creation across simultaneous cold starts. The
@@ -156,6 +158,11 @@ impl Postgres {
             &[&name, &app.fingerprint, &serde_json::to_string(&image)?],
         )?;
         if created == 1 {
+            if initial.is_empty() {
+                image.checked()?;
+            } else {
+                image.compile()?;
+            }
             for event in &initial {
                 append(&mut tx, &name, event)?;
             }
@@ -195,6 +202,12 @@ impl Postgres {
             &mut self.journal,
             false,
         )
+    }
+
+    /// Say when the next request is, as [`Journal::at`] does.
+    pub fn at(&mut self, clock: Clock) -> &mut Self {
+        self.journal.at(Some(clock));
+        self
     }
 
     pub fn dispatch(&mut self, actor: &Actor, input: Request) -> Result<Reply> {

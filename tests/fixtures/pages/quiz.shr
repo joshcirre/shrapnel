@@ -1,0 +1,14 @@
+app Quiz
+
+table cards { id: Int, front: Text, back: Text? }
+
+pub(web) spark answer(id: Int, back: Text):
+    needs cards.write
+    cards.update(id, back: back)
+
+page "Quiz":
+    needs cards.read
+    for card in cards where card.back == none limit 1:
+        form "Check" detail card.front -> answer:
+            bind id = card.id
+            field back "What is it?"

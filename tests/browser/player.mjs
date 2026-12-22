@@ -15,7 +15,9 @@ const url = process.env.PLAYER_URL || pathToFileURL(playerFile()).href;
 const isLocalFile = url.startsWith('file:');
 const browsers = {chromium, firefox, webkit};
 
-function choice(page,title) {
+async function choice(page,title) {
+  // Nothing is done to what only slid under a mouse that rests.
+  await page.mouse.move(0,0);
   return page.locator('button.choice').filter({hasText:title}).click();
 }
 
@@ -109,7 +111,7 @@ for (const engine of (process.env.BROWSERS || 'chromium,firefox,webkit').split('
     await received.locator('#file').setInputFiles({
       name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...json,fingerprint:'other'}))
     });
-    await received.locator('#feedback').filter({hasText:'different workspace'}).waitFor();
+    await received.locator('#said').filter({hasText:'different workspace'}).waitFor();
     await received.getByText('Both customers paid once.').waitFor();
     if (!isLocalFile) {
       const hash = '#run=' + Buffer.from(JSON.stringify(json)).toString('base64');
@@ -242,4 +244,80 @@ test('a standalone queue renders enum and boolean controls offline and reopens t
   await page.locator('.menu-item').filter({hasText:'Checkpoint 0'}).click();
   assert.equal(await team.inputValue(),'Payments');
   assert.equal(await urgent.inputValue(),'false');
+});
+
+async function standalone(t, app) {
+  const tmp = await mkdtemp(join(tmpdir(),'shrapnel-typed-'));
+  t.after(() => rm(tmp,{force:true,recursive:true}));
+  const raw = await readFile(playerFile(),'utf8');
+  const [wasm,path] = [join(tmp,'offline.wasm'),join(tmp,'app.html')];
+  await writeFile(wasm,Buffer.from(raw.split('id="runtime">')[1].split('</script>')[0],'base64'));
+  execFileSync(join(root,'target/debug/frag'),['--app',app,'pack','--wasm',wasm,'--out',path],{cwd:root});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(pathToFileURL(path).href);
+  return page;
+}
+
+test('a standalone page shows what a step says until the next one',async t => {
+  const page = await standalone(t,'tests/fixtures/repairs/talk.shr');
+  const said = () => page.locator('#said p').allTextContents();
+  const add = async name => {
+    await page.getByLabel('Name').fill(name);
+    await page.getByRole('button',{name:'Add',exact:true}).click();
+    await page.locator('#said p').filter({hasText:'Hello ' + name}).waitFor();
+  };
+  await add('Ana');
+  assert.deepEqual(await said(),['Hello Ana.','Ana']);
+  assert.equal(await page.getByRole('status').filter({hasText:'Hello'}).count(),1);
+  await page.evaluate(axe.source);
+  await accessible(page);
+  await add('Bo');
+  assert.deepEqual(await said(),['Hello Ana.','Hello Bo.','Bo']);
+  // Going back is no step, and neither is opening the page again.
+  await page.getByRole('button',{name:'Rewind one checkpoint'}).click();
+  assert.deepEqual(await said(),[]);
+  await add('Cy');
+  await page.reload();
+  await page.locator('.metric').waitFor();
+  assert.deepEqual(await said(),[]);
+});
+
+test('a button in a standalone page keeps what you typed in another form',async t => {
+  const page = await standalone(t,'examples/tab/tab.shr');
+  const field = name => page.getByLabel(name,{exact:true});
+  const typed = async () => [await field('What was it for?').inputValue(),await field('Dollars').inputValue()];
+  const press = name => page.getByRole('button',{name,exact:true}).click();
+  await field('Name').fill('Priya');
+  await field('What was it for?').fill('Rent');
+  await field('Dollars').fill('900');
+  await press('Add a person');
+  await press('Priya is away');
+  await page.getByRole('button',{name:'Priya is back'}).waitFor();
+  assert.equal(await field('Name').inputValue(),'');
+  assert.deepEqual(await typed(),['Rent','900']);
+  await press('Add a bill');
+  await page.getByRole('button',{name:'Split Rent'}).waitFor();
+  assert.deepEqual(await typed(),['','']);
+  // Going back fills the form with the earlier answers. They belong together.
+  await press('Rewind one checkpoint');
+  assert.deepEqual(await typed(),['Rent','900']);
+  await field('Dollars').fill('950');
+  await press('Priya is back');
+  await page.getByRole('button',{name:'Priya is away',exact:true}).waitFor();
+  assert.deepEqual(await typed(),['Rent','950']);
+  assert.match(await page.locator('#said').textContent(),/^Forked at checkpoint 2 · Run 02$/);
+});
+
+test('a standalone page says which of two buttons that do the same somebody pressed',async t => {
+  const page = await standalone(t,'tests/fixtures/pages/months.shr');
+  await page.getByRole('button',{name:'This month'}).click();
+  await page.getByRole('heading',{name:'Month 6',exact:true}).waitFor();
+  const steps = () => page.locator('.point').allTextContents();
+  assert.deepEqual(await steps(),['Start','This month']);
+  await page.reload();
+  await page.locator('.point').last().waitFor();
+  assert.deepEqual(await steps(),['Start','This month']);
 });

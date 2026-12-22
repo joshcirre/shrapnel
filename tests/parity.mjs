@@ -19,10 +19,12 @@ export function transcript(keys) {
       assert.equal(first.status,200);
       assert.equal(first.body.event.kind,'proposed');
     },
-    async run(local,other) {
+    // Only a SQLite session keeps what people tried and couldn't do.
+    async run(local,other,{attempts = false} = {}) {
       async function same(token,data,status = 200,headers) {
         const [a,b] = await Promise.all([local,other].map(url=>send(url,token,data,headers)));
         assert.equal(a.status,status,JSON.stringify(a));
+        if (!attempts) delete a.body.refused;
         assert.deepEqual(b,a);
         return a.body;
       }
@@ -40,7 +42,7 @@ export function transcript(keys) {
       await same('Demo lead',view,401);
       await same(human,view,403,{origin:'https://other.invalid'});
       await same(human,view,415,{'content-type':'text/plain'});
-      await same(agent,'x'.repeat(16385),413);
+      await same(agent,'x'.repeat(60 * 1024 + 1),413);
       await same(human,{op:'verify',role:'agent'},400);
       await same(agent,{op:'observe',actor:'Lead'},400);
       await same(agent,verify,403);
@@ -83,12 +85,21 @@ export function transcript(keys) {
       assert.equal((await same(human,{...view,room:'other'})).reviews.length,0);
       await same(agent,{...draft(2,2),room:'other'});
       await same(human,change(3,'owner',{kind:'choose',choice:'handoff'},'other'));
-      await same(human,change(4,'return',{kind:'reject',proposal:3,reason:'Mention recovery.'},'other'));
-      await same(agent,{...draft(5,2),room:'other'});
-      await same(human,change(6,'other-approval',{kind:'approve',proposal:6},'other'));
+      // There and back again, for whoever did it.
+      const undo = (at,id,to) => change(at,id,{kind:'undo',to},'other');
+      await same(agent,undo(4,'not-mine',3),403);
+      for (const [at,id,way,kind] of [[4,'back','undo','undone'],[5,'forth','redo','redone']]) {
+        const {to} = (await same(human,{...view,room:'other'}))[way];
+        await same(human,undo(at,id + '-too-far',1),409);
+        assert.equal((await same(human,undo(at,id,to))).event.kind,kind);
+      }
+      await same(human,change(6,'return',{kind:'reject',proposal:3,reason:'Mention recovery.'},'other'));
+      await same(agent,{...draft(7,2),room:'other'});
+      await same(human,change(8,'other-approval',{kind:'approve',proposal:8},'other'));
+      await same(human,undo(9,'no-way',8),409);
       assert.equal((await same(human,{...view,room:'other'})).metrics['Accounts reported'],2);
       const result = await same(human,verify);
-      assert.equal(result.events,10);
+      assert.equal(result.events,12);
       assert.equal(result.rooms,2);
       const recording = {op:'recording',after:0,through:result.events,digest:result.digest};
       for (const participant of keys.slice(1)) {
@@ -97,7 +108,7 @@ export function transcript(keys) {
       await same(agent,{...recording,authorized:true},400);
       await same(human,{...recording,digest:'0'.repeat(64)},409);
       const saved = await same(human,recording);
-      assert.equal(saved.steps.length,10);
+      assert.equal(saved.steps.length,12);
       assert.equal(saved.steps.at(-1).digest,result.digest);
       assert.equal(saved.fingerprint,result.fingerprint);
       assert.equal(saved.steps[4].request.action.name,'other');
