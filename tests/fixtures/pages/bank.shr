@@ -1,0 +1,57 @@
+app Bank
+
+table payments { id: Int, line: Text }
+table letters { id: Int, name: Text, text: Text }
+
+pub(web, agent) spark add_file(content: Text):
+    needs payments.write
+    var added = 0
+    for line in split(content, "\n"):
+        if trim(line) != "" and not starts_with(line, "Date"):
+            payments.insert(line: line)
+            added += 1
+    require added > 0 else "There are no payments in this file."
+    say "{added} payments added."
+
+pub(web) spark note(line: Text):
+    needs payments.write
+    payments.insert(line: line)
+
+pub(web) spark add_letter(name: Text, text: Text):
+    needs letters.write
+    letters.insert(name: name, text: text)
+
+pub(web) spark clear():
+    needs payments.write
+    for payment in payments:
+        payments.delete(payment.id)
+
+page "Bank":
+    needs payments.read, letters.read
+    header:
+        title "Payments"
+        metric "Payments" payments.count()
+        metric "Letters" letters.count()
+    form "Add one payment" -> note:
+        field line "Payment"
+    form "Add the payments" -> add_file:
+        field content "The file from your bank" file csv, txt
+    if payments.count() > 0:
+        button "Delete all" -> clear()
+    for payment in payments limit 20:
+        text payment.line
+    details "Letters":
+        form "Keep the letter" -> add_letter:
+            field name "Name"
+            field text "Letter" file txt optional lines 8
+        for item in letters limit 5:
+            text item.text
+
+drill "A file from the bank":
+    human add_file("Date;Amount\n2026-12-01;12.50\n2026-12-02;7.25\n")
+    expect says "2 payments added."
+    expect "Payments" == 2
+
+drill "A letter without text":
+    human add_letter("Anna", "")
+    expect "Letters" == 1

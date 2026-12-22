@@ -249,7 +249,7 @@ fn prepare(path: &Path, program: &Program, spec: &Browser) -> Result<Site> {
     );
     let state = program.seed(&read_seed(path)?)?;
     let grants = program.grants();
-    let online = program.project(&state, &grants, "web")?;
+    let online = program.online_screen(&state, &grants)?;
     let offline = program.offline_screen(&state, &grants)?;
     let files = sources(&root, spec)?;
     let mut data = manifest(program, spec, &files)?;

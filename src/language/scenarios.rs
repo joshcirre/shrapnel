@@ -33,6 +33,13 @@ pub enum ScenarioStep {
         text: String,
         not: bool,
     },
+    /// Whether the page offers a file with this name, which has this line.
+    Saves {
+        file: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+        not: bool,
+    },
     /// Whether the page lets a person do this.
     Offers {
         action: String,
@@ -82,6 +89,20 @@ impl Parser<'_> {
                 .context("Say which words, as in `expect says \"Saved.\"`")?;
             ensure!(!text.trim().is_empty(), "Give some text to look for");
             return Ok(Some(ScenarioStep::Said { text, not }));
+        }
+        if self.peek() == "saves"
+            && (next.starts_with('"') || !cx.program.actions.contains_key("saves"))
+        {
+            self.pos += 1;
+            let file: String = serde_json::from_str(self.plain()?)
+                .context("Say which file, as in `expect saves \"payments.csv\"`")?;
+            let line = self.eat("with").then(|| {
+                serde_json::from_str(self.plain()?).context(
+                    "Give a whole line of the file after `with`, as in `with \"Tea,4.50\"`",
+                )
+            });
+            let line = line.transpose()?;
+            return Ok(Some(ScenarioStep::Saves { file, line, not }));
         }
         if !self.peek().starts_with('"') {
             let word = self.peek();
@@ -279,7 +300,7 @@ impl Parser<'_> {
                         _ => {
                             self.pos -= 1;
                             bail!(
-                                "After `expect` comes a text in quotes, an action such as `send(1)`, `says \"Saved.\"` for what the last decision said, or pending, preview, stale or clear. On the line of a decision it can be `blocked \"Why not.\"`"
+                                "After `expect` comes a text in quotes, an action such as `send(1)`, `says \"Saved.\"` for what the last decision said, `saves \"payments.csv\"` for a file, or pending, preview, stale or clear. On the line of a decision it can be `blocked \"Why not.\"`"
                             )
                         }
                     }

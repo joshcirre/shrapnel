@@ -1,6 +1,7 @@
 //! Compile a small, finite web screen to public HTML. Only the rendered
 //! web projection is published. Actions execute locally at build time.
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::Args;
 use serde_json::{Value, json};
 use shrapnel::{
@@ -204,6 +205,25 @@ fn render(
                     r#"<details class="copy"><summary>{text}</summary><pre>{value}</pre></details>"#
                 )?;
             }
+            // Nobody can ask for it later either, so all of it is in the link.
+            "save" => {
+                let number = node["number"].as_u64().context("Missing file number")?;
+                let file = projection.files.get(number as usize - 1);
+                let file = file.context("Missing file")?;
+                let data = file.text.as_ref().context(
+                    "The files on this page take too much. Use pack for the full player.",
+                )?;
+                ensure!(
+                    data.len() <= MAX_BYTES,
+                    "Page exceeds 4 MiB. Use pack instead."
+                );
+                write!(
+                    out,
+                    r#"<a class="save" download="{}" href="data:text/csv;charset=utf-8;base64,{}">{text}</a>"#,
+                    escape(&file.name),
+                    STANDARD.encode(data)
+                )?;
+            }
             "details" => {
                 write!(out, "<details {class}><summary>{text}</summary>")?;
                 let children = node["children"].as_array().context("Missing children")?;
@@ -303,13 +323,10 @@ fn document(path: &Path, options: &Options) -> Result<(String, usize, usize)> {
         let step = pages.len();
         let (picks, parent) = paths[step].clone();
         let frame = player
-            .play(
-                Request {
-                    picks: picks.clone(),
-                    ..Default::default()
-                },
-                "web",
-            )
+            .still(Request {
+                picks: picks.clone(),
+                ..Default::default()
+            })
             .with_context(|| format!("Building web choices {picks:?}"))?;
         if step == 0 {
             write!(

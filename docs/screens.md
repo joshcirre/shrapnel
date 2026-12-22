@@ -88,6 +88,7 @@ The [syntax guide](syntax.md#pages) lists every part and what can follow it. The
 | `search "Find a ticket":` | A box that hides the parts inside that don't have the typed words. See [what it looks at](syntax.md#pages). |
 | `print "Print the order":` | Its content, with a button that puts only that on paper |
 | `copy "Copy the address" address` | A button that puts a text on the clipboard |
+| `save "Save the orders" as "orders.csv":` with a `table` inside | A button that gives [a file for a spreadsheet](syntax.md#a-file-for-a-spreadsheet) |
 | `link "Write to them" to "mailto:{client.email}"` | A link out of the app, to `https://`, `mailto:` or `tel:` |
 | `title`, `heading`, `label`, `text`, `caption`, `badge`, `code` | A text expression with a semantic role |
 | `rule` | Divider |
@@ -146,6 +147,7 @@ Each argument appears exactly once. `bind` evaluates an expression in the curren
 | `Int` with `from people show name` | A list of the rows | The ID of a row in `choices` |
 | `Text` | Text that can't be blank. `lines 4` makes the box bigger. | Nonblank string |
 | `Text` with `optional` | Text that can stay blank | Any string |
+| `Text` with `file csv, txt` | A button to choose a file, or a place to drop it | The text of the file |
 | `Bool` | Yes or No | JSON `true` or `false` |
 | Declared enum | Select menu | An exact string from `options` |
 | `Date` | A date | `"2026-07-31"` |

@@ -5,7 +5,7 @@ let waiting = [];
 let halted = false;
 let because = '';
 let resending = false;
-const wordsIn = input => input.selectedOptions?.[0]?.text ?? input.value;
+const wordsIn = input => input.endings && input.value ? fileWords(input.value) : input.selectedOptions?.[0]?.text ?? input.value;
 
 // Whether this can't go now. Then it waits, or it has to be sent again later.
 // `sending` says that it is the form that is being saved, and `asks` that it has

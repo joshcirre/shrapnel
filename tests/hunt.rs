@@ -121,6 +121,66 @@ fn a_hunt_in_one_version_finds_each_mistake_and_the_shortest_way_to_it() {
 }
 
 #[test]
+fn a_hunt_also_looks_in_the_files_of_a_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |value: &str| {
+        format!(
+            "{SHARES}    save \"All\" as \"all.csv\":\n        table \"Each\":\n            row {value}\n"
+        )
+    };
+    let each = "90 / people.count(home: true)";
+    let (safe, share) = (file("90 / max(people.count(home: true), 1)"), file(each));
+    let (old, new) = pair(dir.path(), &safe, &share, HOME);
+    let (ok, report) = frag(&["--app", text(&new), "hunt"]);
+    let mistakes = report["mistakes"].as_array().unwrap();
+    let mut inside = mistakes.iter().map(|mistake| &mistake["place"][0]["in"]);
+    assert!(!ok && inside.any(|name| name == "page Shares"), "{report}");
+
+    let (_, wrong) = pair(dir.path(), &safe, &file("people.count(home: true)"), HOME);
+    let (_, report) = frag(&["--app", text(&wrong), "hunt", text(&old)]);
+    let case = &report["case"];
+    assert_eq!(
+        (&case["class"], &case["in"]),
+        (&json!("page"), &json!("All"))
+    );
+    assert_eq!(case["old"]["value"], "90", "{case}");
+}
+
+/// Without its new line, a text on that path doesn't make the mistake.
+#[test]
+fn a_path_has_the_lines_of_a_file_in_it() {
+    let source = r#"app T
+
+table guests { id: Int, name: Text, seats: Int }
+
+pub(web) spark add(content: Text):
+    needs guests.write
+    for cells in read_csv(content):
+        if cells[0] != "Name":
+            guests.insert(name: cells[0], seats: number(cells[1]) ?? 0)
+
+page "T":
+    needs guests.read
+    metric "Guests" guests.count()
+    form "Add" -> add:
+        field content "The list" file csv
+
+drill "Two guests":
+    human add("Name,Seats\nMaya,2\n")
+    expect "Guests" == 1
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("guests.shr");
+    fs::write(&app, source).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_frag"))
+        .args(["hunt", text(&app), "--tries", "200", "--text"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8([run.stdout, run.stderr].concat()).unwrap();
+    assert!(said.contains("Name,Seats\\nM"), "{said}");
+}
+
+#[test]
 fn a_hunt_takes_one_program_by_itself_like_check_and_test() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);

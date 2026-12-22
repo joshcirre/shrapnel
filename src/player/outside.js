@@ -1,4 +1,4 @@
-// What leaves the page: paper and the clipboard. Nothing here is a decision.
+// What leaves the page: paper, the clipboard and files. Nothing here is a decision.
 
 // A browser prints all of a page. So this puts a copy of one part in front,
 // without anything to press, and the style hides the rest from the printer.
@@ -75,31 +75,50 @@ async function toClipboard(text, near) {
   near.focus({preventScroll:true});
   return true;
 }
-function renderCopy({text, value}) {
+// A button that says for a moment what came of it.
+function answering(shape, text, press) {
   const name = el('span','compact-label',text);
   const show = (shape, words) => {
     node.firstChild.replaceWith(icon(shape));
     name.textContent = words;
   };
   let back;
-  const node = plainButton('compact copy',async () => {
-    const box = node.nextElementSibling;
-    if (box?.matches('.to-copy')) box.remove();
-    const done = await toClipboard(value,node);
-    const said = done ? 'Copied' : 'Copy it from the box';
+  const node = plainButton('compact copy',() => press(node,(now, said) => {
     // A button that changes its width would move the ones beside it.
     node.style.minWidth = node.getBoundingClientRect().width + 'px';
-    show(done ? 'check' : 'copy',said);
+    show(now,said);
     // A screen reader only says what is new.
     byId('announce').textContent = '';
     setTimeout(() => { byId('announce').textContent = said; },50);
     clearTimeout(back);
     back = setTimeout(() => {
-      show('copy',text);
+      show(shape,text);
       node.style.minWidth = '';
     },2000);
-  },icon('copy'),name);
+  }),icon(shape),name);
+  return node;
+}
+function renderCopy({text, value}) {
+  const node = answering('copy',text,async (node, answer) => {
+    const box = node.nextElementSibling;
+    if (box?.matches('.to-copy')) box.remove();
+    if (await toClipboard(value,node)) answer('check','Copied');
+    else answer('copy','Copy it from the box');
+  });
   node.disabled = !value;
   node.dataset.about = value;
+  return node;
+}
+// The page only has the name of the file. `save` asks for what is in it, and
+// says so by itself if there is more to say than that it worked.
+function renderSave(part, {save}) {
+  let asked = false;
+  const node = answering('download',part.text,(node, answer) => attempt(async () => {
+    if (asked) return;
+    asked = true;
+    try { if (!await save(part)) answer('check','Downloaded'); }
+    finally { asked = false; }
+  }));
+  node.title = part.file;
   return node;
 }

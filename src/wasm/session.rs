@@ -49,7 +49,8 @@ impl Session {
         if !http.json {
             return json!({"reply":Reply::error(415,"content_type","Send JSON.")});
         }
-        let request = match self.access.request(&actor, http.body.as_bytes()) {
+        let most = self.app.max_request();
+        let request = match self.access.request(&actor, http.body.as_bytes(), most) {
             Ok(r) => r,
             Err(reply) => return json!({"reply":reply}),
         };

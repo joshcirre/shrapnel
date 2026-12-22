@@ -787,6 +787,29 @@ page "Notes":
     assert_eq!(ask(&mut db, 0, 600, 409)["code"], "recording_long");
 }
 
+#[test]
+fn a_download_reads_what_it_gives_and_only_for_who_may_have_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.sqlite");
+    let mut db = open(&path);
+    add(&mut db, "main", 0, 2010);
+    let digest = send(&mut db, json!({"op":"verify"}), 200)["digest"].clone();
+    let body =
+        |after: usize| json!({"op":"recording","after":after,"through":2010,"digest":digest});
+    // Nobody can read this one, so whoever tries hears of it.
+    let query = "UPDATE turns SET event=json_set(event,'$.seq','gone') WHERE seq=100";
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute(query, []).unwrap();
+    assert_eq!(send(&mut db, body(0), 403)["code"], "export_disabled");
+    let first = download(&mut db, body(100), 200);
+    assert_eq!(first["steps"].as_array().unwrap().len(), 128);
+    // Long ones fill a part sooner, and then the rest can wait.
+    let long = "UPDATE turns SET event=json_set(event,'$.request.id',?1) WHERE seq<4";
+    other.execute(long, ["x".repeat(100_000)]).unwrap();
+    let part = download(&mut db, body(0), 200);
+    assert_eq!(part["steps"].as_array().unwrap().len(), 1);
+}
+
 /// As somebody whom the host lets take a copy.
 fn download(db: &mut Database, body: Value, expected: u16) -> Value {
     let mut input = parse_request(&serde_json::to_vec(&body).unwrap()).unwrap();

@@ -2,7 +2,9 @@
 //! is a list of decisions. Never accept saved rows, scores or rendered HTML.
 use crate::{
     language::{Kind, Names, Program},
-    runtime::{Choice, Clock, Decision, Field, Listed, Projection, Row, State, saying},
+    runtime::{
+        Choice, Clock, Decision, Drawing, Field, Files, Listed, Projection, Row, State, saying,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,7 @@ pub mod realtime;
 const FORMAT: u32 = 1;
 pub const MAX_STEPS: usize = 128;
 pub const MAX_RUN_BYTES: usize = 256 * 1024;
+pub const TOO_LARGE: &str = "A run holds up to 256 KB, and this is more.";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +132,9 @@ impl Projection {
                         let after = if money { "" } else { &format!(" {unit}") };
                         format!("{text} · {from}–{to} / {of}{after}")
                     }
+                    Some("save") => {
+                        format!("{text} · {}", part["file"].as_str().unwrap_or_default())
+                    }
                     _ => text.to_owned(),
                 };
                 lines.push(line);
@@ -137,6 +143,14 @@ impl Projection {
         let mut evidence = vec![];
         collect(&self.elements, &mut evidence);
         evidence
+    }
+
+    /// The files that somebody can ask for, by their number.
+    pub(crate) fn saves(&self) -> Value {
+        let files = self.files.iter().enumerate();
+        let files =
+            files.map(|(at, file)| json!({"number":at + 1,"label":file.label,"file":file.name}));
+        files.collect()
     }
 }
 
@@ -162,6 +176,9 @@ impl Frame {
         }).collect();
         let mut brief = json!({"title":self.title,"evidence":evidence,"choices":choices,"history":self.history,
             "metrics":self.projection.metrics,"origins":self.origins,"run":self.run});
+        if !self.projection.files.is_empty() {
+            brief["files"] = self.projection.saves();
+        }
         if !self.projection.facts.is_empty() {
             brief["facts"] = json!(self.projection.facts);
         }
@@ -206,6 +223,9 @@ impl Program {
                         format!(
                             "Enter a date and a time for “{label}”, such as 2026-07-31T14:05:00."
                         )
+                    }
+                    _ if !field.file.is_empty() => {
+                        format!("Give the text of a file for “{label}”.")
                     }
                     _ => format!("Enter text for “{label}”."),
                 };
@@ -256,7 +276,7 @@ impl Player {
             .with_context(|| format!("Unknown example {name}"))?;
         let (choose, expected) = self.app.example_inputs(example, &self.seed)?;
         let mut step = None;
-        let frame = self
+        let (frame, _) = self
             .play_tracked(
                 Request {
                     choose,
@@ -297,7 +317,34 @@ impl Player {
     }
 
     pub fn play(&self, request: Request, channel: &str) -> Result<Frame> {
-        self.play_tracked(request, channel, &mut None)
+        Ok(self.play_tracked(request, channel, &mut None)?.0)
+    }
+
+    /// The same for a person, with what is in these files on the page.
+    fn with_files(&self, request: Request, files: Files) -> Result<Frame> {
+        let (mut frame, state) = self.play_tracked(request, "web", &mut None)?;
+        if !frame.projection.files.is_empty() {
+            let drawing = Drawing {
+                paint: files == Files::All,
+                files,
+                ..Drawing::default()
+            };
+            frame.projection = (self.app).project_target(&state, &self.grants, "web", drawing)?;
+        }
+        Ok(frame)
+    }
+
+    /// A page that nobody can ask for a file later, so it has all of them.
+    pub fn still(&self, request: Request) -> Result<Frame> {
+        self.with_files(request, Files::All)
+    }
+
+    /// What is in the file with this number.
+    pub fn file(&self, request: Request, number: usize) -> Result<Value> {
+        let page = self.with_files(request, Files::One(number))?.projection;
+        let file = page.files.into_iter().find(|file| file.text.is_some());
+        let file = file.with_context(|| format!("There is no file {number} on this page"))?;
+        Ok(json!({"file":file.name,"text":file.text}))
     }
 
     /// Why somebody who plays in a terminal misses what is on the page.
@@ -338,7 +385,7 @@ impl Player {
         request: Request,
         channel: &str,
         step: &mut Option<usize>,
-    ) -> Result<Frame> {
+    ) -> Result<(Frame, State)> {
         ensure!(
             matches!(channel, "cli" | "agent" | "web"),
             "Unknown channel"
@@ -388,10 +435,7 @@ impl Player {
             "A portable run can contain at most {MAX_STEPS} decisions"
         );
         if !run.steps.is_empty() {
-            ensure!(
-                serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
-                "Run too large"
-            );
+            ensure!(serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES, TOO_LARGE);
         }
 
         let mut state = self.seed.at(run.clock.clone());
@@ -474,10 +518,7 @@ impl Player {
                 .project_frame(&state, &self.grants, channel, i + 1 == count)?;
         }
         if !request.picks.is_empty() || run.steps.is_empty() {
-            ensure!(
-                serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES,
-                "Run too large"
-            );
+            ensure!(serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES, TOO_LARGE);
         }
         let mut origins = BTreeMap::new();
         for (name, revision) in &projection.revisions {
@@ -489,7 +530,7 @@ impl Player {
                 origins.insert(name.clone(), *revision as usize - 2);
             }
         }
-        Ok(Frame {
+        let frame = Frame {
             title: self.app.screen.as_ref().unwrap().title.clone(),
             origins,
             rows: vec![],
@@ -498,6 +539,7 @@ impl Player {
             history,
             said,
             projection,
-        })
+        };
+        Ok((frame, state))
     }
 }

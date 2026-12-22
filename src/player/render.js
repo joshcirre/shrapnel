@@ -36,7 +36,17 @@ function fill(box, texts, ...buttons) {
   for (const node of byId('notices').querySelectorAll('.words')) node.tabIndex = node.scrollHeight > node.clientHeight ? 0 : -1;
   makeRoom();
 }
-const cutTo = (most, text) => text.length > most ? text.slice(0,most - 1) + '…' : text;
+// Half of an amount or a day would say something else. Not every language has
+// spaces, so a letter ends a number too.
+const asWhole = /\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{L}*(?: \d{4}(?!\S?\d))?|[^\s\p{L}]*\d[^\s\p{L}]*/gu;
+function cutTo(most, text) {
+  if (text.length <= most) return text;
+  const end = most - 1;
+  // No day is longer than this, and to look through all of a long text takes long.
+  const half = [...text.slice(0,most + 20).matchAll(asWhole)].find(({0:part,index}) => index < end && index + part.length > end);
+  const before = half && text.slice(0,half.index).replace(/[\s,·:\p{Sc}]+$/u,'');
+  return (before || text.slice(0,end)) + '…';
+}
 function closeButton(close) {
   const node = plainButton('flat square',() => {
     close();
@@ -78,13 +88,13 @@ function showTold(next) {
   fill(box,told.map(({text}) => text).filter(Boolean),leads && plainButton('line',() => {
     showTold(others());
     leads.show();
-  },'Show'),closeButton(() => hush(true)));
+  },leads.label ?? 'Show'),closeButton(() => hush(true)));
   // Long enough to read it, and it waits while they do. It can also come up under
   // a mouse that rests.
   const letters = told.reduce((sum, one) => sum + (isBrief(one) ? one.text.length : 0),0);
   let left = Math.max(leads ? 15000 : 4000,4000 + 60 * letters);
   if (letters) ticking = setInterval(() => {
-    if (leads?.seen()) return showTold(others());
+    if (leads?.seen?.()) return showTold(others());
     const over = matchMedia('(hover:hover)').matches && box.matches(':hover') && place?.came > appeared;
     if (document.hidden || dialog.open && !dialog.contains(box) || over || box.matches(':focus-within')) return;
     left -= 500;
@@ -271,7 +281,9 @@ function renderForm(item, index, page) {
     const input = control(field, editing ? previous.args[field.name] : field.default, page.lists);
     input.id = id;
     input.dataset.field = field.name;
-    input.dataset.initial = input.value;
+    // A whole file is too much for an attribute.
+    if (field.file) input.initial = input.value;
+    input.dataset.initial = field.file ? '' : input.value;
     input.dataset.key = JSON.stringify([form.dataset.form, field.name]);
     input.autocomplete = 'off';
     input.required = !field.optional;
@@ -283,12 +295,13 @@ function renderForm(item, index, page) {
     input.setAttribute('aria-describedby', (maybe ? maybe.id + ' ' : '') + problem.id);
     input.addEventListener('input', () => {
       delete form.dataset.saved;
-      input.removeAttribute('aria-invalid');
+      handleOf(input).removeAttribute('aria-invalid');
       problem.textContent = '';
       error.textContent = '';
     });
     inputs.set(field.name, {field, input, problem});
-    form.append(el('div', 'entry-field', maybe ? el('div', 'entry-label', label, maybe) : label, input, problem));
+    form.append(el('div', 'entry-field', maybe ? el('div', 'entry-label', label, maybe) : label, input,
+      field.file && fileBox(field, input, label), problem));
   }
   const submit = el('button', solid(item.tone), item.label, icon('arrow'));
   submit.type = 'submit';
@@ -300,12 +313,12 @@ function renderForm(item, index, page) {
 
   function fail(target, message) {
     target.problem.textContent = message;
-    target.input.setAttribute('aria-invalid', 'true');
+    handleOf(target.input).setAttribute('aria-invalid', 'true');
   }
   // Going to a field reads out what is wrong with it. Staying there doesn't.
   function lead({input, problem}) {
-    if (input === document.activeElement) announce(problem.textContent);
-    input.focus();
+    if (handleOf(input) === document.activeElement) announce(problem.textContent);
+    handleOf(input).focus();
   }
   // Says everything that is missing at once, and starts with the first.
   function read() {
@@ -313,7 +326,7 @@ function renderForm(item, index, page) {
     const wrong = [];
     for (const [name, target] of inputs) {
       target.problem.textContent = '';
-      target.input.removeAttribute('aria-invalid');
+      handleOf(target.input).removeAttribute('aria-invalid');
       try {
         values[name] = readField(target.field, target.input);
         // Show how a number was read, also if Enter sent it.
@@ -358,6 +371,12 @@ function renderForm(item, index, page) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     const previewOnly = !!preview && event.submitter === preview;
+    // The field still has what was there before. What waits for its turn can go.
+    const slow = !('agreed' in form.dataset) && [...inputs.values()].find(({input}) => chosen.has(input.dataset.key));
+    if (slow) {
+      fail(slow, '“' + chosen.get(slow.input.dataset.key).name + '” is still being read. Press again in a moment.');
+      return lead(slow);
+    }
     const asks = item.confirm && item.confirm !== form.dataset.agreed && !previewOnly;
     if (page.readOnly || page.later?.(form.dataset.form, {sending,asks,read})) return;
     const open = form.querySelector('.ask .line');
@@ -369,6 +388,15 @@ function renderForm(item, index, page) {
   form.addEventListener('pointerdown', () => { delete form.dataset.saved; });
   form.addEventListener('keydown', event => {
     if (event.key === 'Tab') delete form.dataset.saved;
+    // One Enter or space too many, right after they sent it, would open the panel for
+    // a file. A space does that when it comes up.
+    if (['Enter',' '].includes(event.key) && event.target.matches('.choose')) {
+      if (form.dataset.saved === 'slip' && performance.now() - stirred < 1000) {
+        event.preventDefault();
+        space = undefined;
+      }
+      delete form.dataset.saved;
+    }
     // The Enter that picks a word while composing is not for the form.
     if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || !event.target.matches('[data-field]')) return;
     const text = event.target.matches('textarea');
@@ -692,12 +720,13 @@ document.addEventListener('keyup', event => {
 const formNamed = key => [...onPage('.entry')].find(form => form.dataset.form === key);
 const isShown = node => !node.closest('[hidden],details:not([open]) > :not(summary)');
 const inView = node => {
-  const {top, bottom} = node.getBoundingClientRect();
-  return isShown(node) && bottom > 0 && top < floor() - 24;
+  const {top, bottom} = handleOf(node).getBoundingClientRect();
+  return isShown(handleOf(node)) && bottom > 0 && top < floor() - 24;
 };
 // What they typed in another form stays there. They only have to hear that if the
 // new page took it out of their sight.
-const written = input => input.value !== input.dataset.initial && input.value.trim() !== '';
+const beganWith = input => input.initial ?? input.dataset.initial;
+const written = input => input.value !== beganWith(input) && input.value.trim() !== '';
 const textInSight = () => [...onPage('[data-key]')].filter(input => written(input) && inView(input)).map(({dataset}) => dataset.key);
 function stillThere(keys) {
   const here = key => [...onPage('[data-key]')].find(input => input.dataset.key === key && written(input));
@@ -713,7 +742,7 @@ function leadTo(text, find) {
     text,
     seen:() => !find() || inView(find()),
     show() {
-      const input = find();
+      const found = find(), input = found && handleOf(found);
       if (!input || !uncover(input)) return;
       input.scrollIntoView({block:'center'});
       input.focus({preventScroll:true});
@@ -802,10 +831,10 @@ const isMissing = input => input.required && !input.value.trim();
 // Puts the cursor in a form, where it waits for them. One Enter that comes right
 // after is a slip, unless a click brought them there.
 function enter(form, slip = true, stay = false) {
-  const [input] = fieldsIn(form);
+  const [first] = fieldsIn(form), input = handleOf(first);
   form.dataset.saved = slip ? 'slip' : '';
   input.focus({preventScroll:true});
-  if (input.matches('input,textarea') && !written(input)) input.select();
+  if (input.matches('input,textarea') && !written(first)) input.select();
   if (!stay && !inView(input)) input.scrollIntoView({block:'center'});
   stir();
   return true;
@@ -862,7 +891,7 @@ function smallParts(elements, plain) {
   return small;
 }
 const isTool = (part, page) => part.kind === 'details' || page.small.has(part) && part.kind === 'button' ||
-  part.kind === 'copy' || part.kind === 'row' && part.children.length > 0 && part.children.every(({kind}) => kind === 'button' || kind === 'copy');
+  isHandout(part) || part.kind === 'row' && part.children.length > 0 && part.children.every(one => one.kind === 'button' || isHandout(one));
 // A few short facts read well next to each other. Amounts that add up don't.
 const isShort = facts => facts.length < 5 && facts.every(({text}) => text.length < 17);
 // What follows each other and fits shares a line: what you can do with a thing,
@@ -910,11 +939,12 @@ function renderPart(part, page, trail) {
   if (kind === 'search') return renderSearch(part, page, trail);
   if (kind === 'print') return renderPrint(part, page, trail);
   if (kind === 'copy') return renderCopy(part);
+  if (kind === 'save') return renderSave(part, page);
   if (children) {
     const section = el('div', css);
     const listed = page.small.has(part), row = kind === 'row';
     if (listed) section.classList.add('listed');
-    else if (children.some(child => isControl(child) || row && child.kind === 'copy')) section.classList.add(row ? 'with-buttons' : 'interactive');
+    else if (children.some(child => isControl(child) || row && isHandout(child))) section.classList.add(row ? 'with-buttons' : 'interactive');
     const here = firstWords(children);
     const inner = here ? [...trail, here] : trail;
     section.append(...(['stack','panel','notice'].includes(kind) ? gather(children, page, inner, listed) :
@@ -989,7 +1019,7 @@ function sourcePanel(source, tabs, initial, agent) {
     } else {
       const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
       for (const line of slice) {
-        const pieces = line.split(/(\/\/.*$|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"|<-|->|\b(?:app|pub|spark|draft|fuse|signal|wire|page|drill|workflow|await|fails|fail|layer|model|read|approval|import|if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear|var|where|by|desc|limit|to|delete|tabs|tab|details|search|print|copy|confirm|optional|decimals|unit|lines|from|show|today|now|undo|redo|random|none|say|break|continue)\b)/g);
+        const pieces = line.split(/(\/\/.*$|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"|<-|->|\b(?:app|pub|spark|draft|fuse|signal|wire|page|drill|workflow|await|fails|fail|layer|model|read|approval|import|if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear|var|where|by|desc|limit|to|delete|tabs|tab|details|search|print|copy|save|as|with|confirm|optional|decimals|unit|lines|file|from|show|today|now|undo|redo|random|none|say|break|continue)\b)/g);
         pieces.forEach((part,i) => {
           if (i % 2 === 0) code.append(part);
           else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));

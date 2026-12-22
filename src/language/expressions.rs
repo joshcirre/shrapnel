@@ -403,8 +403,10 @@ impl<'source> Parser<'source> {
     }
     fn expression(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
         let start = self.pos;
+        let around = std::mem::take(&mut self.tall);
         let first = self.atom(cx)?;
         let (mut left, mut kind) = self.item(cx, first)?;
+        let mut tall = self.tall;
         self.chained(start)?;
         // A flat chain also constructs a nested tree on its left side.
         let mut operators = 0;
@@ -430,10 +432,16 @@ impl<'source> Parser<'source> {
                 self.source_kind != SourceKind::Candidate || operators <= MAX_NESTING,
                 "Operator chain exceeds {MAX_NESTING} operators. Use a local binding."
             );
+            ensure!(
+                tall < TALLEST,
+                "This value has more than {TALLEST} parts. Give the first ones a name with `let`, or go through a list with `for`."
+            );
             let sign = self.pos;
             let op = self.take()?;
+            self.tall = 0;
             if strength == OTHERWISE {
                 (left, kind) = self.otherwise(cx, (left, kind), sign)?;
+                tall = tall.max(self.tall) + 1;
                 continue;
             }
             // `and` only goes on when the left side was true, and `or` when it
@@ -443,6 +451,7 @@ impl<'source> Parser<'source> {
                 .flatten();
             let second = self.pos;
             let (right, other) = self.infer(known.as_ref().unwrap_or(cx), strength + 1)?;
+            tall = tall.max(self.tall) + 1;
             if strength != 3 {
                 for (side, kind, at) in [(&left, &kind, start), (&right, &other, second)] {
                     if kind.optional() {
@@ -491,6 +500,7 @@ impl<'source> Parser<'source> {
             self.pos = end;
             kind = Kind::Bool;
         }
+        self.tall = around.max(tall + 1);
         Ok((left, kind))
     }
 
@@ -506,6 +516,9 @@ impl<'source> Parser<'source> {
             self.pos = sign;
             bail!(match kind {
                 Kind::Nothing => "This is always none. Write only what comes after `??`.",
+                _ if matches!(left, Expr::Item(..)) => {
+                    "An item that isn't there stops the action. Check first, as in `len(cells) > 3` before `cells[3]`."
+                }
                 _ => "The left side is always there, so leave out `??` and what comes after it.",
             });
         }
@@ -574,6 +587,10 @@ impl<'source> Parser<'source> {
             const PART: &str = "Write `slice(list, 0, 3)` for a part of a list";
             let ends = |word: &Token| word.1 == ":";
             ensure!(!self.words[self.pos..].iter().take(2).any(ends), PART);
+            ensure!(
+                !self.peek().starts_with('"'),
+                "An item has a number and no name, as in `cells[0]` for the first one."
+            );
             let at = self.expr(cx, &Kind::Int)?;
             ensure!(self.peek() != ":", PART);
             ensure!(

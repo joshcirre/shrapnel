@@ -2084,7 +2084,7 @@ for (const [name,engine] of engines) {
     }
     await ask.getByRole('button',{name:'Count on'}).click();
     await page.locator('.step').getByText('Step 03',{exact:true}).waitFor();
-    assert.equal((await send(url,'Demo lead',{op:'view',room:'main'})).body.history.at(-1).filled,'10');
+    assert.equal((await send(url,'Demo lead',{op:'view',room:'main'})).body.history.at(-1).filled,'How many: 10');
     assert.equal(await ask.count(),0);
   });
 

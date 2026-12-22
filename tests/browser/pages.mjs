@@ -2,7 +2,7 @@
 // details, search and the clock. Runs against the real server.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -107,7 +107,7 @@ test('amounts and dates are read exactly or refused',async () => {
   })) {
     assert.ok(Object.is(readAmount(text,2),cents),text);
   }
-  for (const text of ['12,345,6','1234,567','12,50.00','1.234','12.345','-1.234','1.23,50','1,234,50','1234.567,50','1,2,3']) {
+  for (const text of ['12,345,6','1234,567','12,50.00','1.234','12.345','-1.234','0,005','-012,345','1.23,50','1,234,50','1234.567,50','1,2,3']) {
     assert.throws(() => readAmount(text,2),/^Error: It isn’t clear which amount this is\. Write it as 1234\.50 or 1,234\.50\.$/,text);
   }
   for (const text of ['12.','.','-','€12','12 50','1 23','1 234 56','1234 567','1 234.','1e3','twelve','1.2.3','0x10','12,',',']) {
@@ -382,6 +382,7 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
 
   test(name + ' · what they type right after Enter goes to the next question, at any pace',{timeout:60000},async t => {
     const words = ['one','two','three','four','five','six'];
+    const told = ['um','dois','três','quatro','cinco','seis'].map((front,at) => 'What is ' + front + '? ' + words[at]);
     for (const [gap,slow] of [[0,0],[40,0],[0,300],[40,300]]) {
       const {url} = await start(t,{app:round});
       const page = await open(t,engine,url);
@@ -398,7 +399,7 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       }
       await page.getByRole('heading',{name:'sete'}).waitFor();
       const {at,history} = await view(url);
-      assert.deepEqual([at,history.map(({filled}) => filled)],[6,words],gap + ' ' + slow);
+      assert.deepEqual([at,history.map(({filled}) => filled)],[6,told],gap + ' ' + slow);
       const field = page.getByLabel('What is sete?');
       assert.equal(await field.inputValue(),'se');
       assert.equal((await page.locator('#notices').innerText()).trim(),'');
@@ -407,7 +408,7 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       assert.equal(await field.inputValue(),'seven');
       await page.keyboard.press('Enter');
       await page.getByRole('heading',{name:'oito'}).waitFor();
-      assert.equal((await view(url)).history.at(-1).filled,'seven');
+      assert.equal((await view(url)).history.at(-1).filled,'What is sete? seven');
     }
   });
 
@@ -483,7 +484,7 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     await heading('doze');
     await isGone('What is dez? efgh','');
     const {at,history} = await view(url);
-    assert.deepEqual([at,...history.slice(-2).map(({filled}) => filled)],[11,'ten','the sea']);
+    assert.deepEqual([at,...history.slice(-2).map(({filled}) => filled)],[11,'What is dez? ten','Tell something about it: the sea']);
   });
 
   test(name + ' · tabs, details and a search stay as they were when the page changes',{timeout:60000},async t => {
@@ -850,6 +851,7 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     await page.setViewportSize({width:1100,height:3000});
     await book('Jo',3);
     assert.equal(await words(),'Jo has a room.');
+    assert.deepEqual(await page.locator('#history .note').allTextContents(),['Jo has a room.','Ida has a room.']);
   });
 
   test(name + ' · what they typed is mentioned when the page took it out of sight, and only then',{timeout:60000},async t => {
@@ -999,6 +1001,47 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     }
   });
 
+  test(name + ' · a page that is full says so, and not to do less at once',async t => {
+    const folder = await mkdtemp(join(tmpdir(),'shrapnel-full-'));
+    t.after(() => rm(folder,{recursive:true,force:true}));
+    const app = join(folder,'full.shr');
+    await writeFile(app,`app Full
+
+table rows { id: Int, name: Text }
+
+pub(web) spark add(name: Text):
+    needs rows.write
+    rows.insert(name: name)
+
+page "Full":
+    needs rows.read
+    title "Full"
+    form "Add it" -> add:
+        field name "Name"
+    metric "Rows" rows.count()
+    // One row is no work, and two are too much.
+    for n in 1 to (rows.count() - 1) * 9007199254740991:
+        if n == 0:
+            text "Never"
+`);
+    const {url} = await start(t,{app});
+    const page = await open(t,engine,url);
+    const add = async () => {
+      await page.getByLabel('Name').fill('One more');
+      await form(page,'Add it').getByRole('button',{name:'Add it'}).click();
+    };
+    await add();
+    await said(metric(page,'Rows'),'1');
+    await add();
+    await page.getByText('There is no room for that on the page, so nothing was changed. Delete something that you don’t need any more, or add less.').waitFor();
+    // Nothing they typed is gone, so a reload would ask. Look from another window.
+    assert.equal(await page.getByLabel('Name').inputValue(),'One more');
+    const later = await open(t,engine,url);
+    const line = later.locator('#history li',{hasText:'Didn’t work · Add it'});
+    await line.waitFor();
+    assert.equal(await line.locator('.note').textContent(),'There was no room for that on the page.');
+  });
+
   test(name + ' · a search finds a number and a name however they are written',async t => {
     const {url} = await start(t,{app:guests});
     const page = await open(t,engine,url);
@@ -1025,6 +1068,11 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     for (const [typed,left] of [
       ['0294122509','Ivo | Jan'],['0294 122 509','Ivo | Jan'],['(0294) 122 509','Ivo | Jan'],['(0294)122509','Ivo | Jan'],['(0294)-122509','Ivo | Jan'],['0294/(122)509','Ivo | Jan'],['(0294122509)','Ivo | Jan'],
       ['ivo (0294) 122509','Ivo'],['0622334455','Kim'],['+31 (0)6 22334455','Kim'],
+      // Each part has too few digits to be a number by itself.
+      ['0294-12 25 09','Ivo | Jan'],['02-94 12 25 09','Ivo | Jan'],['0294 12.25 09','Ivo | Jan'],['02/94.12-25 (09)','Ivo | Jan'],['029 412 2509','Ivo | Jan'],
+      ['jan 02-94 12 25 09','Jan'],['+31 (0)6-22 33 44 55','Kim'],['06-22 33 44 55','Kim'],['06-22 33 44 56',''],
+      // Digits with a space between them can be two things.
+      ['12 2027-01-30','Lou'],['9 2031','Mia'],
       // A day is still no part of a number, and four digits aren't one.
       ['20270130',''],['1220270130',''],['2027-01-30','Lou'],['(2027-01-30)','Lou'],['(2031)','Mia'],['(2031) 9','Mia'],['(2027)','']
     ]) {
@@ -1223,6 +1271,8 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       if (last) {
         Object.assign(last,{kind:'upgraded',label:'The app was updated to version 3',detail:undefined,when:'2026-12-19T08:05:00'});
         body.refused = [{at:last.at - 1,actor:last.actor,kind:'choose',label:'Copy',reason:'Not a third one.',when:'2025-12-31T17:30:12'}];
+        // An update used to say noon, whenever it was.
+        Object.assign(body.history[0],{kind:'upgraded',label:'The app was updated to version 2',detail:undefined,filled:undefined,when:'2026-12-18T12:00:00'});
       }
       await route.fulfill({response,json:body});
     });
@@ -1236,13 +1286,52 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       ['Paid today','a table · ' + who + ' · 18 December, 09:00'],
       ['Paid today','a chair · ' + who + ' · 18 December, 09:00']
     ]);
-    assert.deepEqual(all.at(-1),['The start','Before the first change']);
+    assert.deepEqual(all.slice(-2),[['The app was updated to version 2',who + ' · 18 December'],['The start','Before the first change']]);
     assert.doesNotMatch(await page.locator('body').innerText(),/checkpoint/i);
     await page.setViewportSize({width:420,height:800});
     const times = page.locator('#history time');
     assert.deepEqual(await times.evaluateAll(nodes => nodes.map(node => node.getClientRects().length)),Array(await times.count()).fill(1));
     await fits(page);
     if (name === 'chromium') await audit(page);
+  });
+
+  test(name + ' · what can be done again is said in the words of the page',{timeout:60000},async t => {
+    const {url} = await start(t,{app:loans,now:today});
+    await choose(url,'befriend',{name:'José'});
+    const lent = more => ({item:'Drill',kind:'Tool',friend:1,since:'2026-12-01',due:null,note:null,value:0,...more});
+    // The same answer as after an update.
+    const offers = [lent(),lent({item:'A drill with a very long cable',due:'2027-01-05'}),
+      lent({item:'My drill with cable',value:123456789})];
+    const prepare = page => page.route('**/api',async route => {
+      const response = await route.fetch(), body = await response.json();
+      const lend = body.choices?.find(({action}) => action === 'lend');
+      if (lend) body.unfinished = offers.map((fields,at) => ({number:at + 1,label:'Lend it',choice:lend.number,fields,fault:true}));
+      await route.fulfill({response,json:body});
+    });
+    const page = await open(t,engine,url,{prepare});
+    const line = page.locator('#unfinished');
+    assert.equal(await line.locator('p').textContent(),'“Lend it · Drill, Tool, José, 1 December, 0.00” and 2 more didn’t work earlier. Now they do.');
+    await line.getByRole('button',{name:'Show'}).click();
+    // A day and an amount are there as a whole, or not at all.
+    assert.deepEqual(await page.locator('.offer strong').allTextContents(),[
+      '“Lend it · Drill, Tool, José, 1 December, 0.00”',
+      '“Lend it · A drill with a very long cable, Tool, José…”',
+      '“Lend it · My drill with cable, Tool, José, 1 December…”'
+    ]);
+    const all = await page.locator('.offer p:nth-of-type(2)').allTextContents();
+    assert.deepEqual(all.slice(0,2),[
+      'What: Drill, Kind: Tool, Who: José, Since: 1 December, Due back: Left empty, Note: Left empty, Worth: 0.00',
+      'What: A drill with a very long cable, Kind: Tool, Who: José, Since: 1 December, Due back: 5 January 2027, Note: Left empty, Worth: 0.00'
+    ]);
+    assert.ok(all[2].endsWith('Worth: 1,234,567.89'),all[2]);
+    // Not every language has spaces, and a long text takes no longer.
+    const meeting = 'あしたの会議は午後3時に始まりますので、'.repeat(4);
+    offers.splice(0,3,lent({item:meeting}),lent({item:'x'.repeat(150000)}),lent({item:'Two seats for Jo on the last tram of 30 June 40512'}));
+    await page.reload();
+    await line.getByRole('button',{name:'Show'}).click();
+    assert.deepEqual(await page.locator('.offer strong').allTextContents(),[
+      '“Lend it · ' + meeting.slice(0,49) + '…”','“Lend it · ' + 'x'.repeat(49) + '…”','“Lend it · Two seats for Jo on the last tram of 30 June…”'
+    ]);
   });
 
   test(name + ' · a double click decides once',{timeout:60000},async t => {

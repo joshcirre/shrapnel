@@ -439,6 +439,65 @@ fn after_an_update_people_can_finish_what_failed() {
 }
 
 #[test]
+fn a_package_with_other_comments_is_no_update() {
+    let mut session = nobody_home();
+    session.fails("Split Corner Café 7", json!({}));
+    let before = session.view();
+    assert_eq!(before["undo"]["label"], "Tomás is away");
+    let line = |report: &Value| {
+        let place = report["place"][0].clone();
+        let source = report["image"]["source"].as_str().unwrap().to_owned();
+        let line = place["line"].as_u64().unwrap();
+        let code = source.lines().nth(line as usize - 1).unwrap().trim();
+        assert_eq!(place["code"], code);
+        line
+    };
+    let first = line(&session.report(1));
+    let noted = image(&format!("// What we owe\n// each other.\n\n{TAB}"), EMPTY);
+    let old = image(TAB, EMPTY);
+    for (released, image, more) in [(2, &noted, 3), (3, &old, 0), (4, &noted, 3)] {
+        let moved = Database::bring_up(&session.path, image, &Plan::default(), released, None);
+        assert!(matches!(moved.unwrap(), Moved::Same));
+        session.reopen();
+        assert_eq!(session.view(), before);
+        // An error is on the line of the package that they have.
+        let report = session.report(1);
+        assert_eq!(line(&report), first + more);
+        assert_eq!(report["image"]["source"], image.source);
+        assert_eq!(read(&report).repeat().unwrap()["result"], "fails");
+        let failure = Database::failure(&session.path, 1).unwrap();
+        assert_eq!(failure["place"], report["place"]);
+        let versions = Database::versions(&session.path).unwrap();
+        assert!(versions == [image.clone()]);
+    }
+    let fixed = image(&edit(&noted.source, SHARE, FIXED), EMPTY);
+    let moved = Database::bring_up(&session.path, &fixed, &Plan::default(), 5, None).unwrap();
+    assert!(matches!(moved, Moved::Updated));
+    let versions = Database::versions(&session.path).unwrap();
+    assert!(versions == [noted.clone(), fixed.clone()]);
+    session.reopen();
+    assert_eq!(
+        session.view()["unfinished"][0]["label"],
+        "Split Corner Café 7"
+    );
+    assert_eq!(line(&session.report(1)), first + 3);
+    // The same after an update.
+    let last = image(&format!("// Fixed.\n{}", fixed.source), EMPTY);
+    let moved = Database::bring_up(&session.path, &last, &Plan::default(), 6, None).unwrap();
+    assert!(matches!(moved, Moved::Same));
+    let versions = Database::versions(&session.path).unwrap();
+    assert!(versions == [noted.clone(), last]);
+    session.reopen();
+    assert_eq!(session.view()["unfinished"].as_array().unwrap().len(), 1);
+    Database::verify(&session.path).unwrap();
+    // Both files are the first version.
+    for image in [old, noted] {
+        let back = Database::upgrade(&session.path, image, Plan::default(), "Ana", None);
+        assert_eq!(back.unwrap()["returns_to"], 1);
+    }
+}
+
+#[test]
 fn an_update_that_does_not_fit_is_not_applied() {
     let mut session = nobody_home();
     let shown = session.view()["elements"].clone();
@@ -1666,6 +1725,37 @@ fn an_offer_says_what_somebody_entered_since() {
     assert!(session.view().get("unfinished").is_none());
 }
 
+/// They did it again in other words, and then something else in the same way.
+#[test]
+fn an_offer_asks_about_what_has_most_in_common_with_it() {
+    let source = edit(
+        TILL,
+        "what: Text, people: Int",
+        "what: Text, dollars: Int, people: Int",
+    );
+    let source = edit(&source, "100 / people", "dollars / people");
+    let source = source + "        field dollars \"Dollars\"\n";
+    let fixed = image(&edit(&source, "/ people", "/ max(people, 1)"), "{}");
+    let sold = |what, dollars, people| json!({"what":what,"dollars":dollars,"people":people});
+    let dir = tempfile::tempdir().unwrap();
+    let (app, file) = (dir.path().join("till.shr"), dir.path().join("till.sqlite"));
+    std::fs::write(&app, source).unwrap();
+    let now = "2026-03-01T09:00:00";
+    Desk::new(&file, &app, now).refuses("Sell", sold("Rent", 900, 0), "Division by zero");
+    Database::bring_up(&file, &fixed, &Plan::default(), 2, None).unwrap();
+    let mut desk = Desk::again(&file, now);
+    let since = |desk: &mut Desk| desk.view()["unfinished"][0]["since"].clone();
+    desk.does("Sell", sold("Rent May", 900, 4));
+    desk.does("Sell", sold("Tea", 5, 2));
+    assert_eq!(since(&mut desk), sold("Rent May", 900, 4));
+    // Of two that have as much of it, the last one.
+    desk.does("Sell", sold("Rent June", 900, 4));
+    assert_eq!(since(&mut desk), sold("Rent June", 900, 4));
+    drop(desk);
+    let mut desk = Desk::again(&file, now);
+    assert_eq!(since(&mut desk), sold("Rent June", 900, 4));
+}
+
 const TILL: &str = r#"app Till
 
 table sales { id: Int, what: Text, on: Date, each: Int }
@@ -1981,6 +2071,20 @@ fn a_fix_that_goes_by_the_number_length_or_order_of_text_says_so() {
         (
             points("    let on = read_date(name) ?? date(2026, 1, 1)\n    return 100 / day(on)\n"),
             json!(["date"]),
+        ),
+        (
+            points(
+                "    let on = read_date(name, \"D-M-YYYY\") ?? date(2026, 1, 1)\n    return 100 / day(on)\n",
+            ),
+            json!(["date"]),
+        ),
+        (
+            points("    return 100 / (read_decimal(name, 2) ?? 100)\n"),
+            json!(["number"]),
+        ),
+        (
+            points("    return 100 / len(read_csv(name))\n"),
+            json!(["cells"]),
         ),
         (
             points("    return 100 / len(trim(name))\n"),
@@ -2363,6 +2467,206 @@ fn no_text_that_somebody_typed_is_in_a_report() {
         json!(full)["error"],
         "There is no day 1 in month 13 of the year 1987"
     );
+}
+
+/// Reads a file from a bank by itself, line by line.
+const MONEY: &str = r#"app Money
+
+table payments { id: Int, day: Date?, name: Text, account: Text, cents: Int, share: Int }
+
+fn read_cents(text: Text) -> Int:
+    let parts = split(replace(text, ".", ""), ",")
+    return (number(parts[0]) ?? 0) * 100 + (number(parts[1]) ?? 0)
+
+pub(web) spark add_file(content: Text):
+    needs payments.write
+    for line in split(content, "\n"):
+        let cells = split(line, ";")
+        if lower(cells[0]) == "day" or line == "":
+            continue
+        let parts = split(cells[0], "-")
+        let cents = read_cents(cells[3])
+        let known = payments.count(name: cells[1], account: cells[2])
+        payments.insert(day: read_date("{parts[2]}-{parts[1]}-{parts[0]}"), name: cells[1], account: cells[2], cents: cents, share: 100000 * known / cents)
+
+page "Money":
+    needs payments.read
+    metric "Payments" payments.count()
+    form "Add the payments" -> add_file { field content "The file from your bank" }
+"#;
+
+#[test]
+fn a_file_that_cannot_be_read_gives_a_report_that_runs() {
+    let head = "Day;Name;Account;Amount;Note\r\n";
+    let file = |lines: &str| json!({"content":format!("{head}{lines}")});
+    let mut session = Session::new(image(MONEY, "{}"));
+    session.choose(
+        "add_file",
+        file("30-06-2026;Quokka Bakery;4155550123;-1.012,50;rent for Zebra\r\n"),
+    );
+    // It only divides by zero for somebody who was there before.
+    let second = "01-07-2026;Wombat; NL91ABNA0417164300;0,00;\r\n\
+        31-07-2026;Quokka Bakery;4155550123;0,00;Zebra, again\r\n";
+    let error = session.fails(
+        "add_file",
+        file(&second.replace(
+            "Wombat; NL91ABNA0417164300;0,00",
+            "Wombat; NL91ABNA0417164300;3,00",
+        )),
+    );
+    assert_eq!(error["error"], "Division by zero");
+    let report = session.report(1);
+    let sent = report.to_string();
+    for word in [
+        "Quokka",
+        "Zebra",
+        "Wombat",
+        "Bakery",
+        "4155550123",
+        "NL91",
+        "Account",
+        "rent",
+    ] {
+        let sent = sent.replace(&json!(MONEY).to_string(), "");
+        assert!(!sent.contains(word), "{word} in {sent}");
+    }
+    let row = &report["rows"]["payments"][0];
+    let account = row["account"].as_str().unwrap();
+    assert!(
+        account.len() == 10 && account.parse::<u64>().is_ok(),
+        "{account}"
+    );
+    assert_eq!(
+        report["attempt"]["args"]["content"],
+        format!(
+            "Day;text 1;text 2;text 3;text 4\r\n\
+            01-07-2026;text 5; text 6;3,00;\r\n\
+            31-07-2026;text 7;{account};0,00;text 8, text 8\r\n"
+        )
+    );
+    assert_eq!(row["name"], "text 7");
+    // The step before it had the same people in it.
+    let before = report["before"][0]["args"]["content"].as_str().unwrap();
+    let line = format!("30-06-2026;text 7;{account};-1.012,50;");
+    assert!(before.contains(&line), "{before}");
+    assert_eq!(report["needs_text"], Value::Null);
+    let report = read(&report);
+    assert_eq!(report.repeat().unwrap()["error"], "Division by zero");
+    let fixed = edit(MONEY, "100000 * known / cents", "0");
+    let now = report.with(&image(&fixed, "{}"), &Plan::default()).unwrap();
+    assert_eq!(now["result"], "works", "{now}");
+    let days = now["changes"].as_array().unwrap().iter();
+    let days: Vec<_> = days
+        .filter(|it| it["column"] == "day")
+        .map(|it| &it["new"])
+        .collect();
+    assert_eq!(days, [&json!("2026-07-01"), &json!("2026-07-31")], "{now}");
+
+    // What only goes wrong with the real names says so.
+    let by_name = edit(MONEY, "/ cents)", "/ (len(cells[1]) - 13))");
+    let mut session = Session::new(image(&by_name, "{}"));
+    session.fails("add_file", file(second));
+    let report = session.report(1);
+    assert_eq!(report["needs_text"], json!(["add_file.content"]));
+    assert!(!report.to_string().contains("Wombat"), "{report}");
+    assert!(
+        read(&report)
+            .repeat()
+            .unwrap_err()
+            .to_string()
+            .contains("add_file.content")
+    );
+    let full = Database::report(&session.path, 1, true).unwrap();
+    assert_eq!(
+        full.attempt.as_ref().unwrap().args["content"],
+        format!("{head}{second}")
+    );
+    assert_eq!(full.repeat().unwrap()["result"], "fails");
+}
+
+const CONTACTS: &str = r#"app Contacts
+
+table contacts { id: Int, name: Text, host: Text }
+
+fn names() -> Vec<Text>:
+    needs contacts.read
+    var names: Vec<Text> = []
+    for contact in contacts by name:
+        names += [contact.name]
+    return names
+
+pub(web) spark add_file(content: Text):
+    needs contacts.write
+    for line in split(content, "\n"):
+        let cells = split(line, ";")
+        contacts.insert(name: cells[0], host: split(cells[1], "@")[1])
+
+page "Contacts":
+    needs contacts.read
+    for name in names():
+        text "{100 / (100 - contacts.count(name: name))}"
+    form "Add the contacts" -> add_file { field content "Your contacts" }
+"#;
+
+/// Otherwise the right repair doesn't help the report.
+#[test]
+fn a_file_fails_again_at_the_same_line_or_not_at_all() {
+    let good = "Quokka;ann@example.com\nWombat;bo@example.com\nZebra;";
+    // The stand-in of the first address has no @ in it either.
+    let mut session = Session::new(image(CONTACTS, "{}"));
+    session.fails("add_file", json!({"content":format!("{good}\n")}));
+    let report = session.report(1);
+    assert_eq!(
+        report["needs_text"],
+        json!(["add_file.content"]),
+        "{report}"
+    );
+
+    // This is the third line both times.
+    let whole = edit(
+        CONTACTS,
+        "split(cells[1], \"@\")[1]",
+        "split(\"at @\", \"@\")[len(cells) - 1]",
+    );
+    let mut session = Session::new(image(&whole, "{}"));
+    session.fails("add_file", json!({"content":format!("{good};;\n")}));
+    let report = session.report(1);
+    assert_eq!(report["needs_text"], Value::Null, "{report}");
+    assert_eq!(read(&report).repeat().unwrap()["result"], "fails");
+
+    // Both of these are known. Without the first one it would stop at the other.
+    let new = "let new = 1 / (1 - contacts.count(name: cells[0]))";
+    let twice = edit(
+        &whole,
+        "contacts.insert(name: cells[0]",
+        &format!("{new}\n        contacts.insert(name: cells[0]"),
+    );
+    let mut session = Session::new(image(&twice, "{}"));
+    let known: Vec<_> = (0..250).map(|n| format!("Quokka {n};a")).collect();
+    session.choose("add_file", json!({"content":known.join("\n")}));
+    session.fails(
+        "add_file",
+        json!({"content":"Zebra;1\nQuokka 0;2\nQuokka 249;3"}),
+    );
+    let report = session.report(1);
+    assert_eq!(report["needs_text"], Value::Null, "{report}");
+    assert_eq!(report["values"]["cells"][0], "text 2", "{report}");
+    assert_eq!(report["rows"]["contacts"][0]["name"], "text 2");
+
+    // The page has them in the order of their names, and stand-ins have another.
+    let page = edit(
+        &whole,
+        "100 - contacts.count(name: name)",
+        "2 - contacts.count(name: name)",
+    );
+    let mut session = Session::new(image(&page, "{}"));
+    session.fails(
+        "add_file",
+        json!({"content":"Zebra;1\nQuokka;2\nWombat;3\nZebra;4"}),
+    );
+    let report = session.report(1);
+    assert_eq!(report["place"][0]["in"], "page Contacts", "{report}");
+    assert_eq!(report["needs_text"], Value::Null, "{report}");
 }
 
 /// The fourth loan ever fails, and so does more time for one that is due today.

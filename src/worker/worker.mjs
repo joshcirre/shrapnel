@@ -168,7 +168,7 @@ export class SharedRoom extends DurableObject {
     let body;
     try { body = await readBody(request); }
     catch { return json(400,{code:'bad_request',error:'Send UTF-8 JSON.'}); }
-    if (body === null) return json(413,{code:'too_large',error:'This is too long. A request can have at most 60 KiB. Send it in parts.'});
+    if (body === null) return json(413,web.tooLong);
     try {
       return this.dispatch({authorization,body,json:isJSON,clock:moment(request.headers)});
     } catch {

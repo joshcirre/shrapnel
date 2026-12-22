@@ -2,8 +2,11 @@
 // of the system stay shut. A page only has to ask for the right one.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import axe from 'axe-core';
 import {chromium,firefox,webkit} from 'playwright-core';
 import {browsers,root,send,start} from '../host.mjs';
@@ -12,8 +15,8 @@ const invoices = 'tests/fixtures/pages/invoices.shr';
 const now = '2026-12-18T09:00';
 const engines = browsers({chromium,firefox,webkit});
 
-async function open(t, engine, {prepare,app = invoices,...options} = {}) {
-  const {url} = await start(t,{app,now});
+async function open(t, engine, {prepare,app = invoices,session = {},...options} = {}) {
+  const {url} = await start(t,{app,now,...session});
   const browser = await engine.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1100,height:800},...options});
@@ -144,6 +147,150 @@ for (const [name,engine] of engines) {
     await page.getByRole('button',{name:'Copy it from the box'}).waitFor();
     await page.getByRole('button',{name:'Copy all'}).click();
     assert.equal(await box.count(),1);
+  });
+}
+
+const payments = {app:'tests/fixtures/pages/payments.shr',acceptDownloads:true};
+const dated = `app Bills
+
+table bills { id: Int, due: Date, name: Text }
+
+pub(web) spark add(name: Text):
+    needs bills.write
+    bills.insert(due: today(), name: name)
+
+page "Bills":
+    needs bills.read
+    form "Add" -> add:
+        field name "Name"
+    save "Late" as "late.csv":
+        table "Name", "Days late":
+            for bill in bills where bill.due < today():
+                row bill.name, today() - bill.due
+    text "{bills.count()} bills"
+`;
+// What the next press puts in the folder for downloads.
+async function taken(page, press) {
+  const [file] = await Promise.all([page.waitForEvent('download'),press()]);
+  return [file.suggestedFilename(),await readFile(await file.path(),'utf8')];
+}
+const year = '\ufeffDay,Name,Amount\r\n2026-01-03,BAKKER JANSEN,-4.39\r\n2026-02-14,"Flowers; ""red"", 12",98.00\r\n,Together,93.61\r\n';
+
+for (const [name,engine] of engines) {
+  test(name + ' · a press gives the file of the page that they look at',async t => {
+    const {page,url} = await open(t,engine,payments);
+    const asked = [];
+    page.on('request',request => {
+      if (request.postData()?.includes('"file"')) asked.push(request.postDataJSON());
+    });
+    const save = page.locator('.copy').first(), before = await save.boundingBox();
+    assert.equal(await save.getAttribute('title'),'payments-2026.csv');
+    assert.equal(await save.getAttribute('aria-keyshortcuts'),null);
+    // Two quick presses are one file.
+    const files = [];
+    page.on('download',file => files.push(file));
+    assert.deepEqual(await taken(page,() => save.dblclick()),['payments-2026.csv',year]);
+    await page.locator('.copy',{hasText:'Downloaded'}).waitFor();
+    assert.equal(await spoken(page),'Downloaded');
+    assert.deepEqual(await save.boundingBox(),before);
+    assert.deepEqual([files.length,asked.length],[1,1]);
+    await save.getByText('2026 for your accountant').waitFor();
+    // The keyboard gets one as well, and stays there.
+    await page.getByRole('button',{name:'All for Excel'}).focus();
+    const [file,text] = await taken(page,() => page.keyboard.press('Enter'));
+    assert.equal(file,'payments 3.csv');
+    assert.ok(text.includes('\r\nBAKKER JANSEN;-4,39\r\n"Flowers; ""red"", 12";98,00\r\n'),text);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),'Downloaded');
+    const {at,history} = (await send(url,'Demo lead',{op:'view',room:'main'})).body;
+    assert.deepEqual([at,history.length],[0,0]);
+
+    // A mistake in one file says so, and the page goes on.
+    const {choices:[{number}]} = (await send(url,'Demo teammate',{op:'view',room:'main'})).body;
+    await send(url,'Demo teammate',{op:'change',id:'free',room:'main',at:0,
+      action:{kind:'choose',choice:number,fields:{day:'2026-04-01',name:'Free',cents:0}}});
+    await press(page,'Free');
+    await page.locator('#error').getByText('There is no file, because of a mistake in the app. (').waitFor();
+    assert.equal(await page.locator('.copy',{hasText:'Downloaded'}).count(),0);
+    assert.equal((await taken(page,() => press(page,'All for Excel')))[0],'payments 4.csv');
+    // What it said about the one before would only be about this one.
+    assert.equal(await page.locator('#error').innerText(),'');
+  });
+
+  test(name + ' · a file of a page that is another one by now says so and draws that one',async t => {
+    const {page} = await open(t,engine,payments);
+    let changed = true;
+    await page.route('**/api',route => {
+      const body = route.request().postDataJSON();
+      if (changed && body.op === 'file') body.file = 'another.csv';
+      return route.continue({postData:JSON.stringify(body)});
+    });
+    const drawn = await page.locator('#screen').evaluateHandle(node => node.firstElementChild);
+    await press(page,'2026 for your accountant');
+    await page.locator('#error').getByText('This page changed in the meantime, so there is no file yet. Look at it again.').waitFor();
+    await page.waitForFunction(node => !node.isConnected,drawn);
+    changed = false;
+    assert.deepEqual(await taken(page,() => press(page,'2026 for your accountant')),['payments-2026.csv',year]);
+  });
+
+  test(name + ' · a file has the date that they see, also when others went on',async t => {
+    const dir = await mkdtemp(join(tmpdir(),'shrapnel-parts-'));
+    t.after(() => rm(dir,{recursive:true,force:true}));
+    const app = join(dir,'bills.shr'), db = join(dir,'bills.sqlite');
+    await writeFile(app,dated);
+    const add = (url,name) => async at => send(url,'Demo teammate',{op:'change',id:name,room:'main',at,
+      action:{kind:'choose',choice:1,fields:{name}}});
+    const before = await start(t,{app,db,now:'2026-12-17T09:00'});
+    await add(before.url,'Rent')(0);
+    await before.close();
+    const {page,url} = await open(t,engine,{app,session:{db},acceptDownloads:true});
+    const late = ['late.csv','\ufeffName,Days late\r\nRent,1\r\n'];
+    // The page stays as it is while they type.
+    await page.getByLabel('Name').fill('Water');
+    assert.deepEqual(await taken(page,() => press(page,'Late')),late);
+    await add(url,'Gas')(1);
+    await page.locator('#refresh').getByText('This page has changed.').waitFor();
+    assert.deepEqual(await taken(page,() => press(page,'Late')),late);
+    // Another day is another page.
+    await page.route('**/api',route => route.continue({postData:route.request().postData().replace('"now":"2026-12-18','"now":"2026-12-16')}));
+    await press(page,'Late');
+    await page.locator('#error').getByText('This page changed in the meantime, so there is no file yet.').waitFor();
+    await page.unroute('**/api');
+    await press(page,'Review changes');
+    assert.deepEqual(await taken(page,() => press(page,'Late')),late);
+    assert.equal(await page.getByLabel('Name').inputValue(),'Water');
+  });
+}
+
+for (const [name,engine] of engines) {
+  test(name + ' · a file is about whoever its button names, also a minute later',async t => {
+    const dir = await mkdtemp(join(tmpdir(),'shrapnel-parts-'));
+    t.after(() => rm(dir,{recursive:true,force:true}));
+    // A practice room has its clock and its server in the tab.
+    execFileSync(join(root,'frag'),['--app','examples/browser/editor.shr','site','--practice','/shifts/=tests/fixtures/pages/shifts.shr','--out',join(dir,'site')],{cwd:root});
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({acceptDownloads:true});
+    page.setDefaultTimeout(6000);
+    await page.clock.install({time:new Date(2026,11,20,14,0,20)});
+    await page.goto(pathToFileURL(join(dir,'site/shifts/index.html')).href);
+    const add = async (name,ends) => {
+      await page.getByLabel('Name').fill(name);
+      await page.getByLabel('Until').fill(ends);
+      await press(page,'Add');
+      await page.getByRole('heading',{name}).waitFor();
+    };
+    await add('Ann','14:01');
+    await add('Bo','23:58');
+    await page.getByLabel('Name').fill('Cy');
+    await page.clock.runFor(60000);
+    const hours = line => ['hours.csv','\ufeffName,Ends\r\n' + line + '\r\n'];
+    assert.deepEqual(await taken(page,() => press(page,'Hours of Ann')),hours('Ann,14:01'));
+    assert.deepEqual(await taken(page,() => press(page,'Hours of Bo')),hours('Bo,23:58'));
+    // Once nobody types, the page is of now.
+    await page.getByLabel('Name').fill('');
+    await page.clock.runFor(120000);
+    await page.getByRole('button',{name:'Hours of Ann'}).waitFor({state:'detached'});
+    assert.deepEqual(await taken(page,() => press(page,'Hours of Bo')),hours('Bo,23:58'));
   });
 }
 

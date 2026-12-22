@@ -722,13 +722,59 @@ fn numbered(name: &str, count: usize) -> String {
     }
 }
 
-/// Put a copy where somebody finds it.
-fn hand_out(package: &Package, file: &Path) -> Result<PathBuf> {
+/// Where somebody finds what an app saves for them.
+fn downloads() -> Result<PathBuf> {
     let own = std::env::home_dir().context("Cannot find your own folder.")?;
     // Not everybody has that folder, and macOS lets a person keep apps out of it.
     let folder = Some(own.join("Downloads"));
     let folder = folder.filter(|folder| tempfile::tempfile_in(folder).is_ok());
-    let folder = folder.unwrap_or(own);
+    Ok(folder.unwrap_or(own))
+}
+
+/// Write a file from the page there. It never takes the place of another.
+fn save(name: &str, text: &str) -> Result<PathBuf> {
+    let folder = downloads()?;
+    let (stem, ending) = name.rsplit_once('.').context("Expected an ending.")?;
+    for count in 1..100 {
+        let out = folder.join(match count {
+            1 => name.to_owned(),
+            _ => format!("{stem} {count}.{ending}"),
+        });
+        let written = fs::File::create_new(&out).and_then(|mut file| {
+            let done = file
+                .write_all(text.as_bytes())
+                .and_then(|()| file.sync_all());
+            done.inspect_err(|_| drop(fs::remove_file(&out)))
+        });
+        match written {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(unsaved(&error, &folder)),
+            Ok(()) => return Ok(out),
+        }
+    }
+    anyhow::bail!(
+        "There are too many files with this name in {} already.",
+        shown(&folder)
+    )
+}
+
+/// Why there is no file, in words that somebody can act on.
+fn unsaved(error: &std::io::Error, folder: &Path) -> anyhow::Error {
+    let folder = shown(folder);
+    match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            anyhow::anyhow!("There is not enough room for this file in {folder}.")
+        }
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+            anyhow::anyhow!("This app can't save anything in {folder}.")
+        }
+        _ => anyhow::anyhow!("This file could not be saved in {folder}. ({error})"),
+    }
+}
+
+/// Put a copy where somebody finds it.
+fn hand_out(package: &Package, file: &Path) -> Result<PathBuf> {
+    let folder = downloads()?;
     let bundled = std::env::current_exe()?
         .parent()
         .is_some_and(|own| own.ends_with("Contents/MacOS"));
@@ -851,6 +897,7 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
     let own = package.clone();
     let copy = live::Copy {
         make: Box::new(move || hand_out(&own, &file)),
+        save,
         show: cfg!(target_os = "macos").then_some(show),
         named: shown,
     };

@@ -12,12 +12,14 @@ use super::{
 };
 use crate::{
     language::{Definition, Kind},
-    runtime::{HEAVY, Halt, Table, calendar, lifted, state::LAST, too_much},
+    runtime::{Field, HEAVY, Halt, Table, calendar, lifted, state::LAST, too_much},
 };
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
+
+mod file;
 
 const FORMAT: &str = "shrapnel.report/1";
 pub const MAX_REPORT: usize = 4 * 1024 * 1024;
@@ -29,6 +31,9 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const FAITHFUL: [usize; 3] = [200, 20, 0];
 /// What is left of a report for everything besides rows and the program.
 const MARGIN: usize = 64 * 1024;
+/// The letters of a value next to the error, and of one in an earlier step.
+const SHOWN: usize = 300;
+pub const LONG: usize = 1_000;
 /// How much a report can weigh in memory, where a short row takes hundreds of
 /// times its size in the file. This many are 100,000 rows or 400,000 lists.
 const MAX_WEIGHT: usize = 400_000;
@@ -253,8 +258,9 @@ impl App {
 
 /// Whether two failures are the same one. One `require` can give several
 /// answers, so what a rule said counts too. `names` has the stand-in of each
-/// text in the second one. Capitals, spaces and numbers can differ.
-fn same(was: &Halt, now: &Halt, names: &BTreeMap<String, String>) -> bool {
+/// text in the second one. Capitals, spaces and numbers can differ. In a `file`
+/// it has to be the same line, because a stand-in can also stop an earlier one.
+fn same(was: &Halt, now: &Halt, names: &BTreeMap<String, String>, file: bool) -> bool {
     let words = |text: &str| -> String {
         let kept = text.chars().filter(|c| !c.is_whitespace());
         kept.filter(|c| !c.is_ascii_digit()).collect()
@@ -271,6 +277,7 @@ fn same(was: &Halt, now: &Halt, names: &BTreeMap<String, String>) -> bool {
     };
     (was.rule, &was.plain) == (now.rule, &now.plain)
         && (was.exhausted() || was.steps == now.steps)
+        && (was.exhausted() || !file || was.rounds == now.rounds)
         && (!was.rule || words(&was.message.to_lowercase()) == words(&said()))
 }
 
@@ -307,6 +314,8 @@ struct Shrink<'a> {
     halt: Halt,
     ahead: Ahead,
     at: usize,
+    /// Somebody gave it a file.
+    file: bool,
     /// Who could open the page before it. They still have to, or no fix could
     /// ever pass.
     opens: Vec<Role>,
@@ -320,7 +329,7 @@ impl Shrink<'_> {
         names: &BTreeMap<String, String>,
     ) -> bool {
         let now = self.app.halt(rows, self.at, attempt);
-        now.is_some_and(|now| same(&self.halt, &now, names))
+        now.is_some_and(|now| same(&self.halt, &now, names, self.file))
             && self.opens.iter().all(|role| self.app.opens(rows, *role))
     }
 
@@ -384,46 +393,64 @@ impl Shrink<'_> {
 /// itself contains stays as it is, since the app compares against it.
 struct Mask<'a> {
     app: &'a App,
-    own: &'a HashSet<String>,
+    own: &'a Own,
     /// Columns and fields to leave alone.
     real: &'a Names,
     names: BTreeMap<String, String>,
+    /// How many of them are called `text 1` or the like.
+    count: usize,
     /// The first of each group that only differs by capitals or spaces.
     alike: BTreeMap<String, String>,
+    /// The other digits of each number in a file.
+    numbers: BTreeMap<String, String>,
+    given: HashSet<String>,
+    drawn: usize,
 }
 
 impl<'a> Mask<'a> {
-    fn new(app: &'a App, own: &'a HashSet<String>, real: &'a Names) -> Self {
+    fn new(app: &'a App, own: &'a Own, real: &'a Names) -> Self {
         Self {
             app,
             own,
             real,
             names: BTreeMap::new(),
+            count: 0,
             alike: BTreeMap::new(),
+            numbers: BTreeMap::new(),
+            given: HashSet::new(),
+            drawn: 0,
         }
+    }
+
+    fn next(&mut self) -> String {
+        self.count += 1;
+        format!("text {}", self.count)
+    }
+
+    /// Nothing in it can end a cell of a file.
+    fn stand_in(&mut self, text: &str) -> String {
+        if let Some(known) = self.names.get(text) {
+            return known.clone();
+        }
+        let mask = self.next();
+        let first = self.alike.entry(text.trim().to_lowercase());
+        let first = first.or_insert_with(|| mask.clone());
+        let mask = if *first == mask || text.len() > LONG {
+            filled(&mask, text.len())
+        } else {
+            format!("{mask} ({first} with other capitals or spaces)")
+        };
+        self.names.insert(text.into(), mask.clone());
+        mask
     }
 
     fn hide(&mut self, kind: &Kind, value: &mut Value) {
         match (kind, value) {
             (Kind::Optional(kind), value) => self.hide(kind, value),
-            (Kind::Text, Value::String(text)) if !text.is_empty() && !self.own.contains(text) => {
-                let next = self.names.len() + 1;
-                let size = text.len();
-                let mask = self.names.entry(text.clone()).or_insert_with(|| {
-                    let mask = format!("text {next}");
-                    let first = self.alike.entry(text.trim().to_lowercase());
-                    let first = first.or_insert_with(|| mask.clone());
-                    // Length can matter, but only when there is a lot of it.
-                    if size > 1_000 {
-                        let mask = mask + " ";
-                        mask.repeat(size / mask.len() + 1)[..size].into()
-                    } else if *first == mask {
-                        mask
-                    } else {
-                        format!("{mask}, {first} with other capitals or spaces")
-                    }
-                });
-                text.clone_from(mask);
+            (Kind::Text, Value::String(text))
+                if !text.is_empty() && !self.own.texts.contains(text) =>
+            {
+                *text = self.stand_in(text);
             }
             (Kind::Vector(kind), Value::Array(items)) => {
                 items.iter_mut().for_each(|item| self.hide(kind, item));
@@ -454,11 +481,14 @@ impl<'a> Mask<'a> {
     /// An earlier version may have had other actions, or other inputs.
     fn earlier(&mut self, step: &mut Earlier) {
         let app = self.app;
+        self.files(&step.action, &step.args);
         let known = app.program.actions.get(&step.action);
         match known.filter(|action| app.program.validate(&action.params, &step.args).is_ok()) {
             Some(action) => self.fields(&step.action, &action.params, &mut step.args),
             None => step.args.values_mut().for_each(|value| self.any(value)),
         }
+        // Nobody runs these. A file in each of them would leave no room.
+        step.args = brief(&step.args, LONG);
     }
 
     fn any(&mut self, value: &mut Value) {
@@ -472,6 +502,9 @@ impl<'a> Mask<'a> {
 
     fn all(&mut self, rows: &State, attempt: Option<&Attempt>) -> (State, Option<Attempt>) {
         let app = self.app;
+        if let Some(attempt) = attempt {
+            self.files(&attempt.action, &attempt.args);
+        }
         let mut rows = rows.clone();
         for (name, table) in rows.iter_mut() {
             let mut next = Table::new_sync();
@@ -493,6 +526,36 @@ impl<'a> Mask<'a> {
         }
         (rows, attempt)
     }
+}
+
+/// What the app itself says.
+#[derive(Default)]
+struct Own {
+    /// Every string in its program and its seed, also the names of things.
+    texts: HashSet<String>,
+    /// The texts in its code. It can compare one with the small letters of a
+    /// cell, as in `lower(cells[0]) == "date"`.
+    literals: HashSet<String>,
+}
+
+fn literals(code: &Value, found: &mut HashSet<String>) {
+    match code {
+        Value::Array(items) => items.iter().for_each(|item| literals(item, found)),
+        Value::Object(map) => {
+            strings(&map.get("Value").cloned().unwrap_or_default(), found);
+            map.values().for_each(|item| literals(item, found));
+        }
+        _ => {}
+    }
+}
+
+/// Length can matter, but only when there is a lot of it.
+fn filled(mask: &str, size: usize) -> String {
+    if size <= LONG {
+        return mask.into();
+    }
+    let mask = format!("{mask} ");
+    mask.repeat(size / mask.len() + 1)[..size].trim_end().into()
 }
 
 /// Every string in a JSON value.
@@ -588,11 +651,12 @@ fn named(app: &str, halt: &Halt, place: &[Value], error: String) -> Result<Strin
 }
 
 /// Long values say little and make a report hard to read.
-fn brief(values: &Row) -> Row {
+pub fn brief(values: &Row, most: usize) -> Row {
     let short = values.iter().map(|(name, value)| {
-        let text = value.to_string();
-        let value = if text.chars().count() > 300 {
-            json!(text.chars().take(300).collect::<String>() + "…")
+        let text = value.as_str();
+        let text = text.map_or_else(|| value.to_string(), str::to_owned);
+        let value = if text.chars().count() > most {
+            json!(text.chars().take(most).collect::<String>() + "…")
         } else {
             value.clone()
         };
@@ -692,12 +756,13 @@ impl Report {
         };
         opens.retain(|role| app.opens(&rows, *role));
         let place = app.place(&halt)?;
-        let shrink = Shrink {
+        let mut shrink = Shrink {
             app,
             counted: counted(app)?,
             ahead: Ahead::of(app, &halt, &place, attempt.as_ref()),
             halt,
             at,
+            file: false,
             opens,
         };
         let sizes: Vec<_> = rows.iter().map(|(n, t)| (n.clone(), t.size())).collect();
@@ -707,10 +772,20 @@ impl Report {
             drill_seed: None,
             ..image
         };
-        let mut own = HashSet::new();
-        strings(&serde_json::to_value(&app.program)?, &mut own);
-        strings(&serde_json::from_str(&image.seed)?, &mut own);
+        let code = serde_json::to_value(&app.program)?;
+        let mut own = Own::default();
+        strings(&code, &mut own.texts);
+        strings(&serde_json::from_str(&image.seed)?, &mut own.texts);
+        literals(&code, &mut own.literals);
         let none = Names::new();
+        // On a page, another order of its rows can be another round.
+        let page = place.last().and_then(|at| at["in"].as_str());
+        let page = page.is_some_and(|at| at.starts_with("page "));
+        if let Some(attempt) = attempt.as_ref().filter(|_| !page) {
+            let mut mask = Mask::new(app, &own, &none);
+            mask.files(&attempt.action, &attempt.args);
+            shrink.file = !mask.names.is_empty();
+        }
         let mut rows = rows;
         // With fewer rows there is less to do, and then a fix that only helps
         // a little would do.
@@ -721,13 +796,12 @@ impl Report {
         for floor in all.into_iter().chain(FAITHFUL) {
             rows = shrink.rows(rows, attempt.as_ref(), floor);
             // A stand-in can be longer than what it replaces.
-            let (masked, _) = Mask::new(app, &own, &none).all(&rows, attempt.as_ref());
-            let real = if text { &rows } else { &masked };
-            let fits = |rows| {
-                let rows = serde_json::to_vec(&listed(rows))?;
-                Ok::<_, anyhow::Error>(rows.len() <= space && light(&rows))
+            let masked = Mask::new(app, &own, &none).all(&rows, attempt.as_ref());
+            let fits = |rows, attempt: &Option<Attempt>| {
+                let data = serde_json::to_vec(&(listed(rows), attempt))?;
+                Ok::<_, anyhow::Error>(data.len() <= space && light(&data))
             };
-            if fits(real)? && fits(&masked)? {
+            if (!text || fits(&rows, &attempt)?) && fits(&masked.0, &masked.1)? {
                 break;
             }
         }
@@ -755,10 +829,10 @@ impl Report {
         let runs = text || real.is_empty();
         let mut mask = Mask::new(app, &own, if text { &real } else { &none });
         let (rows, attempt) = mask.all(&rows, attempt.as_ref());
-        let replaced = !mask.names.is_empty();
+        let replaced = mask.names.iter().any(|(text, mask)| text != mask);
         before.iter_mut().for_each(|step| mask.earlier(step));
         let (error, values) = match app.halt(&rows, at, attempt.as_ref()).filter(|_| runs) {
-            Some(halt) => (halt.message, brief(&halt.values)),
+            Some(halt) => (halt.message, brief(&halt.values, SHOWN)),
             None => (numberless(&shrink.halt.plain), Row::new()),
         };
         let workspace = &app.program.workspace;
@@ -970,7 +1044,7 @@ impl Report {
                 let scans = halt.reads.iter().filter(|(_, ids)| ids.is_none());
                 let outcome = json!({
                     "result":if halt.rule { "refused" } else { "fails" },
-                    "error":halt.message, "place":app.place(&halt)?, "values":brief(&halt.values),
+                    "error":halt.message, "place":app.place(&halt)?, "values":brief(&halt.values, SHOWN),
                     "unseen":self.unseen(scans.map(|(name, _)| name.as_str()))});
                 return Ok((outcome, Some(halt)));
             }
@@ -1003,6 +1077,33 @@ impl Report {
     fn unseen<'a>(&self, scans: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
         let part = scans.filter_map(|name| Some((name, *self.left_out.get(name)?)));
         part.collect()
+    }
+
+    /// Each file that they chose, with the field it was for. Nobody can type
+    /// what is in it again.
+    pub fn files(&self) -> Result<Vec<(Field, String)>> {
+        let Some(attempt) = &self.attempt else {
+            return Ok(vec![]);
+        };
+        let app = self.program()?;
+        let role = attempt.drafted_by.unwrap_or(attempt.role);
+        // Without a page there is no form to choose it in.
+        let Ok(page) = app.screen(&self.rows(&app)?, role, false) else {
+            return Ok(vec![]);
+        };
+        let decision = Decision {
+            action: attempt.action.clone(),
+            args: attempt.args.clone(),
+        };
+        let mut forms = page.choices.iter();
+        let form = forms.find(|form| form.matches(&decision));
+        let fields = form.into_iter().flat_map(|form| &form.fields);
+        let files = fields.filter_map(|field| {
+            let text = attempt.args.get(&field.name)?.as_str()?;
+            let chosen = !field.file.is_empty() && !text.is_empty();
+            chosen.then(|| (field.clone(), text.to_owned()))
+        });
+        Ok(files.collect())
     }
 
     /// A session one step before it failed, to press the same button yourself.
@@ -1044,14 +1145,18 @@ pub(super) struct Offer {
     done: bool,
     /// How many decisions they made since.
     later: usize,
-    /// What they entered when they did the same since, in other words.
-    since: Option<Row>,
+    /// What they entered when they did the same since, in other words, and which
+    /// decision that was. Of several it is the one that has most in common with
+    /// this.
+    since: Option<(usize, Row)>,
 }
 
 /// Nobody remembers what they tried longer ago than this, in decisions of their
 /// own and in days.
 pub(super) const RECENT: usize = 50;
 const RECENT_DAYS: i64 = 30;
+/// Less than this stands around the fields in a request.
+const AROUND: usize = 512;
 
 impl Offer {
     /// Somebody can also do it without being asked. If they entered something
@@ -1072,8 +1177,24 @@ impl Offer {
         }) {
             let mut typed = decision.args.clone();
             typed.retain(|name, _| self.typed.contains(name));
-            self.since = Some(typed);
+            let alike = self.since.as_ref().map(|(_, since)| self.alike(since));
+            if alike.is_none_or(|alike| self.alike(&typed) >= alike) {
+                self.since = Some((event.seq, typed));
+            }
         }
+    }
+
+    /// The same file without its bad line has most of these lines. What they do
+    /// after that is about something else.
+    fn alike(&self, typed: &Row) -> usize {
+        let shared = typed.iter().filter_map(|(name, value)| {
+            let then = self.decision.args.get(name)?;
+            Some(match (then.as_str(), value.as_str()) {
+                (Some(then), Some(text)) => reading::shared(then, text),
+                _ => usize::from(then == value),
+            })
+        });
+        shared.sum()
     }
 }
 
@@ -1145,6 +1266,9 @@ impl Journal {
     /// Try one again with today's program. It needs the step it was made on.
     pub(super) fn offer(&self, app: &App, index: usize) -> Option<Offer> {
         let refusal = &self.refusals[index];
+        if refusal.emptied {
+            return None;
+        }
         let name = &refusal.request.room;
         let base = self.holding(name, refusal.request.at).ok()?;
         let base = base.snapshot(refusal.request.at).ok()?;
@@ -1176,12 +1300,19 @@ impl Journal {
         // Two buttons can do the same. They pressed the one with these words.
         let pressed = choices().find(|it| it.label == refusal.label);
         let choice = pressed.or_else(|| choices().next())?.clone();
+        let typed: Names = choice.fields.into_iter().map(|it| it.name).collect();
+        // An update can turn a file into a box to type in, which has less room.
+        let mut fields = app.in_short(&decision.action, &decision.args);
+        fields.retain(|name, _| typed.contains(name));
+        if serde_json::to_vec(&fields).ok()?.len() + AROUND > MAX_REQUEST {
+            return None;
+        }
         Some(Offer {
             actor: refusal.actor.id.clone(),
             room: name.clone(),
             decision,
             words: (choice.label, choice.detail),
-            typed: choice.fields.into_iter().map(|it| it.name).collect(),
+            typed,
             done: false,
             later: 0,
             since: None,
@@ -1199,7 +1330,7 @@ impl Journal {
     ) -> Result<Vec<Value>> {
         let room = self.room(name)?;
         let mut view = None;
-        let mut found: Vec<(&Decision, Value)> = vec![];
+        let mut found: Vec<(&Offer, Value)> = vec![];
         for index in self.earlier_tries(actor, name) {
             let Some(Some(offer)) = self.offers.get(&index) else {
                 continue;
@@ -1207,7 +1338,7 @@ impl Journal {
             let decision = &offer.decision;
             if offer.done
                 || offer.later > RECENT
-                || found.iter().any(|(known, _)| *known == decision)
+                || found.iter().any(|(known, _)| known.decision == *decision)
             {
                 continue;
             }
@@ -1238,13 +1369,50 @@ impl Journal {
             let fields: Row = fields
                 .map(|field| (field.name.clone(), decision.args[&field.name].clone()))
                 .collect();
+            let short = |args: &Row| app.in_short(&decision.action, args);
+            // What is a box to type in now can have been a file then.
+            let since = offer.since.as_ref().map(|(seq, args)| {
+                let era = self.upgrades.partition_point(|it| it.after < *seq);
+                let then = self.past.get(era).map_or(app, AsRef::as_ref);
+                let mut told = then.in_short(&decision.action, args);
+                let shorter = |(name, it): &(String, Value)| args[name] != *it;
+                told.extend(short(args).into_iter().filter(shorter));
+                told
+            });
             let refusal = &self.refusals[index];
-            let item = json!({"number":index + 1,"label":choice.label,"choice":number + 1,
-                "fields":fields,"since":offer.since,"reason":refusal.reason,
+            let mut item = json!({"number":index + 1,"label":choice.label,"choice":number + 1,
+                "fields":short(&fields),"since":since,"reason":refusal.reason,
                 "fault":refusal.code == refusals::FAULT});
-            found.push((decision, item));
+            if let Some(clock) = &refusal.clock {
+                item["when"] = json!(clock.now);
+            }
+            found.push((offer, item));
+        }
+        let made = found.iter();
+        let made =
+            made.map(|(offer, _)| (&offer.decision, offer.since.as_ref().map(|(_, row)| row)));
+        let told = app.apart(&made.collect::<Vec<_>>());
+        for ((_, item), (line, same)) in found.iter_mut().zip(told) {
+            for (key, about) in [("line", line), ("same", same)] {
+                if !about.is_empty() {
+                    item[key] = json!(about);
+                }
+            }
         }
         Ok(found.into_iter().map(|(_, item)| item).collect())
+    }
+
+    /// What this person filled in for something they can do now.
+    pub(super) fn entered(&self, actor: &Actor, number: usize) -> Result<Value> {
+        let index = number.checked_sub(1);
+        let offer = index.and_then(|index| self.offers.get(&index)?.as_ref());
+        let offer = offer.filter(|offer| offer.actor == actor.id);
+        let offer = offer.context("There is nothing left of that attempt.")?;
+        let typed = offer.typed.iter();
+        let fields: Row = typed
+            .filter_map(|name| Some((name.clone(), offer.decision.args.get(name)?.clone())))
+            .collect();
+        Ok(json!({"fields":fields}))
     }
 
     /// Report one attempt that was turned away. The first is 1.
@@ -1275,6 +1443,10 @@ impl Journal {
         ensure!(
             refusal.code != "stale_proposal",
             "That draft was out of date when somebody approved it. There is no mistake to repeat."
+        );
+        ensure!(
+            !refusal.emptied,
+            "What was sent with that attempt isn't kept any more. Attempts with a file came after it."
         );
         let input = &refusal.request;
         let base = self.holding(&input.room, input.at)?.snapshot(input.at)?;
@@ -1351,5 +1523,71 @@ page "Notes":
         assert_eq!(refusal.reason, HEAVY);
         journal.keep(&app, refusal).unwrap();
         assert!(journal.offer(&app, 0).is_none());
+    }
+
+    const LIST: &str = r#"app List
+
+table names { id: Int, name: Text }
+
+pub(web) spark add(list: Text):
+    needs names.write
+    let lines = split(list, "\n")
+    names.insert(id: len(lines) / names.count(), name: lines[0])
+
+page "List":
+    needs names.read
+    metric "Names" names.count()
+    form "Add" -> add { field list "Names" }
+"#;
+
+    /// A few hundred kilobytes, and the same in each of the steps before it.
+    #[test]
+    fn a_report_has_room_for_one_large_file() {
+        let program = crate::language::compile(LIST).unwrap();
+        let (rows, grants) = (program.seed("{}").unwrap(), program.grants());
+        let app = App::new(program, rows.clone(), grants.clone()).unwrap();
+        let image = Image {
+            source: LIST.into(),
+            seed: "{}".into(),
+            grants,
+            tenant: None,
+            drill_seed: None,
+        };
+        let line = |n: usize| format!("01-07-2026;Name {n};{};1,00;a\r\n", 10_000_000 + n);
+        let file: String = (0..18_000).map(line).collect();
+        assert!(file.len() > 600_000, "{}", file.len());
+        let args = Row::from([("list".into(), json!(file))]);
+        let attempt = Attempt {
+            role: Role::Reviewer,
+            drafted_by: None,
+            drafted_at: None,
+            action: "add".into(),
+            args: args.clone(),
+        };
+        let earlier = Earlier {
+            action: "add".into(),
+            args,
+        };
+        for text in [false, true] {
+            let before = vec![earlier.clone(); 10];
+            let report = Report::new(
+                &app,
+                image.clone(),
+                &rows,
+                Some(attempt.clone()),
+                before,
+                text,
+            );
+            let report = report.unwrap();
+            assert!(report.runs() && !json!(report).to_string().contains("Name 17"));
+            let list = report.attempt.unwrap().args["list"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert_eq!(list.lines().count(), 18_000);
+            let known = report.before[9].args["list"].as_str().unwrap();
+            assert!(known.len() < 1_100 && known.ends_with('…'), "{known}");
+            assert!(list.starts_with(known.trim_end_matches('…')), "{known}");
+        }
     }
 }

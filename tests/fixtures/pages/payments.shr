@@ -1,0 +1,45 @@
+app Payments
+
+table payments { id: Int, day: Date, name: Text, cents: Int }
+
+pub(web) spark add(day: Date, name: Text, cents: Int):
+    needs payments.write
+    payments.insert(day: day, name: name, cents: cents)
+
+component Line(day: Date, name: Text, cents: Int):
+    row day, name, decimal(cents, 2) tone danger if cents < 0:
+        copy "Copy" name
+
+page "Payments":
+    needs payments.read
+    metric "Total" payments.sum(cents) decimals 2
+    save "2026 for your accountant" as "payments-2026.csv":
+        table "Day", "Name", "Amount":
+            var sum = 0
+            for payment in payments where year(payment.day) == 2026 by day:
+                Line(day: payment.day, name: payment.name, cents: payment.cents)
+                sum += payment.cents
+            row "", "Together", decimal(sum, 2)
+    save "All for Excel" as "payments {payments.count()}.csv" with ";":
+        table "Name", "Amount":
+            for payment in payments by day:
+                row payment.name, decimal(payment.cents, 2)
+    for payment in payments by day:
+        save payment.name as "{payment.name}.csv":
+            table "Name", "Of 1,000":
+                row payment.name, grouped(100000 / payment.cents)
+    form "Add" -> add:
+        field day "Day"
+        field name "Name"
+        field cents "Amount" decimals 2
+
+drill "The accountant gets this year":
+    expect saves "payments-2026.csv"
+    expect saves "payments-2026.csv" with "2026-01-03,BAKKER JANSEN,-4.39"
+    expect not saves "payments-2026.csv" with "2025-12-31,Rent,-950.00"
+    expect saves "payments 3.csv" with "BAKKER JANSEN;-4,39"
+    expect not saves "payments 4.csv"
+    human add(2026-03-01, "=1+1", 125000)
+    expect saves "payments-2026.csv" with "2026-03-01,'=1+1,1250.00"
+    expect saves "payments-2026.csv" with ",Together,1343.61"
+    expect saves "=1+1.csv"

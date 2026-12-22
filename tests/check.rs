@@ -1,7 +1,7 @@
 //! What `frag check` finds in a program that compiles and passes its drills.
 mod support;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path};
 use support::{fails, frag, text};
 
@@ -221,6 +221,33 @@ fn a_rule_can_keep_the_last_row() {
     let asks = "The page fails without the rows that the app can delete: Rendering Team: Rendering Share: Division by zero. `frag hunt` looks for a way to get there.";
     assert!(said.ends_with(&format!("shop.shr:21:5: {asks}")), "{said}");
     assert!(package(dir).0);
+}
+
+#[test]
+fn a_file_is_worked_out_once_and_its_mistake_is_one_of_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let save = |value: &str| {
+        let shop = SHOP.replace("[1, 2]", "[1]");
+        format!(
+            "{shop}    save \"All\" as \"all.csv\":\n        table \"n\":\n            row {value}\n"
+        )
+    };
+    let (_, plain) = check(dir, SHOP);
+    let (ok, report) = check(dir, &save("100"));
+    assert!(ok, "{report}");
+    let file = &report["page"]["files"][0];
+    assert_eq!(
+        (&file["file"], &file["bytes"]),
+        (&json!("all.csv"), &json!(11))
+    );
+    assert!(file["steps"].as_u64().unwrap() > 0 && file["limit"] == plain["page"]["limit"]);
+    assert!(plain["page"].get("files").is_none(), "{plain}");
+
+    let (ok, report) = check(dir, &save("100 / total"));
+    let error = report["error"].as_str().unwrap();
+    let wanted = "shop.shr:14:13: A file on the page fails with the seed today: Rendering Shop: Division by zero";
+    assert!(!ok && error.ends_with(wanted), "{error}");
 }
 
 #[test]

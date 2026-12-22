@@ -3,13 +3,16 @@ use super::{
     expressions::{ContextTypes, readable},
     *,
 };
+use crate::runtime::fits_a_name;
 
 const EXAMPLE: &str = "as in `table \"What\", \"Price\":`";
 
 pub(super) const BEGIN: &str = "Begin this line with `row`, and give a value for each column.";
 
+const FILE: &str = "as in `save \"Save the list\" as \"list.csv\":`";
+
 /// The parts of a page that are no component.
-const PARTS: &str = "audience badge bar button caption code copy details evidence fact footer form grid header heading image label link metric nav notice panel print row rule search section split stack tab table tabs text title";
+const PARTS: &str = "audience badge bar button caption code copy details evidence fact footer form grid header heading image label link metric nav notice panel print row rule save search section split stack tab table tabs text title";
 
 /// What can stand in the block that is being read.
 #[derive(Clone, Default)]
@@ -19,8 +22,11 @@ pub(super) enum Within {
     /// The first part of a component decides what else it can have.
     Component(Makes),
     Tabs,
-    /// Rows with a value for each of these columns.
-    Table(Vec<String>),
+    /// Rows with a value for each of these columns. Those of a file have
+    /// nothing at their end.
+    Table(Vec<String>, bool),
+    /// A file, with one table in it.
+    File,
     /// The end of a row, where its buttons are.
     Row,
 }
@@ -61,6 +67,31 @@ fn uneven(columns: &[String], count: usize) -> String {
     }
 }
 
+/// Whether what is written of a name can be in one. Where a value has something
+/// else, that is left out.
+fn file_name(name: &Expr) -> Result<()> {
+    let parts = match name {
+        Expr::Template(parts) => &parts[..],
+        name => std::slice::from_ref(name),
+    };
+    let fixed = |part: &Expr| match part {
+        Expr::Value(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    };
+    let ends = parts.last().and_then(fixed);
+    ensure!(
+        ends.is_some_and(|text| text.ends_with(".csv")),
+        "Write the name of the file between quotes, with `.csv` at the end, {FILE}"
+    );
+    let mut letters = parts.iter().filter_map(fixed).collect::<String>();
+    letters.retain(|letter| !fits_a_name(letter));
+    ensure!(
+        letters.is_empty(),
+        "The name of a file can't have `{letters}` in it"
+    );
+    Ok(())
+}
+
 impl Parser<'_> {
     /// Whether a `row` goes on with the values for a table. One without any is
     /// a group of parts next to each other, and that can have a tone.
@@ -78,7 +109,7 @@ impl Parser<'_> {
         let component = own.iter().find_map(|name| cx.program.components.get(name));
         let makes = match kind {
             "audience" => Makes::Nothing,
-            "button" | "details" | "copy" | "link" => Makes::Tools,
+            "button" | "details" | "copy" | "link" | "save" => Makes::Tools,
             "row" if values => Makes::Rows(0),
             _ if PARTS.split(' ').any(|part| part == kind) => Makes::Parts,
             // Nobody knows this word, and the message about that says more.
@@ -86,24 +117,34 @@ impl Parser<'_> {
         };
         match (&self.within, makes) {
             (Within::Tabs, _) | (_, Makes::Nothing) => {}
-            (Within::Table(columns), Makes::Rows(count)) => ensure!(
+            (Within::File, _) if kind == "row" => bail!(
+                "Name the columns first, as in `table \"What\", \"Price\":`, and put each `row` in that."
+            ),
+            (Within::File, _) => ensure!(
+                kind == "table",
+                "Only one `table` goes in a `save`. Put `{kind}` above or below the `save`."
+            ),
+            (Within::Table(columns, _), Makes::Rows(count)) => ensure!(
                 count == 0 || count == columns.len(),
                 "Each row of {kind} has {}",
                 uneven(columns, count)
             ),
-            (Within::Table(columns), _) if kind == "row" => bail!(
+            (Within::Table(columns, _), _) if kind == "row" => bail!(
                 "Give this `row` a value for each column: {}. Write `\"\"` for an empty place.",
                 columns.join(", ")
             ),
-            (Within::Table(_), Makes::Tools) => bail!(
+            (Within::Table(_, true), _) => bail!(
+                "Only a `row` with a value for each column goes in the `table` of a `save`. Put `{kind}` above or below the `save`."
+            ),
+            (Within::Table(..), Makes::Tools) => bail!(
                 "Only rows go in a `table`. For a `{kind}` in one, end the `row` with `:` and indent the `{kind}` below it."
             ),
-            (Within::Table(_), _) => bail!(
+            (Within::Table(..), _) => bail!(
                 "Only a `row` with a value for each column goes in a `table`. Put `{kind}` above or below the table."
             ),
             (Within::Row, Makes::Tools) | (Within::Page, Makes::Tools | Makes::Parts) => {}
             (Within::Row, _) => bail!(
-                "At the end of a `row` only go buttons, `details`, `copy` and links. Put words in a column, and the rest in `details \"More\":`."
+                "At the end of a `row` only go buttons, `details`, `copy`, `save` and links. Put words in a column, and the rest in `details \"More\":`."
             ),
             (Within::Page, Makes::Rows(0)) => bail!(
                 "A `row` with values goes in a `table` that names them, {EXAMPLE}. A `row:` without values puts parts next to each other."
@@ -215,7 +256,8 @@ impl Parser<'_> {
             self.peek() == "{",
             "End this line with `:`, and write a `row` for each line of the table below it"
         );
-        let body = self.inside_of(cx, Within::Table(names))?;
+        let filed = matches!(self.within, Within::File);
+        let body = self.inside_of(cx, Within::Table(names, filed))?;
         Ok(Display::Table(columns, body))
     }
 
@@ -256,7 +298,7 @@ impl Parser<'_> {
         }
         let end = std::mem::replace(&mut self.pos, start);
         match &mut self.within {
-            Within::Table(columns) => ensure!(
+            Within::Table(columns, _) => ensure!(
                 columns.len() == cells.len(),
                 "This `row` has {}",
                 uneven(columns, cells.len())
@@ -270,6 +312,10 @@ impl Parser<'_> {
             _ => {}
         }
         self.pos = end;
+        ensure!(
+            !matches!(self.within, Within::Table(_, true)) || !matches!(self.peek(), "{" | "tone"),
+            "A `row` in a `save` only has its values, because a file has no colors and nothing to press"
+        );
         let tone = self.tone(cx)?;
         let tools = match self.peek() {
             "{" => self.inside_of(cx, Within::Row)?,
@@ -291,7 +337,7 @@ impl Parser<'_> {
             bail!(
                 "A value of a `row` is a text or a number, not a `{word}`. {}",
                 match word {
-                    "button" | "details" | "copy" | "link" =>
+                    "button" | "details" | "copy" | "link" | "save" =>
                         format!("End the `row` with `:` and indent the `{word}` below it."),
                     _ => "Write only what it shows.".into(),
                 }
@@ -318,6 +364,66 @@ impl Parser<'_> {
         Ok(match kind {
             Kind::Text => value,
             kind => Expr::Template(vec![readable(cx.program, value, &kind)]),
+        })
+    }
+
+    /// `save "For the accountant" as "2026.csv":`, from after its first word.
+    pub(super) fn save(&mut self, cx: &ContextTypes) -> Result<Display> {
+        ensure!(
+            !matches!(self.peek(), "{" | "as"),
+            "Say what the button is called, {FILE}"
+        );
+        let label = self.expr(cx, &Kind::Text)?;
+        ensure!(
+            self.eat("as"),
+            "Say what the file is called with `as`, {FILE}"
+        );
+        let start = self.pos;
+        let name = self.expr(cx, &Kind::Text)?;
+        let end = std::mem::replace(&mut self.pos, start);
+        file_name(&name)?;
+        self.pos = end;
+        let semicolon = self.eat("with");
+        if semicolon {
+            ensure!(
+                self.eat("\";\""),
+                "After `with` only comes `\";\"`. Without it, there is a comma between the columns."
+            );
+        }
+        ensure!(
+            self.peek() == "{",
+            "End this line with `:` and put a `table` below it, {FILE}. Its rows are what is in the file."
+        );
+        // Nobody draws what is in it with the page, so it can't change that.
+        let mut scope = cx.scope.as_ref().clone();
+        for name in cx
+            .scope
+            .keys()
+            .filter_map(|name| name.strip_suffix(".$var"))
+        {
+            scope.remove(&qualified(name, "$var"));
+            scope.insert(qualified(name, "$shown"), Kind::Bool);
+        }
+        let cx = ContextTypes {
+            program: cx.program,
+            contract: cx.contract,
+            scope: Cow::Owned(scope),
+        };
+        let looping = std::mem::replace(&mut self.looping, false);
+        let body = self.inside_of(&cx, Within::File)?;
+        self.looping = looping;
+        let tables = body.iter().filter(
+            |step| matches!(step, Step::Render(part) if matches!(**part, Display::Table(..))),
+        );
+        ensure!(
+            tables.count() == 1,
+            "A file has one `table`. Put it right below the `save`, and an `if` or a `for` inside of it. Write another `save` for another table."
+        );
+        Ok(Display::Save {
+            label,
+            name,
+            semicolon,
+            body,
         })
     }
 

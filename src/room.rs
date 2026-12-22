@@ -11,6 +11,7 @@ pub mod clock;
 #[cfg(feature = "native")]
 mod compare;
 mod decisions;
+mod files;
 #[cfg(feature = "native")]
 pub mod hunt;
 mod journal;
@@ -58,12 +59,14 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 /// A stored decision has the text twice, and no version reads one beyond
 /// `MAX_EVENT`. How many letters that is depends on the text, so only the page
 /// says it, about the text that somebody typed.
-pub const MAX_REQUEST: usize = 60 * 1024;
+const MAX_REQUEST: usize = 60 * 1024;
 const MAX_EVENT: usize = 128 * 1024;
+/// The same for a program that takes files. A row on Cloudflare can have 2 MB.
+const MAX_FILE_REQUEST: usize = 640 * 1024;
+const MAX_FILE_EVENT: usize = 1536 * 1024;
 /// What a model writes, a line at a time.
 #[cfg(feature = "native")]
 pub const MAX_ANSWER: usize = 16 * 1024;
-pub const TOO_LONG: &str = "This is too long. A request can have at most 60 KiB. Send it in parts.";
 pub const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_LOG_BYTES: usize = 8 * 1024 * 1024;
 // Leave space for the compact envelope, delimiters and trailing newline.
@@ -185,9 +188,24 @@ pub enum Request {
         fields: Row,
         offer: Option<String>,
     },
+    /// What is in a file that the page of this step offers. The name says
+    /// which one they meant, if the page looks different by now.
+    File {
+        #[serde(default = "main_room")]
+        room: String,
+        at: usize,
+        number: usize,
+        file: String,
+        /// The moment that their page was drawn for, as its view says it.
+        now: Option<String>,
+    },
     Verify {},
     /// Stop offering something that failed before an update.
     Dismiss {
+        number: usize,
+    },
+    /// What somebody filled in then. A view only has the length of a file.
+    Entered {
         number: usize,
     },
     /// Read a bounded page from a specific verified prefix. Permission
@@ -212,7 +230,8 @@ impl Request {
         match self {
             Self::View {
                 room, at: Some(at), ..
-            } => Some((room, *at)),
+            }
+            | Self::File { room, at, .. } => Some((room, *at)),
             Self::Change(input) => Some((&input.room, input.earlier()?)),
             _ => None,
         }
@@ -380,6 +399,9 @@ struct Note {
     /// whoever did it can read that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     filled: Option<String>,
+    /// The start of what the action said to them. The same people can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     when: Option<String>,
 }
@@ -573,9 +595,21 @@ pub fn code(value: &impl Serialize) -> Result<String> {
     digest(value)
 }
 
+pub fn too_long(most: usize) -> Reply {
+    let most = most / 1024;
+    let error =
+        format!("This is too long. A request can have at most {most} KiB. Send it in parts.");
+    Reply::error(413, "too_large", &error)
+}
+
+/// For a program that takes no files.
 pub fn parse_request(body: &[u8]) -> std::result::Result<Request, Reply> {
-    if body.len() > MAX_REQUEST {
-        return Err(Reply::error(413, "too_large", TOO_LONG));
+    parse_within(body, MAX_REQUEST)
+}
+
+fn parse_within(body: &[u8], most: usize) -> std::result::Result<Request, Reply> {
+    if body.len() > most {
+        return Err(too_long(most));
     }
     serde_json::from_slice(body).map_err(|error| {
         Reply::error(
@@ -587,6 +621,21 @@ pub fn parse_request(body: &[u8]) -> std::result::Result<Request, Reply> {
 }
 
 impl App {
+    /// The most bytes that somebody can send at once.
+    pub fn max_request(&self) -> usize {
+        match self.program.files.is_empty() {
+            true => MAX_REQUEST,
+            false => MAX_FILE_REQUEST,
+        }
+    }
+
+    fn max_event(&self) -> usize {
+        match self.program.files.is_empty() {
+            true => MAX_EVENT,
+            false => MAX_FILE_EVENT,
+        }
+    }
+
     pub fn into_player(self) -> Result<crate::play::Player> {
         let program = Arc::into_inner(self.program).context("This app is still in use.")?;
         crate::play::Player::new(program, self.seed, self.grants)
@@ -736,6 +785,8 @@ pub struct Journal {
     dropped: usize,
     ids: BTreeMap<(String, String), usize>,
     bytes: usize,
+    /// The size of each of `events`.
+    sizes: Vec<usize>,
     /// Hosts that keep everything in memory stop at a fixed length.
     endless: bool,
     /// Older steps, or an older decision, read from storage for the request
@@ -791,6 +842,7 @@ impl Journal {
             dropped: 0,
             ids: BTreeMap::new(),
             bytes: 0,
+            sizes: Vec::new(),
             endless: false,
             older: Vec::new(),
             recalled: None,

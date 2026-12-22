@@ -43,6 +43,10 @@ function call(op, data) {
   if (result.error) throw Object.assign(new Error(result.error), {field:result.field});
   return result;
 }
+// A run has room for one large file at most.
+const roomForFile = () => maxRunBytes - 4096;
+// There is no place here to keep what somebody typed before.
+const replaced = () => {};
 const replay = (run, at, choose = []) => call(1, {run, at, choose});
 const currentRun = () => book.runs[book.selected];
 const runTitle = n => 'Run ' + padded(n + 1);
@@ -135,7 +139,7 @@ function refresh(next, saved, edited = new Map(), note) {
   else byId('library').disabled = true;
 
   const previous = currentRun().steps[book.at];
-  const stays = draw(frame, {pick, trace:jump, previous, saved,
+  const stays = draw(frame, {pick, trace:jump, previous, saved, save,
     needed:[...edited.keys()].map(key => JSON.parse(key)[0])});
   for (const {input,key} of entries()) {
     if (!edited.has(key)) continue;
@@ -260,11 +264,11 @@ function entries() {
 // around it. Suggestions follow the new page.
 function edits(saved) {
   const all = entries();
-  const touched = new Set(all.filter(({input}) => input.value !== input.dataset.initial).map(({form}) => form));
+  const touched = new Set(all.filter(({input}) => input.value !== beganWith(input)).map(({form}) => form));
   touched.delete(saved);
   return new Map(all
     .filter(({input,form,suggested}) => touched.has(form) &&
-      (input.value !== suggested || input.value !== input.dataset.initial))
+      (input.value !== suggested || input.value !== beganWith(input)))
     .map(({input,key}) => [key,input.value]));
 }
 
@@ -272,6 +276,10 @@ function edits(saved) {
 function pick(choice, request = {picks:[frame.choices.indexOf(choice) + 1]}) {
   const {form:saved, ...decided} = request;
   const edited = edits(saved);
+  const steps = currentRun().steps.slice(0,book.at);
+  if (encoder.encode(JSON.stringify([steps,decided])).length > maxRunBytes - 1024) {
+    throw Object.assign(new Error('A run holds up to 256 KB, and this would be more. Start a new run, or send less at once.'), {code:'too_large'});
+  }
   const next = call(1, {run:currentRun(), at:book.at, ...decided});
   const fork = book.at < currentRun().steps.length;
   const elsewhere = drafts.get(currentRun());
@@ -430,6 +438,11 @@ function download(name, mime, value) {
   link.href = url;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+// What is in a file is worked out now, for the page that they look at.
+function save({number}) {
+  const {file, text} = call(3, {page:{run:currentRun(), at:book.at}, number});
+  download(file, 'text/csv;charset=utf-8', text);
 }
 
 function share() {

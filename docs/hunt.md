@@ -78,6 +78,7 @@ To see how a customer differs from the standard app, start with their file: `fra
 
 - It uses the buttons, forms and approvals the app offers to a person or an agent. A step marked `Agent` is something an agent would do. Anyone could follow the path it prints.
 - Values come from the code and the rows. A changed `100` is tried as 99, 100 and 101. A coupon code is tried as it is spelled in the rows.
+- For [the text of a file](syntax.md#the-text-of-a-file) it takes the ones in your drills, and leaves out the last line, half of the file or one cell, or puts empty lines in.
 - It goes deep on the actions that changed, then across the whole app, then on drafts that wait for approval. One version has no changes, so it starts with the whole app. Last, it tries many more values everywhere. It finds a limit on the fourth use of a coupon by using the coupon four times.
 - On a long page it starts with the rows that the changed code points at, then takes a different sample of the rest at every step.
 - If no changed outcome turns up, it supposes that one row holds a different value, such as a ticket with exactly 10 customers. The report says which value it changed. Check that it can happen.

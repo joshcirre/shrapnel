@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdir,mkdtemp,readFile,rm,stat} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,readFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium,firefox,webkit} from 'playwright-core';
@@ -105,6 +105,41 @@ for (const [name,engine] of engines) {
 }
 
 for (const [name,engine] of engines) {
+  test(name + ' · a file of the page goes to Downloads and never over another',{timeout:60000},async t => {
+    const {page,view,downloads,shown} = await packaged(t,engine,'tests/fixtures/pages/payments.shr');
+    const press = text => page.getByRole('button',{name:text,exact:true}).click();
+    const said = page.locator('#said');
+    await press('2026 for your accountant');
+    await said.getByText('Saved in Downloads as payments-2026.csv',{exact:true}).waitFor();
+    const first = await readFile(join(downloads,'payments-2026.csv'),'utf8');
+    assert.ok(first.startsWith('\ufeffDay,Name,Amount\r\n'),first);
+    await audit(page);
+    assert.equal(await said.getByRole('button',{name:'Show in Finder'}).count(),mac ? 1 : 0);
+    if (mac) {
+      await press('Show in Finder');
+      while (!shown.length) await page.waitForTimeout(20);
+    }
+    await press('2026 for your accountant');
+    await said.getByText('Saved in Downloads as payments-2026 2.csv',{exact:true}).waitFor();
+    assert.equal(await readFile(join(downloads,'payments-2026 2.csv'),'utf8'),first);
+
+    // Without that folder it goes where the person's own files are.
+    await rm(downloads,{recursive:true});
+    await press('All for Excel');
+    await said.getByText(/^Saved in shrapnel-home-.* as payments 3\.csv$/).waitFor();
+    const home = join(downloads,'..');
+    await chmod(home,0o500);
+    try {
+      await press('All for Excel');
+      await page.locator('#error').getByText("This app can't save anything in ~/.").waitFor();
+    } finally {
+      await chmod(home,0o700);
+    }
+    assert.equal((await view()).at,0);
+  });
+}
+
+for (const [name,engine] of engines) {
   test(name + ' · closing the window asks about what they typed, and about nothing else',{timeout:60000},async t => {
     const {page,view} = await packaged(t,engine,'tests/fixtures/pages/shelf.shr');
     // What the window does, and what the page says back to it.
@@ -195,7 +230,7 @@ for (const [name,engine] of engines) {
       await title.press('Enter');
       await page.getByRole('heading',{name:text}).waitFor();
     }
-    await named('Undo Add a book · Walden').waitFor();
+    await named('Undo Add a book · Title: Walden').waitFor();
     assert.equal(await redo.getAttribute('aria-disabled'),'true');
     await title.fill('Ulys');
     for (const text of ['Emma','Iliad']) {
@@ -246,7 +281,7 @@ for (const [name,engine] of engines) {
     await page.keyboard.up('Enter');
     await page.waitForTimeout(300);
     assert.equal((await kinds()).length,12);
-    for (const name of ['Add a book · Walden','Add a book · Iliad']) {
+    for (const name of ['Add a book · Title: Walden','Add a book · Title: Iliad']) {
       await page.keyboard.press('Space');
       await named('Undo ' + name).waitFor();
     }
@@ -263,9 +298,10 @@ for (const [name,engine] of engines) {
     const told = page.locator('#history li strong');
     assert.deepEqual((await told.allTextContents()).slice(0,4),['Lend','Undid: Add a book','Undid: Give away','Undid: Give away']);
     const beside = await page.locator('#history li .caption').allTextContents();
-    assert.deepEqual(beside.slice(0,3).map(text => text.split(' · ')[0]),['Dune','Walden','Emma']);
+    assert.deepEqual(beside.slice(0,3).map(text => text.split(' · ')[0]),['Dune','Title: Walden','Emma']);
     await page.getByRole('button',{name:'Hello'}).click();
-    await page.getByText('Hello.',{exact:true}).waitFor();
+    await page.locator('#said').getByText('Hello.',{exact:true}).waitFor();
+    await page.locator('#history .note').getByText('Hello.',{exact:true}).waitFor();
     await named('Undo Lend · Dune').waitFor();
     // An attempt that was refused says which row it was, as the steps do.
     const dune = text => page.locator('#screen .panel',{hasText:'Dune'}).getByRole('button',{name:text}).click();
@@ -325,7 +361,7 @@ for (const [name,engine] of engines) {
     for (const word of ['one','two']) {
       await page.keyboard.type(word);
       await page.keyboard.press('Enter');
-      await page.getByRole('button',{name:new RegExp('^Undo .*· ' + word + '$')}).waitFor();
+      await page.getByRole('button',{name:new RegExp('^Undo .*· What is it\\? ' + word + '$')}).waitFor();
     }
     await at('três');
     await undo.click();
@@ -337,7 +373,7 @@ for (const [name,engine] of engines) {
     await page.keyboard.type('zwei');
     await page.keyboard.press('Enter');
     await at('três');
-    assert.equal((await view()).history.at(-1).filled,'zwei');
+    assert.equal((await view()).history.at(-1).filled,'What is it? zwei');
   });
 }
 
@@ -398,7 +434,7 @@ for (const [name,engine] of engines) {
     await page.getByRole('button',{name:'Close message'}).click();
     await page.getByLabel('Title').fill('Tristram Shandy');
     await page.keyboard.press('Enter');
-    await page.getByRole('button',{name:'Undo Add a book · Tristram Shandy'}).waitFor();
+    await page.getByRole('button',{name:'Undo Add a book · Title: Tristram Shandy'}).waitFor();
     for (const width of [1100,700,420,320]) {
       const [footer,saved,past,copy,undo,redo] = await sizes(width);
       assert.ok(footer.height <= 72 && footer.bottom === 800,width + JSON.stringify(footer));
@@ -509,7 +545,7 @@ for (const [name,engine] of engines) {
     assert.ok(Math.abs((await field.boundingBox()).y - y) < 3);
     // The page is shorter after this.
     await end();
-    await page.getByRole('button',{name:'Undo Let in · Ida'}).click();
+    await page.getByRole('button',{name:'Undo Let in · Who walks in: Ida'}).click();
     await page.getByRole('heading',{name:'Ida',exact:true}).waitFor({state:'detached'});
     await page.locator('.ask').waitFor();
     await page.waitForTimeout(300);
@@ -611,10 +647,10 @@ for (const [name,engine] of engines) {
     assert.equal(await heard.textContent(),'Enter text for “Name”.');
     await field.fill('Feed the cat');
     await page.keyboard.press('Enter');
-    const undo = page.getByRole('button',{name:'Undo Add · Feed the cat'});
+    const undo = page.getByRole('button',{name:'Undo Add · Name: Feed the cat'});
     await undo.waitFor();
     // Another text than its name would be read out after that.
-    assert.equal(await undo.getAttribute('title'),'Undo Add · Feed the cat');
+    assert.equal(await undo.getAttribute('title'),'Undo Add · Name: Feed the cat');
     assert.equal(await page.getByRole('button',{name:'Redo'}).getAttribute('title'),'');
   });
 
@@ -897,7 +933,7 @@ test('a shared session offers no copy',{timeout:30000},async t => {
   await page.goto(url);
   await page.locator('#screen > *').first().waitFor();
   assert.equal(await page.getByText('Save a copy').isVisible(),false);
-  for (const path of ['/copy','/show']) {
+  for (const path of ['/copy','/save','/show']) {
     assert.equal((await fetch(url + path,{method:'POST',headers:{authorization:'Demo lead'}})).status,404);
   }
 });

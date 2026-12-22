@@ -5,7 +5,10 @@
 use crate::desktop;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use shrapnel::room::{report::Report, storage::Database};
+use shrapnel::room::{
+    report::{Attempt, LONG, Report, brief},
+    storage::Database,
+};
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
@@ -96,6 +99,11 @@ fn event(report: &Report, id: &str, file: Option<&str>) -> Value {
         .attempt
         .as_ref()
         .map_or("open the page", |attempt| &attempt.action);
+    // Sentry doesn't take an event with a whole file in it. The report has it.
+    let attempt = report.attempt.clone().map(|it| Attempt {
+        args: brief(&it.args, LONG),
+        ..it
+    });
     let trail: Vec<_> = report
         .before
         .iter()
@@ -119,7 +127,7 @@ fn event(report: &Report, id: &str, file: Option<&str>) -> Value {
         "exception":{"values":[{"type":report.error,"value":action,
             "mechanism":{"type":"shrapnel","handled":true},"stacktrace":{"frames":frames}}]},
         "breadcrumbs":{"values":trail},
-        "contexts":{"attempt":report.attempt}, "extra":extra,
+        "contexts":{"attempt":attempt}, "extra":extra,
     })
 }
 
@@ -465,30 +473,59 @@ page "Log":
     metric "All" lines.count()
 "#;
 
+    fn session(path: &Path, source: &str) -> Database {
+        use shrapnel::{language::compile, room::Image};
+        let image = Image {
+            source: source.into(),
+            seed: "{}".into(),
+            grants: compile(source).unwrap().grants(),
+            tenant: None,
+            drill_seed: None,
+        };
+        Database::open(path, image).unwrap()
+    }
+
+    fn fails(db: &mut Database, id: usize, fields: &Value) {
+        use shrapnel::room::{Actor, Role, parse_request};
+        let actor = Actor {
+            id: "Ana".into(),
+            role: Role::Reviewer,
+        };
+        let input = json!({"op":"change","room":"main","at":0,"id":format!("t{id}"),
+            "action":{"kind":"choose","choice":1,"fields":fields}});
+        let input = parse_request(input.to_string().as_bytes()).unwrap();
+        let body = db.dispatch(&actor, input).unwrap().body;
+        assert_eq!(body["code"], "app_fault", "{body}");
+    }
+
+    #[test]
+    fn a_whole_file_is_in_the_report_and_not_in_the_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("files.sqlite");
+        let source = LOG
+            .replace("size: Int", "size: Text")
+            .replace("size / 0", "len(size) / 0");
+        let line = |day| format!("{:02}-07-2026;Quokka;0612345678\n", day % 31 + 1);
+        let file: String = (0..1_000).map(line).collect();
+        fails(&mut session(&path, &source), 1, &json!({"size":file}));
+        let report = Database::report(&path, 1, false).unwrap();
+        let event = event(&report, "1", None);
+        let shown = event["contexts"]["attempt"]["args"]["size"].as_str();
+        assert!(shown.unwrap().starts_with("01-07-2026;text 1;"), "{event}");
+        let body = envelope("1", &event, Some(&report)).unwrap();
+        let body = String::from_utf8(body).unwrap();
+        assert!(!body.contains("Quokka") && !body.contains("0612345678"));
+        assert!(event.to_string().len() < 5_000 && body.len() > 25_000);
+    }
+
     #[test]
     fn one_that_never_arrives_does_not_hold_up_the_others() {
-        use shrapnel::{language::compile, room};
         let dir = tempfile::tempdir().unwrap();
         for update in [false, true] {
             let path = dir.path().join(format!("{update}.sqlite"));
-            let image = room::Image {
-                source: LOG.into(),
-                seed: r#"{"lines":[]}"#.into(),
-                grants: compile(LOG).unwrap().grants(),
-                tenant: None,
-                drill_seed: None,
-            };
-            let mut db = Database::open(&path, image).unwrap();
-            let actor = room::Actor {
-                id: "Ana".into(),
-                role: room::Role::Reviewer,
-            };
+            let mut db = session(&path, LOG);
             for size in 1..=3 {
-                let input = json!({"op":"change","room":"main","at":0,"id":format!("t{size}"),
-                    "action":{"kind":"choose","choice":1,"fields":{"size":size}}});
-                let input = room::parse_request(input.to_string().as_bytes()).unwrap();
-                let body = db.dispatch(&actor, input).unwrap().body;
-                assert_eq!(body["code"], "app_fault", "{body}");
+                fails(&mut db, size, &json!({"size":size}));
             }
             let mut all = vec![];
             let mut news = update.then(|| {

@@ -377,7 +377,10 @@ impl<'e> Loop<'e> {
             Expr::Binary(a, _, b) | Expr::Dated(a, _, b) | Expr::Otherwise(a, b) => {
                 self.fixed(a) && self.fixed(b)
             }
-            Expr::Call(Builtin::Random | Builtin::Split | Builtin::Replace, _) => false,
+            Expr::Call(
+                Builtin::Random | Builtin::Split | Builtin::Replace | Builtin::ReadCsv,
+                _,
+            ) => false,
             Expr::Call(_, args) => args.iter().all(|arg| self.fixed(arg)),
             _ => false,
         }
@@ -478,7 +481,8 @@ fn sets(steps: &[Step], name: &str) -> bool {
             | Display::Section(_, body)
             | Display::Table(_, body)
             | Display::Row(_, _, body)
-            | Display::Named(_, _, body) => within(body),
+            | Display::Named(_, _, body)
+            | Display::Save { body, .. } => within(body),
             Display::Copy(..)
             | Display::Link(..)
             | Display::Address(..)

@@ -188,7 +188,7 @@ fn numbers_written_as_text_keep_their_digits() {
         decimal(5, 0) => no: from 1 to 6
         decimal(5, 7) => no: from 1 to 6
         decimal(5, -1) => no: from 1 to 6
-        decimal("5", 2) => no: decimal(
+        decimal("5", 2) => no: Use decimal(cents, 2). This gives it Text, Int. `read_decimal(text, 2)` reads an amount from a text.
         pad(7, 2) => 07
         pad(-7, 2) => -07
         pad(0, 3) => 000
@@ -423,7 +423,8 @@ fn a_list_gives_the_items_it_has() {
         [1, 2][-1] => no: Items count from 0. `last(list)` gives the last one
         [1, 2][1 - 2] => no: There is no item -1 in a list of 2
         split("", ",")[1] => no: There is no item 1 in a list of 1
-        [1, 2]["a"] => no: Expected Int, got Text
+        [1, 2]["a"] => no: An item has a number and no name, as in `cells[0]` for the first one.
+        [1, 2][lower("a")] => no: Expected Int, got Text
         [1, 2][0:1] => no: Write `slice(list, 0, 3)`
         [1, 2][:1] => no: Write `slice(list, 0, 3)`
         slice([1, 2, 3], 1) => [2,3]
@@ -1138,7 +1139,7 @@ drill "Names":
 
 #[test]
 fn the_words_of_the_language_are_names_too() {
-    let words = "plain mod in is to limit min max first last slice split by where desc sum count";
+    let words = "plain mod in is to limit min max first last slice split by where desc sum count read_csv read_decimal read_date";
     for word in words.split(' ') {
         for body in NAMES {
             let source = format!("app Names\n\n{}", body.replace('@', word));
@@ -1309,13 +1310,21 @@ fn a_date_and_a_time_come_out_of_a_text_in_one_form() {
         read_time("09:30:00") == none => true
         read_time("2:30 pm") == none => true
         read_date("2026-07-31") => no: v can be none
-        read_date(today()) => no: Use read_date(text). This gives it Date
+        read_date(today()) => no: Use read_date(text), or read_date(text, "D-M-YYYY") for a day in another form. This gives it Date
         date("2026-07-31") => no: Expected Date, got Text. Write a date as 2026-07-31, without quotes.
         date(lower("2026-07-31")) => no: `read_date(text)` reads one that somebody typed.
         time("09:30") => no: Write a time as 09:30, without quotes.
         time(lower("09:30")) => no: `read_time(text)` reads one that somebody typed.
-        parse_date("2026-07-31") => no: Write `read_date(text)`, which is none if the text is no date such as 2026-07-31.
+        parse_date("2026-07-31") => no: Write `read_date(text)` for 2026-07-31, or `read_date(text, "D-M-YYYY")` for 31-07-2026. It is none for any other text.
         datetime.strptime("09:30") => no: Write `read_date(text)`
+        float("12.50") => no: Write `read_decimal(text, 2)`, which reads 12.50 and 12,50 as 1250.
+        csv.reader("a;b") => no: Write `read_csv(text)`. It gives a list of lines, and each is a list of its cells.
+        csv("a;b") => no: Write `read_csv(text)` for the lines of a file and their cells.
+        open("a.csv") => no: A program can't reach the disk.
+        fs.readFileSync("a.csv") => no: A program can't reach the disk.
+        JSON.parse("a") => no: Nothing reads or writes JSON.
+        read_csv("a;b")[0][1] ?? "" => no: An item that isn't there stops the action. Check first, as in `len(cells) > 3` before `cells[3]`.
+        splitlines("a") => no: Write `split(text, "\n")`, or `read_csv(text)` for lines with cells.
         "#,
         value,
     );
@@ -1332,6 +1341,175 @@ fn a_date_and_a_time_come_out_of_a_text_in_one_form() {
         assert!(error.contains("Write `date(2026, 7, 31)`."), "{error}");
     }
     alone(r#"read_date("x") ?? date(2026, 7, 31)"#).unwrap();
+}
+
+#[test]
+fn a_day_in_another_form_comes_out_by_its_pattern() {
+    let read = |given: &str| value(&format!("read_date({given}) ?? 2000-01-01"));
+    cases(
+        r#"
+        "31-07-2026", "D-M-YYYY" => 2026-07-31
+        "1-7-2026", "D-M-YYYY" => 2026-07-01
+        " 01-7-2026\t", "D-M-YYYY" => 2026-07-01
+        "07/31/2026", "M/D/YYYY" => 2026-07-31
+        "31.07.26", "DD.MM.YY" => 2026-07-31
+        "31.12.99", "D.M.YY" => 2099-12-31
+        "20260731", "YYYYMMDD" => 2026-07-31
+        "2026-07-31", "YYYY-MM-DD" => 2026-07-31
+        "31. 7. 2026", "D. M. YYYY" => 2026-07-31
+        "1/072026", "D/MMYYYY" => 2026-07-01
+        "31-07-2026 14:05", "D-M-YYYY" => 2000-01-01
+        slice("31-07-2026 14:05", 0, 10), "D-M-YYYY" => 2026-07-31
+        "31/07/2026", "D-M-YYYY" => 2000-01-01
+        "31-07/2026", "D-M-YYYY" => 2000-01-01
+        "07-31-2026", "D-M-YYYY" => 2000-01-01
+        "29-02-2026", "D-M-YYYY" => 2000-01-01
+        "0-7-2026", "D-M-YYYY" => 2000-01-01
+        "001-7-2026", "D-M-YYYY" => 2000-01-01
+        "-1-7-2026", "D-M-YYYY" => 2000-01-01
+        "1-7-2026", "DD-MM-YYYY" => 2000-01-01
+        "31-07-26", "D-M-YYYY" => 2000-01-01
+        "31-07-2026", "D-M-YY" => 2000-01-01
+        "31-07-02026", "D-M-YYYY" => 2000-01-01
+        "31-07-", "D-M-YYYY" => 2000-01-01
+        "31-Jul-2026", "D-M-YYYY" => 2000-01-01
+        "٣١-07-2026", "D-M-YYYY" => 2000-01-01
+        "3é-07-2026", "DD-MM-YYYY" => 2000-01-01
+        "2026é731", "YYYYMMDD" => 2000-01-01
+        "", "D-M-YYYY" => 2000-01-01
+        "31 Jul 2026", "D MMM YYYY" => no: `read_date` reads no names of months
+        split("1-7-2026 14:05", " ")[0], "D-M-YYYY" => 2026-07-01
+        "31-07-2026 14:05", "D-M-YYYY HH:mm" => no: `read_date` reads no time. Cut the day out first, as in `read_date(split(text, " ")[0], "D-M-YYYY")`.
+        "31-07-2026", "dd-mm-yyyy" => no: Unknown `dd` in a pattern to read a day. Use D or DD
+        "31-07-2026", "D-mm-YYYY" => no: Unknown `mm` in a pattern
+        "2026年7月31日", "YYYY年M月D日" => no: Unknown `年` in a pattern
+        "2026", "20YY" => no: Unknown `2` in a pattern
+        "31-07", "D-M" => no: has the day, the month and the year once, as in `D-M-YYYY`
+        "31-07-2026 31", "D-M-YYYY DD" => no: has the day, the month and the year once
+        "", "" => no: has the day, the month and the year once
+        "2026731", "YYYYMD" => no: With nothing between them, write `DD` and `MM`, as in `YYYYMMDD`
+        "7312026", "MDDYYYY" => no: With nothing between them
+        "31-07-2026", lower("D-M-YYYY") => no: Write the pattern between quotes right here
+        "31-07-2026", 2026 => no: This gives it Text, Int
+        2026-07-31, "D-M-YYYY" => no: This gives it Date, Text
+        "#,
+        read,
+    );
+}
+
+#[test]
+fn an_amount_comes_out_only_when_it_is_clear() {
+    let read = |given: &str| {
+        page(&format!(
+            "let v = read_decimal({given})\nif v == none:\n    text \"none\"\nif v != none:\n    text \"{{v}}\""
+        ))
+        .map(|lines| lines.join(" "))
+    };
+    // What a field reads as well is in tests/player.mjs.
+    cases(
+        r#"
+        "-7,21", 2 => -721
+        "1.247,41", 2 => 124741
+        "1,247.41", 2 => 124741
+        "5", 2 => 500
+        "0,05", 2 => 5
+        "1.234", 2 => none
+        "1.234", 3 => 1234
+        "0,005", 2 => none
+        "-012,345.50", 2 => none
+        "", 2 => none
+        " ", 2 => none
+        "-", 2 => none
+        "Paid", 2 => none
+        "12,50-", 2 => -1250
+        "12,50+", 2 => 1250
+        "1.247,41−", 2 => -124741
+        "-12,50-", 2 => none
+        "+12,50-", 2 => none
+        "12,50--", 2 => none
+        "12,50 -", 2 => none
+        "- 12,50", 2 => none
+        "12,-", 2 => none
+        "€ 12,50", 2 => 1250
+        "€12,50", 2 => 1250
+        "12,50 €", 2 => 1250
+        "12,50\u00a0€", 2 => 1250
+        "-€ 1,247.41", 2 => -124741
+        "€ -12,50", 2 => -1250
+        "€ 12,50-", 2 => -1250
+        "12,50- EUR", 2 => -1250
+        "EUR -1.247,41", 2 => -124741
+        "US$12.50", 2 => 1250
+        "$.50", 2 => 50
+        "INR.50", 2 => none
+        "-INR.50", 2 => none
+        "INR 50", 2 => 5000
+        "＄１２．５０", 2 => 1250
+        "12.50 CHF", 2 => 1250
+        "-€-12,50", 2 => none
+        "€ 12,50 EUR", 2 => none
+        "E 12,50 UR", 2 => none
+        "€€ 12,50", 2 => none
+        "12,50 eur", 2 => none
+        "12,50 EURO", 2 => none
+        "12,50 kg", 2 => none
+        "12,50 %", 2 => none
+        "(12,50)", 2 => none
+        "12 EUR 50", 2 => none
+        "€ 1.234", 2 => none
+        "12-50", 2 => none
+        "31-07-2026", 2 => none
+        "1'234.50", 2 => none
+        "90071992547409.91", 2 => 9007199254740991
+        "90071992547409.92", 2 => none
+        "99999999999999999999999999", 2 => none
+        "12,50" => no: Use read_decimal(text, 2). This gives it Text
+        12, 2 => no: Use read_decimal(text, 2). This gives it Int, Int
+        "12,50", 0 => no: Write how many digits, from 1 to 6, as in read_decimal(text, 2)
+        "12,50", len("ab") => no: Write how many digits, from 1 to 6
+        "#,
+        read,
+    );
+}
+
+#[test]
+fn a_file_comes_out_as_lines_of_cells() {
+    let read = |given: &str| value(&format!("read_csv({given})"));
+    cases(
+        r#"
+        "a,b\nc,d" => [["a","b"],["c","d"]]
+        "a;b,c\nd" => [["a","b,c"],["d"]]
+        "a,b;c\td" => [["a,b;c","d"]]
+        "a\nb,c\nd;e" => [["a"],["b","c"],["d;e"]]
+        "\"a;b\",c\nd,e;f" => [["a;b","c"],["d","e;f"]]
+        "\"a;b\"\nc,d" => [["a;b"],["c","d"]]
+        "a, \"b\tc\"" => [["a","b\tc"]]
+        "a" => [["a"]]
+        "a;b;" => [["a","b",""]]
+        ";a" => [["","a"]]
+        "" => []
+        "\n\n" => []
+        ";;;\n \t \na;\n\n" => [["a",""]]
+        "a;b\r\nc;d\re;f\n" => [["a","b"],["c","d"],["e","f"]]
+        "\ufeffa;b" => [["a","b"]]
+        "\ufeff\"a\";b" => [["a","b"]]
+        "  a b ; c\u00a0;d" => [["a b","c","d"]]
+        " \" a \" ;b" => [[" a ","b"]]
+        "\"\";\" \"" => [[""," "]]
+        "\"a \"\"b\"\"\";c" => [["a \"b\"","c"]]
+        "\"\"\"\";c" => [["\"","c"]]
+        "\"a\r\nb\rc\nd\";e\nf;g" => [["a\nb\nc\nd","e"],["f","g"]]
+        "CAFE \"DE KROON\"\tx" => [["CAFE \"DE KROON\"","x"]]
+        "26\" fiets;b" => [["26\" fiets","b"]]
+        "\"a;b\nc;d" => [["\"a","b"],["c","d"]]
+        "a;\"\nb;c" => [["a","\""],["b","c"]]
+        "\"Kees;1\nJo;2\n\"Ana;3" => [["\"Kees","1"],["Jo","2"],["\"Ana","3"]]
+        "\"CAFE \"DE KROON\"\";-1" => [["\"CAFE \"DE KROON\"\"","-1"]]
+        "\"a\" b;c" => [["\"a\" b","c"]]
+        "a;b", ";" => no: Use read_csv(text). It finds the mark between the cells by itself. This gives it Text, Text
+        "#,
+        read,
+    );
 }
 
 #[test]
@@ -1406,8 +1584,8 @@ fn a_text_where_another_type_belongs_gets_advice() {
         for r in t where r.o == "Pear": | ~text "a" => no: Cannot combine Kind? and Text. Write `Kind.Zed`.
         text "{t.count(o == "Mid")}" => no: Expected Kind?, got Text. Write `Kind.Mid`.
         for r in t where r.n == "3": | ~text "a" => no: Cannot combine Int and Text. Write a number without quotes.
-        for r in t where r.n > r.s: | ~text "a" => no: Cannot combine Int and Text. `number(text)` reads a number that somebody typed.
-        for r in t where r.s == 3: | ~text "a" => no: `number(text)` reads a number that somebody typed.
+        for r in t where r.n > r.s: | ~text "a" => no: Cannot combine Int and Text. `number(text)` reads a whole number that somebody typed, and `read_decimal(text, 2)` an amount such as 12.50, in cents.
+        for r in t where r.s == 3: | ~text "a" => no: `number(text)` reads a whole number that somebody typed
         text "{"a" + 3}" => no: Put it between braces
         for r in t: | ~text "{r.k.name}" => no: Write `"{r.k}"` for its words. The enum can say what those are, as in `enum Kind { DvdBox "DVD box" }`.
         for k in Kind: | ~text "{k}" => no: Unknown value Kind. Write `Kind.Zed`, or go through a list, as in `for one in [Kind.Zed, Kind.Apple, Kind.Mid]:`.
@@ -1507,6 +1685,8 @@ fn a_program_runs_out_before_the_computer_does() {
         join([a, a], "") => no: Text limit exceeded
         join(split(a, "a"), "") => no: Instruction budget exhausted
         trim(a) => 1048576
+        read_csv(a) => 1
+        read_csv(replace(a, "a", ";")) => no: Instruction budget exhausted
         "#,
         read,
     );

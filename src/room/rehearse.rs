@@ -741,7 +741,7 @@ impl<'a> Rehearsal<'a> {
         report["actor"] = json!(actor.id);
         report["at"] = json!(at);
         report["action"] = json!(decision.action);
-        report["args"] = json!(decision.args);
+        report["args"] = json!(self.from.in_short(&decision.action, &decision.args));
         if let Some(author) = author {
             report["drafted_by"] = json!(author.id);
         }
@@ -1137,7 +1137,7 @@ impl<'a> Rehearsal<'a> {
             "actor":event.actor.id,"kind":"applied"});
         let mut named = |action: &str, args: &Row| {
             item["action"] = json!(action);
-            item["args"] = json!(args);
+            item["args"] = json!(self.from.in_short(action, args));
         };
         if let Some(decision) = &event.decision {
             named(&decision.action, &decision.args);
@@ -1185,8 +1185,16 @@ impl Database {
         approve: Option<&str>,
     ) -> Result<Value> {
         let (mut versions, mut from, mut journal) = Self::history(path)?;
+        let read = storage::read_as(&storage::look(path)?, &image.source)?;
         let returns = plan.returns.or_else(|| {
-            let same = versions.iter().position(|was| *was == image);
+            let mut each = versions.iter().cloned().enumerate();
+            let same = each.position(|(index, mut was)| {
+                // A package had this version with other comments.
+                if read == Some(index) {
+                    was.source.clone_from(&image.source);
+                }
+                was == image
+            });
             same.map(|index| index + 1)
         });
         let old = versions.pop().context("This session has no program.")?;

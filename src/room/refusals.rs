@@ -3,7 +3,7 @@
 //! chain. Each one can be checked by making the same attempt again. A missing
 //! one cannot be detected.
 use super::*;
-use crate::runtime::HEAVY;
+use crate::runtime::{HEAVY, both_ends};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +13,8 @@ pub(super) struct Refusal {
     pub actor: Actor,
     pub request: Mutation,
     pub code: String,
+    /// In short. Earlier versions kept a whole file that it quotes.
+    #[serde(deserialize_with = "short")]
     pub reason: String,
     /// What they pressed, in the words they saw.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -20,10 +22,18 @@ pub(super) struct Refusal {
     /// When it was, for a program that asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
+    /// What was filled in isn't here any more. It had a file, and others came
+    /// after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub emptied: bool,
     /// What stood with the button. The step it was on says so, if that is at
     /// hand, so nobody has to keep it. The outer `None` is for one that isn't.
     #[serde(skip)]
     pub detail: Option<Option<String>>,
+}
+
+fn short<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    String::deserialize(from).map(|reason| both_ends(&reason))
 }
 
 impl Refusal {
@@ -66,6 +76,9 @@ pub(super) fn fault(error: &anyhow::Error) -> bool {
 pub(super) const FAULT: &str = "app_fault";
 const REFUSED: &str = "invalid_choice";
 const TOO_MANY: &str = "Too many refused attempts.";
+/// How many letters the attempts of a program that takes files keep together.
+#[cfg(feature = "native")]
+const FILLED: u64 = 20_000_000;
 
 impl Journal {
     // Nothing is kept unless the same attempt fails the same way from the
@@ -92,6 +105,9 @@ impl Journal {
         } else {
             REFUSED
         };
+        if refusal.emptied {
+            return Ok(was);
+        }
         let lifted = crate::runtime::lifted(&refusal.reason).then_some(was);
         let tried = app.transition(&refusal.actor, &refusal.request, &base.at(clock.as_ref()));
         let Some(error) = tried.err() else {
@@ -102,8 +118,9 @@ impl Journal {
         let known = code == refusal.code || (code == FAULT && refusal.code == REFUSED);
         // And they said less about two buttons that are the same.
         let halt = error.downcast_ref::<crate::runtime::Halt>();
-        let before = halt.is_some_and(|halt| halt.plain == refusal.reason);
-        match known && (before || format!("{error:#}") == refusal.reason) {
+        let says = |reason: &str| both_ends(reason) == refusal.reason;
+        let before = halt.is_some_and(|halt| says(&halt.plain));
+        match known && (before || says(&format!("{error:#}"))) {
             true => Ok(code),
             false => lifted.context("A refused attempt does not match its recorded reason."),
         }
@@ -141,9 +158,10 @@ impl Journal {
             actor: actor.clone(),
             request: request.clone(),
             code: code.into(),
-            reason: format!("{error:#}"),
+            reason: both_ends(&format!("{error:#}")),
             label: String::new(),
             detail: None,
+            emptied: false,
             clock: clock.filter(|_| app.program.uses_clock).cloned(),
         };
         let head = self.room(&request.room).map(Room::revision).ok();
@@ -155,6 +173,31 @@ impl Journal {
         {
             self.refused = Some(refusal);
         }
+    }
+
+    /// Leave out what was filled in for the oldest attempts, as soon as the later
+    /// ones have enough of it. Why they were turned away stays. Returns the
+    /// indexes of those that changed.
+    #[cfg(feature = "native")]
+    pub(super) fn lighten(&mut self, app: &App) -> Vec<usize> {
+        let mut programs = self.past.iter().map(AsRef::as_ref).chain([app]);
+        if programs.all(|app| app.program.files.is_empty()) {
+            return vec![];
+        }
+        let mut found = vec![];
+        let mut size = 0;
+        for (index, item) in self.refusals.iter_mut().enumerate().rev() {
+            let Operation::Choose { fields, .. } = &mut item.request.action else {
+                continue;
+            };
+            size += fields.values().map(crate::runtime::weight).sum::<u64>();
+            if size > FILLED && !fields.is_empty() {
+                fields.clear();
+                item.emptied = true;
+                found.push(index);
+            }
+        }
+        found
     }
 
     /// Add one attempt after checking it against the program that refused it.

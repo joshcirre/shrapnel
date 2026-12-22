@@ -4,6 +4,7 @@
 #[cfg(feature = "native")]
 use super::ahead::{Wanted, side_by_side};
 use super::*;
+use crate::runtime::Drawing;
 #[cfg(any(feature = "native", test))]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::{
@@ -184,10 +185,14 @@ impl App {
         self.pages.drawn.fetch_add(1, Relaxed);
         let own = trace.map(Trace::another);
         let channel = role.channel();
-        let paint = part == Part::Everything;
-        let drawn =
-            self.program
-                .project_target(&state, &self.grants, channel, paint, false, own.as_ref());
+        let drawing = Drawing {
+            paint: part == Part::Everything,
+            trace: own.as_ref(),
+            ..Drawing::default()
+        };
+        let drawn = self
+            .program
+            .project_target(&state, &self.grants, channel, drawing);
         if let (Some(trace), Some(own)) = (trace, &own) {
             trace.add(own);
         }
@@ -344,14 +349,13 @@ PAGE"#;
                     let role = [Role::Reviewer, Role::Agent, Role::Observer][roll(3)];
                     let (paint, trace) = (roll(2) == 0, traced.then(all));
                     let grants = &app.grants;
-                    let fresh = app.program.project_target(
-                        &state,
-                        grants,
-                        role.channel(),
+                    let drawing = Drawing {
                         paint,
-                        false,
-                        trace.as_ref(),
-                    );
+                        trace: trace.as_ref(),
+                        ..Drawing::default()
+                    };
+                    let fresh =
+                        (app.program).project_target(&state, grants, role.channel(), drawing);
                     let fresh = fresh.unwrap();
                     let before = app.trace.as_ref().map(Trace::counts);
                     let was = app.trace.replace(all()).filter(|_| traced);

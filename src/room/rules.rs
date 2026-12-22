@@ -34,7 +34,8 @@ fn bodies(display: &Display) -> Vec<(&'static str, &[Step])> {
         | Display::Section(_, body)
         | Display::Table(_, body)
         | Display::Row(_, _, body)
-        | Display::Named(_, _, body) => vec![("in", body)],
+        | Display::Named(_, _, body)
+        | Display::Save { body, .. } => vec![("in", body)],
         Display::Copy(..)
         | Display::Link(..)
         | Display::Address(..)
@@ -89,6 +90,12 @@ fn shape(step: &Step, place: &str) -> Result<String> {
             Display::Group(kind, tone, _) => json!(["group", kind, tone]),
             Display::Section(id, _) => json!(["section", id]),
             Display::Named(kind, name, _) => json!([kind, name]),
+            Display::Save {
+                label,
+                name,
+                semicolon,
+                ..
+            } => json!(["save", label, name, semicolon]),
             Display::Table(columns, _) => json!(["table", columns]),
             Display::Row(cells, tone, _) => json!(["row", cells, tone]),
             other => json!(other),

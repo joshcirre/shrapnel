@@ -62,9 +62,9 @@ function pack(out,program,...extra) {
 }
 
 // Without a folder it uses its own, in the home of whoever runs it.
-async function open(t,program,data,home) {
-  const child = spawn(program,[...data ? ['--data',data] : [],'--no-window'],
-    {stdio:['ignore','pipe','pipe'],env:{...process.env,...home && {HOME:home,APPDATA:home,XDG_DATA_HOME:home}}});
+async function open(t,program,data,home,now) {
+  const child = spawn(program,[...data ? ['--data',data] : [],'--no-window'],{stdio:['ignore','pipe','pipe'],
+    env:{...process.env,...home && {HOME:home,APPDATA:home,XDG_DATA_HOME:home},...now && {SHRAPNEL_NOW:now}}});
   const close = async () => {
     if (child.exitCode === null && child.signalCode === null && child.kill()) await once(child,'exit');
   };
@@ -95,7 +95,12 @@ async function open(t,program,data,home) {
     const response = await fetch(url + '/copy',{method:'POST',headers:{authorization},signal:AbortSignal.timeout(20000)});
     return {status:response.status,body:await response.json()};
   };
-  return {ask,view,choose,config,close,hand,log:() => log};
+  const save = async (body,authorization = 'Bearer ' + key) => {
+    const response = await fetch(url + '/save',{method:'POST',body:JSON.stringify({op:'file',...body}),
+      headers:{authorization,'content-type':'application/json'},signal:AbortSignal.timeout(8000)});
+    return {status:response.status,body:await response.json()};
+  };
+  return {ask,view,choose,config,close,hand,save,log:() => log};
 }
 
 async function until(check) {
@@ -259,6 +264,44 @@ test('somebody can turn down an offer, and a copy of their session has none',
     await until(() => maker.events.length);
     await other.close();
   });
+
+test('an app writes a file next to the ones that are there, and only for its person',
+  {timeout:30000},async t => {
+    const dir = await folder(t), downloads = join(dir,'Downloads'), mac = process.platform === 'darwin';
+    await mkdir(downloads);
+    const tab = await open(t,pack(join(dir,'Tab'),'tests/fixtures/pages/payments.shr'),join(dir,'data'),dir);
+    const file = {at:0,number:1,file:'payments-2026.csv'};
+    assert.equal((await tab.save(file,'Bearer wrong')).status,401);
+    for (const [other,status] of [[{number:2},409],[{file:'../other.csv'},409],[{at:1},404]]) {
+      assert.equal((await tab.save({...file,...other})).status,status,JSON.stringify(other));
+    }
+    assert.deepEqual(await readdir(downloads),[]);
+    const {text} = (await tab.ask({op:'file',...file})).body;
+    for (const name of ['payments-2026.csv','payments-2026 2.csv','payments-2026 3.csv']) {
+      assert.deepEqual(await tab.save(file),{status:200,body:{file:name,folder:'Downloads',can_show:mac}});
+      assert.equal(await readFile(join(downloads,name),'utf8'),text);
+    }
+    assert.equal((await tab.view()).at,0);
+  });
+
+test('an app writes the file of the minute that its person looks at',{timeout:30000},async t => {
+  const dir = await folder(t), data = join(dir,'data');
+  await mkdir(join(dir,'Downloads'));
+  const app = pack(join(dir,'Shifts'),'tests/fixtures/pages/shifts.shr');
+  const before = await open(t,app,data,dir,'2026-12-20T14:00');
+  for (const [name,ends] of [['Ann','14:01'],['Bo','23:58']]) await before.choose('Add',{name,ends});
+  const {now} = await before.view();
+  await before.close();
+  // The clock stands still for as long as an app is open here.
+  const later = await open(t,app,data,dir,'2026-12-20T14:01');
+  const file = {at:2,number:1,file:'hours.csv'};
+  for (const [seen,line] of [[now,'Ann,14:01'],[(await later.view()).now,'Bo,23:58']]) {
+    const saved = await later.save({...file,now:seen});
+    assert.equal(saved.status,200,JSON.stringify(saved.body));
+    assert.equal(await readFile(join(dir,'Downloads',saved.body.file),'utf8'),'\ufeffName,Ends\r\n' + line + '\r\n');
+  }
+  assert.equal((await later.save({...file,now:'2026-12-20T14:02:00'})).status,409);
+});
 
 test('people can skip releases when each has every answer so far',
   {timeout:60000},async t => {

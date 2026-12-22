@@ -51,6 +51,11 @@ const VERSIONS: &str = "CREATE TABLE IF NOT EXISTS versions(
 const NUMBERS: &str = "CREATE TABLE IF NOT EXISTS numbers(
     n INTEGER PRIMARY KEY, number INTEGER NOT NULL)";
 
+// What a version reads like in the last package that had it, if only comments or
+// layout changed since. People run this one, so an error is on its lines.
+const TEXTS: &str = "CREATE TABLE IF NOT EXISTS texts(
+    n INTEGER PRIMARY KEY, source TEXT NOT NULL)";
+
 // Present only after the first refused attempt.
 const REFUSALS: &str = "CREATE TABLE IF NOT EXISTS refusals(
     n INTEGER PRIMARY KEY, refusal TEXT NOT NULL)";
@@ -180,7 +185,8 @@ fn own(had: &Program, has: &Program, drops: &Names, ours: bool) -> Result<()> {
 /// the programs that the session had before.
 fn once_own(db: &Connection, image: &Image, ours: bool) -> Result<()> {
     let now = stored_image(db)?;
-    if now.source == image.source {
+    // It ends here nearly each time that somebody opens their app.
+    if now.source == image.source || read_as(db, &image.source)?.is_some() {
         return Ok(());
     }
     let has = image.compile()?.program;
@@ -210,6 +216,7 @@ fn sync_refusals(db: &Connection, app: &App, journal: &mut Journal) -> Result<()
     for refusal in stored_refusals(db, journal.refusals.len())? {
         journal.admit(app, &refusal)?;
     }
+    journal.lighten(app);
     Ok(())
 }
 
@@ -268,6 +275,58 @@ fn stored_image(db: &Connection) -> Result<Image> {
         .query_row("SELECT image FROM session WHERE id=1", [], |row| row.get(0))
         .context("Expected a Shrapnel shared session database.")?;
     Ok(serde_json::from_str(&image)?)
+}
+
+/// Whether these are one program for whoever uses it. The order of the values
+/// of an enum is no part of a fingerprint, and people see it.
+fn alike(one: &App, other: &App) -> bool {
+    one.fingerprint == other.fingerprint && one.program.variants == other.program.variants
+}
+
+/// Keep how the current version reads in this package. The record stays as it
+/// is, because an update names the exact text that it began with.
+fn reads(db: &Connection, now: &Image, source: &str) -> Result<()> {
+    if now.source == source && !has_table(db, "texts")? {
+        return Ok(());
+    }
+    let past = "SELECT COUNT(*)-1 FROM versions";
+    let n = if has_table(db, "versions")? {
+        db.query_row(past, [], |row| row.get(0))?
+    } else {
+        0_usize
+    };
+    db.execute_batch(TEXTS)?;
+    db.execute("DELETE FROM texts WHERE n=?1", [n])?;
+    if now.source != source {
+        db.execute("INSERT INTO texts VALUES(?1,?2)", params![n, source])?;
+    }
+    Ok(())
+}
+
+/// The first version that a package had with exactly this text.
+pub(super) fn read_as(db: &Connection, source: &str) -> Result<Option<usize>> {
+    if !has_table(db, "texts")? {
+        return Ok(None);
+    }
+    let query = "SELECT n FROM texts WHERE source=?1 ORDER BY n";
+    let found = db.query_row(query, [source], |row| row.get(0));
+    Ok(found.optional()?)
+}
+
+/// A version as people last had it, with its program. It can do without.
+fn reread(db: &Connection, n: usize, image: Image, app: &App) -> Result<Option<(Image, App)>> {
+    if !has_table(db, "texts")? {
+        return Ok(None);
+    }
+    let query = "SELECT source FROM texts WHERE n=?1";
+    let source: Option<String> = db.query_row(query, [n], |row| row.get(0)).optional()?;
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    let image = Image { source, ..image };
+    let read = passed(&image).ok();
+    let read = read.filter(|read| read.fingerprint == app.fingerprint);
+    Ok(read.map(|app| (image, app)))
 }
 
 /// A program whose drills passed already. What its session has can be from
@@ -360,11 +419,17 @@ fn pour(from: &Connection, table: &str, to: &Connection) -> Result<()> {
 }
 
 /// Everything that makes up a session, in memory. To replay a long one takes
-/// a while, and nobody who uses it should wait for that.
+/// a while, and nobody who uses it should wait for that. One that is too big for
+/// that goes in a file of its own, which is gone when this closes.
 fn aside(path: &Path) -> Result<Connection> {
     let db = look(path)?;
     let tx = db.unchecked_transaction()?;
-    let copy = Connection::open_in_memory()?;
+    let query = "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size";
+    let size: usize = tx.query_row(query, [], |row| row.get(0))?;
+    let copy = match size > archive::HELD {
+        true => Connection::open("")?,
+        false => Connection::open_in_memory()?,
+    };
     for table in ["session", "versions", "numbers", "turns", "refusals"] {
         if !has_table(&tx, table)? {
             continue;
@@ -802,6 +867,9 @@ fn stored(row: &rusqlite::Row) -> Result<Event> {
     Ok(event)
 }
 
+/// How many bytes of decisions to look ahead.
+const WIDEST: usize = 8 << 20;
+
 /// Restore stored events up to and including `through`. False if `each`
 /// wanted no more.
 fn append(
@@ -819,9 +887,13 @@ fn append(
         if sight.ready == 0 {
             // One that can't be read is a mistake only once those before it
             // are made.
-            while next.len() < sight.far && next.back().is_none_or(Result::is_ok) {
+            let mut size = 0;
+            while next.len() < sight.far && size < WIDEST && next.back().is_none_or(Result::is_ok) {
                 match rows.next() {
-                    Ok(Some(row)) => next.push_back(stored(row)),
+                    Ok(Some(row)) => {
+                        size += row.get_ref(1)?.as_bytes().map_or(0, <[u8]>::len);
+                        next.push_back(stored(row));
+                    }
                     Ok(None) => break,
                     Err(error) => next.push_back(Err(error.into())),
                 }
@@ -1086,8 +1158,15 @@ impl Database {
         let db = look(path)?;
         let tx = db.unchecked_transaction()?;
         let image = stored_image(&tx)?;
-        Eras::read(&tx, &image.compile()?)?;
-        images(&tx, image)
+        let app = image.compile()?;
+        let eras = Eras::read(&tx, &app)?;
+        let mut found = images(&tx, image)?;
+        for (n, image) in found.iter_mut().enumerate() {
+            if let Some((read, _)) = reread(&tx, n, image.clone(), eras.program(n, &app))? {
+                *image = read;
+            }
+        }
+        Ok(found)
     }
 
     pub fn verify(path: &Path) -> Result<Value> {
@@ -1306,10 +1385,15 @@ impl Database {
         let kept = |why: String| Ok(Tried::Done(Moved::Kept { why, report: None }));
         let old = stored_image(tx)?;
         if old.source == image.source && old.grants == image.grants && old.tenant == image.tenant {
+            reads(tx, &old, &image.source)?;
             return Ok(Tried::Done(Moved::Same));
         }
         let from = old.compile()?;
         let to = image.compile()?;
+        if old.tenant == image.tenant && alike(&from, &to) {
+            reads(tx, &old, &image.source)?;
+            return Ok(Tried::Done(Moved::Same));
+        }
         let mut journal = load(tx, &from)?;
         let number = (!plan.earlier.is_empty()).then_some(plan.earlier.len() + 1);
         // This names tables and columns, never what is in them.
@@ -1333,7 +1417,7 @@ impl Database {
             images: Some(digest(&(&old, image))?),
             returns: None,
             digest: String::new(),
-            clock: to.program.uses_clock.then(Clock::noon).transpose()?,
+            clock: (to.program.uses_clock.then(|| Clock::local(None))).transpose()?,
             number,
         };
         let from = Arc::new(from);
@@ -1471,7 +1555,7 @@ impl Database {
         let db = look(path)?;
         let tx = db.unchecked_transaction()?;
         let mut image = stored_image(&tx)?;
-        let app = image.compile()?;
+        let mut app = image.compile()?;
         let mut journal = load(&tx, &app)?;
         let input = &journal.attempt(number)?.request;
         let (room, at) = (input.room.clone(), input.at);
@@ -1481,6 +1565,14 @@ impl Database {
             let query = "SELECT image FROM versions WHERE n=?1";
             let text: String = tx.query_row(query, [era], |row| row.get(0))?;
             image = serde_json::from_str(&text)?;
+        }
+        let ran = journal.past.get(era).map_or(&app, AsRef::as_ref);
+        if let Some((read, program)) = reread(&tx, era, image.clone(), ran)? {
+            image = read;
+            match journal.past.get_mut(era) {
+                Some(past) => *past = Arc::new(program),
+                None => app = program,
+            }
         }
         let after = journal.attempt(number)?.after;
         let before = lately(&tx, &room, after)?;
@@ -1632,6 +1724,10 @@ impl Database {
         Ok(Reply::ok(json!({"dismissed":number})))
     }
 
+    pub fn max_request(&self) -> usize {
+        self.app.max_request()
+    }
+
     /// Say when the next request is, as [`Journal::at`] does.
     pub fn at(&mut self, clock: Clock) -> &mut Self {
         self.journal.at(Some(clock));
@@ -1754,19 +1850,29 @@ impl Database {
             }
         }
         let dropped = self.journal.dropped;
-        if let Request::Recording { after, through, .. } = &input
+        if let Request::Recording {
+            after,
+            through,
+            authorized: true,
+            ..
+        } = &input
             && after < &dropped
             && through <= &MAX_EVENTS
         {
-            let query = "SELECT event FROM turns WHERE seq<=?1 AND seq>?2
-                AND (seq<=?2+?3 OR seq=?4) AND seq<=?4";
-            self.journal.page = tx
-                .prepare(query)?
-                .query_map(params![dropped, after, recording::PAGE, through], |row| {
-                    row.get::<_, String>(0)
-                })?
-                .map(|text| Ok(serde_json::from_str(&text?)?))
-                .collect::<Result<_>>()?;
+            let query = "SELECT seq,event FROM turns WHERE seq<=?1 AND seq>?2
+                AND (seq<=?2+?3 OR seq=?4) AND seq<=?4 ORDER BY seq";
+            let mut statement = tx.prepare(query)?;
+            let mut rows = statement.query(params![dropped, after, recording::PAGE, through])?;
+            let (mut page, mut size) = (vec![], 0);
+            while let Some(row) = rows.next()? {
+                if size > recording::PART && row.get::<_, usize>(0)? < *through {
+                    continue;
+                }
+                let text = row.get_ref(1)?.as_str()?;
+                size += text.len();
+                page.push(serde_json::from_str(text)?);
+            }
+            self.journal.page = page;
         }
         let torn = &mut self.torn;
         let mut reply = self.journal.dispatch(&self.app, actor, input, |event| {
@@ -1786,6 +1892,7 @@ impl Database {
             tx.commit()?;
             Ok(())
         });
+        self.journal.page.clear();
         // The answer is the same whether or not the attempt could be kept.
         if let Some(refusal) = self.journal.refused.take() {
             self.journal.known = self.refuse(refusal).is_ok();
@@ -1867,10 +1974,50 @@ impl Database {
         let saved = tx
             .execute("INSERT INTO refusals VALUES(?1,?2)", params![n + 1, kept])
             .map_err(anyhow::Error::from)
-            .and_then(|_| Ok(tx.commit()?));
+            .and_then(|_| {
+                for index in self.journal.lighten(&self.app) {
+                    let left = serde_json::to_string(&self.journal.refusals[index])?;
+                    let query = "UPDATE refusals SET refusal=?2 WHERE n=?1";
+                    tx.execute(query, params![index + 1, left])?;
+                }
+                Ok(tx.commit()?)
+            });
         if saved.is_err() {
             self.journal.refusals.truncate(n);
         }
         saved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::archive::tests::tally, *};
+
+    #[test]
+    fn a_download_leaves_no_decisions_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("tally.sqlite"), tally()).unwrap();
+        let lead = Actor {
+            id: "Ada".into(),
+            role: Role::Reviewer,
+        };
+        for at in 0..3 {
+            let press = json!({"op":"change","room":"main","at":at,"id":at.to_string(),
+                "action":{"kind":"choose","choice":1}});
+            let press = serde_json::from_value(press).unwrap();
+            assert_eq!(db.dispatch(&lead, press).unwrap().status, 200);
+        }
+        // They are too long to keep here.
+        db.journal.sizes.fill(archive::HELD);
+        let part = Request::Recording {
+            after: 0,
+            through: 3,
+            digest: db.journal.tip.clone().unwrap(),
+            authorized: true,
+        };
+        let reply = db.dispatch(&lead, part).unwrap();
+        assert_eq!(reply.body["steps"].as_array().unwrap().len(), 3);
+        assert_eq!(db.journal.dropped, 3);
+        assert!(db.journal.page.is_empty());
     }
 }

@@ -47,6 +47,9 @@ pub struct Halt {
     /// The statement, then the ones around it and the calls that led there.
     /// Addresses in the compiled program, so they mean nothing without it.
     pub(crate) steps: Vec<usize>,
+    /// How far each loop around it had come, except those that take rows.
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    pub(crate) rounds: Vec<i64>,
     /// What each name held at that statement.
     pub(crate) values: Row,
     /// What an action or the page had read by then.
@@ -159,6 +162,14 @@ impl Halt {
                 ..Self::default()
             },
         }
+    }
+
+    /// Note the round of a loop that an error is passing through.
+    pub(super) fn round(mut error: anyhow::Error, round: i64) -> anyhow::Error {
+        if let Some(halt) = Self::inside(&mut error) {
+            halt.rounds.push(round);
+        }
+        error
     }
 
     /// Note the statement that an error is passing through.

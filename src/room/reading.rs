@@ -1,7 +1,26 @@
 //! What is in a saved session: its rows at one step, and what happened in it.
 //! Whoever gets a file from somebody looks at this first.
 use super::{storage::Database, *};
-use std::path::Path;
+use crate::runtime::length;
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::Path,
+    ptr,
+};
+
+/// The letters of a line from a file that say which file it is.
+const LINE: usize = 250;
+
+/// The lines of a file that say anything.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim).filter(|line| !line.is_empty())
+}
+
+/// How many lines of a later text were in this one.
+pub(super) fn shared(then: &str, later: &str) -> usize {
+    let known: HashSet<_> = lines(then).collect();
+    lines(later).filter(|line| known.contains(line)).count()
+}
 
 /// `None` where a decision left the rows as they were.
 fn changes(app: &App, was: &State, now: &State) -> Vec<Value> {
@@ -13,7 +32,7 @@ fn changes(app: &App, was: &State, now: &State) -> Vec<Value> {
         if before.ptr_eq(after) {
             continue;
         }
-        let ids: std::collections::BTreeSet<_> = before.keys().chain(after.keys()).collect();
+        let ids: BTreeSet<_> = before.keys().chain(after.keys()).collect();
         for id in ids {
             let [a, b] = [before, after].map(|rows| rows.get(id).map(|row| &row.fields));
             if a == b {
@@ -36,6 +55,62 @@ fn changes(app: &App, was: &State, now: &State) -> Vec<Value> {
 }
 
 impl App {
+    /// The values of a decision to read. Of a file that is how many lines it has.
+    pub(super) fn in_short(&self, action: &str, args: &Row) -> Row {
+        let told = args.iter().map(|(name, value)| {
+            let file = self.program.files.contains(&format!("{action}.{name}"));
+            let words = value.as_str().filter(|_| file).and_then(length);
+            (
+                name.clone(),
+                words.map_or_else(|| value.clone(), Value::from),
+            )
+        });
+        told.collect()
+    }
+
+    /// The texts of the files in a decision, by field.
+    fn chosen<'t>(&self, action: &str, args: &'t Row) -> BTreeMap<&'t String, &'t str> {
+        let file = |name: &str| self.program.files.contains(&format!("{action}.{name}"));
+        let texts = args.iter().filter(|(name, _)| file(name));
+        texts
+            .filter_map(|(name, text)| Some((name, text.as_str()?)))
+            .collect()
+    }
+
+    /// What tells the files in these decisions apart, by field. Two months can
+    /// have as many lines, so first comes one that no other file here has. Then,
+    /// for what somebody did since, how many of its lines are the same.
+    pub(super) fn apart(&self, made: &[(&Decision, Option<&Row>)]) -> Vec<(Row, Row)> {
+        let none = Row::new();
+        let files = made.iter().map(|(decision, since)| {
+            [&decision.args, since.unwrap_or(&none)].map(|args| self.chosen(&decision.action, args))
+        });
+        let files: Vec<_> = files.collect();
+        let texts: BTreeSet<_> = files.iter().flatten().flat_map(BTreeMap::values).collect();
+        let mut owners: HashMap<&str, Option<&str>> = HashMap::new();
+        for text in &texts {
+            for line in lines(text) {
+                let owner = owners.entry(line).or_insert(Some(text));
+                *owner = owner.filter(|owner| ptr::eq(*owner, **text));
+            }
+        }
+        let own = |text| {
+            let mut own = lines(text).filter(|line| owners[line].is_some());
+            let line = own.next().or_else(|| lines(text).last())?;
+            Some(line.chars().take(LINE).collect::<String>())
+        };
+        let told = files.iter().map(|[then, since]| {
+            let several = then.iter().filter(|_| texts.len() > 1);
+            let line =
+                several.filter_map(|(name, text)| Some(((*name).clone(), own(text)?.into())));
+            let same = since.iter().filter_map(|(name, text)| {
+                Some(((*name).clone(), shared(then.get(name)?, text).into()))
+            });
+            (line.collect(), same.collect())
+        });
+        told.collect()
+    }
+
     /// The columns of each table as the program has them, such as `due: Date?`.
     fn columns(&self) -> Value {
         let tables = self.program.tables.iter();
@@ -66,10 +141,16 @@ impl Journal {
         let (before, after) = (room.snapshot(stamp.at - 1)?, room.snapshot(stamp.at)?);
         let mut item = json!({"step":stamp.at,"kind":stamp.kind,"actor":stamp.actor.id,
             "label":stamp.label});
-        let Note { detail, filled, .. } = &stamp.note;
+        let Note {
+            detail,
+            filled,
+            said,
+            ..
+        } = &stamp.note;
         for (key, text) in [
             ("detail", detail),
             ("filled", filled),
+            ("said", said),
             ("reason", &stamp.reason),
         ] {
             if let Some(text) = text {
@@ -90,12 +171,12 @@ impl Journal {
             }
             _ => None,
         };
+        let era = self.app_at(app, after);
         let decision = event.decision.clone().or(draft.map(|it| it.decision()));
         if let Some(decision) = decision {
             item["action"] = json!(decision.action);
-            item["args"] = json!(decision.args);
+            item["args"] = json!(era.in_short(&decision.action, &decision.args));
         }
-        let era = self.app_at(app, after);
         let rows = changes(era, &before.state, &after.state);
         if !rows.is_empty() {
             item["rows"] = json!(rows);
@@ -155,7 +236,7 @@ impl Database {
         let waiting = snapshot.pending.iter().map(|draft| {
             let decision = draft.decision();
             json!({"proposal":draft.id,"author":draft.author.id,"label":draft.label,
-                "action":decision.action,"args":decision.args})
+                "action":decision.action,"args":era.in_short(&decision.action, &decision.args)})
         });
         let waiting: Vec<_> = waiting.collect();
         if !waiting.is_empty() {
@@ -226,15 +307,15 @@ impl Journal {
         if item.code == refusals::FAULT {
             told["fault"] = json!(true);
         }
-        if let Ok(Some(decision)) = self.tried(app, item) {
-            told["action"] = json!(decision.action);
-            told["args"] = json!(decision.args);
+        if let Ok(Some((action, args))) = self.tried(app, item) {
+            told["action"] = json!(action);
+            told["args"] = json!(args);
         }
         told
     }
 
     /// What somebody wanted when a rule or a mistake stopped them.
-    fn tried(&self, app: &App, refusal: &refusals::Refusal) -> Result<Option<Decision>> {
+    fn tried(&self, app: &App, refusal: &refusals::Refusal) -> Result<Option<(String, Row)>> {
         let Operation::Choose { choice, fields } = &refusal.request.action else {
             return Ok(None);
         };
@@ -243,6 +324,8 @@ impl Journal {
         let era = self.app_at(app, base);
         let base = refusal.on(base);
         let page = era.screen(&base.state, refusal.actor.role, false)?;
-        Ok(Some(era.choose(&page, choice, fields)?.1))
+        let decision = era.choose(&page, choice, fields)?.1;
+        let args = era.in_short(&decision.action, &decision.args);
+        Ok(Some((decision.action, args)))
     }
 }

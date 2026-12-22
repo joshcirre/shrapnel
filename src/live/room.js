@@ -88,7 +88,7 @@ function stillPicked(input, text, label) {
 function showScreen(edited, saved, own) {
   const picked = new Map([...onPage('select[data-key]')].map(input => [input.dataset.key,input.selectedOptions[0]?.text]));
   const stays = draw(frame,{
-    pick:choose, later, readOnly:!frame.current, preview:frame.current && frame.actor.role === 'agent',
+    pick:choose, save:saveFile, later, readOnly:!frame.current, preview:frame.current && frame.actor.role === 'agent',
     needed:[...edited.keys()].map(key => JSON.parse(key)[0]).concat(waiting.map(({key}) => key)), saved, own
   });
   for (const input of onPage('[data-key]')) {
@@ -126,6 +126,7 @@ function movedForms(before, after) {
 }
 // A list keeps the ID of a row, and people know its name.
 function pickedText(field, text, lists) {
+  if (field.file) return fileWords(text);
   const rows = rowsOf(field,lists);
   if (!rows && !['Enum','Bool'].includes(field.kind)) return text;
   return [...selectOf(field,rows).options].find(option => option.value === text)?.text ?? text;
@@ -137,7 +138,8 @@ function typedIntoNothing(keys, edited, view) {
   return keys.filter(key => edited.get(key).trim()).map(key => {
     const [form,name] = JSON.parse(key);
     const field = view.choices[forms.indexOf(form)].fields.find(field => field.name === name);
-    return {label:field.label,text:pickedText(field,edited.get(key),view.lists)};
+    const text = edited.get(key);
+    return {label:field.label,text:pickedText(field,text,view.lists),...field.file && {whole:text}};
   });
 }
 // Who sends a form with a key and types on, has begun with what comes next. If the
@@ -145,7 +147,7 @@ function typedIntoNothing(keys, edited, view) {
 // letters go there. Returns the key of that form.
 function typeOn(from, sent, before, edited) {
   const to = document.activeElement, {key,initial} = from.dataset;
-  if (!key || initial || to.value !== '' || formOf(from) !== sent || formOf(to) === sent) return;
+  if (!key || initial || !to.dataset.key || to.value !== '' || formOf(from) !== sent || formOf(to) === sent) return;
   const same = plainField(before,from);
   if (!same || same !== plainField(frame,to)) return;
   const typed = [...edited.keys()].filter(key => JSON.parse(key)[0] === sent);
@@ -210,7 +212,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   const {selectionStart,selectionEnd} = focus;
   const place = focus.closest(lines)?.getBoundingClientRect().top;
   const titled = pageTitle();
-  const on = focus.matches('[data-choice]') && pressedOn(focus);
+  const on = focus.matches('[data-choice],.choose') && pressedOn(focus);
   const askAgain = saved && askedNow();
   const previous = frame;
   const moves = movedForms(previous,view);
@@ -220,6 +222,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   };
   edited = new Map([...edited].map(([key,text]) => [moved(key),text]));
   const seen = textInSight().map(moved);
+  const wrong = previous?.room === view.room && previous.actor.id === view.actor.id ? blamed() : new Map();
   frame = view;
   offeredCursor = undefined;
   behind = false;
@@ -243,6 +246,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   showRail();
   showWays();
   const stays = showScreen(edited,saved ? sent : undefined,saved && !sent);
+  for (const input of fileFields()) if (wrong.has(input.dataset.key)) blame(input,wrong.get(input.dataset.key));
   const next = saved && keyed && stays ? typeOn(focus,sent,previous,edited) : undefined;
   unfinished();
   inbox();
@@ -440,6 +444,8 @@ function signOut(message = '') {
 async function join(auth) {
   if (frame && !await mayLeave()) return;
   forget();
+  hush(true);
+  announce('');
   stopWatching();
   const previous = credential;
   const location = new URL(window.location.href).searchParams;

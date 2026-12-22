@@ -1,9 +1,10 @@
 use crate::{
     language::compile,
-    play::{Frame, Player},
+    play::{Frame, Player, Request},
 };
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::cell::RefCell;
 
 thread_local! {
@@ -16,10 +17,33 @@ struct App {
     seed: String,
 }
 
-pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Frame> {
+#[derive(Deserialize)]
+struct Asked {
+    page: Request,
+    number: usize,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Answer {
+    Page(Box<Frame>),
+    Other(Value),
+}
+
+pub(super) fn call(op: u32, bytes: &[u8]) -> Result<Answer> {
+    if op == 3 {
+        let asked: Asked = serde_json::from_slice(bytes)?;
+        return PLAYER.with_borrow(|slot| {
+            let player = slot.as_ref().context("Load a program first")?;
+            player.file(asked.page, asked.number).map(Answer::Other)
+        });
+    }
     let mut frame = answer(op, bytes)?;
+    if op == 2 {
+        return Ok(Answer::Other(frame.brief()));
+    }
     frame.rows = std::mem::take(&mut frame.projection.rows);
-    Ok(frame)
+    Ok(Answer::Page(Box::new(frame)))
 }
 
 fn answer(op: u32, bytes: &[u8]) -> Result<Frame> {

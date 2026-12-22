@@ -93,6 +93,16 @@ pub enum Display {
     Named(String, Expr, Vec<Step>),
     /// A button that puts a text on the clipboard, and that text.
     Clip(Expr, Expr),
+    /// A button that gives a file with one table, and the name of that file.
+    /// Its body is only worked out for somebody who asks.
+    Save {
+        label: Expr,
+        name: Expr,
+        /// Put `;` between the columns, and a comma in 12,50.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        semicolon: bool,
+        body: Vec<Step>,
+    },
     Button {
         label: Expr,
         detail: Option<Expr>,
@@ -124,11 +134,18 @@ pub struct Input {
     pub lines: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
+    /// The endings of the files it takes. The text in one becomes the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub file: Vec<String>,
 }
 
 impl Input {
     fn plain(&self) -> bool {
-        !self.optional && self.decimals.is_none() && self.lines.is_none() && self.from.is_none()
+        !self.optional
+            && self.decimals.is_none()
+            && self.lines.is_none()
+            && self.from.is_none()
+            && self.file.is_empty()
     }
 }
 
@@ -409,7 +426,7 @@ impl Parser<'_> {
     fn no_field(&self) -> String {
         let word = self.peek();
         if self.words[self.pos].0 == self.words[self.pos - 1].0 {
-            return "Expected `field`. What follows a label is `default`, `optional`, `decimals`, `lines` or `from`.".into();
+            return "Expected `field`. What follows a label is `default`, `optional`, `decimals`, `lines`, `from` or `file`.".into();
         }
         let near = hints::near(word, ["field", "bind"]);
         if !near.is_empty() {
@@ -437,6 +454,8 @@ impl Parser<'_> {
             "Field {name} must be Int, Text, Bool, Date, Time, DateTime or an enum. Use bind for {ty:?}."
         );
         let label = self.expr(cx, &Kind::Text)?;
+        let no_default =
+            "Somebody chooses the file, so it has no `default`. Leave out one of the two.";
         let mut input = Input::default();
         let mut default = None;
         loop {
@@ -446,11 +465,13 @@ impl Parser<'_> {
                 "decimals" => ("decimals", input.decimals.is_some()),
                 "lines" => ("lines", input.lines.is_some()),
                 "from" => ("from", input.from.is_some()),
+                "file" => ("file", !input.file.is_empty()),
                 _ => break,
             };
             ensure!(!again, "Repeated {word}");
             match word {
                 "default" => {
+                    ensure!(input.file.is_empty(), no_default);
                     self.take()?;
                     default = Some(self.suggested(cx, ty)?);
                 }
@@ -473,6 +494,15 @@ impl Parser<'_> {
                     let lines = lines.filter(|lines| (1..=40).contains(lines));
                     input.lines = Some(lines.context("Write how many lines, from 1 to 40")?);
                 }
+                "file" => {
+                    ensure!(
+                        *kind == Kind::Text,
+                        "A file is a Text. {name} is {ty:?}, so make it a Text, and read what is in it in the spark."
+                    );
+                    ensure!(default.is_none(), no_default);
+                    self.take()?;
+                    input.file = self.endings()?;
+                }
                 _ => {
                     ensure!(
                         *kind == Kind::Int,
@@ -488,6 +518,34 @@ impl Parser<'_> {
             );
         }
         Ok((label, default, input))
+    }
+
+    /// `csv, txt` after `file`.
+    fn endings(&mut self) -> Result<Vec<String>> {
+        let mut endings: Vec<String> = vec![];
+        loop {
+            let ending = self.peek();
+            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+            let here = self.words[self.pos].0 == self.words[self.pos - 1].0;
+            let other = ["default", "optional", "decimals", "lines", "from", "file"];
+            ensure!(
+                here && !other.contains(&ending) && !ending.is_empty() && ending.chars().all(plain),
+                "Write how the name of the file ends, without a dot or quotes, as in `file csv, txt`"
+            );
+            match ending {
+                "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "numbers" => bail!(
+                    "A page can't read a spreadsheet, only the text of a file. Write `file csv`, and ask people to save it as CSV first."
+                ),
+                "pdf" | "png" | "jpg" | "jpeg" | "gif" | "zip" | "doc" | "docx" => bail!(
+                    "There is no text in a {ending} file that a page can read. Write the ending of a text file, as in `file csv, txt`."
+                ),
+                _ => ensure!(!endings.iter().any(|it| it == ending), "Repeated {ending}"),
+            }
+            endings.push(self.take()?.to_owned());
+            if !self.eat(",") {
+                return Ok(endings);
+            }
+        }
     }
 
     /// What a field starts with. One that is none starts empty.
@@ -622,6 +680,7 @@ impl Parser<'_> {
                 );
                 Display::Clip(name, self.expr(cx, &Kind::Text)?)
             }
+            "save" => self.save(cx)?,
             "link" => {
                 let label = self.expr(cx, &Kind::Text)?;
                 let external = self.eat("external");
@@ -793,6 +852,9 @@ impl Parser<'_> {
                             if let Some(digits) = input.decimals {
                                 self.amounts.insert(format!("{action}.{name}"), digits);
                             }
+                            if !input.file.is_empty() {
+                                self.files.insert(format!("{action}.{name}"));
+                            }
                             if !input.plain() {
                                 inputs.insert(name.clone(), input);
                             }
@@ -849,7 +911,7 @@ impl Parser<'_> {
                     let components = cx.program.components.keys().map(String::as_str);
                     let near = hints::near(&kind, components);
                     let value = cx.scope.contains_key(&kind) || Builtin::named(&kind).is_some();
-                    if matches!(self.within, Within::Table(_)) && value {
+                    if matches!(self.within, Within::Table(..)) && value {
                         return columns::BEGIN.into();
                     }
                     if !near.is_empty() {

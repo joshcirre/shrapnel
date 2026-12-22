@@ -1,5 +1,6 @@
-//! An action can say something to the person who used it. Only the answer to
-//! that decision has it. No journal, replay, page or report knows of it.
+//! An action can say something to the person who used it. The answer to that
+//! decision has it, and the history a short line of it. No journal or report
+//! knows of it.
 mod support;
 
 use serde_json::{Value, json};
@@ -52,9 +53,16 @@ fn the_person_who_decides_hears_what_the_action_says() {
     let reply = desk.press("Add work 1", json!({"text":"Gift","cents":-1}));
     assert_eq!(reply.body.get("said"), None, "{}", reply.body);
 
-    // Nothing that stays has any of it.
+    // The history has it with the step, and that is worked out again.
     let view = desk.view();
-    assert!(!view.to_string().contains("That makes"), "{view}");
+    let steps = |view: &Value| -> Vec<Value> {
+        let steps = view["history"].as_array().unwrap().iter();
+        steps.map(|step| step["said"].clone()).collect()
+    };
+    let both = "That is € 10.00 more, for today. Write 1 on the bike.";
+    assert_eq!(steps(&view), [both, "That makes € 34.50."]);
+    assert!(view["undo"].get("said").is_none());
+    // Nothing that stays has any of it.
     let everything = desk.recording().to_string();
     assert!(everything.contains("Quokka") && !everything.contains("more, for today"));
     drop(desk);
@@ -66,7 +74,14 @@ fn the_person_who_decides_hears_what_the_action_says() {
     };
     assert_eq!(count("That makes € 34.50"), 0);
     assert!(count("That makes {euros(total)}") > 0);
-    Desk::again(&file, NOW).verify();
+    let mut desk = Desk::again(&file, NOW);
+    desk.verify();
+    assert_eq!(steps(&desk.view()), steps(&view));
+    let (ok, report) = frag(&["history", text(&file), "--json"]);
+    assert!(ok && steps(&report)[..2] == steps(&view), "{report}");
+    let lines = frag(&["history", text(&file), "--text"]).1;
+    let lines = lines.as_str().unwrap();
+    assert!(lines.contains("“That makes € 34.50.”"), "{lines}");
 }
 
 #[test]
@@ -117,7 +132,49 @@ fn a_draft_says_it_to_the_person_who_approves() {
     let asked = agent(&mut desk, json!({"op":"propose"})).body;
     let yes = desk.review("Ana", "approve", number(&asked)).body;
     assert_eq!(yes["said"], said, "{yes}");
+    let history = desk.view()["history"].clone();
+    let told = |step: usize| history[step]["said"].clone();
+    assert_eq!(
+        [told(3), told(4), told(5)],
+        [json!(null), json!(null), json!(null)]
+    );
+    assert_eq!(told(6), said[0]);
+    // Whoever may not read what somebody filled in can't read this either.
+    let look = json!({"op":"view"});
+    for (who, role) in [("Bot", Role::Agent), ("Guest", Role::Observer)] {
+        let seen = desk.ask(who, role, &look).body;
+        assert!(!seen["history"].to_string().contains("said"), "{seen}");
+    }
     desk.verify();
+}
+
+#[test]
+fn the_history_has_one_short_line_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = write(dir.path(), "talk", TALK);
+    let line = |file: &str, name: &str| {
+        let mut desk = Desk::new(&dir.path().join(file), &app, NOW);
+        desk.does("Add", json!({"name":name}));
+        desk.view()["history"][0]["said"].clone()
+    };
+    let long = "the quick brown fox jumps over the lazy dog";
+    let two = line("a.sqlite", &format!("Ana and\n{long}"));
+    assert_eq!(two, format!("Hello Ana and {long}. A…"));
+    // A number is all there, or not at all.
+    let cut = line("b.sqlite", &format!("Ana, {long} 2026-122"));
+    assert_eq!(cut, format!("Hello Ana, {long}…"));
+    assert_eq!(line("c.sqlite", &"1".repeat(80)), "Hello…");
+    let cut = line("d.sqlite", &"é".repeat(501));
+    assert_eq!(cut, format!("Hello {}…", "é".repeat(54)));
+    // What only belongs to that number goes too. The words around it stay.
+    let cut = line("e.sqlite", &format!("Ana, {long}: € 1,234.56"));
+    assert_eq!(cut, format!("Hello Ana, {long}…"));
+    let meeting = "あしたの会議は午後3時に始まりますので、".repeat(4);
+    let cut = line("f.sqlite", &format!("{meeting} 2026"));
+    let start: String = meeting.chars().take(54).collect();
+    assert_eq!(cut, format!("Hello {start}…"));
+    let path = "https://example.com/what/we/said/about/the/garden/in/may/2026";
+    assert_eq!(line("g.sqlite", path), format!("Hello {}…", &path[..54]));
 }
 
 const TALK: &str = include_str!("fixtures/repairs/talk.shr");
@@ -164,6 +221,14 @@ fn a_report_about_a_mistake_has_none_of_it() {
     let app = write(dir.path(), "again", &body);
     let file = dir.path().join("again.sqlite");
     let mut desk = Desk::new(&file, &app, NOW);
+    // The history has what this one said, and a report the steps before it.
+    let okapi = json!({"item":"Wombat","owner":"Okapi","due":null,"urgent":false});
+    desk.does("Take in", okapi);
+    assert!(
+        desk.view()["history"][0]["said"]
+            .to_string()
+            .contains("on the Wombat")
+    );
     let reply = desk.press("Take in", bike());
     assert_eq!(reply.body["error"], "Division by zero", "{}", reply.body);
     assert_eq!(reply.body.get("said"), None, "{}", reply.body);
@@ -173,7 +238,9 @@ fn a_report_about_a_mistake_has_none_of_it() {
         "say \"{id / (len(owner) - 6)} of {owner}\""
     );
     let words = report.to_string().replace(&json!(body).to_string(), "");
-    for word in ["Quokka", "more, for today", "on the bike"] {
+    assert_eq!(report["before"].as_array().unwrap().len(), 1);
+    let now = ["Quokka", "more, for today", "on the bike"];
+    for word in now.into_iter().chain(["Wombat", "Okapi", "Write 1"]) {
         assert!(!words.contains(word), "{word} in {words}");
     }
 }

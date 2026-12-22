@@ -29,7 +29,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use shrapnel::{
     language::{Names, compile, compile_file},
-    play::{MAX_RUN_BYTES, Player, Request, Run},
+    play::{MAX_RUN_BYTES, Player, Request, Run, TOO_LARGE},
     runtime::{Call, Decision, Row},
     store::Store,
 };
@@ -696,7 +696,7 @@ fn run(mut cli: Cli) -> Result<Value> {
             .map(|path| -> Result<Run> {
                 let named = || path.display().to_string();
                 let size = fs::metadata(&path).with_context(named)?.len();
-                ensure!(size <= MAX_RUN_BYTES as u64, "Run too large");
+                ensure!(size <= MAX_RUN_BYTES as u64, TOO_LARGE);
                 Ok(serde_json::from_slice(
                     &fs::read(&path).with_context(named)?,
                 )?)

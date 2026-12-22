@@ -347,7 +347,7 @@ pub(web) spark borrow_tool(item: Text, friend: Int):
     say "{person.name} has {loans.count(friend: friend, returned: none)} of your things now."
 ```
 
-The page shows it as long as it takes to read, or until that person does something else. Nobody else sees it and nothing keeps it, so what has to last goes into a row, and what has to stay in sight, such as what they need for the next step, goes into a `notice` on the page. A draft says it when somebody approves it. A function that an action calls can say something too, but a page can't. There is room for ten sentences of up to 500 letters. The rest is left out.
+The page shows it as long as it takes to read, or until that person does something else. The history keeps the first 60 letters with the step, for a reviewer and whoever did it. Nothing else keeps it, so what has to last goes into a row, and what has to stay in sight, such as what they need for the next step, goes into a `notice` on the page. A draft says it when somebody approves it. A function that an action calls can say something too, but a page can't. There is room for ten sentences of up to 500 letters. The rest is left out.
 
 ## Operators
 
@@ -458,7 +458,11 @@ These come with the language. A function of your own with the same name is used 
 | `number(text)` | `number("12.50")` | `none` |
 | `read_date(text)` | `read_date("2026-07-31")` | `2026-07-31` |
 | `read_date(text)` | `read_date("31/7/2026")` | `none` |
+| `read_date(text, pattern)` | `read_date("31/7/2026", "D/M/YYYY")` | `2026-07-31` |
 | `read_time(text)` | `read_time("09:30")` | `09:30` |
+| `read_decimal(text, digits)` | `read_decimal("1.247,41", 2)` | `124741` |
+| `read_decimal(text, digits)` | `read_decimal("1.234", 2)` | `none` |
+| `read_csv(text)` | `read_csv("Jo;12,50")` | `[["Jo", "12,50"]]` |
 | `decimal(cents, digits)` | `decimal(125000, 2)` | `"1,250.00"` |
 | `grouped(number)` | `grouped(1250000)` | `"1,250,000"` |
 | `pad(number, digits)` | `pad(7, 3)` | `"007"` |
@@ -485,10 +489,13 @@ These come with the language. A function of your own with the same name is used 
 
 - `number` gives an `Int?`. It is none for anything but a whole number, so write `number(text) ?? 0` or check it. `first` and `last` are none for an empty list.
 - `read_date` and `read_time` give a `Date?` and a `Time?`. Each reads one form, the one in the table, with or without spaces around it, and is none for anything else. They never guess which number is the month.
+- A pattern for `read_date` has `D` or `DD`, `M` or `MM`, and `YYYY` or `YY`, which is 2000 to 2099. `D` and `M` take one or two digits. Write it between quotes right there. For one of two forms, write `read_date(text, "D-M-YYYY") ?? read_date(text)`.
+- `read_decimal` gives an `Int?`. It reads what people can type in a field with [`decimals`](#fields-of-a-form), and also `€ 12,50`, `12.50 EUR` and `12,50-`. It is none where that field would ask, and for an empty text.
+- `read_csv` reads [a file or a pasted list](#read-a-file-or-a-pasted-list).
 - `slice` counts from 0 and leaves the end out. Below zero it counts from the end, so `slice(name, 0, -1)` is all but the last letter. What isn't there is left out, and nothing stops.
 - `contains`, `starts_with` and `ends_with` look at capitals. Compare without them as in `contains(lower(name), lower(part))`.
 - `replace_once` stops the action unless the old text is there exactly once.
-- `decimal` always shows all the digits that you ask for. Write how many as a number from 1 to 6, not as a `let`.
+- `decimal` always shows all the digits that you ask for. Write how many as a number from 1 to 6, not as a `let`. The same goes for `read_decimal`.
 - `min` and `max` take two values. Use a `var` for more.
 - A date pattern has `YYYY YY`, `MMMM MMM MM M`, `DD D` and `dddd ddd`. A time has `HH H`, `hh h`, `mm`, `ss`, `a` and `A`. Names of months and days are English. Write other words outside of the pattern.
 - The functions for a date also take a `DateTime`, and so do the ones for a time.
@@ -563,28 +570,41 @@ Any value fits between braces, with quotes of its own: `"{friend.name} has {loan
 
 A `$` before a brace is only a dollar sign, so `"${decimal(1250, 2)}"` shows `$12.50`. To show a brace itself, write `raw "{like this}"`. In a normal text, `\n` starts a new line and `\"` is a quote. A page shows new lines, also the ones that people typed in a field with `lines`.
 
-### Read a list that somebody pastes
+### Read a file or a pasted list
 
-Put a field with `lines` on the page, and go through the lines in the spark. What comes out of a spreadsheet has a `\t` between its columns.
+`read_csv` gives the lines of a text, and each is a list of its cells. It reads what banks and spreadsheets write, and what somebody copies out of a spreadsheet. To let people choose a file, write [`field content "The file from your bank" file csv, txt`](#the-text-of-a-file) in the form.
 
 ```shrapnel
-pub(web) spark paste(list: Text, friend: Int):
-    needs loans.write, friends.read
-    let person = friends.get(friend)
+table payments { id: Int, day: Date, name: Text, cents: Int }
+
+pub(web) spark add_payments(content: Text):
+    needs payments.write
+    let before = payments.max(id) ?? 0
     var added = 0
-    for line in split(list, "\n"):
-        if trim(line) == "":
+    for cells in read_csv(content):
+        if cells[0] == "Date":
             continue
-        let parts = split(line, "\t")
-        require len(parts) == 2 else "“{line}” needs what it is and the day, with a tab between them."
-        let since = read_date(parts[1])
-        require since != none else "{parts[1]} is no day. Write it as 2026-07-31."
-        loans.insert(item: trim(parts[0]), kind: Kind.Book, friend: person.id, cents: 0, since: since)
-        added += 1
+        require len(cells) == 3 else "“{join(cells, ", ")}” isn't a day, a name and an amount, so nothing was added."
+        let day = read_date(cells[0], "D-M-YYYY")
+        require day != none else "“{cells[0]}” is no day, so nothing was added."
+        let cents = read_decimal(cells[2], 2)
+        require cents != none else "“{cells[2]}” is no amount, so nothing was added."
+        if payments.count(id <= before, day: day, name: cells[1], cents: cents) == 0:
+            payments.insert(day: day, name: cells[1], cents: cents)
+            added += 1
     say "{added} added."
 ```
 
-A `require` stops all of it, so nobody ends up with half a list.
+- **Between two cells** stands a tab, else a `;`, else a comma. The first line that has one of them decides for the whole text.
+- **Quotes** around a cell go, and what is in them stays together, also a `;` or a new line. A quote that doesn't close at the end of a cell is a letter like any other.
+- **Spaces** around a cell go, and so do lines without anything in them. Each line keeps the number of cells that it has. Taking one that isn't there stops the action, so check `len(cells)`.
+- **A time after the day** has to go first, as in `split(cells[0], " ")[0]`, or `slice(cells[0], 0, 10)` for `2026-07-31T14:05`.
+
+Nothing prevents that somebody adds the same file twice, so the program has to. The `count` above leaves out what was there `before`, and still takes two equal payments from one file. If one of those two was there before, it leaves out both. A `require` stops all of it, so nobody ends up with half a file.
+
+Look at a real file before you write this. In some, the amount has no sign and another column says `Out` or `In`. Without a look at that column everything counts as income, and nothing complains. There can be lines about the account above the names of the columns, so skip lines until those names come by. There can also be a balance below the last payment. A payment that is still pending comes back in the next file, perhaps changed, so leave it out.
+
+For a list with one thing on each line, `split(list, "\n")` is enough.
 
 ## Pages
 
@@ -605,6 +625,7 @@ An app has one `page`. Everything on it is worked out again after each change.
 | `search "Find a loan":` | A box that hides the parts inside that don't have the typed words. It looks inside groups, `tabs` and `details`. |
 | `print "Print the list":` | Its content, with a button that puts only that on paper |
 | `copy "Copy the list" list` | A button that puts this text on the clipboard |
+| `save "For the accountant" as "loans.csv":` with a `table` inside | A button that gives [a file for a spreadsheet](#a-file-for-a-spreadsheet) |
 | `link "Write to them" to "mailto:{friend.email}"` | A link out of the app |
 | `Loan(loan)` | Your own `component` |
 | `button "Delete" -> remove(loan.id)` | One decision |
@@ -662,7 +683,7 @@ component Out():
 
 - **Values** are what fits between the braces of a text. Write `""` for an empty place. A column can also have `""` as its name.
 - **Numbers** stand at the right by themselves, when a whole column has only numbers, amounts or percentages. One word after a number counts too, as in `100 g` and `10 pieces`, but `2 lemons` in the first column stays at the left. Empty places and a dash fit in.
-- **After the values** comes a `tone`, if there is one. `accent` makes a line bold with a rule above it, for a total. After a colon come the buttons, `details`, `copy` and links of that row. They stand at the end of its line. A `badge` isn't one of them, so write its words in a column.
+- **After the values** comes a `tone`, if there is one. `accent` makes a line bold with a rule above it, for a total. After a colon come the buttons, `details`, `copy`, `save` and links of that row. They stand at the end of its line. A `badge` isn't one of them, so write its words in a column.
 - **In a `table`** only go rows, with `for`, `if`, `let` and `var` around them. Your own `component` can give rows too. A `row:` without values is the group of parts next to each other.
 - **Without rows** there is nothing on the page, not even the names. So say with a `text` that there is nothing yet.
 
@@ -691,6 +712,34 @@ component Lent(id: Int):
 ```
 
 Neither is a decision, so nothing is stored. Drills and agents see what is in a `print`, and only the name of a `copy`.
+
+### A file for a spreadsheet
+
+`save` has the name of a button, the name of a file and one `table`.
+
+```shrapnel
+component Files():
+    needs loans.read, friends.read
+    let this = year(today())
+    save "{this} for your accountant" as "loans-{this}.csv":
+        table "Day", "What", "Who", "Worth":
+            var total = 0
+            for loan in loans where year(loan.since) == this by since:
+                let friend = friends.get(loan.friend)
+                row loan.since, loan.item, friend.name, decimal(loan.cents, 2)
+                total += loan.cents
+            row "", "Together", "", decimal(total, 2)
+```
+
+- **The table** has `for`, `if`, `let` and `var` around its rows, or a `component` that gives them. A `row` has only its values. The file is made when somebody presses the button, so it can't change a `var` from outside.
+- **The name** stands between quotes and ends in `.csv`. If a value in it has something that a computer doesn't take in a name, such as a `/`, that is left out.
+- **Amounts** have no commas between thousands there, so `decimal(125000, 2)` is `1250.00`. A day is `2026-12-20`. Write both in the `row` itself. An amount from a `let` above the `save` still looks as it does on the page.
+- **`with ";"`** after the name puts a `;` between the columns, and `1250,00` for that amount. A spreadsheet in Dutch, German or French opens such a file right away, and shows one with commas as a single column. Leave it out for a program that reads the file, unless its maker asks for it.
+- **A text that begins with `=`, `@`, `+` or `-`**, also after a space, gets a `'` in front, because a spreadsheet would work it out. Numbers and phone numbers don't. `read_csv` leaves that `'` where it is.
+
+A browser downloads the file. A packaged app puts it in Downloads, next to one with the same name. A static page from `frag page` has the one from when it was made. The file is UTF-8 with a mark at the start, and has the names of the columns also without rows. It is no decision, so nothing is stored. Whoever can see the button can have the file, agents too, and a drill can [look inside](#drills).
+
+A file has 1,000,000 [steps](#what-it-doesnt-have) for itself, and 8 MB. `frag check` makes each one with the seed and says how many it took, and `hunt` tries them as well.
 
 ### Links out of the app
 
@@ -741,6 +790,7 @@ component Change(loan: loans):
 | `optional` | `Text` | It may stay empty, which gives `""` |
 | `decimals 2` | `Int` | People type 12.50 or 12,50, and the spark gets 1250. 1,234 is a thousand. The field shows what was read, and something unclear such as 1.234 gets a message. |
 | `lines 4` | `Text` | A bigger box |
+| `file csv, txt` | `Text` | People choose a file, and the spark gets [its text](#the-text-of-a-file) |
 | `from friends show name` | `Int` | Pick a row. The spark gets its ID. |
 | `from friends(active: true) show name, city` | `Int` | Only some rows, with two columns in the list |
 
@@ -754,9 +804,32 @@ A list of rows is in the order of what it shows, the first column first. So `fro
 
 After somebody sends a form, its fields start with their defaults again. If there is something to fill in, the cursor waits in the first field for the next entry. Whoever is faster than a slow connection can send that one too. It waits for its turn, and if the one before it is refused or somebody else changed the page, it asks first. A `details` around it folds again when the form shows what they just saved, and stays open when it starts over.
 
-What somebody sends can have 60 KiB, all fields together. How many letters that is depends on the text: a quote, a new line or an é counts for two, and a Chinese letter for three. If it is more, the page says how many of their letters fit.
+What somebody sends can have 60 KiB, all fields together, or 640 KiB in an app that [takes a file](#the-text-of-a-file). How many letters that is depends on the text: a quote, a new line or an é counts for two, and a Chinese letter for three. If it is more, the page says how many of their letters fit.
 
 See [screens](screens.md) for components, revisions and what an agent sees.
+
+### The text of a file
+
+```shrapnel
+table payments { id: Int, line: Text }
+
+pub(web) spark add_file(content: Text):
+    needs payments.write
+    for cells in read_csv(content):
+        payments.insert(line: join(cells, " "))
+
+component AddPayments():
+    form "Add the payments" -> add_file:
+        field content "The file from your bank" file csv, txt
+```
+
+After `file` come the endings that somebody can choose. They press a button or drop the file on the page. The page reads it once and shows its name, how many lines it has and the first one. Only its text is sent. It can be UTF-8, UTF-16 or Windows-1252, and each line ends in `\n`. For the spark, a drill and an agent it is a `Text` like any other, so a drill says `human add_file("2026-12-01;12.50\n")`. [`read_csv`](#read-a-file-or-a-pasted-list) gives the cells of each line. Nothing reads JSON. With `lines 8` the text goes into a box, where somebody can also paste or repair it.
+
+Excel files, PDFs and pictures have no text that a page can read. Ask people to save a spreadsheet as CSV.
+
+A program with such a field takes 640 KiB at once. Tell people that a file can have up to 500 KB, about 2,500 payments. A page made with `pack` and `frag play` have 256 KiB for all steps of a run together.
+
+The text stays in the history for good, also after somebody deletes the rows that came from it. History, Undo and drafts only say how many lines it had. So ask for a file with no more in it than the app needs.
 
 ## Drills
 
@@ -774,6 +847,7 @@ A drill is a test that runs with `frag test`, with `check`, before an app is pac
 | `expect "Dune with Maya"` | The page says this somewhere: in a text, a heading, a badge, a fact, a table, a button, its question or the name of a field. Capitals count. |
 | `expect not "Dune"` | It says this nowhere. This doesn't go with `==`. |
 | `expect says "2 of your things"` | The [`say`](#say-what-came-of-it) of the last decision has these words. `expect not says` for the opposite. |
+| `expect saves "loans-2026.csv"` | The page has [a file](#a-file-for-a-spreadsheet) with this name, and it can be made. Add `with "2026-03-01,Dune,Maya,12.50"` for a whole line of it, as it is in the file. `expect not saves` for the opposite. |
 | `expect give_back(1)` | The page offers this to a person, with these values. A form needs one for every field, also after `expect not`. |
 | `expect not give_back(1)` | It doesn't, for instance because the button is gone. A value that a field refuses, such as an empty text, also makes this true, so give it good ones. |
 | `human lend(…) expect blocked "That day has passed."` | A `require` stops it, with this whole sentence. A part of it isn't enough, as it is for `says`. |
@@ -815,7 +889,9 @@ A drill can't see what a field begins with, what `copy` copies, or how the page 
 | `due.year`, `name.length`, `name.lower()` | `year(due)`, `len(name)`, `lower(name)` |
 | `name[0]`, `names[-1]`, `names[0:3]` | `slice(name, 0, 1)`, `last(names)`, `slice(names, 0, 3)` |
 | `date("2026-07-31")`, `"2026-07-31"` | `2026-07-31` |
-| `date(text)`, `parse_date(text)` | `read_date(text)` |
+| `date(text)`, `parse_date(text)` | `read_date(text)`, or `read_date(text, "D-M-YYYY")` |
+| `float(text)`, `to_cents(text)` | `read_decimal(text, 2)` |
+| `csv.reader(text)`, `split(line, ",")` | `for cells in read_csv(text):` |
 | `date.today()`, `datetime.now()` | `today()`, `now()` |
 | `9:30`, `2pm` | `09:30`, `14:00` |
 | `format(due, "d MMM yyyy")` | `format(due, "D MMM YYYY")` |
@@ -830,6 +906,7 @@ A drill can't see what a field begins with, what `copy` copies, or how the page 
 | `const LIMIT = 20` | `fn limit() -> Int:` with `return 20` |
 | `done: Bool default false` | `done: Bool = false`, in a table |
 | `button "Copy" -> copy_to_clipboard(list)` | `copy "Copy" list` |
+| `button "Export" -> export()`, `to_csv(loans)` | `save "Export" as "loans.csv":` with a `table` inside |
 | `link "Mail" to "{friend.email}"` | `link "Mail" to "mailto:{friend.email}"` |
 | `text loans.count()` | `text "{loans.count()}"` |
 | `table loans:`, `columns:`, `th "What"` | `table "What", "Worth":`, with `for loan in loans:` and a `row` inside |
@@ -844,15 +921,15 @@ Know these before you choose it for an app.
 - **A page that remembers.** There is no chosen day, filter or page number. Use [a tab for each](#a-tab-for-each-month), `details` and `search`, or keep the choice in a row of a table with one row.
 - **A chart or a calendar.** There are tables with columns, panels, metrics and bars.
 - **A table that somebody can sort or type in.** The program gives the order with `by`. A `details` at the end of a row can hold a form for it.
-- **Exports, pictures and attached files.** A part of a page can go on paper or into a PDF with `print`, and a text to the clipboard with `copy`.
+- **Pictures and attached files.** A part of a page can go on paper or into a PDF with `print`, a text to the clipboard with `copy`, and a table into a file with `save`.
 - **Grouping.** Go through the groups yourself, as in the example below.
 - **`while` and functions that call themselves.** A `for` goes through a list, the rows of a table, or from one number or day to another, and `break` ends it early.
 - **Numbers with decimals.** Store the smallest unit in an `Int`.
 - **Sorting a list, or patterns in text.** Only rows have an order. Text can be split, cut, replaced and searched for a part.
-- **Dates in other forms.** `read_date` only reads `2026-07-31`. A field of type `Date` shows a day the way the person's computer does.
+- **Dates with names of months.** `read_date` reads `31-07-2026` with a pattern, and not `31 July 2026`. A field of type `Date` shows a day the way the person's computer does.
 - **Time zones.** When the clocks change, `now() - started` is off by that hour.
 - **Who is acting.** A rule can ask for a second person, but not for a manager.
-- **The network and files.** A page or a spark can't reach them, but a `link` opens a site in the browser. A [fuse](workflows.md) can ask its host for something.
+- **The network and files.** A page or a spark can't reach them, but a form can take [the text of a file](#the-text-of-a-file) and a `link` opens a site in the browser. A [fuse](workflows.md) can ask its host for something.
 - **Much work at once.** An action or a page stops after 1,000,000 small steps, which is about 100,000 rows once. It also stops at a list of more than 8 MB, or when it saves or shows more than 16 MB of text, some 160,000 new rows or 60,000 buttons.
 
 ```shrapnel

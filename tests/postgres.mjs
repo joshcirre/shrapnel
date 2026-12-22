@@ -100,6 +100,22 @@ page "Heavy":
       {env:{...env,SHRAPNEL_SESSION:'heavy'},cwd,timeout:4000,encoding:'utf8'});
     assert.match(stopped.stderr,/Too much text/);
     for (const child of [insecure,wrong]) assert.ok(!child.stderr.includes(password));
+    // A program that takes files has the same room for them here.
+    const bank = {...options,app:join(root,'tests/fixtures/pages/bank.shr'),postgres:{...postgres,SHRAPNEL_SESSION:'bank'}};
+    const first = await start(t,bank);
+    const {body:page} = await send(first.url,human,{op:'view',room:'main'});
+    const {number} = page.choices.find(({action}) => action === 'add_file');
+    const add = lines => send(first.url,human,{op:'change',room:'main',at:0,id:'file-' + lines,
+      action:{kind:'choose',choice:number,fields:{content:'2026-12-01;12.50\n'.padStart(200,'x').repeat(lines)}}});
+    assert.equal((await add(3300)).status,413);
+    assert.equal((await add(2500)).status,200);
+    const kept = await verify(first.url);
+    await first.close();
+    const second = await start(t,bank);
+    assert.deepEqual(await verify(second.url),kept);
+    assert.equal((await send(second.url,human,{op:'view',room:'main'})).body.metrics.Payments,2500);
+    await second.close();
+
     const again = await start(t,{...options,app:'@embedded'});
     assert.deepEqual(await verify(again.url),result);
     await again.close();

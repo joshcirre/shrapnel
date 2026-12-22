@@ -153,3 +153,61 @@ test('typed forms and selected evidence survive a WebAssembly round trip', () =>
       ['--app',app,'play','--agent','1='+JSON.stringify(answer),'1={"team":"Identity","urgent":true}'])).run);
   }
 });
+
+test('an amount in a file reads as one in a field, in a browser and on the command line', t => {
+  const source = readFileSync('src/player/fields.js','utf8');
+  const {readAmount} = new Function('CSS','window',source + '\nreturn {readAmount};')({supports:() => true},{});
+  const signs = ['','-','+','−'];
+  const starts = ['','0','5','12','012','123','1234','1,234','1.234','1 234','1\u202f234','1234 567','1,23','12,34,567','1,234,567','1.234.567',
+    '1 234 567','1.234,567','1,234.567','1 234,567','１２','x','9007199254740','9007199254741',
+    // Rust and JavaScript don't take the same letters for a space.
+    '\ufeff12','\ufeff 1\ufeff234','\u008512','1\u0085234'];
+  const ends = ['','.',',',...['0','5','50','005','500','5000','50 ','5,0','5.0'].flatMap(rest => ['.' + rest,',' + rest])];
+  const texts = signs.flatMap(sign => starts.flatMap(start => ends.map(end => sign + start + end)));
+  // All that somebody can write with these in at most five letters.
+  let short = [''];
+  for (let length = 0; length < 5; length++) {
+    short = short.flatMap(text => [...'10,.- '].map(letter => text + letter));
+    texts.push(...short);
+  }
+  texts.push('12\ufeff','12\u0085','12\ufeff-');
+  // Only a file has its sign at the end.
+  const field = (text,digits) => {
+    const [,size,sign] = /^(.*\S)([-+−])$/.exec(text.trim()) || [];
+    try { return String(readAmount(sign ? sign + size : text,digits)); } catch { return 'none'; }
+  };
+  const dir = mkdtempSync(resolve(tmpdir(),'shrapnel-amounts-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const app = resolve(dir,'amounts.shr');
+  const file = '\ufeffDate;Name\r\n31-7-2026;"Café ""De; Kroon"""\n\n1-8-2026;"Kees\r12"\r9-8-2026;"Jo\n';
+  const seed = JSON.stringify({files:[{id:1,text:file}],typed:texts.map((text,at) => ({id:at + 1,text}))});
+  writeFileSync(resolve(dir,'amounts.seed.json'),seed);
+  for (const digits of [1,2,3]) {
+    const code = `app Amounts
+
+table files { id: Int, text: Text }
+table typed { id: Int, text: Text }
+
+page "Amounts":
+    needs files.read, typed.read
+    for file in files:
+        for cells in read_csv(file.text):
+            heading "{cells[1]} {read_date(cells[0], "D-M-YYYY") ?? date(2000, 1, 1)}"
+    for one in typed:
+        let cents = read_decimal(one.text, ${digits})
+        if cents == none:
+            text "none"
+        else:
+            text "{cents}"
+`;
+    writeFileSync(app,code);
+    const frame = call(0,{source:code,seed});
+    const native = execFileSync('target/debug/frag',['--app',app,'play'],{maxBuffer:1 << 26});
+    assert.deepEqual(frame,JSON.parse(native));
+    const [cells,amounts] = ['heading','text'].map(kind => frame.elements.filter(part => part.kind === kind).map(part => part.text));
+    assert.deepEqual(cells,['Name 2000-01-01','Café "De; Kroon" 2026-07-31','Kees\n12 2026-08-01','"Jo 2026-08-09']);
+    const wrong = texts.map((text,at) => [text,amounts[at],field(text,digits)]).filter(([,file,typed]) => file !== typed);
+    assert.deepEqual(wrong,[],digits + ' digits');
+    assert.ok(amounts.filter(text => text !== 'none').length > 1000);
+  }
+});

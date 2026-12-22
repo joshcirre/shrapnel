@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     language::{Assignments, Definition, Kind, ScenarioStep},
     play::cells,
-    runtime::{decimal, measured, written},
+    runtime::{File, Files, decimal, measured, written},
 };
 use std::collections::BTreeSet;
 
@@ -267,6 +267,47 @@ impl App {
         format!("{action}({})", params.collect::<Vec<_>>().join(", "))
     }
 
+    /// Whether the page has a file with this name, which anybody can get, and
+    /// this whole line in it.
+    fn saves(&self, state: &State, name: &str, line: Option<&str>, not: bool) -> Result<()> {
+        let page = self.screen(state, Role::Reviewer, false)?;
+        let named = page.files.iter().enumerate();
+        let named = named.filter(|(_, file)| file.name == name);
+        let numbers: Vec<_> = named.map(|(at, _)| at + 1).collect();
+        if numbers.is_empty() {
+            // Without the file, nobody can tell what isn't in it.
+            if not && line.is_none() {
+                return Ok(());
+            }
+            let has = page.files.iter().map(|file| format!("{:?}", file.name));
+            let has = match few(has.collect(), 8) {
+                has if has.is_empty() => "It has no `save`".into(),
+                has => format!("It has {has}"),
+            };
+            bail!("The page has no file {name:?}. {has}.");
+        }
+        ensure!(!not || line.is_some(), "The page has a file {name:?}.");
+        let mut lines = vec![];
+        for number in numbers {
+            let made = self.files(state, Role::Reviewer, Files::One(number));
+            let made = made.with_context(|| format!("{name} can't be made"))?;
+            let text = made.files.iter().flat_map(File::lines);
+            lines.extend(text.map(str::to_owned));
+        }
+        let Some(line) = line else { return Ok(()) };
+        let found = lines.iter().any(|other| other == line);
+        ensure!(!not || !found, "{name} has the line {line:?}.");
+        if !not && !found {
+            lines.sort_by_cached_key(|other| std::cmp::Reverse(alike(line, other)));
+            let close = lines.iter().map(|line| format!("{line:?}"));
+            bail!(
+                "{name} has no line {line:?}. Closest are {}.",
+                few(close.take(3).collect(), 3)
+            );
+        }
+        Ok(())
+    }
+
     /// Each scenario starts with its own seed and takes the public decision
     /// path, including field checks, role checks, stale detection and replay.
     pub fn scenarios(&self) -> Result<Vec<String>> {
@@ -431,6 +472,9 @@ impl App {
                     if *not { "shouldn't say" } else { "doesn't say" }
                 );
                 return Ok(());
+            }
+            ScenarioStep::Saves { file, line, not } => {
+                return self.saves(&base.state, file, line.as_deref(), *not);
             }
             ScenarioStep::Approve => (
                 &reviewer,

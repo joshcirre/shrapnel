@@ -212,6 +212,69 @@ pub fn check(pattern: &str, dated: bool, timed: bool) -> Result<()> {
     Ok(())
 }
 
+/// The same for a pattern to read a day with. It never leaves two readings.
+pub fn check_day(pattern: &str) -> Result<()> {
+    let known: Vec<_> = tokens(pattern).collect();
+    for token in &known {
+        ensure!(
+            !matches!(*token, "MMM" | "MMMM"),
+            "`read_date` reads no names of months. Write `M` for a month in digits."
+        );
+        ensure!(
+            !matches!(*token, "HH" | "H" | "hh" | "h"),
+            "`read_date` reads no time. Cut the day out first, as in `read_date(split(text, \" \")[0], \"D-M-YYYY\")`."
+        );
+        ensure!(
+            matches!(*token, "D" | "DD" | "M" | "MM" | "YY" | "YYYY")
+                || !token.starts_with(char::is_alphanumeric),
+            "Unknown `{token}` in a pattern to read a day. Use D or DD, M or MM, and YYYY or YY, with anything but letters and digits between them."
+        );
+    }
+    for one in ["D", "M", "Y"] {
+        ensure!(
+            known.iter().filter(|token| token.starts_with(one)).count() == 1,
+            "A pattern to read a day has the day, the month and the year once, as in `D-M-YYYY`"
+        );
+    }
+    let letters = |token: &&str| token.starts_with(char::is_alphabetic);
+    for pair in known.windows(2).filter(|pair| pair.iter().all(letters)) {
+        ensure!(
+            !pair.contains(&"D") && !pair.contains(&"M"),
+            "With nothing between them, write `DD` and `MM`, as in `YYYYMMDD`. `D` and `M` take one or two digits, so it isn't clear where they end."
+        );
+    }
+    Ok(())
+}
+
+/// Days since the start of 1970, for a day written the way the pattern shows.
+pub fn read_day(text: &str, pattern: &str) -> Option<i64> {
+    let (mut year, mut month, mut day) = (0, 0, 0);
+    let mut rest = text;
+    for token in tokens(pattern) {
+        let length = match token {
+            "D" | "M" => {
+                let digit = |byte: &u8| byte.is_ascii_digit();
+                rest.bytes().take(2).take_while(digit).count()
+            }
+            "DD" | "MM" | "YY" | "YYYY" => token.len(),
+            between => {
+                rest = rest.strip_prefix(between)?;
+                continue;
+            }
+        };
+        let (digits, tail) = rest.split_at_checked(length)?;
+        let part = number(digits, length)?;
+        rest = tail;
+        match token {
+            "D" | "DD" => day = part,
+            "M" | "MM" => month = part,
+            "YY" => year = 2000 + part,
+            _ => year = part,
+        }
+    }
+    days(year, month, day).filter(|_| rest.is_empty())
+}
+
 /// Write a date or a time the way the pattern shows it.
 pub fn format(value: &str, pattern: &str) -> Result<String> {
     let moment = read_moment(value);

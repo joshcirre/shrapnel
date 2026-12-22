@@ -285,6 +285,10 @@ pub struct Program {
     /// digits. Any other form for the same action can do that too.
     #[serde(skip)]
     pub amounts: BTreeMap<String, u32>,
+    /// Inputs that a form takes from a file, such as `add_file.content`. The
+    /// hosts of a program with one have more room for a request.
+    #[serde(skip)]
+    pub files: Names,
     /// The values of each enum in the order they were written.
     #[serde(skip)]
     pub variants: BTreeMap<String, Vec<String>>,
@@ -396,7 +400,7 @@ pub enum Step {
     Render(Box<Display>),
     /// Call a function for what it does.
     Do(Expr),
-    /// A sentence for the person who just did this. It isn't kept.
+    /// A sentence for the person who just did this. The record doesn't have it.
     Say(Expr),
 }
 
@@ -504,6 +508,8 @@ struct Parser<'a> {
     module: String,
     source_kind: SourceKind,
     nesting: usize,
+    /// How deep the values go that were read since this was last 0.
+    tall: usize,
     strays: Option<&'static str>,
     /// Whether 2026-07-31 is a date here.
     dates: bool,
@@ -516,6 +522,7 @@ struct Parser<'a> {
     /// be called that changes rows, so that nobody has to wonder when it does.
     whole: Option<usize>,
     amounts: BTreeMap<String, u32>,
+    files: Names,
     within: Within,
     /// Whether a row can be a parameter here.
     rows: bool,
@@ -532,6 +539,11 @@ enum SourceKind {
 }
 
 const MAX_NESTING: usize = 48;
+/// For every program, so that none passes a check and then uses up the stack
+/// of the thread that runs it. Far beyond what anybody writes.
+const DEEPEST: usize = 200;
+/// How deep the tree of one value goes. A chain of signs is one, too.
+const TALLEST: usize = 500;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Location {
@@ -779,6 +791,7 @@ fn parse(
         module: String::new(),
         source_kind,
         nesting: 0,
+        tall: 0,
         strays: None,
         dates,
         clock: false,
@@ -786,6 +799,7 @@ fn parse(
         writes: false,
         whole: None,
         amounts: BTreeMap::new(),
+        files: Names::new(),
         within: Within::Page,
         rows: false,
         looping: false,
@@ -824,17 +838,19 @@ fn parse(
     program.lines = lines.to_vec();
     program.uses_clock = parser.clock;
     program.amounts = parser.amounts;
+    program.files = parser.files;
     Ok(program)
 }
 
 impl<'source> Parser<'source> {
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        if self.source_kind == SourceKind::Application {
-            return parse(self);
-        }
+        let most = match self.source_kind {
+            SourceKind::Application => DEEPEST,
+            SourceKind::Candidate => MAX_NESTING,
+        };
         ensure!(
-            self.nesting < MAX_NESTING,
-            "Syntax nesting exceeds {MAX_NESTING} levels. Split this into smaller expressions or functions."
+            self.nesting < most,
+            "Syntax nesting exceeds {most} levels. Split this into smaller expressions or functions."
         );
         self.nesting += 1;
         let result = parse(self);

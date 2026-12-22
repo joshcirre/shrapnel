@@ -5,8 +5,9 @@ use super::{journal::Outcome, *};
 
 const RECORDING: &str = "shrapnel.recording/1";
 
-/// Decisions in one part of a download.
+/// Decisions in one part of a download, and about how many bytes.
 pub(super) const PAGE: usize = 128;
+pub(super) const PART: usize = 192 * 1024;
 
 pub(super) fn too_long() -> anyhow::Error {
     problem(
@@ -59,7 +60,10 @@ impl Journal {
         let mut steps = Vec::new();
         let mut bytes = 0;
         for seq in (after + 1..=through).take(PAGE) {
-            let event = self.decided(seq).ok_or_else(gone)?;
+            // Storage brings back no more than there is room for.
+            let Some(event) = self.decided(seq) else {
+                break;
+            };
             let mut step = json!({
                 "seq":event.seq, "actor":event.actor,
                 "request":event.request, "digest":event.digest
@@ -68,10 +72,13 @@ impl Journal {
                 step["clock"] = json!(clock);
             }
             bytes += serde_json::to_vec(&step)?.len();
-            if bytes > 192 * 1024 && !steps.is_empty() {
+            if bytes > PART && !steps.is_empty() {
                 break;
             }
             steps.push(step);
+        }
+        if steps.is_empty() {
+            return Err(gone());
         }
         Ok(json!({
             "format":RECORDING, "fingerprint":app.fingerprint,
