@@ -58,13 +58,20 @@ function write(input, {text,label}) {
   if (input.selectedIndex === -1) stillPicked(input,text,label);
   if (input.matches('textarea')) grow(input);
 }
+// Somebody else did something since, or it is another day. Their form can still be
+// the same, with the same words in it from the start.
+function isStillFor({key,seen}) {
+  const was = seen.choices[choiceKeys(seen.choices).indexOf(key)];
+  return !!was && choiceOf(key)?.offer === was.offer;
+}
 // Goes the same way as when they press Enter. What they are typing meanwhile
 // steps aside for it, and is back before anybody can see that. `at` is their own
-// last step. What somebody else did since, or a new day, they haven't seen yet.
+// last step.
 function sendNext(at = frame?.at) {
   if (!waiting.length || busy || unconfirmed) return;
   if (halted) return showWaiting();
-  if (frame?.at !== at || !sameDay(waiting[0].seen,frame)) {
+  const own = frame?.at === at && sameDay(waiting[0].seen,frame);
+  if (!own && !isStillFor(waiting[0])) {
     letGo();
     return halt('This page changed in the meantime. ');
   }

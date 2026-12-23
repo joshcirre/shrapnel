@@ -264,12 +264,10 @@ fn project_pins_and_private_recordings_are_visible_to_the_toolchain() {
         ] {
             assert!(path.join(file).is_file());
         }
-        assert!(
-            fs::read_to_string(path.join(".gitignore"))
-                .unwrap()
-                .lines()
-                .any(|line| line == "*.shrun")
-        );
+        let ignored = fs::read_to_string(path.join(".gitignore")).unwrap();
+        for line in ["*.shrun", "members*.json", "*.links.txt"] {
+            assert!(ignored.lines().any(|own| own == line), "{line}");
+        }
         let ok = json_ok(&path, &["doctor", "--json"]);
         assert_eq!(ok["project_version"], info["version"]);
         assert_eq!(ok["offline_replay"], true);

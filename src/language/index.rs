@@ -12,6 +12,7 @@ pub enum Operation {
     Sum,
     Min,
     Max,
+    Find,
     Scan,
     Insert,
     Update,

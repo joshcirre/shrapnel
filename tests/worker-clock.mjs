@@ -45,10 +45,10 @@ function storage() {
   }};
 }
 
-async function host(t,app,keys) {
+async function host(t,app,keys,extra = []) {
   const dir = await mkdtemp(join(tmpdir(),'shrapnel-worker-'));
   t.after(() => rm(dir,{recursive:true,force:true}));
-  execFileSync(join(root,'frag'),['--app',app,'worker','--out',dir],{cwd:root});
+  execFileSync(join(root,'frag'),['--app',app,'worker','--out',dir,...extra],{cwd:root});
   const {default:worker,SharedRoom} = await import(pathToFileURL(join(dir,'worker.mjs')));
   const env = {SHRAPNEL_MEMBERS:JSON.stringify(keys)};
   const ctx = {storage:storage(),getWebSockets:() => [],setWebSocketAutoResponse() {}};
@@ -101,6 +101,21 @@ test('a Worker gives each person the date of where they are, and replays it',asy
   const headers = {Authorization:'Bearer ' + keys[0].key};
   const watch = await worker.fetch(new Request('https://room.example/watch',{method:'POST',headers}),env);
   assert.equal(watch.status,200,await watch.text());
+});
+
+test('a Worker with a zone gives everybody the same time',async t => {
+  const keys = members();
+  const {worker,env,open,post} = await host(t,'tests/fixtures/lending/desk.shr',keys,['--zone','Europe/Amsterdam','--rooms']);
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-24T23:30:09Z')});
+  open();
+  for (const more of [{},{'X-Shrapnel-Offset':'-600'}]) {
+    assert.equal((await post({op:'view'},keys[0].key,more)).body.now,'2026-12-25T00:30:09');
+  }
+  // In summer it is another hour ahead.
+  t.mock.timers.setTime(Date.parse('2026-07-01T22:00:00Z'));
+  assert.equal((await post({op:'view'},keys[0].key)).body.now,'2026-07-02T00:00:00');
+  const config = await worker.fetch(new Request('https://room.example/config'),env);
+  assert.deepEqual(await config.json(),{demo:false,rooms:true});
 });
 
 // Asks the Worker and the native server the same.

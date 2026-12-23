@@ -26,9 +26,12 @@ const TTL: Duration = Duration::from_secs(15);
 const PROTOCOL: &str = "shrapnel.watch.v1";
 
 pub(super) struct Updates {
-    tickets: Mutex<HashMap<String, Instant>>,
+    /// Each with the time when it ends, and the members of when it was given.
+    tickets: Mutex<HashMap<String, (Instant, usize)>>,
     streams: Arc<Semaphore>,
     head: watch::Sender<Option<usize>>,
+    /// How often the members changed.
+    members: watch::Sender<usize>,
 }
 
 impl Updates {
@@ -37,7 +40,13 @@ impl Updates {
             tickets: Mutex::new(HashMap::new()),
             streams: Arc::new(Semaphore::new(LIMIT)),
             head: watch::Sender::new(Some(cursor)),
+            members: watch::Sender::new(0),
         }
+    }
+
+    /// Somebody can have left. Everybody else comes back with their key.
+    pub(super) fn renew(&self) {
+        self.members.send_modify(|times| *times += 1);
     }
 
     pub(super) fn publish(&self, cursor: usize) {
@@ -59,11 +68,11 @@ impl Updates {
         let ticket: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let mut tickets = self.tickets.lock().unwrap();
         let now = Instant::now();
-        tickets.retain(|_, until| now < *until);
+        tickets.retain(|_, (until, _)| now < *until);
         if tickets.len() >= LIMIT || self.streams.available_permits() == 0 {
             return response(429, "text/plain", "Too many subscriptions");
         }
-        tickets.insert(ticket.clone(), now + TTL);
+        tickets.insert(ticket.clone(), (now + TTL, *self.members.borrow()));
         response(
             200,
             "application/json",
@@ -96,8 +105,10 @@ impl Host {
             .filter(|(protocol, _)| protocol.trim() == PROTOCOL)
             .and_then(|(_, token)| token.trim().strip_prefix("ticket."))
             .filter(|token| token.len() == 64);
-        let expires = ticket.and_then(|token| self.updates.tickets.lock().unwrap().remove(token));
-        if expires.is_none_or(|until| Instant::now() >= until) {
+        let ticket = ticket.and_then(|token| self.updates.tickets.lock().unwrap().remove(token));
+        let mut members = self.updates.members.subscribe();
+        let given = *members.borrow_and_update();
+        if ticket.is_none_or(|(until, by)| Instant::now() >= until || by != given) {
             return response(401, "text/plain", "Invalid watch ticket");
         }
         let Ok(permit) = self.updates.streams.clone().try_acquire_owned() else {
@@ -112,7 +123,7 @@ impl Host {
             .max_message_size(1024)
             .on_upgrade(move |socket| async move {
                 let _permit = permit;
-                stream(socket, head).await;
+                stream(socket, head, members).await;
             })
     }
 }
@@ -123,12 +134,17 @@ pub(super) async fn follow(host: Arc<Host>) {
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         if host.updates.head.receiver_count() != 0 {
+            host.access();
             host.catch_up().await;
         }
     }
 }
 
-async fn stream(mut ws: WebSocket, mut head: watch::Receiver<Option<usize>>) {
+async fn stream(
+    mut ws: WebSocket,
+    mut head: watch::Receiver<Option<usize>>,
+    mut members: watch::Receiver<usize>,
+) {
     let mut heartbeat = interval(Duration::from_secs(30));
     heartbeat.tick().await;
     let mut waiting = false;
@@ -142,6 +158,7 @@ async fn stream(mut ws: WebSocket, mut head: watch::Receiver<Option<usize>>) {
                 let Some(cursor) = *head.borrow_and_update() else { break; };
                 Message::Text(json!({"cursor":cursor}).to_string().into())
             }
+            _ = members.changed() => break,
             _ = heartbeat.tick() => {
                 if waiting { break; }
                 waiting = true;

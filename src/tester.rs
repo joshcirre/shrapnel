@@ -1,6 +1,7 @@
 //! Project-wide language tests. Always run from trusted source and its seed.
 //! A failing case must not prevent an agent from seeing the other failures.
 mod affected;
+use crate::reading;
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -38,6 +39,9 @@ struct Suite {
     tests: Vec<Case>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
+    /// The action of the drills that takes the most steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<Value>,
 }
 
 struct Inputs {
@@ -69,7 +73,7 @@ impl Inputs {
 }
 
 fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite> {
-    let program = inputs.bundle.compile()?;
+    let program = inputs.bundle.check()?;
     let mut state = program.seed(inputs.seed.as_deref().unwrap_or("{}"))?;
     state.limited = true;
     let mut grants = program.grants();
@@ -86,6 +90,7 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
         uses_layout: program.uses_layout,
         tests: vec![],
         notes: program.notes(),
+        action: None,
     };
     if let Some(recording) = inputs.recording {
         let check = || -> Result<()> {
@@ -99,10 +104,10 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
             check(),
         ));
     }
-    if program.screen.is_some() {
+    if program.screen.is_some() || !program.scenarios.is_empty() {
         let examples = program.examples.keys().cloned().collect::<Vec<_>>();
         let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
-        let app = App::new(program, state, grants)?;
+        let app = App::for_drills(program, state, grants)?;
         let empty = app.opens_empty();
         let empty = empty.unwrap_or_else(|error| Some(format!("{error:#}")));
         result.notes.extend(empty);
@@ -114,6 +119,9 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
             };
             result.tests.push(Case::run("scenario", &name, outcome));
         }
+        result.action = app.heaviest();
+        let strained = result.action.as_ref().and_then(reading::strained);
+        result.notes.extend(strained);
         if let Some(rows) = &inputs.own {
             result.tests.push(Case::run(
                 "rows",
@@ -130,12 +138,6 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
                     player.example(&name).map(|_| ()),
                 ));
             }
-        }
-    } else if !program.scenarios.is_empty() {
-        let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
-        for name in scenarios {
-            let outcome = program.run_fuse_drill(&name, &state, &grants).map(|_| ());
-            result.tests.push(Case::run("scenario", &name, outcome));
         }
     }
     Ok(result)
@@ -239,6 +241,7 @@ pub fn run(
                 uses_layout: false,
                 tests: vec![Case::run("check", "Load workspace", Err(error))],
                 notes: vec![],
+                action: None,
             });
         let duration_ms = started.elapsed().as_millis() as u64;
         timings.push((path.clone(), duration_ms));
@@ -355,9 +358,16 @@ pub fn run(
                     },
                     test.name
                 );
-                if let Some(problem) = &test.diagnostic {
+                let Some(problem) = &test.diagnostic else {
+                    continue;
+                };
+                let all = problem["errors"].as_array();
+                for problem in all.map_or(std::slice::from_ref(problem), Vec::as_slice) {
                     println!("        {}", problem["error"].as_str().unwrap_or_default());
                 }
+            }
+            if let Some(most) = suite.action.as_ref().and_then(reading::exertion) {
+                println!("  most  {most}");
             }
         }
         if let Some(limit) = options.slowest

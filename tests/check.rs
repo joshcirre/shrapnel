@@ -8,7 +8,7 @@ use support::{fails, frag, text};
 fn check(dir: &Path, source: &str) -> (bool, Value) {
     let app = dir.join("shop.shr");
     fs::write(&app, source).unwrap();
-    frag(&["--app", text(&app), "check"])
+    frag(&["--app", text(&app), "check", "--json"])
 }
 
 const SHOP: &str = r#"app Shop
@@ -297,7 +297,8 @@ fn a_program_is_named_after_check_as_after_test() {
     assert!(named.0, "{}", named.1);
     assert_eq!(named, frag(&["--app", text(&app), "check", "--json"]));
     let one = "Name one program, as in `frag check app.shr`.";
-    fails(&["--app", text(&app), "check", text(&app)], one);
-    fails(&["check", text(dir.path())], one);
-    fails(&["check", text(&dir.path().join("gone.shr"))], "gone.shr");
+    let gone = dir.path().join("gone.shr");
+    fails(&["--app", text(&app), "check", text(&app), "--json"], one);
+    fails(&["check", text(dir.path()), "--json"], one);
+    fails(&["check", text(&gone), "--json"], "gone.shr");
 }

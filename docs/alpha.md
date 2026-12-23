@@ -66,7 +66,7 @@ The alpha targets the tested Mac setup and Debian 12 Linux. No native Windows, I
 
 Follow the [five-minute exercise](../release/TRY.md) to compare plans and see an actual patch fix a check. Create an editable investigation with `frag new investigation --template agent`. The saved test replays the agent's requests and checks the review it proposes.
 
-For an app with a screen, create a second project in a fresh directory.
+For an app of your own, run `frag docs`. It prints [one page](start.md) that has all of it. For an app to look at first, create a second project in a fresh directory.
 
 ~~~sh
 frag new inbox
@@ -96,7 +96,7 @@ Choose one command. Rollback needs a previous installation. Uninstall removes al
 - **Fuse drills** test resumable `fuse` workflows in memory with `start`/`cli`, `reply`, `approve`/`reject`, `crash` (replay equivalence), `expect waiting`/`emits`/`failed`/`denied`/`done` — even without a `page`.
 - **App-wide `always` invariants** check cross-action safety properties after every committed drill step, every `frag hunt` state, and `frag upgrade` rehearsal (`broken_invariants`) without changing program fingerprints.
 - **`frag hunt` explores fuses** (typed signal reply branches, approvals, crash/replay checks, `always` invariants, and pasteable fuse drills) and reports single-version `never_reached` rules.
-- **Offline `frag guide [topic]`** ships syntax, fuse, drill, hunt, and upgrade docs inside the binary alongside an updated `AGENTS.md` and thin `skills/shrapnel/SKILL.md`.
+- **`frag docs [word]`** has all the docs inside the binary, also as `frag guide`. `AGENTS.md` and `skills/shrapnel/SKILL.md` point to it.
 - **Machine-actionable CLI DX:** stable diagnostic `code` + structured `suggestion` fields and explainable `frag test --affected --list`, `--explain`, `--failed`, and `--slowest N`.
 
 ## What changed in alpha.3

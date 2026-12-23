@@ -16,7 +16,6 @@ fn days(count: Int) -> Text:
 
 // The friend with this name, however it is typed.
 fn known(name: Text) -> Int?:
-    needs friends.read
     for friend in friends where lower(friend.name) == lower(trim(name)):
         return friend.id
     return none
@@ -40,14 +39,14 @@ pub(web) spark forget(friend: Int):
     friends.delete(friend)
 
 pub(web) spark lend(item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?):
-    needs loans.write, friends.read
+    needs loans.write
     let person = friends.get(friend)
     require since <= today() else "The day you lent it can't be in the future."
     require due == none or due >= since else "It would be due before you lent it."
     loans.insert(item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note)
 
 pub(web) spark change(loan: Int, item: Text, kind: Kind, friend: Int, since: Date, due: Date?, note: Text?):
-    needs loans.write, friends.read
+    needs loans.write
     let person = friends.get(friend)
     require due == none or due >= since else "It would be due before you lent it."
     loans.update(loan, item: trim(item), kind: kind, friend: person.id, since: since, due: due, note: note)
@@ -74,7 +73,6 @@ pub(web) spark remove(loan: Int):
     loans.delete(loan)
 
 component Loan(loan: loans):
-    needs friends.read
     let friend = friends.get(loan.friend)
     panel:
         row:
@@ -109,7 +107,6 @@ component Loan(loan: loans):
             button "Delete" detail loan.item confirm "Delete {loan.item}? Use this for a mistake. It won't be under Came back." tone danger -> remove(loan.id)
 
 component Friend(friend: friends):
-    needs loans.read
     let out = loans.count(friend: friend.id, returned: none)
     panel:
         row:
@@ -164,7 +161,6 @@ drill "Nothing is lent tomorrow, or due before it left":
     expect "Out now" == 0
 
 page "Loans":
-    needs loans.read, friends.read
     let out = loans.count(returned: none)
     header:
         label format(today(), "dddd, D MMMM")

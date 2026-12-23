@@ -9,6 +9,8 @@ struct Compare<'a> {
     original: &'a App,
     candidate: App,
     values: bool,
+    /// Whose pages to look at. Without a name it is anybody's.
+    people: Vec<(Role, Option<Me>)>,
 }
 
 // Return one useful leaf instead of dumping an entire entry (which can
@@ -78,6 +80,22 @@ fn refused(kind: &str, error: anyhow::Error, values: bool) -> Value {
     result
 }
 
+impl Journal {
+    /// Everybody who decided something here.
+    pub(super) fn people(&self) -> Vec<(Role, Option<Me>)> {
+        let mut found: Vec<(Role, Option<Me>)> = vec![];
+        for Event { actor, .. } in &self.events {
+            let known = |(role, me): &(Role, Option<Me>)| {
+                *role == actor.role && me.as_deref() == Some(&actor.id)
+            };
+            if !found.iter().any(known) {
+                found.push((actor.role, Some(actor.id.as_str().into())));
+            }
+        }
+        found
+    }
+}
+
 impl Compare<'_> {
     /// What the candidate does when it may take only so much memory. It may
     /// take more where the recorded program does, since a session can be from
@@ -94,26 +112,33 @@ impl Compare<'_> {
     // Compare meaning and order for every participant, ignoring layout
     // containers, colors, and other purely visual changes.
     fn screen(&self, state: &State) -> Result<Option<Value>> {
-        for role in [Role::Reviewer, Role::Agent, Role::Observer] {
+        for (role, me) in &self.people {
+            let role = *role;
             let view = |app: &App, limited| {
                 let mut state = state.clone();
                 state.limited = limited;
+                state.me.clone_from(me);
                 app.screen(&state, role, true)
+            };
+            let shown = |mut diff: Value| {
+                diff["role"] = json!(role);
+                if let Some(me) = me {
+                    diff["seen_by"] = json!(**me);
+                }
+                Ok(Some(diff))
             };
             let (left, right) = match [view(self.original, false), self.candidate(view)] {
                 [Ok(left), Ok(right)] => (left, right),
                 // A draft can lead to a page that opens in neither of them.
                 [Err(was), Err(error)] if format!("{was:#}") == format!("{error:#}") => continue,
                 [Err(_), Ok(_)] => {
-                    return Ok(Some(json!({"kind":"screen_opens","role":role})));
+                    return shown(json!({"kind":"screen_opens"}));
                 }
                 [_, Err(error)] => {
-                    let mut diff = refused("screen_blocked", error, self.values);
-                    diff["role"] = json!(role);
-                    return Ok(Some(diff));
+                    return shown(refused("screen_blocked", error, self.values));
                 }
             };
-            let mut diff = if left.choices != right.choices {
+            let diff = if left.choices != right.choices {
                 mismatch("choice", &left.choices, &right.choices, self.values)
             } else if role == Role::Reviewer
                 && let Some(choice) = left.choices.iter().find(|choice| {
@@ -141,8 +166,7 @@ impl Compare<'_> {
             } else {
                 continue;
             };
-            diff["role"] = json!(role);
-            return Ok(Some(diff));
+            return shown(diff);
         }
         Ok(None)
     }
@@ -150,7 +174,9 @@ impl Compare<'_> {
     fn event(&self, journal: &Journal, event: &Event) -> Result<Option<Value>> {
         let input = &event.request;
         let base = journal.room(&input.room)?.snapshot(input.at)?;
-        let base = base.at(event.clock.as_ref());
+        let personal = self.people.iter().any(|(_, me)| me.is_some());
+        let me = personal.then(|| Me::from(event.actor.id.as_str()));
+        let base = base.at(event.clock.as_ref(), me);
         if matches!(input.action, Operation::Undo { .. }) {
             // None of either program ran, so only the pages can differ.
             let after = journal.room(&input.room)?.snapshot(input.at + 1)?;
@@ -182,6 +208,8 @@ impl Compare<'_> {
                 &right.snapshot.stamp,
                 self.values,
             )
+        } else if left.gives != right.gives {
+            mismatch("gives", &left.gives, &right.gives, self.values)
         } else if left.evidence != right.evidence {
             match (&left.evidence, &right.evidence) {
                 (Some(a), Some(b)) if a.effects != b.effects => list_change(
@@ -288,10 +316,16 @@ impl storage::Database {
         let first = journal.events.iter().find_map(|event| event.clock.clone());
         original.moment = Some(first.unwrap_or_else(Clock::fixed));
         candidate.moment.clone_from(&original.moment);
+        let mut people = EVERYONE.map(|role| (role, None)).to_vec();
+        if original.program.uses_me || candidate.program.uses_me {
+            people = journal.people();
+            people.extend(EVERYONE.map(|role| (role, Some(SOMEBODY.into()))));
+        }
         let check = Compare {
             original: &original,
             candidate,
             values,
+            people,
         };
         if let Some(mut diff) = check.screen(&original.seed)? {
             diff["seq"] = json!(0);
@@ -303,7 +337,7 @@ impl storage::Database {
                 diff["seq"] = json!(event.seq);
                 diff["room"] = json!(event.request.room);
                 diff["at"] = json!(event.request.at);
-                if let Some(decision) = &event.decision {
+                if let Some(decision) = event.decided() {
                     diff["action"] = json!(decision.action);
                 }
                 report["matched_events"] = json!(event.seq - 1);

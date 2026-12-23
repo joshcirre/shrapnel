@@ -3,6 +3,8 @@
 //! chain. Each one can be checked by making the same attempt again. A missing
 //! one cannot be detected.
 use super::*;
+#[cfg(feature = "native")]
+use crate::runtime::TERMINAL;
 use crate::runtime::{HEAVY, both_ends};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,8 +41,8 @@ fn short<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> 
 impl Refusal {
     /// The step it was made on, at the moment it was. What was too much then is
     /// never worked out in full now, only to say so again.
-    pub(super) fn on<'a>(&self, step: &'a Snapshot) -> Cow<'a, Snapshot> {
-        let mut base = step.at(self.clock.as_ref());
+    pub(super) fn on<'a>(&self, app: &App, step: &'a Snapshot) -> Cow<'a, Snapshot> {
+        let mut base = step.at(self.clock.as_ref(), app.who(&self.actor.id));
         if self.reason.ends_with(HEAVY) {
             base.to_mut().state.limited = true;
         }
@@ -87,14 +89,16 @@ impl Journal {
         ensure!(
             matches!(
                 refusal.request.action,
-                Operation::Choose { .. } | Operation::Approve { .. }
+                Operation::Choose { .. } | Operation::Approve { .. } | Operation::Call { .. }
             ) && refusal.after <= self.len(),
             "Invalid refused attempt."
         );
         let (room, at) = (&refusal.request.room, refusal.request.at);
         let base = self.holding(room, at)?.snapshot(at)?;
-        // A newer runtime can allow more.
-        if crate::runtime::too_much(&refusal.reason) {
+        // A newer runtime can allow more, and look at the page of others.
+        if crate::runtime::too_much(&refusal.reason)
+            || refusal.reason.starts_with(people::ELSEWHERE)
+        {
             return Ok(FAULT);
         }
         let app = self.app_at(app, base);
@@ -109,7 +113,8 @@ impl Journal {
             return Ok(was);
         }
         let lifted = crate::runtime::lifted(&refusal.reason).then_some(was);
-        let tried = app.transition(&refusal.actor, &refusal.request, &base.at(clock.as_ref()));
+        let base = base.at(clock.as_ref(), app.who(&refusal.actor.id));
+        let tried = app.transition(&refusal.actor, &refusal.request, &base);
         let Some(error) = tried.err() else {
             return lifted.context("A refused attempt is now accepted by the same program.");
         };
@@ -181,13 +186,18 @@ impl Journal {
     #[cfg(feature = "native")]
     pub(super) fn lighten(&mut self, app: &App) -> Vec<usize> {
         let mut programs = self.past.iter().map(AsRef::as_ref).chain([app]);
-        if programs.all(|app| app.program.files.is_empty()) {
+        let short = |app: &App| {
+            app.program.files.is_empty() && app.program.calls(TERMINAL).next().is_none()
+        };
+        if programs.all(short) {
             return vec![];
         }
         let mut found = vec![];
         let mut size = 0;
         for (index, item) in self.refusals.iter_mut().enumerate().rev() {
-            let Operation::Choose { fields, .. } = &mut item.request.action else {
+            let (Operation::Choose { fields, .. } | Operation::Call { args: fields, .. }) =
+                &mut item.request.action
+            else {
                 continue;
             };
             size += fields.values().map(crate::runtime::weight).sum::<u64>();
@@ -274,9 +284,11 @@ impl Journal {
     }
 
     /// Attempts refused between two checkpoints of a room, in order. People
-    /// see their own. A reviewer sees everyone's, since a reason can quote a row.
+    /// see their own. A reviewer sees everyone's, since a reason can quote a
+    /// row, but not in a `private` room.
     pub(super) fn refused(
         &self,
+        private: bool,
         room: &str,
         steps: std::ops::RangeInclusive<usize>,
         viewer: &Actor,
@@ -287,11 +299,12 @@ impl Journal {
             .filter(|refusal| {
                 refusal.request.room == room
                     && steps.contains(&refusal.request.at)
-                    && (viewer.role == Role::Reviewer || *viewer == refusal.actor)
+                    && (viewer.role == Role::Reviewer && !private || *viewer == refusal.actor)
             })
             .map(|refusal| {
                 let kind = match refusal.request.action {
                     Operation::Approve { .. } => "approve",
+                    Operation::Call { .. } => "call",
                     _ => "choose",
                 };
                 let mut item = json!({"at":refusal.request.at,"actor":refusal.actor,"kind":kind,
@@ -325,7 +338,7 @@ impl Journal {
                 ),
             Operation::Choose { choice, .. } => {
                 let app = self.app_at(app, base);
-                let base = refusal.on(base);
+                let base = refusal.on(app, base);
                 let view = app.screen(&base.state, refusal.actor.role, false)?;
                 let found = match choice {
                     Pick::Number(number) => number.checked_sub(1).and_then(|i| view.choices.get(i)),
@@ -337,6 +350,7 @@ impl Journal {
                     (None, Pick::Number(number)) => (format!("Choice {number}"), None),
                 }
             }
+            Operation::Call { action, .. } => (action.clone(), None),
             _ => Default::default(),
         })
     }

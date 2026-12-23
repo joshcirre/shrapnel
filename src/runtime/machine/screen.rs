@@ -6,6 +6,11 @@ use crate::address::{Part, address};
 use crate::language::{Display, Example, Input, Order, Source, Tone, Toned};
 use std::sync::Arc;
 
+/// How much of a digest tells the choices of a page apart. An agent reads it
+/// for each of them.
+#[cfg(feature = "sessions")]
+const SHORT: usize = 12;
+
 /// The portable journal only stores these invocations. A recorded decision
 /// must match an actual button or form at that exact checkpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,6 +34,9 @@ pub struct Field {
     pub names: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
+    /// What it suggests is the day or the time, and that never stands still.
+    #[serde(skip)]
+    pub(crate) moves: bool,
     /// It can stay empty. That is `null`, or `""` where the type is Text.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
@@ -43,7 +51,15 @@ pub struct Field {
     /// The endings of the files to choose from. The value is the text in one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file: Vec<String>,
+    /// Texts from before, to pick from. Any other text is as good.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<Arc<Vec<String>>>,
 }
+
+/// How many of those a field has at most, and how many letters one has. The
+/// newest say most.
+const TEXTS: usize = 500;
+const LETTERS: usize = 100;
 
 impl Field {
     /// What an entry stands for. A blank can arrive as `null` or as `""`, and
@@ -211,6 +227,9 @@ pub struct Choice {
     pub confirm: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<Tone>,
+    /// The button that matters most on the page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
     /// The arguments that ask for the time. They differ each second.
     #[serde(skip)]
     pub(crate) timed: Names,
@@ -239,11 +258,47 @@ impl Choice {
         crate::digest(&(&self.label, lasting))
     }
 
-    /// What somebody looked at: the day, this choice, and its words.
+    /// This choice by its `offer`, its words and what its form begins with, in
+    /// short. Whoever is new in a list to pick from doesn't change the form.
     #[cfg(feature = "sessions")]
-    pub(crate) fn seen(&self, day: &str) -> Result<String> {
+    fn mark(&self, offer: &str) -> Result<String> {
         let words = crate::digest(&(&self.label, &self.detail, &self.confirm))?;
-        Ok(format!("{day}.{}.{words}", self.offer()?))
+        let mut mark = format!("{}.{}", &offer[..SHORT], &words[..SHORT]);
+        if !self.fields.is_empty() {
+            // A list to pick from can be long.
+            let fields = self.fields.iter().map(|field| Field {
+                name: field.name.clone(),
+                label: field.label.clone(),
+                kind: field.kind.clone(),
+                default: field.default.clone().filter(|_| !field.moves),
+                file: field.file.clone(),
+                options: vec![],
+                names: BTreeMap::new(),
+                choices: None,
+                suggest: None,
+                ..*field
+            });
+            let form = crate::digest(&fields.collect::<Vec<_>>())?;
+            mark.push('.');
+            mark.push_str(&form[..SHORT]);
+        }
+        Ok(mark)
+    }
+
+    /// What somebody looked at, and the day it was.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn seen(&self, offer: &str, day: &str) -> Result<String> {
+        Ok(format!("{day}.{}", self.mark(offer)?))
+    }
+
+    /// Whether this is all of what they looked at, on whatever day.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn stays(&self, seen: &str) -> Result<bool> {
+        let Some((_, mark)) = seen.split_once('.') else {
+            return Ok(false);
+        };
+        let offer = self.offer()?;
+        Ok(mark.starts_with(&offer[..SHORT]) && mark == self.mark(&offer)?)
     }
 
     /// Whether pressing it still means what it said when they looked. A button
@@ -253,11 +308,18 @@ impl Choice {
     #[cfg(feature = "sessions")]
     pub(crate) fn holds(&self, seen: &str, day: &str) -> Result<bool> {
         let name = self.offer()?;
-        Ok(match seen.split_once('.') {
-            Some((then, rest)) if then == day => rest.split('.').next() == Some(&name),
-            Some((then, _)) => self.seen(then)? == seen,
-            None => seen == name || seen == crate::digest(&self.decision)?,
-        })
+        // Earlier versions wrote all of it down.
+        let starts = |part: &str, whole: &str| part.len() >= SHORT && whole.starts_with(part);
+        let Some((then, rest)) = seen.split_once('.') else {
+            return Ok(seen == name || seen == crate::digest(&self.decision)?);
+        };
+        let mut parts = rest.split('.');
+        let (choice, said) = (parts.next(), parts.next());
+        if !choice.is_some_and(|part| starts(part, &name)) {
+            return Ok(false);
+        }
+        let words = crate::digest(&(&self.label, &self.detail, &self.confirm))?;
+        Ok(then == day || said.is_some_and(|part| starts(part, &words)))
     }
 
     /// What this choice is about, whatever the day. "Write about today" is the
@@ -273,7 +335,7 @@ impl Choice {
 
     /// What a draft was made on. Another client to pick from doesn't change
     /// the form, and neither does the order that options are shown in, what
-    /// they are called or a button that turns red.
+    /// they are called or how a button looks.
     #[cfg(feature = "sessions")]
     pub(crate) fn seal(&self) -> Result<String> {
         let mut plain = self.clone();
@@ -281,7 +343,9 @@ impl Choice {
             field.options.sort();
             field.names.clear();
             field.choices = None;
+            field.suggest = None;
         }
+        plain.primary = false;
         if self.shifts {
             plain.tone = None;
         }
@@ -336,7 +400,7 @@ impl Choice {
             format!("{one} and {two}")
         };
         let message = format!(
-            "Two choices offer the same decision for {action}: {both}. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, or leave one out."
+            "Two choices offer the same decision for {action}: {both}. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, let one call an action of its own, or leave it out."
         );
         Halt::quoting(plain, message)
     }
@@ -362,6 +426,9 @@ pub struct Projection {
     pub(crate) daily: bool,
     #[serde(skip)]
     pub(crate) ticking: bool,
+    /// Whether it can look different for somebody else on the same channel.
+    #[serde(skip)]
+    pub(crate) personal: bool,
     /// What a loop drew each choice for, such as a row, and empty for one that
     /// stands on its own. Nobody presses the button of another row by going on
     /// in the same place.
@@ -373,7 +440,7 @@ pub struct Projection {
     /// Which of the [`CHANNELS`] have a page that goes another way somewhere.
     /// Everybody else has this very one.
     #[serde(skip)]
-    apart: [bool; CHANNELS.len()],
+    pub(crate) apart: [bool; CHANNELS.len()],
 }
 
 /// Those that a page can be for.
@@ -394,6 +461,7 @@ impl Projection {
         *self = Self {
             daily: self.daily,
             ticking: self.ticking,
+            personal: self.personal,
             apart: self.apart,
             ..Self::default()
         };
@@ -547,26 +615,25 @@ impl<'a> Machine<'a> {
             .context("Expected an integer")
     }
 
-    /// The rows of a `from`. A page can have the same list in every row of a
-    /// table, so it is made once.
-    fn listed(&mut self, source: &'a Source, vars: &Locals<'_, '_>) -> Result<Arc<Vec<Listed>>> {
-        let wanted: Vec<_> = source
-            .filters
-            .iter()
+    /// What the conditions of a list compare with.
+    fn wanted(&mut self, source: &'a Source, vars: &Locals<'_, '_>) -> Result<Vec<Value>> {
+        let filters = source.filters.iter();
+        filters
             .map(|filter| self.eval(&filter.value, vars).map(Cow::into_owned))
-            .collect::<Result<_>>()?;
-        let known = self
-            .lists
-            .iter()
-            .find(|(other, values, _)| std::ptr::eq(*other, source) && *values == wanted);
-        if let Some((.., list)) = known {
-            return Ok(list.clone());
-        }
+            .collect()
+    }
+
+    /// The ones among these rows that are in a list, from the oldest to the newest.
+    fn fitting<'r>(
+        &mut self,
+        source: &Source,
+        wanted: &[Value],
+        rows: &'r Found<'_>,
+    ) -> Result<Vec<&'r Record>> {
         let trace = self.trace;
-        let rows = self.filtered(&source.table, &source.filters, &wanted)?;
         let mut found = vec![];
         for row in rows.iter() {
-            let fits = source.filters.iter().zip(&wanted).map(|(filter, value)| {
+            let fits = source.filters.iter().zip(wanted).map(|(filter, value)| {
                 let cell = &row.fields[&filter.column];
                 if let Some(trace) = trace {
                     trace.compared(cell, value);
@@ -582,6 +649,18 @@ impl<'a> Machine<'a> {
             }
         }
         self.spend(found.len())?;
+        Ok(found)
+    }
+
+    /// The rows of a `from`. A page can have the same list in every row of a
+    /// table, so it is made once.
+    fn listed(&mut self, source: &'a Source, vars: &Locals<'_, '_>) -> Result<Arc<Vec<Listed>>> {
+        let wanted = self.wanted(source, vars)?;
+        if let Some(list) = made(&self.lists, source, &wanted) {
+            return Ok(list);
+        }
+        let rows = self.filtered(&source.table, &source.filters, &wanted)?;
+        let mut found = self.fitting(source, &wanted, &rows)?;
         let order: Vec<_> = source
             .show
             .iter()
@@ -591,11 +670,40 @@ impl<'a> Machine<'a> {
             })
             .collect();
         self.handle(|| builtins::keys(&found, &order))?;
-        builtins::sort(&mut found, &order);
+        builtins::sort(&mut found, &order, vec![]);
         let list = found.into_iter().map(|row| listed(self.app, source, row));
         let list = Arc::new(list.collect::<Result<Vec<_>>>()?);
         self.keep(|| words(&list) + wanted.iter().map(weight).sum::<u64>())?;
         self.lists.push((source, wanted, list.clone()));
+        Ok(list)
+    }
+
+    /// The short texts of a `suggest`, each once however it was written.
+    fn suggested(&mut self, source: &'a Source, vars: &Locals<'_, '_>) -> Result<Arc<Vec<String>>> {
+        let wanted = self.wanted(source, vars)?;
+        if let Some(list) = made(&self.texts, source, &wanted) {
+            return Ok(list);
+        }
+        let column = &source.show[0];
+        // A longer one or a second line fits in no list.
+        let fits = |text: &&str| {
+            let short = text.chars().take(LETTERS + 1).count() <= LETTERS;
+            short && !text.is_empty() && !text.contains(['\n', '\r'])
+        };
+        let mut known = std::collections::HashSet::new();
+        let rows = self.filtered(&source.table, &source.filters, &wanted)?;
+        let found = self.fitting(source, &wanted, &rows)?.into_iter().rev();
+        let texts = found.filter_map(|row| row.fields[column].as_str().map(str::trim));
+        let texts = texts.filter(fits);
+        let mut list: Vec<_> = texts
+            .filter(|text| known.insert(text.to_lowercase()))
+            .take(TEXTS)
+            .map(str::to_owned)
+            .collect();
+        list.sort_by(|a, b| builtins::alphabetical(a, b));
+        let list = Arc::new(list);
+        self.keep(|| size(&list) + wanted.iter().map(weight).sum::<u64>())?;
+        self.texts.push((source, wanted, list.clone()));
         Ok(list)
     }
 
@@ -623,11 +731,13 @@ impl<'a> Machine<'a> {
             },
             // Nothing at all is what a field shows without a default.
             default: default.filter(|value| !value.is_null()),
+            moves: false,
             optional: kind.optional() || input.is_some_and(|input| input.optional),
             decimals: input.and_then(|input| input.decimals),
             lines: input.and_then(|input| input.lines),
             choices: None,
             file: input.map(|input| input.file.clone()).unwrap_or_default(),
+            suggest: None,
         };
         // Each form has a copy of every value, and of what people read for it.
         self.keep(|| {
@@ -651,6 +761,13 @@ impl<'a> Machine<'a> {
                 self.keep(|| words(&list))?;
             }
             field.choices = Some(list);
+        }
+        if let Some(source) = input.and_then(|input| input.suggest.as_ref()) {
+            let list = self.suggested(source, vars)?;
+            if list.len() <= 8 {
+                self.keep(|| size(&list))?;
+            }
+            field.suggest = Some(list);
         }
         Ok(field)
     }
@@ -686,7 +803,7 @@ impl<'a> Machine<'a> {
         vars: &mut Locals<'a, '_>,
     ) -> Result<(String, usize)> {
         let budget = std::mem::replace(&mut self.budget, BUDGET);
-        let limits = self.limits.replace(Limits::new());
+        let limits = self.limits.replace(Limits::new(false));
         self.sheet = Some(Sheet::new(semicolon));
         self.nested(body, vars)?;
         self.limits = limits;
@@ -969,6 +1086,7 @@ impl<'a> Machine<'a> {
                 defaults,
                 confirm,
                 tone,
+                primary,
                 inputs,
             } => {
                 let def = &self.app.actions[action];
@@ -992,7 +1110,22 @@ impl<'a> Machine<'a> {
                     }
                 }
                 self.projection.ticking = ticking || !timed.is_empty();
-                let mut defaults = self.values(defaults, vars)?;
+                // The ones that ask for the day or the time.
+                let mut moving = Names::new();
+                let mut suggested = Row::new();
+                for (name, value) in defaults {
+                    let page = &mut self.projection;
+                    let (daily, ticking) = (page.daily, page.ticking);
+                    (page.daily, page.ticking) = (false, false);
+                    let value = self.eval(value, vars)?.into_owned();
+                    let page = &mut self.projection;
+                    if page.daily || page.ticking {
+                        moving.insert(name.clone());
+                    }
+                    (page.daily, page.ticking) = (page.daily || daily, page.ticking || ticking);
+                    suggested.insert(name.clone(), value);
+                }
+                let mut defaults = suggested;
                 let passed = decision.args.values().chain(defaults.values());
                 self.keep(|| CHOICE + passed.map(weight).sum::<u64>())?;
                 let dated = def
@@ -1009,7 +1142,9 @@ impl<'a> Machine<'a> {
                         .iter()
                         .map(|field| {
                             let (name, default) = (&field.0, defaults.remove(&field.0));
-                            self.field(field, inputs.get(name), default, vars)
+                            let mut field = self.field(field, inputs.get(name), default, vars)?;
+                            field.moves = moving.contains(name);
+                            Ok(field)
                         })
                         .collect::<Result<_>>()?,
                     confirm: confirm.as_ref().map(|c| self.text(c, vars)).transpose()?,
@@ -1020,6 +1155,7 @@ impl<'a> Machine<'a> {
                         Some(Toned::Always(tone)) => Some(*tone),
                         None => None,
                     },
+                    primary: *primary,
                     timed,
                     dated,
                     shifts: matches!(tone, Some(Toned::When(..))),
@@ -1059,6 +1195,16 @@ impl<'a> Machine<'a> {
 
 fn words(list: &[Listed]) -> u64 {
     list.iter().map(|row| FIELD + row.label.len() as u64).sum()
+}
+
+fn size(list: &[String]) -> u64 {
+    list.iter().map(|text| FIELD + text.len() as u64).sum()
+}
+
+/// The list that an earlier form on this page has from the same rows.
+fn made<T>(lists: &[Offer<T>], source: &Source, wanted: &[Value]) -> Option<Arc<Vec<T>>> {
+    let same = |(from, values, _): &&Offer<T>| std::ptr::eq(*from, source) && values == wanted;
+    lists.iter().find(same).map(|(.., list)| list.clone())
 }
 
 fn listed(app: &Program, source: &Source, row: &Record) -> Result<Listed> {
@@ -1145,7 +1291,6 @@ impl Program {
         };
         self.project_target(state, grants, "web", drawing)
     }
-    #[cfg(feature = "sessions")]
     pub(crate) fn scenario_values(
         &self,
         expressions: &Assignments,
@@ -1156,15 +1301,11 @@ impl Program {
         Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web")
             .values(expressions, &Locals::with_args(vars))
     }
-
     #[cfg(feature = "sessions")]
     pub(crate) fn scenario_value(&self, expression: &Expr, state: &State) -> Result<Value> {
         let grants = Names::new();
-        Ok(
-            Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web")
-                .eval(expression, &Locals::default())?
-                .into_owned(),
-        )
+        let mut m = Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web");
+        Ok(m.eval(expression, &Locals::default())?.into_owned())
     }
     // Example arguments have an empty capability set. Only pure expressions
     // can produce inputs and expected numbers.
@@ -1225,10 +1366,20 @@ impl Program {
         channel: &str,
         drawing: Drawing,
     ) -> Result<Projection> {
-        let screen = self
-            .screen
-            .as_ref()
-            .context("Add a screen to play this workspace")?;
+        // An app for a terminal or for devices can do without one.
+        let Some(screen) = &self.screen else {
+            let mut names = crate::language::CALLED
+                .iter()
+                .flat_map(|from| self.calls(from));
+            names
+                .next()
+                .context("Add a screen to play this workspace")?;
+            let text = "This app has no page. Programs and devices call it.";
+            return Ok(Projection {
+                elements: vec![json!({"kind":"text", "tone":"plain", "text":text})],
+                ..Projection::default()
+            });
+        };
         if let Some(need) = screen.needs.difference(grants).next() {
             bail!("Missing grant {need} for screen");
         }
@@ -1252,6 +1403,14 @@ impl Program {
                 halt.reads = tables
                     .filter_map(|need| Some((need.strip_suffix(".read")?.to_owned(), None)))
                     .collect();
+                #[cfg(feature = "native")]
+                return Halt::repeats(halt.into(), || Again {
+                    state: m.state.clone().into_owned(),
+                    channel: channel.into(),
+                    far: false,
+                    act: None,
+                });
+                #[cfg(not(feature = "native"))]
                 halt
             })?;
         Ok(m.projection)
@@ -1330,11 +1489,13 @@ mod tests {
                                 options: Vec::new(),
                                 names: BTreeMap::new(),
                                 default: None,
+                                moves: false,
                                 optional: false,
                                 decimals: None,
                                 lines: None,
                                 choices: None,
                                 file: vec![],
+                                suggest: None,
                             });
                         }
                     }
@@ -1343,6 +1504,7 @@ mod tests {
                         detail: None,
                         confirm: None,
                         tone: None,
+                        primary: false,
                         timed: Names::new(),
                         dated: Names::new(),
                         shifts: false,

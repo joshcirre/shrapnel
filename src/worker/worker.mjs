@@ -22,13 +22,15 @@ function check(ok) {
   if (!ok) throw new Error('Session identity or journal mismatch');
 }
 
-// Wasm has no clock or dice. The browser says how far its time is ahead of UTC,
-// in minutes, and no place on earth is further than this.
+// Wasm has no clock or dice. Built with a zone, a deadline is the same for
+// everybody. Otherwise the browser says how far its time is ahead of UTC, in
+// minutes, and no place on earth is further than this.
 const furthest = 14 * 60;
+const there = web.zone && new Intl.DateTimeFormat('sv-SE',{timeZone:web.zone,dateStyle:'short',timeStyle:'medium'});
 function moment(headers) {
   const offset = /^-?\d{1,3}$/.exec(headers.get('X-Shrapnel-Offset')) ? Number(headers.get('X-Shrapnel-Offset')) : 0;
   const now = new Date(Date.now() + (Math.abs(offset) <= furthest ? offset : 0) * 60000);
-  return {now:now.toISOString().slice(0,19),seed:crypto.getRandomValues(new Uint32Array(1))[0]};
+  return {now:there ? there.format(Date.now()).replace(' ','T') : now.toISOString().slice(0,19),seed:crypto.getRandomValues(new Uint32Array(1))[0]};
 }
 
 function runtime() {
@@ -196,7 +198,7 @@ export default {
         case '/': return response(200,'text/html',web.html);
         case '/app.js': return response(200,'text/javascript',web.script);
         case '/style.css': return response(200,'text/css',web.style);
-        case '/config': return json(200,{demo:false});
+        case '/config': return json(200,web.config);
         case '/health': return json(200,{ok:true});
       }
     }

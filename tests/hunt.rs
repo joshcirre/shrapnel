@@ -200,18 +200,13 @@ fn a_hunt_takes_one_program_by_itself_like_check_and_test() {
         "{report}"
     );
     assert_eq!(report, here(&["--app", "shares.shr", "hunt"]).1);
+    // It is the only one here, so it needs no name.
+    assert_eq!(report, here(&["hunt"]).1);
     Session::new(&path("live.sqlite"), &path("shares.shr"));
     let (ok, report) = here(&["hunt", "live.sqlite"]);
     assert!(
         !ok && report["start"] == "session" && report["alone"] == true,
         "{report}"
-    );
-    let (ok, report) = here(&["hunt"]);
-    assert!(
-        !ok && report["error"]
-            .as_str()
-            .unwrap()
-            .contains("`frag hunt app.shr`")
     );
 
     // Where there is an app.shr, any other program is the older version of it.
@@ -491,6 +486,34 @@ fn a_hunt_that_finds_nothing_says_how_deep_it_looked() {
         "{said}"
     );
     assert!(!said.contains(further), "{said}");
+}
+
+/// The form wants five names, and it can't guess that. A drill can.
+#[test]
+fn a_hunt_that_stays_at_the_first_form_says_how_to_get_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "app Games\n\ntable games { id: Int, one: Text, points: Int = 0 }\n\npub(web) spark begin(names: Text):\n    needs games.write\n    require len(split(names, \"-\")) == 5 else \"Write five names.\"\n    games.insert(one: names)\n\npub(web) spark score(game: Int):\n    needs games.write\n    let found = games.get(game)\n    games.update(game, points: found.points + 1 + 0 / (2 - found.points))\n\npage \"Games\":\n    needs games.read\n    if games.count() == 0:\n        form \"Begin\" -> begin:\n            field names \"Who\"\n    for game in games:\n        button \"Score\" -> score(game.id)\n\ndrill \"Five begin\":\n    human begin(\"Ana-Ben-Cas-Dee-Eva\")\n    expect score(1)\n";
+    let app = dir.path().join("games.shr");
+    let kept = dir.path().join("rows.sqlite");
+    fs::write(&app, source).unwrap();
+    let (fine, report) = frag(&["hunt", text(&app)]);
+    assert!(fine, "{report}");
+    let tip = report["tip"].as_str().unwrap();
+    assert!(
+        tip.contains("--after \"DRILL\" --keep rows.sqlite"),
+        "{tip}"
+    );
+    let (_, said) = frag(&["hunt", text(&app), "--text"]);
+    assert!(said.as_str().unwrap().contains(tip), "{said}");
+    // What it says to do finds more.
+    let (fine, said) = frag(&["look", text(&app), "--after", "Five", "--keep", text(&kept)]);
+    assert!(fine, "{said}");
+    let (_, report) = frag(&["hunt", text(&kept)]);
+    assert_eq!(
+        report["mistakes"][0]["error"], "Division by zero",
+        "{report}"
+    );
+    assert!(report["tip"].is_null());
 }
 
 #[test]

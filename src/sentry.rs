@@ -215,7 +215,7 @@ impl Dsn {
     }
 }
 
-type News = (String, Value, Option<Box<Report>>);
+pub type News = (String, Value, Option<Box<Report>>);
 
 /// Without the report when the two are too big for Sentry.
 fn post(dsn: &Dsn, id: &str, event: &Value, report: Option<&Report>) -> Result<()> {
@@ -349,6 +349,28 @@ pub fn held(
     // The release is the new one. They still have this.
     event["tags"]["from"] = json!(from);
     Ok((id, event, report))
+}
+
+/// How long somebody in a terminal waits for a report to go out.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Send what failed right away, for an app that ends after each command. What
+/// doesn't make it goes out after the next failure, or with the window open.
+pub fn send(session: &Path, dsn: Dsn, file: Option<String>, build: u64) {
+    let session = session.to_owned();
+    let (done, sent) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = deliver(
+            &session,
+            &dsn,
+            file.as_deref(),
+            Some(build),
+            &mut None,
+            &mut 0,
+        );
+        let _ = done.send(());
+    });
+    let _ = sent.recv_timeout(PATIENCE);
 }
 
 /// Wakes the thread that sends. Dropping it stops the thread.

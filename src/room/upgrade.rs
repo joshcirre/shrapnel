@@ -265,7 +265,7 @@ fn blank(program: &Program, key: &str, kind: &Kind) -> String {
         Kind::Date => "2026-01-31".into(),
         Kind::Time => "09:00".into(),
         Kind::DateTime => "2026-01-31T09:00".into(),
-        Kind::Optional(_) | Kind::Row(_) | Kind::Nothing => "none".into(),
+        Kind::Optional(_) | Kind::Row(_) | Kind::Tally(_) | Kind::Nothing => "none".into(),
     }
 }
 
@@ -898,6 +898,7 @@ pub(super) fn migrate(
         next.insert(name.clone(), rows);
     }
     next.clock.clone_from(&state.clock);
+    next.me.clone_from(&state.me);
     Ok(next)
 }
 
@@ -1000,6 +1001,7 @@ impl<'a> Mover<'a> {
                     rows.resume(table.last());
                 }
                 next.clock.clone_from(&state.clock);
+                next.me.clone_from(&state.me);
                 next
             }
         };
@@ -1163,7 +1165,7 @@ impl Journal {
         limited: bool,
     ) -> Result<()> {
         let (by, plan) = (link.by.as_str(), &link.plan());
-        ensure!(valid_name(by), "Invalid name for the person upgrading.");
+        ensure!(is_person(by), "Invalid name for the person upgrading.");
         ensure!(
             from.program.workspace == to.program.workspace,
             "The new program is a different workspace."
@@ -1202,11 +1204,22 @@ impl Journal {
                 .with_context(|| format!("Room {name} cannot be upgraded"))?;
             state.clock.clone_from(&clock);
             state.limited = limited;
-            for role in [Role::Reviewer, Role::Agent, Role::Observer] {
+            state.me = to.who(SOMEBODY);
+            for role in EVERYONE {
                 to.screen(&state, role, false).with_context(|| {
                     format!("The new screen cannot open room {name} for the {role:?} role")
                 })?;
             }
+            // A replay has nobody waiting for it to open.
+            let known = room.stamps(0, at).into_iter().map(|stamp| &stamp.actor);
+            let known = known.filter(|_| limited && to.program.uses_me);
+            let known: BTreeMap<_, _> = known.map(|actor| (&actor.id, actor.role)).collect();
+            for (id, role) in known {
+                state.me = to.who(id);
+                to.screen(&state, role, false)
+                    .with_context(|| format!("The new screen cannot open room {name} for {id}"))?;
+            }
+            state.me = None;
             state.limited = false;
             frames.push(Arc::new(Snapshot {
                 state,

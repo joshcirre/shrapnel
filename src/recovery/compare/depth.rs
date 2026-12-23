@@ -72,7 +72,8 @@ impl<'a> Walk<'a> {
                 }
                 Step::ForRows(_, _, body) => self.block(body, next)?,
                 Step::Each(each) => {
-                    for part in [&each.filter, &each.limit].into_iter().flatten() {
+                    let by = each.by.iter().filter_map(|order| order.worked.as_ref());
+                    for part in each.filter.iter().chain(&each.limit).chain(by) {
                         self.expr(part, next)?;
                     }
                     self.block(&each.body, next)?;
@@ -107,6 +108,7 @@ impl<'a> Walk<'a> {
             | Expr::Grouped(x)
             | Expr::Part(x, _)
             | Expr::Named(x, _)
+            | Expr::Got(_, x, _)
             | Expr::Count(_, Some((_, x))) => self.expr(x, next)?,
             Expr::Compare(a, _, b)
             | Expr::Logic(a, _, b)

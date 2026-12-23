@@ -85,7 +85,7 @@ fn a_file_field_says_which_files_it_takes() {
         (
             "upload csv",
             "upload",
-            "`decimals`, `lines`, `from` or `file`",
+            "`decimals`, `lines`, `from`, `suggest` or `file`",
         ),
     ] {
         let error = compile(&app.replace("file csv, txt", field)).unwrap_err();

@@ -23,6 +23,9 @@ mod file;
 
 const FORMAT: &str = "shrapnel.report/1";
 pub const MAX_REPORT: usize = 4 * 1024 * 1024;
+/// The place of a name that only `me()` gives, next to those such as
+/// `tasks.title`.
+const ME: &str = "me()";
 /// How long to look for rows to leave out.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// This many of the rows it read stay in each table. Fewer could also fail,
@@ -49,8 +52,6 @@ fn outgrown(error: &str) -> Option<&'static str> {
     lifted(error).then_some("This stopped an earlier version of Frag, and works in this one.")
 }
 
-const EVERYONE: [Role; 3] = [Role::Reviewer, Role::Agent, Role::Observer];
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
@@ -61,6 +62,12 @@ pub struct Attempt {
     /// The moment of that draft, if the program asks for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drafted_at: Option<Clock>,
+    /// Who wrote it, under another name, if the program asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafted_me: Option<String>,
+    /// Where it was called by its name, without a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
     pub action: String,
     pub args: Row,
 }
@@ -76,7 +83,8 @@ pub struct Earlier {
 
 impl Earlier {
     fn of(event: &Event) -> Self {
-        let (action, args) = match (&event.request.action, &event.decision) {
+        let decision = event.decided();
+        let (action, args) = match (&event.request.action, &decision) {
             (_, Some(decision)) => (decision.action.as_str(), decision.args.clone()),
             (Operation::Approve { .. }, _) => ("approve", Row::new()),
             (Operation::Reject { .. }, _) => ("reject", Row::new()),
@@ -120,6 +128,9 @@ pub struct Report {
     /// When it happened, for a program that asks for the date or rolls dice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
+    /// Who it happened to, under another name, for a program that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub me: Option<String>,
     /// How many rows of a table made no difference and stayed behind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub left_out: BTreeMap<String, usize>,
@@ -183,9 +194,10 @@ fn page_tables(app: &App) -> impl Iterator<Item = &str> {
 impl App {
     /// Make an attempt on the rows of one step, and open what it leads to.
     fn run(&self, rows: &State, at: usize, attempt: Option<&Attempt>) -> Result<Option<Rerun>> {
+        let here = attempt.map(|attempt| attempt.role);
         let open = |rows: &State| -> Result<()> {
             for role in EVERYONE {
-                self.screen(rows, role, false)?;
+                self.open(rows, role, here)?;
             }
             Ok(())
         };
@@ -193,18 +205,19 @@ impl App {
             open(rows)?;
             return Ok(None);
         };
-        let person = |id: &str, role| Actor {
-            id: id.into(),
+        let person = |id: Option<&str>, other: &str, role| Actor {
+            id: id.unwrap_or(other).into(),
             role,
         };
         let decision = Decision {
             action: attempt.action.clone(),
             args: attempt.args.clone(),
         };
-        let act = match attempt.drafted_by {
-            None => Act::Direct(decision),
-            Some(role) => Act::Approve {
-                author: person("Author", role),
+        let act = match (attempt.drafted_by, attempt.through) {
+            (_, Some(through)) => Act::Call(through, decision),
+            (None, _) => Act::Direct(decision),
+            (Some(role), _) => Act::Approve {
+                author: person(attempt.drafted_me.as_deref(), "Author", role),
                 id: 1,
                 drafted: match &attempt.drafted_at {
                     Some(clock) => rows.at(Some(clock.clone())),
@@ -213,9 +226,11 @@ impl App {
                 decision,
             },
         };
-        let (next, entry) = self.attempt(&person("Person", attempt.role), at, rows, &act)?;
+        let me = person(rows.me.as_deref(), "Person", attempt.role);
+        let (next, entry) = self.attempt(&me, at, rows, &act)?;
         if !next.waits {
-            open(&next.state).map_err(|error| Halt::after(error, &entry))?;
+            let all = open(&next.state).and_then(|()| self.spares(rows, &next.state));
+            all.map_err(|error| Halt::after(error, &entry))?;
         }
         Ok(Some(next))
     }
@@ -224,14 +239,20 @@ impl App {
         Halt::of(self.run(rows, at, attempt).err()?)
     }
 
-    fn opens(&self, rows: &State, role: Role) -> bool {
-        self.screen(rows, role, false).is_ok()
+    /// Open the page for everybody in this role. If somebody in the role `here`
+    /// does something, the others are people that the rows don't know.
+    fn open(&self, rows: &State, role: Role, here: Option<Role>) -> Result<()> {
+        let rows = match here {
+            Some(here) if here != role => self.seen_by(rows, SOMEBODY),
+            _ => Cow::Borrowed(rows),
+        };
+        self.screen(&rows, role, false).map(|_| ())
     }
 
     /// The same attempt with the same program, whatever the buttons were called.
     fn attempted_by(&self, base: &Snapshot, refusal: &Refusal) -> Result<Attempt> {
         let role = refusal.actor.role;
-        let mut drafted_at = None;
+        let (mut drafted_at, mut drafted_me, mut through) = (None, None, None);
         let (decision, drafted_by) = match &refusal.request.action {
             Operation::Choose { choice, fields } => {
                 let view = self.screen(&base.state, role, false)?;
@@ -242,14 +263,26 @@ impl App {
                 let draft = pending.find(|draft| draft.id == *proposal);
                 let draft = draft.context("That draft is gone.")?;
                 drafted_at.clone_from(&draft.entry.clock);
+                drafted_me = self.program.uses_me.then(|| draft.author.id.clone());
                 (draft.decision(), Some(draft.author.role))
             }
-            _ => anyhow::bail!("Only a choice or an approval can be reported."),
+            Operation::Call {
+                through: from,
+                action,
+                args,
+            } => {
+                through = Some(*from);
+                let (action, args) = (action.clone(), args.clone());
+                (Decision { action, args }, None)
+            }
+            _ => anyhow::bail!("Only a choice, a call or an approval can be reported."),
         };
         Ok(Attempt {
             role,
             drafted_by,
             drafted_at,
+            drafted_me,
+            through,
             action: decision.action,
             args: decision.args,
         })
@@ -330,7 +363,10 @@ impl Shrink<'_> {
     ) -> bool {
         let now = self.app.halt(rows, self.at, attempt);
         now.is_some_and(|now| same(&self.halt, &now, names, self.file))
-            && self.opens.iter().all(|role| self.app.opens(rows, *role))
+            && self.opens.iter().all(|role| {
+                let here = attempt.map(|attempt| attempt.role);
+                self.app.open(rows, *role, here).is_ok()
+            })
     }
 
     fn read(&self, table: &str, id: i64) -> bool {
@@ -397,6 +433,9 @@ struct Mask<'a> {
     /// Columns and fields to leave alone.
     real: &'a Names,
     names: BTreeMap<String, String>,
+    /// The names of people. The app can have one of them too, and then it still
+    /// says who that was.
+    people: Names,
     /// How many of them are called `text 1` or the like.
     count: usize,
     /// The first of each group that only differs by capitals or spaces.
@@ -414,6 +453,7 @@ impl<'a> Mask<'a> {
             own,
             real,
             names: BTreeMap::new(),
+            people: Names::new(),
             count: 0,
             alike: BTreeMap::new(),
             numbers: BTreeMap::new(),
@@ -444,11 +484,45 @@ impl<'a> Mask<'a> {
         mask
     }
 
+    /// Somebody. Every row with the same name gets the same one.
+    fn person(&mut self, name: &str) -> String {
+        if self.real.contains(ME) {
+            return name.into();
+        }
+        if self.people.insert(name.into()) {
+            let mask = format!("person {}", self.people.len());
+            self.alike.insert(name.to_lowercase(), mask.clone());
+            self.names.insert(name.into(), mask);
+        }
+        self.names[name].clone()
+    }
+
+    /// Everybody else whose name the rows have, also from the app's own rows.
+    fn members(&mut self, rows: &State) {
+        let app = self.app;
+        for (table, rows) in rows.iter() {
+            let kinds = app.program.tables[table].iter();
+            let texts = kinds.filter(|(_, kind)| matches!(kind.inner(), Kind::Text));
+            for (column, _) in texts.filter(|(name, _)| app.signed.has(table, name)) {
+                if self.real.contains(&format!("{table}.{column}")) {
+                    continue;
+                }
+                for row in rows.values() {
+                    let name = row.fields[column].as_str().unwrap_or_default();
+                    if !name.is_empty() && !self.own.literals.contains(name) {
+                        self.person(name);
+                    }
+                }
+            }
+        }
+    }
+
     fn hide(&mut self, kind: &Kind, value: &mut Value) {
         match (kind, value) {
             (Kind::Optional(kind), value) => self.hide(kind, value),
             (Kind::Text, Value::String(text))
-                if !text.is_empty() && !self.own.texts.contains(text) =>
+                if !text.is_empty()
+                    && (!self.own.texts.contains(text) || self.people.contains(text)) =>
             {
                 *text = self.stand_in(text);
             }
@@ -502,10 +576,14 @@ impl<'a> Mask<'a> {
 
     fn all(&mut self, rows: &State, attempt: Option<&Attempt>) -> (State, Option<Attempt>) {
         let app = self.app;
+        let me = rows.me.as_deref().map(|me| Me::from(self.person(me)));
+        let author = attempt.and_then(|attempt| attempt.drafted_me.as_deref());
+        let author = author.map(|author| self.person(author));
+        self.members(rows);
         if let Some(attempt) = attempt {
             self.files(&attempt.action, &attempt.args);
         }
-        let mut rows = rows.clone();
+        let mut rows = rows.by(me);
         for (name, table) in rows.iter_mut() {
             let mut next = Table::new_sync();
             for (id, record) in &*table {
@@ -523,6 +601,7 @@ impl<'a> Mask<'a> {
             && let Some(action) = app.program.actions.get(&attempt.action)
         {
             self.fields(&attempt.action, &action.params, &mut attempt.args);
+            attempt.drafted_me = author;
         }
         (rows, attempt)
     }
@@ -585,6 +664,7 @@ fn places(app: &App, attempt: Option<&Attempt>) -> Names {
             | Kind::Time
             | Kind::DateTime
             | Kind::Row(_)
+            | Kind::Tally(_)
             | Kind::Nothing => false,
         }
     }
@@ -592,13 +672,13 @@ fn places(app: &App, attempt: Option<&Attempt>) -> Names {
         let action = app.program.actions.get(&attempt.action)?;
         Some((&attempt.action, &action.params))
     });
+    let me = app.program.uses_me.then(|| ME.to_owned());
     let owners = app.program.tables.iter().chain(action);
-    owners
-        .flat_map(|(owner, fields)| {
-            let text = fields.iter().filter(|(_, kind)| written(app, kind));
-            text.map(move |(name, _)| format!("{owner}.{name}"))
-        })
-        .collect()
+    let owned = owners.flat_map(|(owner, fields)| {
+        let text = fields.iter().filter(|(_, kind)| written(app, kind));
+        text.map(move |(name, _)| format!("{owner}.{name}"))
+    });
+    owned.chain(me).collect()
 }
 
 /// Two rows can hit the same mistake, and its message can name the row.
@@ -701,7 +781,7 @@ fn restored(
     rows: &BTreeMap<String, Vec<Row>>,
     revisions: &BTreeMap<String, BTreeMap<i64, i64>>,
     last_ids: &BTreeMap<String, i64>,
-    clock: Option<&Clock>,
+    (clock, me): (Option<&Clock>, Option<&str>),
 ) -> Result<State> {
     let mut state = app.program.seed(&serde_json::to_string(rows)?)?;
     for (name, later) in revisions {
@@ -728,6 +808,7 @@ fn restored(
         table.resume(Some(*last));
     }
     state.clock = app.when(clock)?;
+    state.me = app.who(me.unwrap_or(SOMEBODY));
     Ok(state)
 }
 
@@ -742,8 +823,8 @@ impl Report {
         mut before: Vec<Earlier>,
         text: bool,
     ) -> Result<Self> {
-        let (clock, limited) = (rows.clock.as_ref(), rows.limited);
-        let mut rows = restored(app, &listed(rows), &revisions(rows), &last_ids(rows), clock)
+        let (now, limited) = ((rows.clock.as_ref(), rows.me.as_deref()), rows.limited);
+        let mut rows = restored(app, &listed(rows), &revisions(rows), &last_ids(rows), now)
             .context("These rows cannot be reported.")?;
         rows.limited = limited;
         let at = latest(&rows);
@@ -754,7 +835,8 @@ impl Report {
             Some(_) => EVERYONE.to_vec(),
             None => vec![],
         };
-        opens.retain(|role| app.opens(&rows, *role));
+        let here = attempt.as_ref().map(|attempt| attempt.role);
+        opens.retain(|role| app.open(&rows, *role, here).is_ok());
         let place = app.place(&halt)?;
         let mut shrink = Shrink {
             app,
@@ -817,6 +899,16 @@ impl Report {
         let mut real = Names::new();
         if !fails(&real) {
             real = places(app, attempt.as_ref());
+            // Who is there fits the names in the rows, so those go together.
+            let named = |place: &str| {
+                let column = place.split_once('.');
+                place == ME || column.is_some_and(|(table, name)| app.signed.has(table, name))
+            };
+            let mut fewer = real.clone();
+            fewer.retain(|place| !named(place));
+            if fails(&fewer) {
+                real = fewer;
+            }
             for name in real.clone() {
                 let mut fewer = real.clone();
                 fewer.remove(&name);
@@ -850,6 +942,7 @@ impl Report {
             revisions: revisions(&rows),
             last_ids: last_ids(&rows),
             clock: rows.clock.clone(),
+            me: rows.me.as_deref().map(str::to_owned),
             left_out,
             has_text: text && !real.is_empty(),
             needs_text: real.into_iter().collect(),
@@ -915,8 +1008,8 @@ impl Report {
     }
 
     fn rows(&self, app: &App) -> Result<State> {
-        let clock = self.clock.as_ref();
-        let mut rows = restored(app, &self.rows, &self.revisions, &self.last_ids, clock)
+        let now = (self.clock.as_ref(), self.me.as_deref());
+        let mut rows = restored(app, &self.rows, &self.revisions, &self.last_ids, now)
             .context("The rows in this report do not fit its own program.")?;
         rows.limited = true;
         Ok(rows)
@@ -968,6 +1061,8 @@ impl Report {
         plan.check(&from.program, &to.program)?;
         let mut rows = migrate(from, to, &plan, &self.rows(from)?, None)?;
         rows.limited = true;
+        // The fix can ask who is there where the program before it didn't.
+        rows.me = to.who(self.me.as_deref().unwrap_or(SOMEBODY));
         Ok((rows, plan))
     }
 
@@ -1058,6 +1153,9 @@ impl Report {
             }
             outcome["changes"] = json!(changes);
             outcome["effects"] = next.effects;
+            if let Some(gives) = next.gives {
+                outcome["gives"] = gives;
+            }
             outcome["waits"] = json!(next.waits);
             // A new row can have the ID of one that is not here.
             let grown = next.state.iter().filter(|(name, table)| {
@@ -1087,7 +1185,10 @@ impl Report {
         let app = self.program()?;
         let role = attempt.drafted_by.unwrap_or(attempt.role);
         // Without a page there is no form to choose it in.
-        let Ok(page) = app.screen(&self.rows(&app)?, role, false) else {
+        let author = attempt.drafted_me.as_deref();
+        let rows = self.rows(&app)?;
+        let rows = author.map_or(Cow::Borrowed(&rows), |author| app.seen_by(&rows, author));
+        let Ok(page) = app.screen(&rows, role, false) else {
             return Ok(vec![]);
         };
         let decision = Decision {
@@ -1107,10 +1208,10 @@ impl Report {
 
     /// A session one step before it failed, to press the same button yourself.
     pub fn session(&self, image: Option<Image>, plan: &Plan) -> Result<Image> {
-        ensure!(
-            self.attempt.is_some(),
-            "The page itself fails to open here, so there is no step before it."
-        );
+        let attempt = self
+            .attempt
+            .as_ref()
+            .context("The page itself fails to open here, so there is no step before it.")?;
         let (image, mut rows, last) = match image {
             Some(image) => {
                 let (rows, _) = self.moved(&self.program()?, &image.still()?, plan)?;
@@ -1123,11 +1224,37 @@ impl Report {
             let table = rows.entry(name).or_default();
             table.push(Row::from([(LAST.to_owned(), last.into())]));
         }
+        // Whoever opens it with --demo is somebody else, and has to find what
+        // was about the one who ran into this.
+        let me = (&self.me, attempt.role, false);
+        let author = (
+            &attempt.drafted_me,
+            attempt.drafted_by.unwrap_or(attempt.role),
+            true,
+        );
+        for (name, role, second) in [me, author] {
+            let Some(name) = name else { continue };
+            let demo = access::demo(role, second).id;
+            let cells = rows.values_mut().flatten().flat_map(Row::values_mut);
+            cells.for_each(|cell| rename(cell, name, &demo));
+        }
         Ok(Image {
             seed: serde_json::to_string(&rows)?,
             drill_seed: Some(image.drill_seed.unwrap_or(image.seed)),
             ..image
         })
+    }
+}
+
+fn rename(value: &mut Value, name: &str, other: &str) {
+    match value {
+        Value::String(text) if text == name => other.clone_into(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| rename(item, name, other)),
+        Value::Object(fields) => {
+            let fields = fields.values_mut();
+            fields.for_each(|item| rename(item, name, other));
+        }
+        _ => {}
     }
 }
 
@@ -1166,7 +1293,8 @@ impl Offer {
         }
         self.later += 1;
         let same = |decision: &&Decision| decision.action == self.decision.action;
-        let Some(decision) = event.decision.as_ref().filter(same) else {
+        let decision = event.decided();
+        let Some(decision) = decision.as_deref().filter(same) else {
             return;
         };
         self.done |= *decision == self.decision;
@@ -1275,14 +1403,15 @@ impl Journal {
         // It can be about the day it was made on, so try it on that day.
         let then = refusal.clock.as_ref().or(self.moment.as_ref());
         let clock = app.when(then).ok()?.or(refusal.clock.clone());
-        let base = refusal.on(base);
-        let base = &*base.at(clock.as_ref());
+        let base = refusal.on(era, base);
+        let base = &*base.at(clock.as_ref(), None);
         let attempt = era.attempted_by(base, refusal).ok()?;
         if attempt.drafted_by.is_some() {
             return None;
         }
         let mut then = self.modernize(app, None, base).ok()?;
         then.state.limited = true;
+        then.state.me = app.who(&refusal.actor.id);
         let at = refusal.request.at;
         let next = app.run(&then.state, at, Some(&attempt)).ok()??;
         // It can go through by doing nothing, and that finishes nothing.
@@ -1358,6 +1487,8 @@ impl Journal {
                 role: actor.role,
                 drafted_by: None,
                 drafted_at: None,
+                drafted_me: None,
+                through: None,
                 action: decision.action.clone(),
                 args: decision.args.clone(),
             };
@@ -1450,7 +1581,7 @@ impl Journal {
         let input = &refusal.request;
         let base = self.holding(&input.room, input.at)?.snapshot(input.at)?;
         let app = self.app_at(app, base);
-        let base = refusal.on(base);
+        let base = refusal.on(app, base);
         let attempt = app.attempted_by(&base, refusal)?;
         Ok((app, base, attempt))
     }
@@ -1560,6 +1691,8 @@ page "List":
             role: Role::Reviewer,
             drafted_by: None,
             drafted_at: None,
+            drafted_me: None,
+            through: None,
             action: "add".into(),
             args: args.clone(),
         };

@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-    language::{Assignments, Definition, Kind, ScenarioStep},
-    play::cells,
-    runtime::{File, Files, decimal, measured, written},
+    language::{Assignments, Definition, Kind, ScenarioStep, about_a_fuse},
+    play::{bar_text, cells},
+    runtime::{Answer, Effect, Failure, File, Files, Wait, measured, written},
 };
 use std::collections::BTreeSet;
 
@@ -11,6 +11,38 @@ pub(super) struct Cast {
     pub human: Actor,
     pub reviewer: Actor,
     pub agent: Actor,
+    pub device: Actor,
+}
+
+/// When it is in a drill, and who is there.
+pub(super) struct Scene {
+    pub clock: Clock,
+    /// Who a `me` step named last.
+    pub me: Option<String>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self {
+            clock: Clock::fixed(),
+            me: None,
+        }
+    }
+
+    /// Whoever is there can review what somebody else wrote. The drill doesn't
+    /// have to name another one for that. They also make the calls, with a key of
+    /// their own.
+    fn cast(&self, author: Option<&str>) -> Cast {
+        let mut cast = cast();
+        if let Some(me) = &self.me {
+            cast.human.id.clone_from(me);
+            cast.device = cast.human.clone();
+            if author.is_some_and(|author| author != me) {
+                cast.reviewer.id.clone_from(me);
+            }
+        }
+        cast
+    }
 }
 
 pub(super) fn cast() -> Cast {
@@ -22,6 +54,7 @@ pub(super) fn cast() -> Cast {
         human: actor("Human", Role::Reviewer),
         reviewer: actor("Reviewer", Role::Reviewer),
         agent: actor("Agent", Role::Agent),
+        device: actor("Device", Role::Device),
     }
 }
 
@@ -73,18 +106,17 @@ impl Projection {
         found
     }
 
-    /// Everything that the page says, and which part says it.
-    fn words(&self) -> Vec<(&str, String)> {
-        fn look<'a>(page: &'a Projection, nodes: &'a [Value], found: &mut Vec<(&'a str, String)>) {
+    /// Everything that the page says, and which part says it. A session runs
+    /// its drills when it opens. So `before` has numbers as pages wrote them
+    /// when they didn't say 1,500 yet, or 88 / 304 at the end of a bar.
+    fn words(&self, before: bool) -> Vec<(&str, String)> {
+        type Words<'a> = Vec<(&'a str, String)>;
+        fn look<'a>(page: &'a Projection, nodes: &'a [Value], before: bool, found: &mut Words<'a>) {
             for node in nodes {
                 let kind = node["kind"].as_str().unwrap_or_default();
                 let digits = node["decimals"].as_u64().map(|digits| digits as u32);
                 let unit = node["unit"].as_str().unwrap_or_default();
-                let amount = |number: i64| match digits {
-                    _ if !unit.is_empty() => measured(number, digits, unit),
-                    Some(digits) => decimal(number, digits),
-                    None => number.to_string(),
-                };
+                let plain = digits.is_none() && unit.is_empty();
                 found.extend(node["text"].as_str().map(|text| (kind, text.to_owned())));
                 let part = if kind == "table" { "column" } else { kind };
                 let texts = cells(node).unwrap_or_default().into_iter();
@@ -93,10 +125,15 @@ impl Projection {
                 // What goes on the clipboard isn't on the page.
                 let shown = node["value"].as_str().filter(|_| kind != "copy");
                 found.extend(shown.map(|text| (kind, text.to_owned())));
-                found.extend(node["value"].as_i64().map(|value| (kind, amount(value))));
+                let mut number = node["value"].as_i64();
                 if let (Some(from), Some(to)) = (node["from"].as_i64(), node["to"].as_i64()) {
-                    found.push((kind, amount(to - from)));
+                    found.extend((!before).then(|| (kind, bar_text(node, nodes))));
+                    number = Some(to - from);
                 }
+                let written = number.filter(|_| !before || !plain);
+                found.extend(written.map(|number| (kind, measured(number, digits, unit))));
+                let digits = number.filter(|_| plain);
+                found.extend(digits.map(|number| (kind, number.to_string())));
                 let choice = node["index"].as_u64();
                 if let Some(choice) = choice.and_then(|index| page.choices.get(index as usize)) {
                     found.push((kind, choice.label.clone()));
@@ -106,11 +143,11 @@ impl Projection {
                     found.extend(fields.map(|field| ("field", field.label.clone())));
                 }
                 let children = node["children"].as_array();
-                look(page, children.map_or(&[], Vec::as_slice), found);
+                look(page, children.map_or(&[], Vec::as_slice), before, found);
             }
         }
         let mut found = vec![];
-        look(self, &self.elements, &mut found);
+        look(self, &self.elements, before, &mut found);
         found
     }
 
@@ -140,7 +177,7 @@ impl Projection {
     /// What to read when a text isn't there: the ones most like it, or else the
     /// first ones.
     fn closest(&self, wanted: &str) -> String {
-        let said = self.words();
+        let said = self.words(false);
         let mut likely: Vec<_> = said
             .iter()
             .map(|said| (alike(wanted, &said.1), said))
@@ -167,15 +204,37 @@ impl Projection {
 
 /// `"Delete Dune?" (question)`, or only the start of a long text.
 fn quoted((kind, text): &(&str, String)) -> String {
-    const LONG: usize = 80;
-    let mut short: String = text.chars().take(LONG).collect();
-    if short.len() < text.len() {
-        short.push('…');
-    }
-    format!("{short:?} ({kind})")
+    format!("{:?} ({kind})", cut(text, 80))
 }
 
-fn few(mut list: Vec<String>, most: usize) -> String {
+/// What a drill gave or expected, and what is there instead. That can be a whole
+/// file.
+fn told(text: &str) -> String {
+    format!("{:?}", cut(text, LINE))
+}
+
+const LINE: usize = 300;
+
+/// The same, from where it begins to be another text than this one.
+fn beside(text: &str, other: &str) -> String {
+    let shared = text.chars().zip(other.chars());
+    let shared = shared.take_while(|(a, b)| a == b).count();
+    if shared < LINE {
+        return told(text);
+    }
+    let rest: String = text.chars().skip(shared - 40).collect();
+    told(&format!("…{rest}"))
+}
+
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// `a, b and 3 more`.
+pub fn few(mut list: Vec<String>, most: usize) -> String {
     let more = list.len().saturating_sub(most);
     list.truncate(most);
     if more > 0 {
@@ -190,7 +249,7 @@ fn few(mut list: Vec<String>, most: usize) -> String {
 
 /// How much two texts have in common, from 0 to 100: their shared pairs of
 /// letters, whatever the capitals.
-fn alike(a: &str, b: &str) -> usize {
+pub fn alike(a: &str, b: &str) -> usize {
     let pairs = |text: &str| -> BTreeSet<(char, char)> {
         let letters: Vec<_> = text.to_lowercase().chars().take(400).collect();
         letters.windows(2).map(|two| (two[0], two[1])).collect()
@@ -205,7 +264,92 @@ fn alike(a: &str, b: &str) -> usize {
     (shared * 2 / (a.len() + b.len()).max(1)).max(if fewest > 3 { shared / fewest / 2 } else { 0 })
 }
 
+/// What a drill did, for somebody who looks at the page after it.
+pub struct Rehearsal {
+    pub journal: Journal,
+    /// The moment that it got to.
+    #[cfg(feature = "native")]
+    pub now: String,
+    /// Who was there last.
+    #[cfg(feature = "native")]
+    pub me: String,
+    /// Why it went no further.
+    pub failed: Option<anyhow::Error>,
+}
+
+#[cfg(feature = "native")]
+impl Image {
+    /// The names of the drills, and how many steps each has.
+    pub fn drills(&self) -> Result<Vec<(String, usize)>> {
+        let drills = self.program()?.scenarios.into_iter();
+        Ok(drills.map(|(name, steps)| (name, steps.len())).collect())
+    }
+
+    /// Do the first `most` steps of one drill, whatever the others do.
+    pub fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
+        self.still()?.rehearse(title, most)
+    }
+}
+
+impl Cast {
+    /// Who calls something. Without a name it is the person at the terminal, or
+    /// a device.
+    pub fn caller(&self, through: Through) -> &Actor {
+        match through {
+            Through::Cli => &self.human,
+            Through::Http => &self.device,
+        }
+    }
+}
+
+/// What something gave, next to what it should give. Of a long text it is the
+/// first line that differs.
+fn other_than(what: &str, gives: &Value, expected: &Value) -> String {
+    let short = |value: &Value| cut(&written(value), LINE);
+    if let (Some(got), Some(want)) = (gives.as_str(), expected.as_str())
+        && (got.contains('\n') || want.contains('\n'))
+    {
+        let line = |text: &str, at: usize| match text.split('\n').nth(at) {
+            Some(line) => short(&line.into()),
+            None => "missing".into(),
+        };
+        let same = got.split('\n').zip(want.split('\n'));
+        let at = same.take_while(|(a, b)| a == b).count();
+        return format!(
+            "Line {} of what {what} gives is {}, and not {}. All of it is {}.",
+            at + 1,
+            line(got, at),
+            line(want, at),
+            short(gives)
+        );
+    }
+    format!(
+        "{what} gives {}, and not {}.",
+        short(gives),
+        short(expected)
+    )
+}
+
 impl App {
+    /// What a function gives on these rows.
+    fn answers(&self, name: &str, args: &Row, state: &State) -> Result<Value> {
+        let mut grants = Cow::Borrowed(&self.grants);
+        let from = match self.program.asks(name) {
+            true => self.program.drilled_from(name).channel(),
+            false => {
+                // Perhaps only this drill asks it, so the app has no use for
+                // what it needs.
+                let needs = self.program.functions.get(name).map(|it| &it.needs);
+                grants.to_mut().extend(needs.into_iter().flatten().cloned());
+                Role::Reviewer.channel()
+            }
+        };
+        let trace = self.trace.as_ref();
+        let answer = (self.program).answer(name, args, state, (&grants, from), trace);
+        let answer = answer.with_context(|| format!("{} stopped", self.call(name, args, &[])));
+        Ok(answer?.0)
+    }
+
     /// The number of the choice that makes this decision, and what goes into
     /// its fields.
     fn offers(&self, page: &Projection, wanted: &Decision) -> Result<(usize, Row)> {
@@ -249,7 +393,11 @@ impl App {
     }
 
     fn call(&self, action: &str, args: &Row, open: &[&str]) -> String {
-        let params = self.program.actions[action].params.iter();
+        let params = match self.program.actions.get(action) {
+            Some(action) => &action.params,
+            None => &self.program.functions[action].params,
+        };
+        let params = params.iter();
         let params = params.filter_map(|(name, kind)| {
             if open.contains(&name.as_str()) {
                 return Some(format!("{name}: …"));
@@ -261,7 +409,7 @@ impl App {
                 {
                     format!("{name}: {kind}.{word}")
                 }
-                _ => format!("{name}: {}", written(value)),
+                _ => format!("{name}: {}", cut(&written(value), LINE)),
             })
         });
         format!("{action}({})", params.collect::<Vec<_>>().join(", "))
@@ -296,12 +444,15 @@ impl App {
         }
         let Some(line) = line else { return Ok(()) };
         let found = lines.iter().any(|other| other == line);
-        ensure!(!not || !found, "{name} has the line {line:?}.");
+        ensure!(!not || !found, "{name} has the line {}.", told(line));
         if !not && !found {
             lines.sort_by_cached_key(|other| std::cmp::Reverse(alike(line, other)));
-            let close = lines.iter().map(|line| format!("{line:?}"));
+            let close = lines.iter().map(|other| beside(other, line));
             bail!(
-                "{name} has no line {line:?}. Closest are {}.",
+                "{name} has no line {}. Closest are {}.",
+                lines
+                    .first()
+                    .map_or(told(line), |other| beside(line, other)),
                 few(close.take(3).collect(), 3)
             );
         }
@@ -317,6 +468,23 @@ impl App {
             verified.push(title.clone());
         }
         Ok(verified)
+    }
+
+    /// What is wrong with each drill that fails, in the order of the file.
+    #[cfg(feature = "native")]
+    pub fn failing(program: Program, grants: Names, seed: &str) -> Result<Vec<anyhow::Error>> {
+        let mut rows = program.seed(seed)?;
+        rows.limited = true;
+        let app = Self::for_drills(program, rows, grants)?;
+        let titles = app.program.scenarios.keys();
+        let mut errors: Vec<_> = titles
+            .filter_map(|title| app.scenario(title).err())
+            .collect();
+        errors.sort_by_key(|error| {
+            let place = error.downcast_ref::<crate::language::Location>();
+            place.map(|place| (place.file.clone(), place.line))
+        });
+        Ok(errors)
     }
 
     pub fn scenario(&self, title: &str) -> Result<()> {
@@ -342,38 +510,77 @@ impl App {
     /// Return the verified session behind a successful regression test.
     /// Rejected attempts and assertions are not committed events.
     pub fn record(&self, title: &str) -> Result<Journal> {
-        let mut clock = Clock::fixed();
+        let played = self.rehearse(title, usize::MAX)?;
+        if let Some(error) = played.failed {
+            return Err(error);
+        }
+        played.journal.verify(self)?;
+        Ok(played.journal)
+    }
+
+    /// As much of a drill as goes well, and no more than its first `most` steps.
+    fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
         let steps = self
             .program
             .scenarios
             .get(title)
             .with_context(|| format!("Unknown scenario {title}"))?;
-        if steps.iter().any(|(_, step)| step.is_fuse_step())
-            && !steps.iter().any(|(_, step)| step.needs_screen())
-        {
-            self.program
-                .run_fuse_drill(title, &self.seed, &self.grants)?;
-            return Ok(Journal::new(self));
-        }
         let mut journal = Journal::new(self);
         journal.limited = self.seed.limited;
-        for (i, (location, step)) in steps.iter().enumerate() {
-            clock.seed = i as u64 + 1;
-            self.run_step(&mut journal, step, &mut clock)
+        let mut scene = Scene::new();
+        let mut failed = None;
+        // It runs beside the rooms, so it leaves no steps behind.
+        let fuse = about_a_fuse(steps);
+        let mut running = Running::new(&self.seed);
+        #[cfg(feature = "native")]
+        self.within_drill(Some(title));
+        for (i, (location, step)) in steps.iter().enumerate().take(most) {
+            scene.clock.seed = i as u64 + 1;
+            let done = match fuse {
+                true => self.fuse_step(&mut running, step, &mut scene),
+                false => self.run_step(&mut journal, step, &mut scene),
+            };
+            let done = done
                 .with_context(|| {
                     let kind = self.program.wording("Scenario", "Drill");
-                    format!("{kind} {title}, step {}", i + 1)
+                    let round = self.program.rounds.get(title).and_then(|it| it.get(i));
+                    let round = round.filter(|round| !round.is_empty());
+                    let round = round.map_or(String::new(), |round| format!(" with {round}"));
+                    format!("{kind} {title}, step {}{round}", i + 1)
                 })
-                .with_context(|| location.clone())?;
+                .with_context(|| location.clone());
+            if let Err(error) = done {
+                failed = Some(error);
+                break;
+            }
         }
-        journal.verify(self)?;
-        Ok(journal)
+        #[cfg(feature = "native")]
+        self.within_drill(None);
+        if fuse && failed.is_none() && most >= steps.len() {
+            failed = running.unexpected().err();
+        }
+        Ok(Rehearsal {
+            journal,
+            #[cfg(feature = "native")]
+            me: scene.cast(None).human.id,
+            #[cfg(feature = "native")]
+            now: scene.clock.now,
+            failed,
+        })
     }
 
-    fn wanted(&self, action: &str, args: &Assignments, state: &State) -> Result<Decision> {
+    /// The arguments of a decision can ask for the day, also if the app doesn't.
+    fn wanted(
+        &self,
+        action: &str,
+        args: &Assignments,
+        state: &State,
+        clock: &Clock,
+    ) -> Result<Decision> {
+        let state = state.at(Some(clock.clone()));
         Ok(Decision {
             action: action.to_owned(),
-            args: self.program.scenario_values(args, state, &Row::new())?,
+            args: self.program.scenario_values(args, &state, &Row::new())?,
         })
     }
 
@@ -381,12 +588,31 @@ impl App {
         &self,
         journal: &mut Journal,
         step: &ScenarioStep,
-        clock: &mut Clock,
+        scene: &mut Scene,
     ) -> Result<()> {
-        let now = self.when(Some(clock))?;
+        let now = self.when(Some(&scene.clock))?;
         let room = journal.room("main")?;
         let at = room.revision();
-        let mut base = room.snapshot(at)?.at(now.as_ref()).into_owned();
+        let base = room.snapshot(at)?;
+        let author = base.pending.first().map(|draft| draft.author.id.as_str());
+        let cast = &scene.cast(author);
+        let Cast {
+            human,
+            reviewer,
+            agent,
+            ..
+        } = cast;
+        // The drill can say `me()` itself, also about an app that doesn't ask.
+        let me = match step {
+            ScenarioStep::Choose { agent: true, .. } => agent,
+            ScenarioStep::Call { name, .. } => self.caller(cast, name),
+            ScenarioStep::Answers { name, .. } if self.program.asks(name) => {
+                self.caller(cast, name)
+            }
+            _ => human,
+        };
+        let me = Me::from(me.id.as_str());
+        let mut base = base.at(now.as_ref(), Some(me)).into_owned();
         base.state.limited = journal.limited;
         let draft = || -> Result<&Proposal> {
             ensure!(
@@ -400,22 +626,24 @@ impl App {
             true => &[],
             false => journal.said.as_slice(),
         };
-        let Cast {
-            human,
-            reviewer,
-            agent,
-        } = cast();
         let (actor, action) = match step {
             ScenarioStep::Choose {
                 agent: as_agent,
                 action,
                 args,
-                ..
+                blocked,
             } => {
-                let actor = if *as_agent { &agent } else { &human };
+                let actor = if *as_agent { agent } else { human };
                 let page = self.screen(&base.state, actor.role, false)?;
-                let wanted = self.wanted(action, args, &base.state)?;
-                let (number, fields) = self.offers(&page, &wanted)?;
+                let wanted = self.wanted(action, args, &base.state, &scene.clock)?;
+                let found = self.offers(&page, &wanted);
+                let (number, fields) = found.map_err(|error| match blocked {
+                    Some(_) if !as_agent => anyhow::anyhow!(
+                        "{error:#} If that is how it should be, write `expect not {}`.",
+                        self.call(action, &wanted.args, &[])
+                    ),
+                    _ => error,
+                })?;
                 (
                     actor,
                     Operation::Choose {
@@ -424,9 +652,43 @@ impl App {
                     },
                 )
             }
+            ScenarioStep::Call {
+                name,
+                args,
+                blocked,
+            } => {
+                let request = Request::Call {
+                    room: main_room(),
+                    action: name.clone(),
+                    args: self.wanted(name, args, &base.state, &scene.clock)?.args,
+                    id: None,
+                    through: self.program.drilled_from(name),
+                };
+                let caller = self.caller(cast, name);
+                let result = journal.at(now).dispatch(self, caller, request, |_| Ok(()));
+                if let Some(refusal) = journal.refused.take() {
+                    journal.keep(self, refusal)?;
+                }
+                self.went(&result, blocked.as_ref(), false)?;
+                return self.holds(journal, scene);
+            }
+            ScenarioStep::Gives(value) => {
+                let value = self.program.scenario_value(value, &base.state)?;
+                let gives = journal.gives.as_ref().context("Nothing was called yet")?;
+                ensure!(*gives == value, other_than("the call", gives, &value));
+                return Ok(());
+            }
+            ScenarioStep::Answers { name, args, value } => {
+                let args = self.wanted(name, args, &base.state, &scene.clock)?.args;
+                let value = self.program.scenario_value(value, &base.state)?;
+                let gives = self.answers(name, &args, &base.state)?;
+                let call = self.call(name, &args, &[]);
+                ensure!(gives == value, other_than(&call, &gives, &value));
+                return Ok(());
+            }
             ScenarioStep::Offers { action, args, not } => {
                 let page = self.screen(&base.state, human.role, false)?;
-                let wanted = self.wanted(action, args, &base.state)?;
+                let wanted = self.wanted(action, args, &base.state, &scene.clock)?;
                 let offered = self.offers(&page, &wanted);
                 if !not {
                     return offered.map(|_| ());
@@ -445,7 +707,7 @@ impl App {
             }
             ScenarioStep::Says { text, not } => {
                 let page = self.screen(&base.state, Role::Reviewer, true)?;
-                let words = page.words();
+                let words = page.words(*not && !text.contains(" / "));
                 let found = words.iter().filter_map(|(kind, said)| {
                     let at = said.find(text.as_str())?;
                     let around = said[..at].char_indices().rev().nth(30);
@@ -457,26 +719,29 @@ impl App {
                 if *not {
                     ensure!(found.is_empty(), "The page says {}.", few(found, 4));
                 } else if found.is_empty() {
-                    let told = heard.iter().any(|said| said.contains(text.as_str()));
-                    let instead = match told {
-                        true => format!("The last decision did. Write `expect says {text:?}`."),
+                    let heard = heard.iter().any(|said| said.contains(text.as_str()));
+                    let instead = match heard {
+                        true => {
+                            format!("The last decision did. Write `expect says {}`.", told(text))
+                        }
                         false => page.closest(text),
                     };
-                    bail!("The page doesn't say {text:?}. {instead}");
+                    bail!("The page doesn't say {}. {instead}", told(text));
                 }
                 return Ok(());
             }
             ScenarioStep::Said { text, not } => {
                 let found = heard.iter().any(|said| said.contains(text.as_str()));
-                let all = heard.iter().map(|text| format!("{text:?}")).collect();
+                let all = heard.iter().map(|text| told(text)).collect();
                 let all = match heard.is_empty() {
                     true => "nothing".into(),
                     false => few(all, 10),
                 };
                 ensure!(
                     found != *not,
-                    "The last decision {} {text:?}. It said {all}.",
-                    if *not { "shouldn't say" } else { "doesn't say" }
+                    "The last decision {} {}. It said {all}.",
+                    if *not { "shouldn't say" } else { "doesn't say" },
+                    told(text)
                 );
                 return Ok(());
             }
@@ -484,13 +749,13 @@ impl App {
                 return self.saves(&base.state, file, line.as_deref(), *not);
             }
             ScenarioStep::Approve => (
-                &reviewer,
+                reviewer,
                 Operation::Approve {
                     proposal: draft()?.id,
                 },
             ),
             ScenarioStep::Reject(reason) => (
-                &reviewer,
+                reviewer,
                 Operation::Reject {
                     proposal: draft()?.id,
                     reason: reason.clone(),
@@ -556,7 +821,7 @@ impl App {
                 let request = Request::Change(input);
                 let result = journal
                     .at(now)
-                    .dispatch(self, &reviewer, request, |_| bail!("Unexpected commit"));
+                    .dispatch(self, reviewer, request, |_| bail!("Unexpected commit"));
                 if let Some(refusal) = journal.refused.take() {
                     journal.keep(self, refusal)?;
                 }
@@ -628,25 +893,53 @@ impl App {
                 }
                 ensure!(
                     found.contains(&expected.as_str()),
-                    "Expected {label} == {expected:?}, got {}",
-                    few(found.iter().map(|text| format!("{text:?}")).collect(), 8)
+                    "Expected {label} == {}, got {}",
+                    beside(expected, found[0]),
+                    few(found.iter().map(|text| beside(text, expected)).collect(), 8)
                 );
                 return Ok(());
             }
             ScenarioStep::Undo | ScenarioStep::Redo => {
                 let (word, found) = match step {
-                    ScenarioStep::Undo => ("undo", base.way.back(&human)),
-                    _ => ("redo", base.way.forth(&human)),
+                    ScenarioStep::Undo => ("undo", base.way.back(human)),
+                    _ => ("redo", base.way.forth(human)),
                 };
                 let (to, _) = found.with_context(|| {
+                    if base.way.ended() {
+                        return decisions::ENDED.to_owned();
+                    }
                     format!(
                         "There is nothing to {word} at this point. A person can {word} their own latest decisions, if they changed a row."
                     )
                 })?;
-                (&human, Operation::Undo { to })
+                (human, Operation::Undo { to })
+            }
+            ScenarioStep::Stuck { redo, .. } => {
+                let found = match redo {
+                    true => base.way.forth(human),
+                    false => base.way.back(human),
+                };
+                // Their page has no button for it, and this is what it would say.
+                let to = found.map_or(at.saturating_sub(1), |(to, _)| to);
+                (human, Operation::Undo { to })
+            }
+            ScenarioStep::Goes { redo, not } => {
+                let (word, found) = match redo {
+                    true => ("redo", base.way.forth(human)),
+                    false => ("undo", base.way.back(human)),
+                };
+                match found {
+                    Some((_, mark)) if *not => bail!("{} can {word} {:?}.", human.id, mark.label),
+                    None if !not => bail!("{} has nothing to {word} here.", human.id),
+                    _ => return Ok(()),
+                }
             }
             ScenarioStep::Clock(now) => {
-                clock.now.clone_from(now);
+                scene.clock.now.clone_from(now);
+                return Ok(());
+            }
+            ScenarioStep::Me(name) => {
+                scene.me = Some(name.clone());
                 return Ok(());
             }
             ScenarioStep::Start { .. }
@@ -655,11 +948,7 @@ impl App {
             | ScenarioStep::Emits { .. }
             | ScenarioStep::Failed(_)
             | ScenarioStep::Done
-            | ScenarioStep::Crash => {
-                bail!(
-                    "Fuse drill steps cannot be mixed with screen steps in the same drill yet. Write a separate drill for the fuse."
-                );
-            }
+            | ScenarioStep::Crash => bail!("{APART}"),
         };
         let input = Mutation {
             room: main_room(),
@@ -673,226 +962,238 @@ impl App {
         if let Some(refusal) = journal.refused.take() {
             journal.keep(self, refusal)?;
         }
-        if let ScenarioStep::Choose {
-            blocked: Some(reason),
-            ..
-        } = step
-        {
+        let blocked = match step {
+            ScenarioStep::Choose { blocked, .. } => blocked.as_ref(),
+            ScenarioStep::Stuck { reason, .. } => Some(reason),
+            _ => None,
+        };
+        let undo = matches!(step, ScenarioStep::Stuck { .. });
+        self.went(&result, blocked, undo)?;
+        ensure!(
+            blocked.is_none() || journal.room("main")?.revision() == at,
+            "Blocked decision changed the room"
+        );
+        self.holds(journal, scene)
+    }
+
+    /// What is `always` true still is, after a step that can change something.
+    fn holds(&self, journal: &Journal, scene: &Scene) -> Result<()> {
+        if self.program.invariants.is_empty() {
+            return Ok(());
+        }
+        let room = journal.room("main")?;
+        let state = &room.snapshot(room.revision())?.state;
+        let state = state.at(Some(scene.clock.clone()));
+        self.program.check_invariants(&state)
+    }
+
+    fn caller<'a>(&self, cast: &'a Cast, name: &str) -> &'a Actor {
+        cast.caller(self.program.drilled_from(name))
+    }
+
+    /// Whether a decision or a call went through, or else was blocked with
+    /// these words. An undo has more reasons not to than the rules of the app.
+    fn went(&self, result: &Reply, blocked: Option<&String>, undo: bool) -> Result<()> {
+        if let Some(reason) = blocked {
+            let ruled = result.status == 422 || undo && result.status != 200;
             ensure!(
-                result.status == 422 && result.body["error"] == *reason,
+                ruled && result.body["error"] == *reason,
                 "Expected the decision to be blocked with {reason:?}, got {}",
                 result.body
             );
-            ensure!(
-                journal.room("main")?.revision() == at,
-                "Blocked decision changed the room"
+            return Ok(());
+        }
+        #[cfg(feature = "native")]
+        let far = self.too_far();
+        #[cfg(not(feature = "native"))]
+        let far: Option<String> = None;
+        ensure!(
+            result.status == 200,
+            "{}{}",
+            result.body["error"].as_str().unwrap_or("This was refused."),
+            far.map_or(String::new(), |far| format!(". {far}"))
+        );
+        Ok(())
+    }
+}
+
+const APART: &str = "A drill that starts a fuse has no page. Write what somebody presses or reads there in a drill of its own.";
+
+/// The fuse of a drill, and the rows that it works on.
+struct Running {
+    state: State,
+    fuse: Option<Fuse>,
+}
+
+struct Fuse {
+    before: State,
+    call: Call,
+    answers: Vec<Answer>,
+    wait: Option<Wait>,
+    effects: Vec<Effect>,
+    failed: Option<String>,
+}
+
+impl Running {
+    fn new(seed: &State) -> Self {
+        Self {
+            state: seed.clone(),
+            fuse: None,
+        }
+    }
+
+    fn fuse(&mut self) -> Result<&mut Fuse> {
+        (self.fuse.as_mut()).context("No active fuse. Start one first, as in `start assign(1)`.")
+    }
+
+    /// It stops with a mistake that the drill doesn't expect.
+    fn unexpected(&self) -> Result<()> {
+        if let Some(code) = self.fuse.as_ref().and_then(|fuse| fuse.failed.as_ref()) {
+            let expected = match code.as_str() {
+                "Approval.Denied" => "denied".to_owned(),
+                _ => format!("failed {code}"),
+            };
+            bail!(
+                "Fuse failed with {code}. If that is how it should be, write `expect {expected}`."
             );
-        } else {
-            ensure!(
-                result.status == 200,
-                "{}",
-                result.body["error"].as_str().unwrap_or("This was refused.")
-            );
-            let after = journal.room("main")?.revision();
-            let committed = &journal.room("main")?.snapshot(after)?.state;
-            self.program.check_invariants(committed)?;
         }
         Ok(())
     }
 }
 
-struct ActiveFuse {
-    start_state: State,
-    call: Call,
-    answers: Vec<crate::runtime::Answer>,
-    wait: Option<crate::runtime::Wait>,
-    effects: Vec<crate::runtime::Effect>,
-    failed: Option<String>,
-}
-
-impl Program {
-    /// Run a fuse drill in memory against a fresh seed, verifying waits, typed
-    /// replies, approvals, failures, emitted effects, and crash/replay stability.
-    pub fn run_fuse_drill(&self, title: &str, seed: &State, grants: &Names) -> Result<State> {
-        let steps = self
-            .scenarios
-            .get(title)
-            .with_context(|| format!("Unknown scenario {title}"))?;
-        let mut state = seed.clone();
-        let mut clock = Clock::fixed();
-        let mut active: Option<ActiveFuse> = None;
-
-        for (i, (location, step)) in steps.iter().enumerate() {
-            clock.seed = i as u64 + 1;
-            self.run_fuse_step(&mut state, &mut clock, &mut active, step, grants)
-                .with_context(|| {
-                    let kind = self.wording("Scenario", "Drill");
-                    format!("{kind} {title}, step {}", i + 1)
-                })
-                .with_context(|| location.clone())?;
+impl App {
+    /// Go on with the fuse, from its start and with every answer so far.
+    fn advance(&self, running: &mut Running) -> Result<()> {
+        let fuse = running.fuse()?;
+        let (call, answers) = (fuse.call.clone(), &fuse.answers);
+        let done = (self.program).execute(&fuse.before, 1, call, &self.grants, answers);
+        match done {
+            Ok(done) => {
+                fuse.wait = done.wait;
+                fuse.effects = done.entry.effects;
+                fuse.failed = None;
+                if fuse.wait.is_none() {
+                    self.program.check_invariants(&done.state)?;
+                    running.state = done.state;
+                }
+            }
+            Err(error) => {
+                let Some(failure) = error.downcast_ref::<Failure>() else {
+                    return Err(error);
+                };
+                fuse.wait = None;
+                fuse.effects.clear();
+                fuse.failed = Some(failure.0.clone());
+            }
         }
-        if let Some(ref run) = active
-            && let Some(ref code) = run.failed
-        {
-            bail!("Fuse failed with {code} (add `expect failed {code}` if expected)");
-        }
-        Ok(state)
+        Ok(())
     }
 
-    fn run_fuse_step(
+    fn fuse_step(
         &self,
-        state: &mut State,
-        clock: &mut Clock,
-        active: &mut Option<ActiveFuse>,
+        running: &mut Running,
         step: &ScenarioStep,
-        grants: &Names,
+        scene: &mut Scene,
     ) -> Result<()> {
-        if !matches!(step, ScenarioStep::Failed(_))
-            && let Some(run) = active.as_ref()
-            && let Some(code) = run.failed.as_deref()
-        {
-            bail!("Fuse failed with {code} (add `expect failed {code}` before continuing)");
+        if !matches!(step, ScenarioStep::Failed(_)) {
+            running.unexpected()?;
         }
-
-        let eval_state = || {
-            let mut s = state.clone();
-            if self.uses_clock {
-                s.clock = Some(clock.clone());
-            }
-            s
+        let now = self.when(Some(&scene.clock))?;
+        let mut current = running.state.at(now);
+        current.me = Some(Me::from(scene.cast(None).human.id.as_str()));
+        let values = |args: &Assignments| {
+            let state = running.state.at(Some(scene.clock.clone()));
+            self.program.scenario_values(args, &state, &Row::new())
         };
-
-        let run_and_update = |run: &mut ActiveFuse, state: &mut State| -> Result<()> {
-            match self.execute(&run.start_state, 1, run.call.clone(), grants, &run.answers) {
-                Ok(exec) => {
-                    run.wait = exec.wait;
-                    run.effects = exec.entry.effects;
-                    run.failed = None;
-                    if run.wait.is_none() {
-                        self.check_invariants(&exec.state)?;
-                        *state = exec.state;
-                    }
-                    Ok(())
-                }
-                Err(error) => {
-                    if let Some(failure) = error.downcast_ref::<crate::runtime::Failure>() {
-                        run.wait = None;
-                        run.effects.clear();
-                        run.failed = Some(failure.0.clone());
-                        Ok(())
-                    } else {
-                        Err(error)
-                    }
-                }
-            }
-        };
-
         match step {
-            ScenarioStep::Clock(now) => {
-                clock.now.clone_from(now);
-            }
+            ScenarioStep::Clock(now) => scene.clock.now.clone_from(now),
+            ScenarioStep::Me(name) => scene.me = Some(name.clone()),
             ScenarioStep::Start {
                 channel,
                 action,
                 args,
             } => {
-                let current = eval_state();
-                let args = self.scenario_values(args, &current, &Row::new())?;
                 let call = Call {
                     channel: channel.clone(),
                     action: action.clone(),
-                    args,
+                    args: values(args)?,
                 };
-                let mut run = ActiveFuse {
-                    start_state: current,
+                running.fuse = Some(Fuse {
+                    before: current,
                     call,
                     answers: vec![],
                     wait: None,
                     effects: vec![],
                     failed: None,
-                };
-                run_and_update(&mut run, state)?;
-                *active = Some(run);
+                });
+                self.advance(running)?;
             }
             ScenarioStep::Reply { effect, value } => {
-                let run = active
-                    .as_mut()
-                    .context("No active fuse to reply to. Start one with `start` or `cli`.")?;
-                let wait = run
+                let value = self.program.scenario_value(value, &current)?;
+                let fuse = running.fuse()?;
+                let wait = fuse
                     .wait
                     .clone()
                     .context("The fuse is not waiting for a reply.")?;
+                let waits = &wait.effect;
                 if let Some(expected) = effect {
                     ensure!(
-                        wait.effect == *expected,
-                        "Expected fuse to wait on {expected}, but it is waiting on {}",
-                        wait.effect
+                        waits == expected,
+                        "Expected fuse to wait on {expected}, but it is waiting on {waits}"
                     );
                 }
-                let current = eval_state();
-                let val = self.scenario_value(value, &current)?;
-                let output = self
-                    .outputs
-                    .get(&wait.effect)
-                    .with_context(|| format!("{} has no reply type", wait.effect))?;
+                let output = self.program.outputs.get(waits);
+                let output = output.with_context(|| format!("{waits} has no reply type"))?;
                 ensure!(
-                    output.accepts(self, &val),
-                    "Reply for {} does not match expected type {:?}",
-                    wait.effect,
-                    output
+                    output.accepts(&self.program, &value),
+                    "{waits} can't give {}. It has another type of reply.",
+                    written(&value)
                 );
-                run.answers.push(crate::runtime::Answer {
+                fuse.answers.push(Answer {
                     request: wait,
-                    value: val,
+                    value,
                 });
-                run_and_update(run, state)?;
+                self.advance(running)?;
             }
             ScenarioStep::Approve | ScenarioStep::Reject(_) => {
-                let run = active
-                    .as_mut()
-                    .context("No active fuse to review. Start one with `start` or `cli`.")?;
-                let wait = run
+                let fuse = running.fuse()?;
+                let wait = fuse
                     .wait
                     .clone()
                     .context("The fuse is not waiting for approval.")?;
                 ensure!(
                     wait.provider == "approval",
-                    "The fuse is waiting on {} ({}), not an approval signal.",
+                    "The fuse waits for {} from {}, and not for an approval. Write `reply` for that.",
                     wait.effect,
                     wait.provider
                 );
-                run.answers.push(crate::runtime::Answer {
+                fuse.answers.push(Answer {
                     request: wait,
-                    value: Value::Bool(matches!(step, ScenarioStep::Approve)),
+                    value: matches!(step, ScenarioStep::Approve).into(),
                 });
-                run_and_update(run, state)?;
+                self.advance(running)?;
             }
             ScenarioStep::Crash => {
-                let run = active
-                    .as_ref()
-                    .context("No active fuse to crash. Start one with `start` or `cli`.")?;
-                let expected = run
-                    .wait
-                    .as_ref()
-                    .context("`crash` requires the fuse to be paused at a wait.")?;
-                let rebuilt =
-                    self.execute(&run.start_state, 1, run.call.clone(), grants, &run.answers)?;
+                let fuse = running.fuse()?;
+                let wait = fuse.wait.as_ref();
+                let wait = wait.context("`crash` requires the fuse to be paused at a wait.")?;
+                let (call, answers) = (fuse.call.clone(), &fuse.answers);
+                let again = (self.program).execute(&fuse.before, 1, call, &self.grants, answers)?;
                 ensure!(
-                    rebuilt.wait.as_ref() == Some(expected),
-                    "After crash and replay, fuse wait changed from {:?} to {:?}",
-                    expected,
-                    rebuilt.wait
+                    again.wait.as_ref() == Some(wait),
+                    "After crash and replay, the fuse waits for something else than {}",
+                    wait.effect
                 );
                 ensure!(
-                    rebuilt.entry.effects == run.effects,
+                    again.entry.effects == fuse.effects,
                     "After crash and replay, emitted effects changed"
                 );
             }
             ScenarioStep::Waiting { effect, args } => {
-                let run = active
-                    .as_ref()
-                    .context("No active fuse. Start one with `start` or `cli`.")?;
-                let wait = run.wait.as_ref().with_context(|| {
+                let expected = values(args)?;
+                let fuse = running.fuse()?;
+                let wait = fuse.wait.as_ref();
+                let wait = wait.with_context(|| {
                     format!("Expected fuse to wait on {effect}, but it finished.")
                 })?;
                 ensure!(
@@ -900,60 +1201,62 @@ impl Program {
                     "Expected fuse to wait on {effect}, got {}",
                     wait.effect
                 );
-                let current = eval_state();
-                let expected = self.scenario_values(args, &current, &Row::new())?;
                 for (key, value) in expected {
+                    let got = wait.args.get(&key);
                     ensure!(
-                        wait.args.get(&key) == Some(&value),
+                        got == Some(&value),
                         "Signal {effect} differs at `{key}`: expected {}, got {}",
                         written(&value),
-                        wait.args
-                            .get(&key)
-                            .map(written)
-                            .unwrap_or_else(|| "none".into())
+                        got.map_or("none".into(), written)
                     );
                 }
             }
             ScenarioStep::Emits { effect, args } => {
-                let run = active
-                    .as_ref()
-                    .context("No active fuse. Start one with `start` or `cli`.")?;
-                let current = eval_state();
-                let expected = self.scenario_values(args, &current, &Row::new())?;
-                let matched = run.effects.iter().any(|emitted| {
-                    emitted.effect == *effect
-                        && expected.iter().all(|(k, v)| emitted.args.get(k) == Some(v))
-                });
-                ensure!(
-                    matched,
-                    "Expected fuse to emit {effect} with {:?}, got {:?}",
-                    expected,
-                    run.effects
-                );
+                let expected = values(args)?;
+                let sent = &running.fuse()?.effects;
+                let fits = |it: &&Effect| {
+                    it.effect == *effect && expected.iter().all(|(k, v)| it.args.get(k) == Some(v))
+                };
+                if !sent.iter().any(|it| fits(&it)) {
+                    let sent = sent.iter().map(|it| self.call(&it.effect, &it.args, &[]));
+                    let sent: Vec<_> = sent.collect();
+                    bail!(
+                        "Expected fuse to emit {}, got {}",
+                        self.call(effect, &expected, &[]),
+                        match sent.is_empty() {
+                            true => "nothing".into(),
+                            false => few(sent, 8),
+                        }
+                    );
+                }
             }
             ScenarioStep::Failed(expected) => {
-                let run = active
-                    .as_mut()
-                    .context("No active fuse. Start one with `start` or `cli`.")?;
-                let actual = run.failed.take().with_context(|| {
+                let failed = running.fuse()?.failed.take();
+                let failed = failed.with_context(|| {
                     format!("Expected fuse to fail with {expected}, but it did not fail.")
                 })?;
                 ensure!(
-                    actual == *expected,
-                    "Expected fuse to fail with {expected}, got {actual}"
+                    failed == *expected,
+                    "Expected fuse to fail with {expected}, got {failed}"
                 );
             }
             ScenarioStep::Done => {
-                let run = active
-                    .as_ref()
-                    .context("No active fuse. Start one with `start` or `cli`.")?;
-                ensure!(
-                    run.wait.is_none(),
-                    "Expected fuse to be done, but it is still waiting on {}",
-                    run.wait.as_ref().unwrap().effect
-                );
+                if let Some(wait) = &running.fuse()?.wait {
+                    bail!(
+                        "Expected fuse to be done, but it is still waiting on {}",
+                        wait.effect
+                    );
+                }
             }
-            other => bail!("Step {other:?} requires a page"),
+            // What the rows are now that it is done.
+            ScenarioStep::Answers { name, args, value } => {
+                let args = values(args)?;
+                let value = self.program.scenario_value(value, &current)?;
+                let gives = self.answers(name, &args, &current)?;
+                let call = self.call(name, &args, &[]);
+                ensure!(gives == value, other_than(&call, &gives, &value));
+            }
+            _ => bail!("{APART}"),
         }
         Ok(())
     }

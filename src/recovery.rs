@@ -11,7 +11,7 @@ pub use compatibility::{ABI, FEATURES, FORMAT, LEGACY};
 
 use crate::{
     language::{Program, compile},
-    runtime::{Answer, Entry, Execution, State, Wait},
+    runtime::{Answer, Entry, Execution, State, Wait, YOU},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -107,6 +107,7 @@ impl Checkpoint {
         let (bytes, repaired) = self.decode(expected)?;
         let mut image: Image = serde_json::from_slice(&bytes)?;
         image.state.clock.clone_from(&image.entry.clock);
+        image.state.me = Some(YOU.into());
         let program = compile(&image.source)?;
         let runtime = self.requirements(&program)?;
         image.validate(&program)?;

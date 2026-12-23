@@ -24,7 +24,7 @@ pub(web) spark add(what: Text, dollars: Int):
     bills.insert(id: bills.count() + 1, what: what, dollars: dollars, each: 0)
 
 pub(web) spark split(bill: Int):
-    needs bills.write, people.read
+    needs bills.write
     let b = bills.get(bill)
     let home = people.count(home: true)
     bills.update(bill, each: share(b.dollars, home))
@@ -37,7 +37,6 @@ drill "Two people split a bill":
     expect "Split so far" == 42
 
 page "Tab":
-    needs people.read, bills.read
     title "Tab"
     metric "Split so far" bills.sum(each)
     for p in people:

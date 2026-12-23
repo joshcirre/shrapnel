@@ -362,6 +362,10 @@ fn a_function_that_writes_is_called_where_everybody_sees_it() {
             "Name the new ID first, as in `let id = tasks.insert(…)`.",
         ),
         (
+            "let n = tasks.find(title: \"a\") ?? tasks.insert(title: \"a\", done: false)",
+            "then `if found != none:` with `return found` in it",
+        ),
+        (
             "var n = 1\nn += tasks.insert(title: \"a\", done: false)",
             "Write `n = …` to keep it.",
         ),
@@ -374,7 +378,10 @@ fn a_function_that_writes_is_called_where_everybody_sees_it() {
             "`tasks.delete(…)` gives nothing back",
         ),
         ("go(1)", "Unknown statement or table `go`"),
-        ("return", "Only functions can return"),
+        (
+            "return",
+            "Only a function, or a spark that gives something back, can return",
+        ),
     ] {
         let error = wrong(GO, &lines_of(body)).expect(body);
         assert!(error.contains(reason), "{body}\n{error}");
@@ -400,7 +407,7 @@ fn a_function_that_writes_is_called_where_everybody_sees_it() {
         (
             "expect \"Tasks\" == 1",
             "expect \"Tasks\" == add(\"a\")",
-            "Expected",
+            "Say which number or which text it is",
         ),
     ] {
         let error = wrong(old, new).expect(new);

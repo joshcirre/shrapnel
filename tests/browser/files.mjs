@@ -257,9 +257,8 @@ for (const [name,engine] of engines) {
     assert.equal(await before.evaluate(node => node.isConnected),false);
     await panel.setFiles(made('a.csv',csv('one','two')));
     await form(page).getByText('a.csv, 3 lines').waitFor();
-    // Somebody else adds one, and they look at that first.
+    // Somebody else adds one, and the page shows that at once.
     await addToo(url);
-    await page.getByRole('button',{name:'Review changes'}).click();
     await count(page,2);
     await says(page,'a.csv, 3 lines\nDate;Amount');
     // No answer. The same request goes again.
@@ -470,7 +469,7 @@ for (const [name,engine] of engines) {
     await pick(page,made('year.csv',large));
     await form(page).getByText('year.csv, 2501 lines').waitFor();
     await press(page);
-    await payments(page).filter({hasText:'2500'}).waitFor({timeout:30000});
+    await payments(page).filter({hasText:'2,500'}).waitFor({timeout:30000});
     await says(page,none);
     await pick(page,made('years.csv',large + large));
     await problem(page,'“years.csv” has 986 KB, and about 500 KB fits. Split it, for example by month, and send one part at a time.');

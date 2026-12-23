@@ -22,6 +22,8 @@ use std::{collections::BTreeSet, path::Path};
 #[derive(Clone)]
 pub(super) enum Act {
     Direct(Decision),
+    /// By its name, so no page has to offer it.
+    Call(Through, Decision),
     /// An approval depends on what the author read, so draft it again first.
     Approve {
         author: Actor,
@@ -42,7 +44,10 @@ pub(super) struct Rerun {
     /// For a draft, the rows it would lead to once someone approves it.
     pub state: State,
     pub effects: Value,
-    /// It can't change anything, and said what somebody wanted to know.
+    /// What a call gives back. A door goes by that.
+    pub gives: Option<Value>,
+    /// It said what somebody wanted to know, and can't change anything, or gave
+    /// something back.
     told: bool,
     metrics: Numbers,
     pub waits: bool,
@@ -79,6 +84,20 @@ fn too_heavy(outcome: &Outcome) -> bool {
     matches!(outcome, Err(Stop::Refused(reason)) if reason.ends_with(HEAVY))
 }
 
+impl Act {
+    fn decision(&self) -> &Decision {
+        let (Self::Direct(decision) | Self::Call(_, decision) | Self::Approve { decision, .. }) =
+            self;
+        decision
+    }
+
+    fn decision_mut(&mut self) -> &mut Decision {
+        let (Self::Direct(decision) | Self::Call(_, decision) | Self::Approve { decision, .. }) =
+            self;
+        decision
+    }
+}
+
 impl App {
     fn metrics(&self, state: &State) -> Result<Numbers> {
         let page = self.screen(state, Role::Reviewer, false)?;
@@ -104,6 +123,7 @@ impl App {
         {
             return Err(Stop::Immediate);
         }
+        let base = &*self.seen_by(base, &actor.id);
         let act = self.refitted(actor, base, act)?;
         self.attempt(actor, at, base, &act)
             .map(|(rerun, _)| rerun)
@@ -144,23 +164,52 @@ impl App {
         base: &State,
         act: &'a Act,
     ) -> std::result::Result<Cow<'a, Act>, Stop> {
-        let (role, rows, decision) = match act {
-            Act::Direct(decision) => (actor.role, base, decision),
+        let (who, rows, decision) = match act {
+            Act::Direct(decision) => (actor, base, decision),
+            Act::Call(through, decision) => {
+                let filled = self.refill(*through, decision).map_err(Stop::Refused)?;
+                return Ok(match filled {
+                    Some(decision) => Cow::Owned(Act::Call(*through, decision)),
+                    None => Cow::Borrowed(act),
+                });
+            }
             Act::Approve {
                 author,
                 drafted,
                 decision,
                 ..
-            } => (author.role, drafted, decision),
+            } => (author, drafted, decision),
         };
-        let fitted = self.refit(role, rows, decision);
+        let fitted = self.refit(who, rows, decision);
         let Some(fitted) = fitted.map_err(Stop::Refused)? else {
             return Ok(Cow::Borrowed(act));
         };
         let mut act = act.clone();
-        let (Act::Direct(decision) | Act::Approve { decision, .. }) = &mut act;
-        *decision = fitted;
+        *act.decision_mut() = fitted;
         Ok(Cow::Owned(act))
+    }
+
+    /// The same for a call, which has no form. What it takes now and can be
+    /// missing is none.
+    fn refill(
+        &self,
+        through: Through,
+        decision: &Decision,
+    ) -> std::result::Result<Option<Decision>, String> {
+        let Decision { action, args } = decision;
+        let Some(params) = self.program.takes(through, action) else {
+            return Ok(None);
+        };
+        if self.program.validate(params, args).is_ok() {
+            return Ok(None);
+        }
+        let filled = self.program.complete(action, params, args.clone(), false);
+        filled
+            .map(|args| {
+                let action = action.clone();
+                Some(Decision { action, args })
+            })
+            .map_err(|error| format!("{OTHER_FIELDS}{error:#}"))
     }
 
     /// A new field that can stay empty is none, and one that the button sets
@@ -168,7 +217,7 @@ impl App {
     /// Nothing means that the decision is fine as it is, or has no button.
     fn refit(
         &self,
-        role: Role,
+        who: &Actor,
         rows: &State,
         decision: &Decision,
     ) -> std::result::Result<Option<Decision>, String> {
@@ -196,7 +245,7 @@ impl App {
             return Ok(None);
         }
         // Without a page there is nothing to say about its buttons.
-        let Ok(view) = self.screen(rows, role, false) else {
+        let Ok(view) = self.screen(&self.seen_by(rows, &who.id), who.role, false) else {
             return Ok(None);
         };
         let choices = view.choices.iter();
@@ -223,7 +272,21 @@ impl App {
         base: &State,
         act: &Act,
     ) -> Result<(Rerun, Entry)> {
+        let base = &*self.seen_by(base, &actor.id);
         let trial = match act {
+            Act::Call(through, decision) => {
+                let channel = through.channel();
+                // Somebody took its name away, or its `pub`.
+                self.program
+                    .takes(*through, &decision.action)
+                    .context(WITHDRAWN)?;
+                let call = Call {
+                    channel: channel.into(),
+                    action: decision.action.clone(),
+                    args: decision.args.clone(),
+                };
+                self.simulate(base, at as i64 + 2, call)?
+            }
             Act::Direct(decision) => {
                 let view = self.screen(base, actor.role, false)?;
                 let choice = view
@@ -248,6 +311,7 @@ impl App {
                 drafted,
                 decision,
             } => {
+                let drafted = &*self.seen_by(drafted, &author.id);
                 let view = self.screen(drafted, author.role, false)?;
                 let (index, choice) = view
                     .choices
@@ -287,20 +351,20 @@ impl App {
         ensure!(trial.wait.is_none(), "This action now waits for an answer.");
         let waits = match act {
             Act::Direct(decision) => self.drafts(actor, &decision.action) == Some(true),
-            Act::Approve { .. } => false,
+            Act::Approve { .. } | Act::Call(..) => false,
         };
         let metrics = self
             .metrics(&trial.state)
             .map_err(|error| Halt::after(error, &trial.entry))?;
-        let (Act::Direct(decision) | Act::Approve { decision, .. }) = act;
-        let action = self.program.actions.get(&decision.action);
+        let action = self.program.actions.get(&act.decision().action);
         let asks = action.is_some_and(|it| it.needs.iter().all(|need| need.ends_with(".read")));
         let rerun = Rerun {
             waits,
-            told: asks && !trial.said.is_empty(),
+            told: trial.gives.is_some() || asks && !trial.said.is_empty(),
             metrics,
             scans: trial.entry.table_sizes.keys().cloned().collect(),
             effects: json!(trial.entry.effects),
+            gives: trial.gives,
             state: trial.state,
         };
         Ok((rerun, trial.entry))
@@ -394,8 +458,11 @@ fn difference(old: &App, new: &App, was: &Outcome, now: &Outcome, drops: &Names)
         (Ok(was), Ok(now)) => {
             let rows = row_changes(old, new, &was.state, &now.state, drops);
             let metrics = metric_changes(&was.metrics, &now.metrics);
+            let gives = was.gives.as_ref().zip(now.gives.as_ref());
+            let gives = gives.filter(|(was, now)| was != now);
             if rows.is_empty()
                 && metrics.is_empty()
+                && gives.is_none()
                 && was.effects == now.effects
                 && was.waits == now.waits
             {
@@ -407,6 +474,9 @@ fn difference(old: &App, new: &App, was: &Outcome, now: &Outcome, drops: &Names)
             }
             if was.effects != now.effects {
                 report["effects"] = json!({"recorded":was.effects,"new":now.effects});
+            }
+            if let Some((was, now)) = gives {
+                report["gives"] = json!({"recorded":was,"new":now});
             }
             Some(report)
         }
@@ -536,6 +606,7 @@ impl Made {
             |a: &State, b: &State| a.clock == b.clock && a.limited == b.limited && a.same_rows(b);
         let acts = match (&self.act, act) {
             (Act::Direct(a), Act::Direct(b)) => a == b,
+            (Act::Call(from, a), Act::Call(with, b)) => from == with && a == b,
             (
                 Act::Approve {
                     author,
@@ -649,12 +720,12 @@ impl<'a> Rehearsal<'a> {
 
     /// A recorded step at the moment that somebody decided something on it.
     fn step(room: &Room, at: usize, clock: Option<&Clock>) -> Result<Snapshot> {
-        Ok(room.snapshot(at)?.at(clock).into_owned())
+        Ok(room.snapshot(at)?.at(clock, None).into_owned())
     }
 
-    /// The numbers on a page today, if it still opens.
-    fn numbers(&self, app: &App, state: &State) -> Result<Numbers> {
-        let mut today = state.at(self.to.moment.clone());
+    /// The numbers on the page of this person today, if it still opens.
+    fn numbers(&self, app: &App, state: &State, who: &str) -> Result<Numbers> {
+        let mut today = state.at(self.to.moment.clone()).by(app.who(who));
         today.limited = true;
         app.metrics(&today)
     }
@@ -685,6 +756,14 @@ impl<'a> Rehearsal<'a> {
                 };
                 Ok(Some([(); 3].map(|()| Act::Direct(decision.clone()))))
             }
+            Operation::Call {
+                through,
+                action,
+                args,
+            } => Ok(Some([(); 3].map(|()| {
+                let (action, args) = (action.clone(), args.clone());
+                Act::Call(*through, Decision { action, args })
+            }))),
             Operation::Approve { proposal } => {
                 let Some(draft) = base.pending.iter().find(|draft| draft.id == *proposal) else {
                     return Ok(None);
@@ -732,11 +811,10 @@ impl<'a> Rehearsal<'a> {
             self.note_writes(found, &next, &new.state);
         }
         Made::keep(&mut found.new, &report["seq"], (&next, &acts[2]), &new);
-        let (decision, author) = match &acts[0] {
-            Act::Direct(decision) => (decision, None),
-            Act::Approve {
-                decision, author, ..
-            } => (decision, Some(author)),
+        let decision = acts[0].decision();
+        let author = match &acts[0] {
+            Act::Approve { author, .. } => Some(author),
+            _ => None,
         };
         report["actor"] = json!(actor.id);
         report["at"] = json!(at);
@@ -899,11 +977,12 @@ impl<'a> Rehearsal<'a> {
     fn attempt(&self, refusal: &Refusal) -> Result<Option<(Snapshot, [Act; 3])>> {
         let Refusal { actor, request, .. } = refusal;
         let room = self.journal.room(&request.room)?;
-        let base = refusal.on(room.snapshot(request.at)?).into_owned();
+        let held = room.snapshot(request.at)?;
+        let era = self.journal.app_at(self.from, held);
+        let base = refusal.on(era, held).into_owned();
         let acts = if let Operation::Choose { choice, fields } = &request.action {
             // Without its button there is nothing to make again, and a page
             // from yesterday need not open today.
-            let era = self.journal.app_at(self.from, &base);
             let Ok(view) = era.screen(&base.state, actor.role, false) else {
                 return Ok(None);
             };
@@ -985,6 +1064,9 @@ impl<'a> Rehearsal<'a> {
                     .decision
                     .as_ref()
                     .map(|decision| Act::Direct(decision.clone())),
+                Operation::Call { through, .. } => event
+                    .decided()
+                    .map(|decision| Act::Call(*through, decision.into_owned())),
                 Operation::Approve { proposal } => {
                     let room = self.journal.room(&input.room)?;
                     let pending = &room.snapshot(input.at)?.pending;
@@ -1070,6 +1152,7 @@ impl<'a> Rehearsal<'a> {
         }
         let mut endings = vec![];
         for (name, room) in &self.journal.rooms {
+            let who = room.regular().unwrap_or(SOMEBODY);
             let (_, actual) = self.states(room.snapshot(room.revision())?)?;
             let Some(carried) = new.states.get(name) else {
                 continue;
@@ -1077,7 +1160,7 @@ impl<'a> Rehearsal<'a> {
             // A page that nobody ever had on the screen may not open at all.
             let compare = |was: &State| {
                 let rows = row_changes(self.to, self.to, was, carried, &Names::new());
-                let [was, now] = [was, carried].map(|rows| self.numbers(self.to, rows).ok());
+                let [was, now] = [was, carried].map(|rows| self.numbers(self.to, rows, who).ok());
                 let metrics = was.zip(now).map(|(was, now)| metric_changes(&was, &now));
                 (rows, metrics)
             };
@@ -1108,7 +1191,7 @@ impl<'a> Rehearsal<'a> {
                 }
             }
             let (current, _) = self.states(room.snapshot(room.revision())?)?;
-            let page = self.numbers(self.from, &current).ok();
+            let page = self.numbers(self.from, &current, who).ok();
             for item in &mut metrics {
                 let name = item["metric"].as_str().unwrap_or_default();
                 if page.as_ref().is_some_and(|page| !page.contains_key(name)) {
@@ -1122,8 +1205,11 @@ impl<'a> Rehearsal<'a> {
                 };
                 let refused = count(&|item| item["blocked"].is_string());
                 let waiting = count(&|item| item["waits"] == true);
-                endings.push(json!({"room":name,"rows":rows,"metrics":metrics,
-                    "refused":refused,"waiting":waiting,"decisions":decisions}));
+                endings.push(self.seen(
+                    who,
+                    json!({"room":name,"rows":rows,"metrics":metrics,
+                    "refused":refused,"waiting":waiting,"decisions":decisions}),
+                ));
             }
         }
         Ok(endings)
@@ -1139,7 +1225,7 @@ impl<'a> Rehearsal<'a> {
             item["action"] = json!(action);
             item["args"] = json!(self.from.in_short(action, args));
         };
-        if let Some(decision) = &event.decision {
+        if let Some(decision) = event.decided() {
             named(&decision.action, &decision.args);
         } else if let Operation::Approve { proposal } = input.action {
             let base = self.journal.room(&input.room)?.snapshot(input.at)?;
@@ -1158,19 +1244,29 @@ impl<'a> Rehearsal<'a> {
         let mut rooms = vec![];
         for (name, room) in &self.journal.rooms {
             let (current, next) = self.states(room.snapshot(room.revision())?)?;
-            let now = self.numbers(self.to, &next)?;
+            let who = room.regular().unwrap_or(SOMEBODY);
+            let now = self.numbers(self.to, &next, who)?;
             // Perhaps this program is here because the page stopped opening.
-            let was = self.numbers(self.from, &current).unwrap_or_default();
+            let was = self.numbers(self.from, &current, who).unwrap_or_default();
             let mut metrics = metric_changes(&was, &now);
             let gone = was.iter().filter(|(name, _)| !now.contains_key(*name));
             metrics.extend(gone.map(|(name, (value, digits))| {
                 with_digits(json!({"metric":name,"recorded":value,"gone":true}), *digits)
             }));
             if !metrics.is_empty() {
-                rooms.push(json!({"room":name,"metrics":metrics}));
+                rooms.push(self.seen(who, json!({"room":name,"metrics":metrics})));
             }
         }
         Ok(rooms)
+    }
+
+    /// Say whose page these numbers are on, if they can be others for somebody
+    /// else.
+    fn seen(&self, who: &str, mut item: Value) -> Value {
+        if self.from.program.uses_me || self.to.program.uses_me {
+            item["seen_by"] = json!(who);
+        }
+        item
     }
 }
 

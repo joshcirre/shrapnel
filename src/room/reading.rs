@@ -172,7 +172,8 @@ impl Journal {
             _ => None,
         };
         let era = self.app_at(app, after);
-        let decision = event.decision.clone().or(draft.map(|it| it.decision()));
+        let decision = event.decided().map(Cow::into_owned);
+        let decision = decision.or(draft.map(|it| it.decision()));
         if let Some(decision) = decision {
             item["action"] = json!(decision.action);
             item["args"] = json!(era.in_short(&decision.action, &decision.args));
@@ -202,7 +203,15 @@ impl Database {
             _ if era.program.uses_clock => Some(Clock::local(None)?),
             _ => None,
         };
-        let mut state = snapshot.state.at(clock.clone());
+        let who = era.program.uses_me.then(|| {
+            let until = room.prefix(at.unwrap_or(head));
+            until
+                .ok()
+                .and_then(|room| room.regular().map(str::to_owned))
+                .unwrap_or_else(|| SOMEBODY.into())
+        });
+        let state = snapshot.state.at(clock.clone());
+        let mut state = state.by(who.as_deref().map(Me::from));
         // A page that nobody can open anymore still has its rows.
         state.limited = true;
         let mut tables = serde_json::Map::new();
@@ -216,6 +225,9 @@ impl Database {
             "tables":tables,"columns":era.columns()});
         if let Some(clock) = clock {
             report["now"] = json!(clock.now);
+        }
+        if let Some(who) = who {
+            report["seen_by"] = json!(who);
         }
         match era.screen(&state, Role::Reviewer, false) {
             Ok(page) => {
@@ -316,13 +328,17 @@ impl Journal {
 
     /// What somebody wanted when a rule or a mistake stopped them.
     fn tried(&self, app: &App, refusal: &refusals::Refusal) -> Result<Option<(String, Row)>> {
-        let Operation::Choose { choice, fields } = &refusal.request.action else {
-            return Ok(None);
-        };
         let base = self.holding(&refusal.request.room, refusal.request.at)?;
         let base = base.snapshot(refusal.request.at)?;
         let era = self.app_at(app, base);
-        let base = refusal.on(base);
+        let (choice, fields) = match &refusal.request.action {
+            Operation::Choose { choice, fields } => (choice, fields),
+            Operation::Call { action, args, .. } => {
+                return Ok(Some((action.clone(), era.in_short(action, args))));
+            }
+            _ => return Ok(None),
+        };
+        let base = refusal.on(app, base);
         let page = era.screen(&base.state, refusal.actor.role, false)?;
         let decision = era.choose(&page, choice, fields)?.1;
         let args = era.in_short(&decision.action, &decision.args);

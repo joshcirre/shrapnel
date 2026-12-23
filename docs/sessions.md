@@ -1,6 +1,6 @@
 # Shared rooms
 
-A room lets several participants inspect the same evidence and review proposals against a single journal. One server holds the trusted program, the seed and the grants. A browser, a terminal and a model harness can all take part. [Fire Drill](../tests/fixtures/fire-drill/live.shr) is a runnable example.
+A room lets several participants inspect the same evidence and review proposals against a single journal. One server holds the trusted program, the seed and the grants. A browser, a terminal and a model harness can all take part. [Fire Drill](../tests/fixtures/fire-drill/live.shr) is a runnable example. To give an app to people who only want to use it, [share it](hosting.md).
 
 For simultaneous inputs in a short, effect-free app, try the [real-time room plugin](../integrations/realtime/README.md). It can replay a recording and change one participant’s inputs in a private copy.
 
@@ -31,7 +31,7 @@ SHRAPNEL_ROOM=alternate node examples/responder.mjs --live
 
 This copy starts before the late batch. Approve the new draft and switch between rooms. The original reports three customers and the fork reports two. **Verify replay** checks all seven saved decisions across both rooms. No messages leave this simulation.
 
-`frag serve` and `frag worker` include WebSocket updates for shared rooms. The app needs no socket code. Earlier checkpoints stay where you opened them. If new evidence arrives while you type, **Review changes** brings it in and keeps your edits. Pressing another button keeps them too, as long as their form is still on the page. Only the form you send starts over.
+`frag serve` and `frag worker` include WebSocket updates for shared rooms. The app needs no socket code. Earlier checkpoints stay where you opened them. While you type, the rest of the page goes on showing what is new, and the form keeps what you typed. If that form itself is gone or begins with something else now, the page stays as it is until you press **Review changes**. Pressing another button keeps what you typed too. Only the form you send starts over.
 
 ### Connect another agent
 
@@ -68,6 +68,22 @@ try {
 
 The client exchanges a fresh ticket after disconnects and backs off between attempts. Its `onCursor` callback receives the initial number on every connection. `waitAfter` resolves immediately if the socket is already ahead. It returns `null` on close or after a second without a working subscription so the caller can refresh over HTTP. A rejected credential ends the subscription and calls the optional `onUnauthorized` callback.
 
+## Two people at once
+
+Somebody can press a button right after somebody else did something, before their own page shows that. It counts if the page of now still has the same: the same action with the same fixed values, label, `detail`, question and fields, which begin with the same. Then the action runs on the rows of now, and its rules decide. So a `require` is all that you write for this.
+
+```shrapnel
+pub(web) spark take(id: Int):
+    needs shifts.write
+    let shift = shifts.get(id)
+    require shift.name == "" else "{shift.name} took this one already."
+    shifts.update(id, name: me())
+```
+
+If it isn’t there anymore, or says something else, nothing is done. The person hears that the page changed, and sees the new one. What they typed is still there.
+
+So a number in the `detail` of a button, such as “2 left”, makes it another button whenever that number changes. Write it there if somebody must have seen it. If ten people press the same button at once and each press should count, write the number next to it, in a `text` or a `metric`.
+
 ## Write a decision
 
 The existing types, [component system](screens.md), action checks and effect providers apply in shared rooms. An action exposed to the web can be applied directly by a reviewer. Declare a `proposal` for a change that always needs a separate reviewer.
@@ -75,7 +91,7 @@ The existing types, [component system](screens.md), action checks and effect pro
 ```text
 expose agent
 proposal notify(customers: Int, minutes: Int, message: Text)
-  needs traffic.read, updates.write, Support.post {
+  needs updates.write, Support.post {
   let update = updates.get(1)
   require not update.sent else "Support has already received the update."
   require customers == traffic.count(customer: true) else "Count customer accounts again. Exclude the monitor."
@@ -132,7 +148,7 @@ scenario "A wrong follow-up interval leaves the original draft intact" {
 | `expect clear` | The review queue is empty. |
 | `expect "Updates sent" == 1` | The metric on the reviewer's screen has that value. |
 
-[The other steps of a drill](syntax.md#drills) work here too, such as `today 2026-03-01`, `human undo` and `expect says "Saved."`.
+[The other steps of a drill](syntax.md#drills) work here too, such as `today 2026-03-01`, `human undo`, `call check("4711")` and `expect says "Saved."`.
 
 Run `./frag test tests/fixtures/fire-drill/live.shr` for the five live cases. Use `./frag test tests/fixtures/fire-drill --json` for every live scenario and offline example. `suites[].tests[]` contains the kind, name, pass status and a diagnostic for failures. Source locations are one-based. `./frag test` searches `apps/` recursively. Explicit files and directories also work. Imported modules are checked through the programs that use them. Workspaces without cases still have their program and seed checked.
 
@@ -148,7 +164,7 @@ Use [`./frag --app tests/fixtures/fire-drill/live.shr trial`](trials.md) to have
 
 The host simulates the action at the moment of the proposal and records the row revisions it observed, table membership for scans, the offered control, its bound arguments and defaults, the proposed writes and the effects. Unrelated writes can advance the room without invalidating the draft. The host checks those dependencies again before approval. It repeats the action and requires matching evidence and effects. Changing a row back to its old value still changes its revision.
 
-The interpreter cannot tell whether an arbitrary sentence is true. If a fact matters, make the action read it and write a guard. A model seeing something on its screen does not create a dependency on every record in that screen. A guard on a field does not validate unrelated free text. Every participant can see the editable values in shared reviews, preview payloads, review feedback and history. Use fictional data here. Of [a file](syntax.md#the-text-of-a-file) they only see how many lines it has, so let a metric or the rows show what it adds.
+The interpreter cannot tell whether an arbitrary sentence is true. If a fact matters, make the action read it and write a guard. A model seeing something on its screen does not create a dependency on every record in that screen. A guard on a field does not validate unrelated free text. Every participant can see the editable values in shared reviews, preview payloads, review feedback and history. An app that uses `me()` [shows less of others](syntax.md#who-does-it). Use fictional data here. Of [a file](syntax.md#the-text-of-a-file) they only see how many lines it has, so let a metric or the rows show what it adds.
 
 ## Agent protocol
 
@@ -167,7 +183,7 @@ curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo agent' --json '{
 }'
 ```
 
-`preview` runs the same validation and simulation as a proposal. It shows changes to visible metrics, the payloads of effects declared as `preview`, what the action would [say](syntax.md#say-what-came-of-it) to the person who approves it as `said`, and the ID of any draft this would replace. No draft is submitted, replaced or reserved. The preview sends data to the host but appends nothing to the room journal. **Preview impact** in the agent form runs this operation too. New evidence can arrive before you submit. If you get `stale_checkpoint`, observe again and reconsider the input.
+`preview` runs the same validation and simulation as a proposal. It shows changes to visible metrics, the payloads of effects declared as `preview`, what the action would [say](syntax.md#say-what-came-of-it) to the person who approves it as `said`, and the ID of any draft this would replace. No draft is submitted, replaced or reserved. The preview sends data to the host but appends nothing to the room journal. **Preview impact** in the agent form runs this operation too. New evidence can arrive before you submit. If you get `stale_checkpoint`, observe again and reconsider the input. Every choice has an `offer`. It is a code without a meaning that can look different in the next version, so don't take it apart. Send it along in `preview` and `propose` if others work at the same time, and an older `at` counts [as long as the page has the same choice](#two-people-at-once).
 
 Send the same decision for review when ready.
 
@@ -188,7 +204,7 @@ The same endpoint serves the browser. Use `Authorization: Demo lead` for the rev
 curl -sS http://127.0.0.1:7316/api -H 'Authorization: Demo lead' --json '{"op":"view","room":"main"}'
 ```
 
-Examples below assume a fresh room and the currently visible controls. `change` requires the exact checkpoint and a unique request ID of up to 48 characters, starting with an ASCII letter or digit. The remaining characters can also include dots, underscores and dashes. Use a UUID. To recover a lost response, repeat the original request with the same ID. Reusing an ID with different content is an error.
+Examples below assume a fresh room and the currently visible controls. `change` requires `at`, the step that the person looked at, and a unique request ID of up to 48 characters, starting with an ASCII letter or digit. The remaining characters can also include dots, underscores and dashes. Use a UUID. To recover a lost response, repeat the original request with the same ID. Reusing an ID with different content is an error.
 
 ```json
 {"op":"change","room":"main","at":1,"id":"lead-1","action":{"kind":"choose","choice":"late_batch"}}
@@ -211,31 +227,59 @@ Examples below assume a fresh room and the currently visible controls. `change` 
 ```
 
 ```json
-{"op":"change","room":"main","at":5,"offer":"2026-12-24.4823….e18d…","id":"lead-5","action":{"kind":"choose","choice":1,"fields":{"name":"Maya"}}}
+{"op":"change","room":"main","at":5,"offer":"any.482390ab12cd.e18d5560c7f1.09ab31d2e4f5","id":"lead-5","action":{"kind":"choose","choice":1,"fields":{"name":"Maya"}}}
 ```
 
 - `choice` is the name of an action that is on the page once, or the number of a choice in the view. Write that as a number, so `2` and not `"2"`. Several rows often have the same action and the same label. The `detail` tells them apart, so give each button and form one.
-- Where several forms have the same long list of rows to pick from, `choices` is a number. It is the place of that list in `lists` of the view, counted from 0.
+- Where several forms have the same long list of rows to pick from, `choices` is a number. It is the place of that list in `lists` of the view, counted from 0. The same goes for `suggest`.
 - `view` accepts `at` to inspect old evidence, `brief:true` for text or `since` with a cursor previously returned for this room. A cursor covers all rooms in the session. The browser follows [WebSocket updates](#wire-protocol) and uses conditional reads while disconnected. A view includes up to 20 recent events, or four in a brief view. Inspect earlier checkpoints for older events. An event in `history` can have `detail`, which stood with the button, and `filled`, what somebody filled in, such as `"Title: Dune · Fee: 12.50"`, or only `"Dune"` if that is all and the button says “title” already. `said` is the start of what the action [said](syntax.md#say-what-came-of-it). These are short and in the words of the page as it was then. Only a reviewer and whoever did it get `filled` and `said`, and a brief view has none of them.
-- An app that asks for the date gets two more keys in a `view`. `now` is the moment that the page was made for. `lasts` is the number of seconds until it is out of date, so ask again then. The same checkpoint can offer something else a day later, so every choice has an `offer` too. Send the one that the person looked at beside `at`, as in the last example, and not inside `action`. The host answers `409 stale_checkpoint` if that choice isn't there anymore, or if it's another day and its label, detail or question changed. On the same day those can count the minutes. A client that sends `form_id` as `"offer"` keeps working, but the host doesn't compare the words then. The moment comes from the host's clock. A browser elsewhere sends `X-Shrapnel-Offset` with its minutes ahead of UTC, such as `120`.
-- A choice with fields lists them with their `kind`, and where it matters `default`, `options`, `optional`, `decimals`, `lines`, `file` (how its name can end) and `choices` (the rows to pick from). Send a date as `"2026-07-31"`, an amount in cents, the ID of a row, the text of a file, and `null` for a field that stays empty. Name every field, also the empty ones. A choice can also have `confirm`, a question to ask first. One that a loop drew has a `row`, except in a brief view. That is the same for everything that the page offers for one row, at every step, and another one for another row.
+- Every choice has an `offer`. Send the one that the person looked at beside `at`, as in the last example, and not inside `action`. Then `at` can be older than the latest step, and the host looks for [the same choice on the page of now](#two-people-at-once). If it isn't there, the answer is `409 stale_checkpoint`. Without `offer`, `at` has to be the latest step. An undo, a fork and an answer to a draft always go by `at` alone.
+- An app that asks for the date gets two more keys in a `view`. `now` is the moment that the page was made for. `lasts` is the number of seconds until it is out of date, so ask again then. The same step can offer something else a day later, and an `offer` begins with its day. The host answers `409 stale_checkpoint` if it's another day and the label, detail or question changed. On the same day and the same step those can count the minutes. A client that sends `form_id` as `"offer"` keeps working for the latest step, but the host doesn't compare the words then. On a host with keys the moment is [that of the host](hosting.md#whose-clock). A demo, a packaged app and a Worker go by `X-Shrapnel-Offset`, the minutes that the device is ahead of UTC, such as `120`.
+- A choice with fields lists them with their `kind`, and where it matters `default`, `options`, `optional`, `decimals`, `lines`, `file` (how its name can end), `choices` (the rows to pick from) and `suggest` (texts that were there before, where another one is fine too). Send a date as `"2026-07-31"`, a `DateTime` with its seconds as `"2026-07-31T14:05:00"`, an amount in cents, the ID of a row, the text of a file, and `null` for a field that stays empty. Name every field, also the empty ones. A choice can also have `confirm`, a question to ask first, and `primary` if it is the one that matters most. One that a loop drew has a `row`, except in a brief view. That is the same for everything that the page offers for one row, at every step, and another one for another row.
 - A [`save`](syntax.md#a-file-for-a-spreadsheet) on the page has a `number` and the name of its `file`. A brief view and `observe` list them under `files`. Send `{"op":"file","room":"main","at":1,"number":1,"file":"loans.csv"}` to get that file with its `text`. Everybody who can open the page can, and it is no step. Send the `now` of the page along if it has one, and you get the file as it was then, also a few minutes later. If the page of that moment has another file there, or a file with the date in it would be of another day, the answer is `409 stale_checkpoint`.
 - The answer to a `change` has `"said":["…"]` if the action had something to [say](syntax.md#say-what-came-of-it) to whoever made it. Show it and forget it. It isn't in the journal or a recording, and `history` in a view has one short line of it. A draft has nothing to say until somebody approves it, and then that answer has it. A repeated request gets it again until the next decision in the session.
+- An app that uses [`me()`](syntax.md#who-does-it) is drawn for whoever asks, also at an old `at`. An event of somebody else in `history` has only `at` and `kind`. A fork and an update of the app are there in full, and a decision about your draft is too. `reviews` has every draft for a reviewer, and for anybody else only their own. `refused` has only what you tried yourself. So don't expect `actor` or `label` in an event.
 - `reject` takes `proposal` and `reason`. A fork is the only change allowed from a historical checkpoint. A fork inherits the prefix and adds a fork event. A room's step and the global journal sequence can differ.
-- `{"op":"verify"}` requires a reviewer. Replay checks the stored decisions, actor, observations, effects and hash chain against the program and seed.
+- `{"op":"verify"}` requires a reviewer. Replay checks the stored decisions, actor, observations, effects and hash chain against the program and seed. In an app that uses `me()` the answer has no `bytes`, because how much a step adds can say what somebody chose in it.
 - **Download recording** requires [explicit reviewer access](hosting.md#let-a-reviewer-download-a-recording) on keyed hosts. A full browser view advertises `can_export: true` when allowed. After a successful verification with at least one event, send `{"op":"recording","after":0,"through":N,"digest":"HASH"}` with the report's event count and final digest. Each response contains `format`, `fingerprint`, `events`, `digest` and a page of `steps`. Keep the first four fields fixed. Append consecutive steps and set `after` to the last sequence number for each subsequent request until it reaches `N`. Only save the complete object. Preserve exact strings and use compact JSON. [Restore the result](compare.md#bring-a-hosted-session-back-to-your-laptop).
-- On `409 stale_checkpoint`, inspect a new view and make a fresh decision. On `409 stale_proposal`, request a revision. On `409 session_upgraded`, the session [moved to another version of the app](upgrades.md) and the operator has to restart this host. `422 invalid_choice` can identify an offending `field`. `422 app_fault` is a mistake in the program, such as a division by zero. Don't retry it. [Make a report that runs](desktop.md). An unavailable host may have committed before a reply was lost. Retry the same envelope. Never move an old approval to the newest step automatically.
+- On `409 stale_checkpoint`, inspect a new view and make a fresh decision. An agent that sends `offer` gets this only if its choice is gone or changed. On `409 stale_proposal`, request a revision. On `409 session_upgraded`, the session [moved to another version of the app](upgrades.md) and the operator has to restart this host. `422 invalid_choice` can identify an offending `field`. `422 app_fault` is a mistake in the program, such as a division by zero. Don't retry it. [Make a report that runs](desktop.md). An unavailable host may have committed before a reply was lost. Retry the same envelope. Never move an old approval to the newest step automatically.
+
+### Call an action by its name
+
+What has [`pub(http)`](calls.md) needs no page. It runs on the rows of now.
+
+```json
+{"op":"call","action":"check","args":{"code":"4711"},"id":"try-1"}
+```
+
+- The answer has `said`, `gives` if it gives something back, and for an action also its `id` and the `revision` of the room. `args` has a value for each parameter, and one that can be none can be left out. `room` is `main` if you leave it out.
+- `id` is for whoever may send it twice, with the same rules as the ID of a `change`. The second answer says `"reused":true`. Without one, each request counts.
+- A function stores nothing, and has no `id` in its answer.
+- A member with the role `device` can send this and nothing else. A reviewer can too, and an agent, for whom it is no draft. An observer can only call functions.
+- `400 bad_call` says which value is wrong, `400 unknown_value` which one it doesn't take, and `404 unknown_call` what there is to call. A rule gives a 422 with its sentence.
+
+[`/call/NAME`](calls.md#with-a-request) is the same for whoever would rather send a form or an address.
+
+### Work that comes in all day
+
+An agent has one current draft in a room, so its next one takes the place of the one before. If mails or orders come in all day and each waits for a person, let a program write them down as rows, and let the person decide with a button.
+
+1. Write a `pub(http) spark arrived(from: Text, text: Text):` that adds a row. It needs no form on the page.
+2. Give the program a key of its own with the role [`device`](calls.md#a-key-for-a-device). It can call that action and nothing else, so it can't press the button of a person.
+3. It sends each one [with `POST /call/arrived`](calls.md#with-a-request). Let it make the `id` from the mail or the order, so that a second attempt counts once.
+4. A person presses the button, and the action keeps who that was: `mails.update(id, by: me())`.
+5. If a message goes out after that, let the program ask for the rows that a person agreed to, with a `pub(http) fn`.
 
 ### Undo and redo
 
 A participant can take back their own latest decisions one by one, and do them again. `view` has `undo` and `redo` for that, if there is one, with the `label`, `detail` and `filled` of the decision and the step `to` go to. Send that number back, and every row is what it was at that step. The page has a button for each.
 
 - Each undo is a step of its own. The history says “Undid: Delete”, and the steps before it stay. A redo says “Redid: Delete”. Both are possible after a restart too. The next decision that changes a row is the end of what there was to redo.
-- It goes as far back as one person decided alone, and at most 100 decisions. It ends at anything that somebody else did, at a draft or an approved one, at a fork or an update of the app, and at a decision with an effect that leaves the session. The host then answers `no_undo`, with 403 if somebody else made the latest change and 409 otherwise. Agents have nothing to undo, because their decisions are drafts.
+- It goes as far back as one person decided alone, and at most 100 decisions. It ends at anything that somebody else did, also a [device](calls.md#a-key-for-a-device), at a [`final`](syntax.md#a-decision-that-stays) decision, at a draft or an approved one, at a fork or an update of the app, and at a decision with an effect that leaves the session. What the same person did [in a terminal](calls.md#in-a-terminal) counts as theirs. The host then answers `no_undo`, with 403 if somebody else made the latest change and 409 otherwise. In an app that uses `me()` it is always 409, and doesn't say who that was. Agents have nothing to undo, because their decisions are drafts.
 - Only the next step back or forward can be `to`, so a page that is behind never takes back the wrong one. A decision that changed no row is skipped.
 - IDs aren't used again. If the undone step added row 7, the next row is 8.
 - No action runs. A redo brings back the rows with the same `random` numbers and the same time. The undo has its own moment in the history, and the page goes on with the clock.
-- Earlier versions of Frag can't open a session with an undo in it. They stop and change nothing.
+- Earlier versions of Frag can't open a session with an undo or a call in it. They stop and change nothing.
 
 `frag play` keeps its run in a file, so there you go back with `--at`.
 
@@ -248,7 +292,7 @@ By default the local demo uses `.shrapnel/Response.demo.sqlite`. Stop its host b
 ./frag --app .shrapnel/Response.demo.sqlite serve --demo
 ```
 
-Use `./frag --app tests/fixtures/fire-drill/live.shr serve --demo --db .shrapnel/another.sqlite --port 7317` for a clean session. The host refuses an existing database if the executable program, seed or grants differ. Save the compatible Shrapnel build with the file. There is no automatic migration across interpreter changes.
+Use `./frag --app tests/fixtures/fire-drill/live.shr serve --demo --db .shrapnel/another.sqlite --port 7317` for a clean session. The host refuses an existing database if the executable program, seed or grants differ. Save the compatible Shrapnel build with the file. An earlier version of Frag can't open a session that this one added to. There is no automatic migration across interpreter changes.
 
 ### Look into a session
 
@@ -267,7 +311,7 @@ On a terminal they print text with the first rows and the last steps. Anywhere e
 
 ## Boundaries
 
-The demo deliberately allows role switching. Keep it on loopback. A keyed host takes one JSON list in `SHRAPNEL_MEMBERS`, with independent random keys and distinct stable IDs for up to 128 people and agents. One participant must be a reviewer. Never recycle an ID for a different person. All rooms share one membership list. Keys grant access to that entire session. Put a networked deployment behind TLS, appropriate access controls and rate limiting. The native server is intended for small, trusted groups.
+The demo deliberately allows role switching. Keep it on loopback. A host with keys takes [one list of members](hosting.md#keys-and-links) from a file or `SHRAPNEL_MEMBERS`, with a random key and a name of its own for each of up to 128 people and agents. One of them must be a reviewer. Never give a name to a different person later, because the history and the way back go by it. All rooms share one membership list. Keys grant access to that entire session. Put a networked deployment behind TLS, appropriate access controls and rate limiting. The native server is intended for small, trusted groups.
 
 There are limits of 60 KiB per request, 128 KiB per resolved event, 2 MiB per program image, 16 pending proposals per room and 256 rooms per session. A program with a [field for a file](syntax.md#the-text-of-a-file) has 640 KiB per request and 1.5 MiB per event. Of attempts that were turned away, it keeps what was in the files up to 20 MB, the latest ones first.
 
@@ -275,4 +319,4 @@ A SQLite session can be as long as you like. The host keeps the last 1,000 steps
 
 The hash chain detects replay drift. A privileged person who can replace the database can replace its hashes too. This prototype provides no encryption, tenant isolation, irreversible-effect rollback or automatic pruning.
 
-See [Host a shared room](hosting.md) for key generation, deployment and portability tests.
+See [Share an app with people](hosting.md) for keys, links, networks, containers and portability tests.

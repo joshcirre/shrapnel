@@ -16,6 +16,8 @@ struct Binding<'program> {
     tag: u64,
     name: &'program str,
     local: Local,
+    /// What its value weighs, once more was put at the end of it.
+    weight: u64,
 }
 
 #[derive(Default)]
@@ -66,15 +68,33 @@ impl<'program, 'input> Locals<'program, 'input> {
             }
             None => tag(name),
         };
-        self.bindings.push(Binding { tag, name, local });
+        self.bindings.push(Binding {
+            tag,
+            name,
+            local,
+            weight: 0,
+        });
     }
 
     /// Give a `var` another value, in whichever block it was declared.
     pub(super) fn set(&mut self, name: &str, value: Value) -> Result<()> {
         let slot = self.slot((tag(name), name));
         let slot = slot.with_context(|| format!("Missing {name}"))?;
-        self.bindings[slot].local = Local::Value(value);
+        let binding = &mut self.bindings[slot];
+        (binding.local, binding.weight) = (Local::Value(value), 0);
         Ok(())
+    }
+
+    /// The text or the list that a `var` holds, to put more at its end.
+    pub(super) fn end(&mut self, name: &str) -> Option<(&mut Value, &mut u64)> {
+        let slot = self.slot((tag(name), name))?;
+        let binding = &mut self.bindings[slot];
+        match &mut binding.local {
+            Local::Value(value @ (Value::String(_) | Value::Array(_))) => {
+                Some((value, &mut binding.weight))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn truncate(&mut self, mark: usize) {

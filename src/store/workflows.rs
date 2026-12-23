@@ -98,7 +98,7 @@ fn advance(tx: &Connection, p: &Program, grants: &Names, mut run: Run) -> Result
             run.entry.records.clear();
             return save(tx, &run);
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(p.blamed(e, grants)),
     };
     // Compare all reads (including reads after the final await) before resuming
     // over the current head. No stale snapshot is ever installed as the head.

@@ -13,11 +13,8 @@ Do not guess language syntax from memory — query the installed `frag` binary d
 
 1. Verify the install: `frag doctor --json`
 2. Read live offline reference for the topic you need:
-   - `frag guide` (overview)
-   - `frag guide syntax` (whole language on one page)
-   - `frag guide fuses` (resumable workflows: `signal`, `wire`, `<-`, `fail`, `emit`)
-   - `frag guide drills` (page drills, fuse drills, `crash`, `always` invariants)
-   - `frag guide hunt` / `frag guide upgrades`
+   - `frag docs` (one page with what most apps need)
+   - `frag docs WORD` (the part about a word, such as `drill`, `fuse`, `always`, `hunt` or `upgrade`)
 3. Inspect the current codebase before editing:
    - `frag check --json` — schema, signals, grants, drills, warnings
    - `frag query --json` — declarations, callers, effects, table writers (`--writes TABLE`, `--effect NAME`)

@@ -141,7 +141,7 @@ test('an agent picks a row, enters an amount and a date, and leaves the rest emp
   assert.deepEqual(friend.choices[1],{value:2,label:'Ben'});
   assert.deepEqual([due.default,due.optional,value.decimals],['2027-01-07',true,2]);
   const fields = {item:'Saw',friend:2,due:'2027-02-01',back_by:'17:30',note:null,value:1250};
-  const draft = {at:view.at,choice:form.number,fields,offer:form.form_id};
+  const draft = {at:view.at,choice:form.number,fields,offer:form.offer};
   const wrong = await tool('propose',{...draft,fields:{...fields,due:'2027-02-30'}});
   assert.equal(JSON.parse(wrong.content[0].text).field,'due');
   const forecast = (await tool('preview',draft)).structuredContent;

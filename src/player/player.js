@@ -367,7 +367,7 @@ function compare() {
     const units = new Map([frame, right].flatMap(({elements}) => amounts(elements)));
     function result(state, key, own) {
       const number = state.metrics[key];
-      const value = number === undefined ? '—' : units.has(key) ? measured(number, units.get(key).decimals, units.get(key).unit) : String(number);
+      const value = number === undefined ? '—' : measured(number, units.get(key)?.decimals, units.get(key)?.unit);
       if (!Object.hasOwn(state.origins, key)) return el('td','',value);
       const index = state.origins[key];
       const go = button('result-link', () => visit(state,own,index),value,icon('back'));

@@ -188,7 +188,7 @@ page "🌵 // page: ⇒":
 #[test]
 fn malformed_layout_is_diagnosed_at_the_physical_line() {
     for (source, line, message) in [
-        ("app", 1, "app Name"),
+        ("app", 1, "Give the app a name of one word"),
         ("app Bad:\n    page \"Oops\":", 1, "app Name"),
         (
             "app Bad\ndraft send():\n    return true",

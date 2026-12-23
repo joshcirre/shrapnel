@@ -1,0 +1,72 @@
+// What a page does by itself: texts to pick from, the button that matters most,
+// boxes, and forms that fold away.
+app Tools
+
+table loans { id: Int, tool: Text, who: Text, since: Date, back: Bool = false }
+table remarks { id: Int, loan: Int, words: Text }
+
+pub(web) spark lend(tool: Text, who: Text):
+    needs loans.write
+    loans.insert(tool: trim(tool), who: trim(who), since: today())
+
+pub(web) spark returned(loan: Int):
+    needs loans.write
+    loans.update(loan, back: true)
+
+pub(web) spark call(loan: Int):
+    needs remarks.write
+    remarks.insert(loan: loan, words: "Called.")
+
+pub(web) spark hand_on(loan: Int, who: Text):
+    needs loans.write
+    loans.update(loan, who: trim(who))
+
+pub(web) spark remark(loan: Int, words: Text):
+    needs remarks.write
+    remarks.insert(loan: loan, words: words)
+
+page "Tools":
+    needs loans.read, remarks.read
+    title "Tools"
+    notice:
+        text "Ask before you take one."
+    details "Lend a tool":
+        form "Lend it" -> lend:
+            field tool "Tool" suggest loans.tool
+            field who "Who has it" suggest loans(back: false).who
+    metric "Times lent" 24992
+    for loan in loans where not loan.back by since, tool:
+        panel tone danger if today() - loan.since > 30:
+            heading loan.tool
+            text loan.who
+            bar "Days" from 0 to today() - loan.since of 30
+            button "Call {loan.who}" detail loan.tool -> call(loan.id)
+            button "Got it back" primary detail loan.tool -> returned(loan.id)
+            details "Hand it on":
+                form "Hand on" detail loan.tool -> hand_on:
+                    bind loan = loan.id
+                    field who "Who has it now" suggest loans.who default loan.who
+            details "Remarks":
+                for one in remarks where one.loan == loan.id by id:
+                    text one.words
+                notice:
+                    text "Only you can read these."
+                form "Add a remark" detail loan.tool -> remark:
+                    bind loan = loan.id
+                    field words "Remark"
+    for loan in loans where loan.back by since:
+        panel:
+            heading loan.tool
+            caption "{loan.who} had it"
+            button "It is out again" detail loan.tool -> hand_on(loan.id, loan.who)
+    table "Since", "Tool", "Who", "Back":
+        for loan in loans by since desc, tool:
+            row format(loan.since, "D MMM"), loan.tool, loan.who, loan.back
+
+drill "Out and back":
+    human lend("Saw", "Ana")
+    expect "Times lent" == 24992
+    expect "24,992"
+    expect "Ladder"
+    human returned(1)
+    expect not returned(1)

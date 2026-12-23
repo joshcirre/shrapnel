@@ -41,12 +41,20 @@ impl<'a> ContextTypes<'a> {
             .tables
             .get(table)
             .with_context(|| format!("Unknown table {table}"))?;
-        ensure!(
-            self.contract.needs.contains(&qualified(table, "read"))
-                || self.contract.needs.contains(&qualified(table, "write")),
-            "Must declare {table}.read or {table}.write"
-        );
+        self.contract.read(table)?;
         Ok(fields)
+    }
+
+    /// What it changes, or asks for elsewhere, stands in its `needs`.
+    pub(super) fn declared(&self, need: &str, what: impl Fn() -> String) -> Result<()> {
+        let needs = &self.contract.needs;
+        ensure!(
+            needs.contains(need),
+            "Must declare {need}{}. {}",
+            what(),
+            hints::undeclared_need(self.program, needs, need)
+        );
+        Ok(())
     }
 
     pub(super) fn bind_row(&mut self, table: &str, binding: &str) -> Result<()> {
@@ -144,7 +152,8 @@ impl<'a> ContextTypes<'a> {
         let (parent, field) = key
             .rsplit_once('.')
             .with_context(|| format!("Unknown value {key}"))?;
-        let fields = self.parts(&self.resolve(parent)?);
+        let parent = self.resolve(parent)?;
+        let fields = self.parts(&parent);
         let found = fields.and_then(|fields| fields.iter().find(|(k, _)| k == field));
         found
             .map(|(_, ty)| ty.clone())
@@ -152,13 +161,25 @@ impl<'a> ContextTypes<'a> {
     }
 
     /// What a value of this type has after a dot, if it is a struct.
-    pub(super) fn parts(&self, kind: &Kind) -> Option<&'a Fields> {
+    pub(super) fn parts<'k>(&'k self, kind: &'k Kind) -> Option<&'k Fields> {
         match kind {
+            Kind::Tally(fields) => Some(fields),
             Kind::Named(name) => match &self.program.types[name] {
                 Definition::Struct(fields) => Some(fields),
                 Definition::Enum(_) => None,
             },
             _ => None,
+        }
+    }
+
+    /// The values that this type goes by if it is an enum, and none if it has
+    /// an order of its own. Nothing if it has no order.
+    pub(super) fn order(&self, kind: &Kind) -> Option<Vec<String>> {
+        match kind.inner() {
+            Kind::Named(name) => self.program.variants.get(name.as_str()).cloned(),
+            Kind::Text | Kind::Bool => Some(vec![]),
+            Kind::Vector(of) => self.order(of),
+            kind => kind.counts().then(Vec::new),
         }
     }
 
@@ -177,6 +198,20 @@ pub(super) fn quoted(word: &str) -> Result<String> {
 }
 
 impl<'source> Parser<'source> {
+    /// What this name holds. In a drill's loop that is known already.
+    fn held(&mut self, key: &str) -> Result<Expr> {
+        let mut path = key.split('.');
+        let name = path.next().unwrap_or(key);
+        let Some(round) = self.rounds.iter().find(|round| round.name == name) else {
+            return Ok(Expr::Ref(key.into()));
+        };
+        let value = path
+            .fold(&round.value, |value, field| &value[field])
+            .clone();
+        self.holds(&value)?;
+        Ok(Expr::Value(value))
+    }
+
     fn reference(&mut self, cx: &ContextTypes, key: &str, start: usize) -> Result<Kind> {
         if self.source_kind == SourceKind::Candidate && key.split('.').nth(MAX_NESTING).is_some() {
             self.pos = start;
@@ -216,6 +251,7 @@ impl<'source> Parser<'source> {
             return self.named_args(cx, signature, name);
         }
         if let Some(count) = self.given().filter(|count| *count != signature.len()) {
+            self.commas(cx)?;
             let missing = self.missing(cx, signature, count);
             let advice = match missing.as_slice() {
                 [] => format!("It takes {}.", listed(signature)),
@@ -241,6 +277,40 @@ impl<'source> Parser<'source> {
         }
         self.expect(")")?;
         Ok(args)
+    }
+
+    /// Says where a comma is missing between the values from here on.
+    fn commas(&mut self, cx: &ContextTypes) -> Result<()> {
+        let start = self.pos;
+        while self.infer(cx, 0).is_ok() {
+            self.comma()?;
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.pos = start;
+        Ok(())
+    }
+
+    /// After a value in a list comes a comma, or the end of that list.
+    fn comma(&mut self) -> Result<()> {
+        let (line, word, _) = self.words[self.pos];
+        let value = word.starts_with(|c: char| c == '"' || c.is_alphanumeric());
+        if value && !hints::follows(word) {
+            self.pos -= 1;
+            let place = match self.words[self.pos].0 == line {
+                true => "Put a comma after this",
+                false => "Put a comma after this, at the end of the line",
+            };
+            bail!("{place}, before `{word}`.");
+        }
+        Ok(())
+    }
+
+    /// The end of a list of values.
+    pub(super) fn closes(&mut self, end: &str) -> Result<()> {
+        self.comma()?;
+        self.expect(end)
     }
 
     /// How many values go up to the closing bracket, if none has a name.
@@ -355,7 +425,7 @@ impl<'source> Parser<'source> {
                 break;
             }
         }
-        self.expect(")")?;
+        self.closes(")")?;
         let count = values.len();
         let missing = signature.iter().map(|(name, _)| name.as_str());
         let missing: Vec<_> = missing.filter(|name| !values.contains_key(name)).collect();
@@ -391,6 +461,14 @@ impl<'source> Parser<'source> {
     }
     /// A row by its name. It can't be made here, so nothing else goes there.
     fn row(&mut self, cx: &ContextTypes, table: &str) -> Result<Expr> {
+        let start = self.pos;
+        if self.gets(cx, table) {
+            let row = self.got(cx, table)?;
+            if self.peek() != "." {
+                return Ok(row);
+            }
+            self.pos = start;
+        }
         let name = self.peek();
         ensure!(
             cx.table(name) == Some(table) && matches!(self.words[self.pos + 1].1, "," | ")"),
@@ -398,6 +476,24 @@ impl<'source> Parser<'source> {
         );
         Ok(Expr::Ref(self.name()?.into()))
     }
+    /// Whether `table.get(` comes next, and no row has the name of its table.
+    fn gets(&self, cx: &ContextTypes, table: &str) -> bool {
+        let words = self.words.get(self.pos..self.pos + 4);
+        let words = words.map(|words| [words[0].1, words[1].1, words[2].1, words[3].1]);
+        words == Some([table, ".", "get", "("]) && !cx.scope.contains_key(&qualified(table, "get"))
+    }
+
+    /// `table.get(id)`, up to its last bracket.
+    fn got(&mut self, cx: &ContextTypes, table: &str) -> Result<Expr> {
+        self.site(self.pos, Operation::Get, table);
+        self.pos += 3;
+        cx.read_table(table)?;
+        self.expect("(")?;
+        let id = self.expr(cx, &Kind::Int)?;
+        self.expect(")")?;
+        Ok(Expr::Got(table.to_owned(), Box::new(id), None))
+    }
+
     pub(super) fn infer(&mut self, cx: &ContextTypes, min: u8) -> Result<(Expr, Kind)> {
         self.nested(|parser| parser.expression(cx, min))
     }
@@ -512,24 +608,49 @@ impl<'source> Parser<'source> {
         (left, kind): (Expr, Kind),
         sign: usize,
     ) -> Result<(Expr, Kind)> {
-        if !kind.optional() {
+        let stops = match (&kind, &left) {
+            (Kind::Nothing, _) => "This is always none. Write only what comes after `??`.",
+            (Kind::Optional(_), _) => "",
+            (_, Expr::Item(..)) => {
+                "An item that isn't there stops the action. Check first, as in `len(cells) > 3` before `cells[3]`."
+            }
+            (_, Expr::Got(..)) => {
+                "A row that isn't there stops the action. Check first, as in `jobs.count(id: id) > 0`."
+            }
+            _ => "",
+        };
+        if !stops.is_empty() {
             self.pos = sign;
-            bail!(match kind {
-                Kind::Nothing => "This is always none. Write only what comes after `??`.",
-                _ if matches!(left, Expr::Item(..)) => {
-                    "An item that isn't there stops the action. Check first, as in `len(cells) > 3` before `cells[3]`."
-                }
-                _ => "The left side is always there, so leave out `??` and what comes after it.",
-            });
+            bail!("{stops}");
         }
         let start = self.pos;
+        if let Some([(_, table, _), (_, ".", _), (_, "insert", _)]) =
+            self.words.get(start..start + 3)
+            && cx.program.tables.contains_key(*table)
+        {
+            bail!(
+                "`??` only picks a value. To add a row if there is none, write a function with `let found = {table}.find(…)`, then `if found != none:` with `return found` in it, and `return {table}.insert(…)` below that."
+            );
+        }
         let (right, other) = self.infer(cx, OTHERWISE)?;
         if other.inner() != kind.inner() {
-            self.pos = start;
+            let sign = self.words[std::mem::replace(&mut self.pos, start)].1;
             ensure!(
                 other != Kind::Nothing,
                 "`?? none` changes nothing, so leave it out"
             );
+            // `a ?? b > 0` compares what `??` gives.
+            let whole = self.infer(cx, 0);
+            let last = self.words[std::mem::replace(&mut self.pos, start) - 1];
+            let (line, _, first) = self.words[start];
+            let rest = self.lines[line - 1].get(first - 1..last.2 - 1 + last.1.len());
+            if let Some(rest) = rest.filter(|_| last.0 == line)
+                && whole.is_ok_and(|(_, whole)| whole == *kind.inner())
+            {
+                bail!(
+                    "`??` comes before `{sign}`. Put brackets around all that comes after it, as in `?? ({rest})`."
+                );
+            }
             let quoted = self.peek().strip_prefix('"');
             ensure!(
                 other != Kind::Text
@@ -541,6 +662,10 @@ impl<'source> Parser<'source> {
                 "Both sides of `??` have one type. {}",
                 hints::mismatch(cx.program, kind.inner(), (&right, &other))
             );
+        }
+        // What is always there needs nothing else, and saying so does no harm.
+        if !kind.optional() {
+            return Ok((left, kind));
         }
         Ok((Expr::Otherwise(Box::new(left), Box::new(right)), other))
     }
@@ -648,6 +773,7 @@ impl<'source> Parser<'source> {
         let value = if value.len() < 40 { &value } else { "…" };
         match Builtin::on(part, value) {
             Some(advice) => bail!(advice),
+            None if value == "me()" => bail!(hints::ONLY_A_NAME),
             None => bail!("Give this a name with `let` first.{}", hints::instead(part)),
         }
     }
@@ -742,7 +868,7 @@ impl<'source> Parser<'source> {
         Ok(readable(cx.program, value, &kind))
     }
 
-    fn atom(&mut self, cx: &ContextTypes) -> Result<(Expr, Kind)> {
+    pub(super) fn atom(&mut self, cx: &ContextTypes) -> Result<(Expr, Kind)> {
         if self.eat("not") {
             let start = self.pos;
             let (value, kind) = self.nested(|parser| {
@@ -788,7 +914,7 @@ impl<'source> Parser<'source> {
             while self.eat(",") {
                 items.push(self.expr(cx, &ty)?);
             }
-            self.expect("]")?;
+            self.closes("]")?;
             return Ok((Expr::List(items), Kind::Vector(Box::new(ty))));
         }
         // A source or JSON example can contain braces without interpolating
@@ -825,7 +951,7 @@ impl<'source> Parser<'source> {
                     return self.interpolated(cx, start);
                 };
                 let kind = self.reference(cx, key, start)?;
-                let value = Expr::Ref(key.into());
+                let value = self.held(key)?;
                 if kind.optional() {
                     self.pos = start;
                     bail!("{}", cx.maybe(&value));
@@ -887,7 +1013,7 @@ impl<'source> Parser<'source> {
         }
         let start = self.pos;
         let key = self.dotted()?;
-        if let Some((table, op @ ("count" | "sum" | "min" | "max"))) = key.split_once('.')
+        if let Some((table, op @ ("count" | "sum" | "min" | "max" | "find"))) = key.split_once('.')
             && cx.program.tables.contains_key(table)
             // A row can have the name of its table, and a column this one.
             && (matches!(op, "count" | "sum") || !cx.scope.contains_key(&key) || self.adjacent())
@@ -898,9 +1024,13 @@ impl<'source> Parser<'source> {
                 "count" => Operation::Count,
                 "sum" => Operation::Sum,
                 "min" => Operation::Min,
-                _ => Operation::Max,
+                "max" => Operation::Max,
+                _ => Operation::Find,
             };
             self.site(start, site, table);
+            if op == "find" {
+                return self.first_row(cx, table, fields);
+            }
             let named = matches!(self.words.get(self.pos + 1), Some((_, "," | ")", _)));
             ensure!(
                 op == "count" || named,
@@ -939,6 +1069,24 @@ impl<'source> Parser<'source> {
                 _ => Expr::Among(table.into(), column, filters),
             };
             return Ok((expr, Kind::Int));
+        }
+        if let Some((table, "get")) = key.split_once('.')
+            && cx.program.tables.contains_key(table)
+            && !cx.scope.contains_key(&key)
+            && self.peek() == "("
+        {
+            self.pos = start;
+            let row = self.got(cx, table)?;
+            let Expr::Got(table, id, _) = row else {
+                bail!("Expected a row");
+            };
+            ensure!(
+                self.eat("."),
+                "This is a whole row. Name one of its columns, as in `{table}.get(id).id`, or keep it with `let found = {table}.get(id)`."
+            );
+            let fields = &cx.program.tables[&table];
+            let (column, kind) = self.column(&table, fields)?;
+            return Ok((Expr::Got(table, id, Some(column)), kind.clone()));
         }
         if key == "revision" && self.eat("(") {
             let row = self.name()?;
@@ -1027,7 +1175,7 @@ impl<'source> Parser<'source> {
                     self.expect(":")?;
                     args.push((field, self.expr(cx, ty)?));
                     if !self.eat(",") {
-                        self.expect("}")?;
+                        self.closes("}")?;
                         break;
                     }
                 }
@@ -1069,7 +1217,7 @@ impl<'source> Parser<'source> {
             bail!(advice);
         }
         let ty = self.reference(cx, &key, start)?;
-        Ok((Expr::Ref(key.into()), ty))
+        Ok((self.held(&key)?, ty))
     }
 
     /// Call this function, with whatever it needs.
@@ -1082,13 +1230,16 @@ impl<'source> Parser<'source> {
                 f.does()
             );
         }
-        for required in f.needs.difference(&cx.contract.needs) {
-            ensure!(
-                required
-                    .strip_suffix(".read")
-                    .is_some_and(|n| cx.contract.needs.contains(&format!("{n}.write"))),
-                "Must declare {required} for {name}"
-            );
+        for required in &f.needs {
+            // An effect can end in `.read` too.
+            let table = required.strip_suffix(".read");
+            match table.filter(|table| cx.program.tables.contains_key(*table)) {
+                Some(table) => cx.contract.read(table)?,
+                None if cx.contract.rendering => bail!(
+                    "{name} says that it needs {required}, and a page only reads. Leave that out in {name}, or call it in an action."
+                ),
+                None => cx.declared(required, || format!(" for {name}"))?,
+            }
         }
         ensure!(
             f.fails.is_subset(&cx.contract.fails),
@@ -1115,6 +1266,7 @@ impl<'source> Parser<'source> {
             10 => (Kind::Date, text.to_owned()),
             5 if text.contains(':') => (Kind::Time, text.to_owned()),
             16 => (Kind::DateTime, format!("{text}:00")),
+            19 => (Kind::DateTime, text.to_owned()),
             _ => return Ok(None),
         };
         if !text.contains(['-', ':']) {
@@ -1187,6 +1339,35 @@ impl<'source> Parser<'source> {
         Ok((found, Kind::Optional(Box::new(kind))))
     }
 
+    /// `table.find(name: me())` from after its bracket: the ID of the first row
+    /// that fits, or none.
+    fn first_row(
+        &mut self,
+        cx: &ContextTypes,
+        table: &str,
+        fields: &Fields,
+    ) -> Result<(Expr, Kind)> {
+        ensure!(
+            self.peek() != ")",
+            "Say which row, as in `{table}.find({}: …)`. The first one of all is `{table}.min(id)`.",
+            fields.get(1).map_or("id", |(name, _)| name)
+        );
+        let alone = self.next_is(")") || self.next_is(".") || self.next_is("(");
+        let start = self.pos;
+        let filters = self.filters(cx, table, fields).map_err(|error| {
+            if !alone {
+                return error;
+            }
+            self.pos = start;
+            anyhow::anyhow!(
+                "`find` looks for a row by what is in its columns, as in `{table}.find({}: …)`. The row with an ID is `{table}.get(id)`.",
+                fields.get(1).map_or("id", |(name, _)| name)
+            )
+        })?;
+        let found = Expr::Extreme(table.into(), "id".into(), false, filters);
+        Ok((found, Kind::Optional(Kind::Int.into())))
+    }
+
     /// The conditions of `count` and `sum`, up to the closing bracket. Each has
     /// a column on its left: `paid: false, due < today()`.
     pub(super) fn filters(
@@ -1214,6 +1395,13 @@ impl<'source> Parser<'source> {
                 self.expect(":")?;
             }
             let op = self.take()?;
+            let sign = if op == ":" { "==" } else { op };
+            let other = self.peek();
+            let alone = !self.next_is("(") && !self.next_is(".") && cx.resolve(other).is_err();
+            ensure!(
+                !alone || fields.iter().all(|(name, _)| name != other),
+                "{other} is a column of {table}, and this looks at one value. Go through them, as in `for one in {table} where one.{column} {sign} one.{other}:`."
+            );
             let value = match op {
                 ":" => self.expr(cx, ty)?,
                 _ => {
@@ -1240,14 +1428,14 @@ impl<'source> Parser<'source> {
             };
             filters.push(Filter {
                 column,
-                op: if op == ":" { "==" } else { op }.into(),
+                op: sign.into(),
                 value,
             });
             if !self.eat(",") {
                 break;
             }
         }
-        self.expect(")")?;
+        self.closes(")")?;
         Ok(filters)
     }
 }

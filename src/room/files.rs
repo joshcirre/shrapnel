@@ -26,7 +26,7 @@ impl Journal {
     pub(super) fn file(
         &self,
         app: &App,
-        role: Role,
+        actor: &Actor,
         (room, at): (&str, usize),
         (number, name, seen): (usize, &str, Option<&str>),
         today: Option<&Clock>,
@@ -38,7 +38,7 @@ impl Journal {
                 "This page changed in the meantime, so there is no file yet. Look at it again.",
             )
         };
-        let (app, mut clock, snapshot) = self.page_at(app, room, at, today)?;
+        let (app, mut clock, snapshot) = self.page_at(app, actor, (room, at), today)?;
         let seen = seen.map(|now| Clock {
             now: now.into(),
             seed: 0,
@@ -56,11 +56,11 @@ impl Journal {
         {
             clock.now.clone_from(&seen.now);
         }
-        let snapshot = snapshot.at(clock.as_ref());
-        let page = app.screen(&snapshot.state, role, false)?;
+        let snapshot = snapshot.at(clock.as_ref(), None);
+        let page = app.screen(&snapshot.state, actor.role, false)?;
         let offered = number.checked_sub(1).and_then(|at| page.files.get(at));
         ensure!(offered.is_some_and(|file| file.name == name), changed());
-        let made = app.files(&snapshot.state, role, Files::One(number))?;
+        let made = app.files(&snapshot.state, actor.role, Files::One(number))?;
         // Midnight went by, or the clock went back.
         let same = |part: fn(&Clock) -> String| {
             let moments = seen.as_ref().zip(clock.as_ref());

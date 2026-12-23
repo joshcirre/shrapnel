@@ -35,7 +35,6 @@ pub(web, cli, agent) spark add(id: Int):
     totals.update(id, count: total.count + 1)
 
 component Count(id: Int):
-    needs totals.read
     let total = totals.get(id)
     panel:
         metric "Count" total.count at revision(total)
@@ -48,7 +47,6 @@ example "Two clicks":
     expect "Count" == 2
 
 page "Counter":
-    needs totals.read
     header:
         title "Count to two"
     Count(1)
@@ -61,12 +59,12 @@ Put this in `counter.seed.json` beside the program.
 ```
 
 ```sh
-./frag --app counter.shr check
+./frag check counter.shr
 ./frag --app counter.shr play --brief 1 1
 ./frag --app counter.shr pack --out target/counter.html
 ```
 
-`check` verifies types, renders the first screen and tests each example against the seed. Change the expected count to `3` to see the failed check. `pack` performs the same checks before writing the page. With the examples intact, open `target/counter.html`. Click twice, then click the count. You will see the state before the last increment.
+`check` verifies types, renders the first screen and tests each example against the seed. If something is wrong, it names every mistake that it can find in one go. Change the expected count to `3` to see the failed check. `pack` performs the same checks before writing the page. With the examples intact, open `target/counter.html`. Click twice, then click the count. You will see the state before the last increment.
 
 ## The screen vocabulary
 
@@ -95,16 +93,17 @@ The [syntax guide](syntax.md#pages) lists every part and what can follow it. The
 | `fact "Order" "#{order.id}"` | Two text expressions giving a name and a value |
 | `metric "Count" total.count at revision(total)` | A unique metric name, integer value and optional link to a row revision |
 | `metric "Refunded" orders.sum(cents) decimals 2 unit "€"` | An amount in cents, shown as € 12.50. `decimals` and `unit` are optional. |
-| `bar "Request" from 8 to 45 of 3000 unit "ms"` | An interval with integer bounds and optional unit |
+| `bar "Request" from 8 to 45 of 3000 unit "ms"` | An interval with integer bounds and optional unit. From 0, it shows how much of how much, as in 88 / 304. |
 | `button "Check" detail "Read both receipts" -> receipts()` | A visible action with typed, prebound arguments. The detail is optional. |
 | `button "Delete" confirm "Delete it?" tone danger -> remove(row.id)` | It asks that question first. |
+| `button "I took it" primary -> take(dose.id)` | The button that matters most. It is filled. |
 | `form "Save" -> update:` with `bind id = row.id` and `field note "Note"` | A fixed argument and an editable input. The action supplies the input type. |
 
-For a tone, append `tone good`, `tone warning`, `tone danger`, `tone muted`, `tone accent` or `tone normal`. Place a group tone before its colon. A condition can follow, as in `tone danger if late > 0`. A bar draws the part of its interval between 0 and the total, and short nonzero ones with a minimum width. Exact values appear alongside the bar.
+For a tone, append `tone good`, `tone warning`, `tone danger`, `tone muted`, `tone accent` or `tone normal`. Place a group tone before its colon. A condition can follow, as in `tone danger if late > 0`. A bar draws the part of its interval between 0 and the total, and short nonzero ones with a minimum width. Exact values appear alongside the bar. The tone of a `panel` colours its edge and its heading, and that of a `notice` all of it.
 
-Which tab is open, what is unfolded and what somebody types in a `search` stays in their browser. It isn't a decision, so it is neither recorded nor visible to the program. Drills and agents see every tab and everything that is folded.
+Which tab is open, what is unfolded and what somebody types in a `search` stays in their browser. It isn't a decision, so it is neither recorded nor visible to the program. Drills and agents see every tab and everything that is folded. [`frag look`](look.md) prints and draws the page as one person has it, with the tab that is open and what is filled in.
 
-After somebody sends a form, the cursor stays in it if it is still there with something to fill in. Otherwise, and after a button, it goes to the first field of a form that wasn't there before. What they typed since they pressed Enter goes along, if that is the same empty field of a form for the same action. So in a quiz nobody has to wait for the next question. If they added one row and can't see what the page shows about it, a short notice names it and leads there, so a spark that adds something needs no message of its own. If it has one, that stands there instead, and still leads to the row. One that changes a row, moves it to another table or adds several can `say` what happened.
+After somebody sends a form, the cursor stays in it if it is still there with something to fill in. A `details` around the form folds, and the cursor goes to its name, unless what they added stands in that `details`. Otherwise, and after a button, it goes to the first field of a form that wasn't there before. What they typed since they pressed Enter goes along, if that is the same empty field of a form for the same action. So in a quiz nobody has to wait for the next question. If they added one row and can't see what the page shows about it, a short notice names it and leads there, with up to three of its cells if it is in a table, as in “New: 31 July · Netherlands · € 12.50”. So a spark that adds something needs no message of its own. If it has one, that stands there instead, and still leads to the row. One that changes a row, moves it to another table or adds several can `say` what happened.
 
 Use `let`, `var`, `if`, `else if`, `else` and `for … in` in pages, components and actions. Boolean expressions short circuit. `not` binds most tightly, so write `not (a == b)`. Then come `*`, `/` and `%`, addition and subtraction, ordered comparisons, equality, `and` and `or`. Parentheses make a compound condition easy to scan.
 
@@ -175,7 +174,9 @@ Use `--save` and `--from` to continue from another process. The journal records 
 
 ## What a press does
 
-Two quick presses in one place are one press, whatever the page shows there by the second one. Whoever goes on means each of them. Five quick presses on “Add 1” add 5, and four on “Next month” go four months on. That is for a button that stays the same one. If a row went away and the next one took its place, the page does nothing and says so, and the next press counts. The same goes for any press right after something else slid under the mouse. If the page changed while they were on their way to something, or up to a quarter of a second before they set out, they came for what was there then. They get that, wherever it is now, or nothing and a word about it. From about half a second after the change they get what is there, because they can have seen it on their way.
+Each press on a button counts, also a quick one. Two quick taps on “Order steak” order two, and four on “Next month” go four months on. That is for a button that stays the same one. The second of two quick presses does nothing if the first one took the button away and the next row came in its place. Two quick presses are one press on a form, on a button with `confirm` or `tone danger`, and on what only opens something. Write one of those two on a button that must not count twice by accident, such as one that pays or sends. Anything else they can take back with Undo.
+
+Whoever goes on pressing where another button came gets nothing for it and hears why, and the next press counts. The same goes for any press right after something else slid under the mouse. If the page changed while they were on their way to something, or up to a quarter of a second before they set out, they came for what was there then. They get that, wherever it is now, or nothing and a word about it. From about half a second after the change they get what is there, because they can have seen it on their way.
 
 Nobody has read that at once, so presses there do nothing for another third of a second. Whoever ticks off the top of a list one by one gets each row, as soon as it has been there that long. A place that the bar or a message came up over takes two seconds. You write nothing for this, and it doesn’t depend on how long a change takes to save. What somebody presses meanwhile waits for its turn.
 
@@ -209,7 +210,7 @@ An `example` is a typed path followed by expected final metrics. Arguments can u
 
 ## Review the same proposal together
 
-Use `audience agent:` and `audience web:` for role-specific parts of a page. Declare the action as a `draft` to require a second participant's approval. In a shared room a human can change the evidence while the draft is pending. See [the live drill](../tests/fixtures/fire-drill/live.shr) and [the review protocol](sessions.md). Run it with `./frag --app tests/fixtures/fire-drill/live.shr serve --demo`.
+Use `audience agent:` and `audience web:` for role-specific parts of a page. For a part that only one person or a few should see, use [`me()`](syntax.md#who-does-it) in an `if`. Declare the action as a `draft` to require a second participant's approval. In a shared room a human can change the evidence while the draft is pending. See [the live drill](../tests/fixtures/fire-drill/live.shr) and [the review protocol](sessions.md). Run it with `./frag --app tests/fixtures/fire-drill/live.shr serve --demo`.
 
 ## What the experiment still needs
 

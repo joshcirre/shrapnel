@@ -19,7 +19,7 @@ Run `./frag dist` to build `target/dist/frag` with SQLite and all three web runt
 
 | If you want to… | Start here |
 | --- | --- |
-| Learn the language | [Syntax](docs/syntax.md), [workflows and providers](docs/workflows.md), [SQLite workspaces](docs/workspaces.md) |
+| Learn the language | [One page for whoever makes an app](docs/start.md), [syntax](docs/syntax.md), [workflows and providers](docs/workflows.md), [SQLite workspaces](docs/workspaces.md) |
 | Resume an interrupted run | [Recovery and checkpoints](docs/recovery.md), [on-call fixture](examples/on-call/) |
 | Build an interface | [Screens](docs/screens.md), [browser controls](docs/browser.md), [standalone HTML](docs/deploy.md) |
 | Review an agent’s work | [Shared rooms](docs/sessions.md), [agent trials](docs/trials.md), [hosting](docs/hosting.md) |
@@ -28,7 +28,7 @@ Run `./frag dist` to build `target/dist/frag` with SQLite and all three web runt
 
 This repository contains the language, Frag, integrations, [small examples](examples/frag/) and [regression fixtures](tests/fixtures/). The [public site](https://shrapnel-lang.org/) and [showcase programs](https://shrapnel-lang.org/demos/) are maintained in a separate private repository alongside the desktop experiment and Worker deployment. Generated players stay out of Git.
 
-The programs and results in [the syntax guide](docs/syntax.md) and the app in [the page that new projects start with](src/templates/agents.md) are tested. When you change the language, change both. When a message of the compiler doesn't lead to the right spelling, add the advice to [hints.rs](src/language/hints.rs).
+The programs and results in [the syntax guide](docs/syntax.md) and the app in [the page for whoever makes one](docs/start.md) are tested. When you change the language, change both. `frag docs` prints that page, and new projects get it in their `AGENTS.md`. It has to stay below 14,000 letters, so add only what most apps need. `frag docs WORD` finds the rest by its headings and by [the words that people use](src/docs/words.txt). Add yours there, and a question to [the ones that are tested](src/docs/asked.txt). When a message of the compiler doesn't lead to the right spelling, add the advice to [hints.rs](src/language/hints.rs).
 
 ## Verify
 
@@ -52,7 +52,7 @@ npm ci --prefix integrations/junior
 npm ci --prefix integrations/sentry
 npm ci --prefix integrations/mcp
 npm ci --prefix tests/browser
-node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs tests/worker-clock.mjs
+node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs tests/worker-clock.mjs tests/look.mjs
 node examples/recover.mjs
 npm test --prefix integrations/junior
 npm test --prefix integrations/sentry

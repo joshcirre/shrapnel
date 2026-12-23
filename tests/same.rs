@@ -204,7 +204,7 @@ fn a_form_that_can_send_what_a_button_does_is_still_a_mistake() {
     ] {
         assert!(MONTHS.contains(one));
         fs::write(&app, MONTHS.replace(one, other)).unwrap();
-        let (ok, report) = frag(&["check", text(&app)]);
+        let (ok, report) = frag(&["check", text(&app), "--json"]);
         let error = report["error"].as_str().unwrap_or_default();
         assert!(
             !ok && error.contains("Two choices offer the same decision for go_to"),

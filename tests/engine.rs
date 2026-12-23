@@ -86,7 +86,6 @@ fn layered_types_and_capabilities_are_checked_transitively() {
     }"#;
     assert!(compile(app).is_ok());
     for (old, new, reason) in [
-        ("needs { Review }", "", "Must declare rows.read"),
         (
             "{ Review } fails { Problem }",
             "{ Review }",
@@ -594,14 +593,9 @@ fn table_iteration_uses_id_order_and_does_not_visit_its_own_inserts() {
 fn table_reads_require_grants_and_aggregates_check_their_columns() {
     for (before, after, expected) in [
         (
-            "items.read, Audit.send",
-            "Audit.send",
-            "Must declare items.read",
-        ),
-        (
             "items.write, Audit.send",
             "Audit.send",
-            "Must declare items.read",
+            "Must declare items.write",
         ),
         ("items.sum(price)", "items.sum(sold)", "Expected an Int"),
         (
@@ -827,16 +821,23 @@ page "Loans":
             "total = loans.where(back: false)",
             "for found in loans where",
         ),
-        ("total = loans.get(id).cents", "let found = loans.get(id)"),
-        ("let item = loans.get(id).item", "then write `found.name`"),
+        ("total = loans.get(id).cnts", "Did you mean `cents`?"),
+        ("let all = [loans.get(id)]", "as in `loans.get(id).id`"),
         ("let late = today() < \"2026-07-31\"", "without quotes"),
         ("let opens = 2pm", "written as 14:05"),
         ("fail \"Too many.\"", "require false else"),
         ("loans.delete(loan)", "as in `loan.id`"),
         ("loan.cents = 3", "`table.update(id, column: value)`"),
         ("total = loan.item.length", "`len(name)`"),
-        ("total = loan.price", "loan has no column price"),
+        (
+            "total = loan.price",
+            "loan has no column price. It has back, ",
+        ),
         ("total = loan.cent", "Did you mean `cents`?"),
+        (
+            "let late = flase",
+            "Unknown value flase. Did you mean `false`?",
+        ),
         ("total = laon.cents", "Did you mean `loan`?"),
         ("total = loans.sum(cent)", "Did you mean `cents`?"),
         (
@@ -872,7 +873,6 @@ page "Loans":
             "total = today() - (loan.due or today())",
             "`loan.due ?? today()`",
         ),
-        ("total = loan.cents ?? 0", "leave out `??`"),
         (
             "total = day(loan.due.unwrap_or(today()))",
             "`due ?? today()`",
@@ -939,7 +939,7 @@ page "Loans":
         ("for day in range(7):", "`for i in 0 to 6:`"),
         ("for day in 7:", "`for day in 0 to 6`"),
         ("for day in 6 downto 0:", "`let back = 6 - i`"),
-        ("for day in 0 to 6 by 2:", "`let even = i * 2`"),
+        ("for day in 0 to 6 by 2:", "as in `i * 2`"),
         ("for day in 0 to loan.due:", "`loan.due ?? today()`"),
         ("for one in loans where back == false:", "Name its row too"),
         ("for one in loans limit 5 by due:", "Place `limit` last"),
@@ -1215,7 +1215,7 @@ fn a_habit_from_another_language_gets_the_advice_for_its_place() {
         (
             app("fn one() -> Int:\n    needs books.change\n    return 1"),
             "Line 5, column 11: Near `books`",
-            "Write `books.read`, or `books.write` to change rows",
+            "Write `books.write` to change rows. What only reads them needs nothing here.",
         ),
     ] {
         let error = format!("{:#}", compile(&source).unwrap_err());
@@ -1480,13 +1480,4 @@ page "Hours":
         let gone = format!("{:#}", compile(&gone).unwrap_err());
         assert!(gone.contains(message), "{gone}");
     }
-    let unread = app(body, page).replace(
-        "    return minutes / 60",
-        "    for e in entries:\n        return e.minutes\n    return minutes / 60",
-    );
-    let unread = format!("{:#}", compile(&unread).unwrap_err());
-    assert!(
-        unread.contains("Must declare entries.read") && unread.contains("`entries`"),
-        "{unread}"
-    );
 }

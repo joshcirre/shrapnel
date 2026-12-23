@@ -41,7 +41,7 @@ test('the example printed in the screen guide builds and replays outside Fire Dr
   const build = (...args) => JSON.parse(execFileSync('target/debug/frag',['--app',app,...args]));
   writeFileSync(app,fenced('shrapnel'));
   writeFileSync(resolve(dir,'counter.seed.json'),fenced('json'));
-  assert.deepEqual(build('check').verified_examples,['Two clicks']);
+  assert.deepEqual(build('check','--json').verified_examples,['Two clicks']);
   const final = build('play','--brief','1','1');
   assert.deepEqual(final.metrics,{Count:2});
   assert.deepEqual(final.origins,{Count:1});

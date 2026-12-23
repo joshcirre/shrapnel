@@ -345,6 +345,10 @@ pub struct State {
     tables: BTreeMap<String, Table>,
     #[serde(skip)]
     pub clock: Option<Clock>,
+    /// Who acts or looks, for a program that asks. A decision has the name of
+    /// its actor already, so nobody stores it with the rows.
+    #[serde(skip)]
+    pub me: Option<Arc<str>>,
     /// Somebody looks at it or decides on it now, and that may take only so
     /// much memory. What was saved has to come out the same again.
     #[serde(skip)]
@@ -366,8 +370,17 @@ impl State {
         Self {
             tables: self.tables.clone(),
             clock,
+            me: self.me.clone(),
             limited: self.limited,
             added: self.added.clone(),
+        }
+    }
+
+    /// The same rows for somebody else.
+    pub fn by(&self, me: Option<Arc<str>>) -> Self {
+        Self {
+            me,
+            ..self.at(self.clock.clone())
         }
     }
 
@@ -427,6 +440,7 @@ impl State {
     #[cfg(feature = "sessions")]
     pub(crate) fn again(&self, since: &Self) -> Self {
         let mut rows = self.at(since.clock.clone());
+        rows.me.clone_from(&since.me);
         rows.limited = since.limited;
         for (name, table) in &mut rows.tables {
             if let Some(later) = since.tables.get(name) {

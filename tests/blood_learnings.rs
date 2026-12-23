@@ -437,3 +437,114 @@ page "Refunds":
     let never = hunt["never_reached"].as_array().unwrap();
     assert!(!never.is_empty(), "{hunt}");
 }
+
+const DESK: &str = r#"app Desk
+
+table tickets { id: Int, title: Text, owner: Text, day: Date }
+struct Pick { name: Text }
+
+signal Model.suggest(title: Text) -> Pick
+signal Review.approve(name: Text) -> Bool
+
+wire Model.suggest = model "Pick a teammate."
+wire Review.approve = approval
+
+fn open(name: Text) -> Int:
+    return tickets.count(owner: name)
+
+pub(cli) fuse assign(title: Text):
+    needs tickets.write, Model.suggest, Review.approve
+    pick <- Model.suggest(title)
+    ok <- Review.approve(pick.name)
+    if ok:
+        tickets.insert(title: title, owner: pick.name, day: today())
+
+always "Nobody has more than three":
+    for ticket in tickets:
+        expect open(ticket.owner) <= 3
+
+always "Nothing is older than a week":
+    tickets.count(day < today() - 7) == 0
+
+drill "Three is enough":
+    for n in 1 to 3:
+        start assign("Job {n}")
+        reply Pick { name: "Maya" }
+        approve
+        expect done
+    expect open("Maya") == 3
+    today 2026-01-05
+    start assign("Another")
+    reply Pick { name: "Ben" }
+    reject
+    expect denied
+    expect open("Ben") == 0
+"#;
+
+/// Whether `frag check` is content with it, and what it says.
+fn checked(source: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("desk.shr"), source).unwrap();
+    let out = frag(dir.path(), &["check", "desk.shr"]);
+    let said = [out.stdout, out.stderr].concat();
+    (out.status.success(), String::from_utf8(said).unwrap())
+}
+
+#[test]
+fn an_app_with_only_a_fuse_has_drills_with_loops_days_and_functions() {
+    let (fine, said) = checked(DESK);
+    assert!(fine && said.contains("1 drill passed"), "{said}");
+    for (old, new, reason) in [
+        (
+            "1 to 3:",
+            "1 to 4:",
+            "with n = 4: Invariant \"Nobody has more than three\" broken",
+        ),
+        (
+            "today 2026-01-05\n    start",
+            "today 2026-01-12\n    call open(\"Ben\")\n    start",
+            "",
+        ),
+        ("== 3\n", "== 2\n", "3"),
+        ("    expect denied\n", "    expect done\n", ""),
+    ] {
+        assert!(DESK.contains(old), "{old}");
+        let (fine, said) = checked(&DESK.replacen(old, new, 1));
+        assert!(!fine && said.contains(reason), "{new}: {said}");
+    }
+}
+
+#[test]
+fn nobody_can_open_an_app_with_only_a_fuse() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("desk.shr"), DESK).unwrap();
+    let out = frag(dir.path(), &["--app", "desk.shr", "serve", "--demo"]);
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(!out.status.success());
+    assert!(said.contains("Nobody can use this app yet"), "{said}");
+    let out = frag(dir.path(), &["run", "desk.shr", "assign", "Lamp"]);
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(said.contains("assign is a fuse"), "{said}");
+    assert!(said.contains("frag --app desk.shr"), "{said}");
+}
+
+#[test]
+fn an_always_says_what_is_wrong_with_it() {
+    let rule = "tickets.count(day < today() - 7) == 0";
+    for (new, reason) in [
+        ("tickets.count(dya: today()) == 0", "Did you mean `day`?"),
+        ("tickets.count()", "Expected Bool"),
+        (
+            "tickets.count() < 9\n    tickets.count() > 1",
+            "Put `and` between two conditions",
+        ),
+        (
+            "for ticket in tickets:\n        tickets.delete(ticket.id)",
+            "write",
+        ),
+        ("expect random(1, 6) > 0", "random"),
+    ] {
+        let (fine, said) = checked(&DESK.replace(rule, new));
+        assert!(!fine && said.contains(reason), "{new}: {said}");
+    }
+}

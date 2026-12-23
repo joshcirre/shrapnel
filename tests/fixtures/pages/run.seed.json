@@ -1,0 +1,5 @@
+{"runners":[
+  {"id":1,"name":"Ana","team":"Blue","goal":20000,"raised":2500},
+  {"id":2,"name":"Ben","team":"Blue","goal":1500000,"raised":1234500},
+  {"id":3,"name":"Christopher-Alexander Montgomery","team":"The Red Runners of the East","goal":10000,"raised":12000}
+]}

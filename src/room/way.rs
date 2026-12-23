@@ -1,6 +1,9 @@
 //! The way back, and forward again after that. It goes along with every step,
 //! so nobody has to look for it in older ones.
-use super::{decisions::NO_UNDO, *};
+use super::{
+    decisions::{ENDED, NO_UNDO},
+    *,
+};
 use crate::runtime::Observation;
 
 /// How many decisions somebody can take back. It takes a page of history to
@@ -30,6 +33,9 @@ pub(super) struct Way {
     /// What was taken back. The next one to do again is the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     undone: Vec<Arc<Mark>>,
+    /// Whether it begins at a decision that nobody can take back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ended: bool,
 }
 
 impl Observation {
@@ -43,7 +49,21 @@ impl Observation {
 
 impl Way {
     pub fn is_empty(&self) -> bool {
-        self.done.is_empty() && self.undone.is_empty()
+        self.done.is_empty() && self.undone.is_empty() && !self.ended
+    }
+
+    /// After a decision that is `final`.
+    pub fn end(who: &Actor) -> Self {
+        Self {
+            who: Some(who.clone()),
+            ended: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the last thing that somebody did can't be taken back.
+    pub fn ended(&self) -> bool {
+        self.ended && self.done.is_empty() && self.undone.is_empty()
     }
 
     /// After a decision that took effect at once.
@@ -106,12 +126,16 @@ impl Way {
         None
     }
 
-    /// Why that can't be.
-    pub fn closed(&self, actor: &Actor) -> anyhow::Error {
+    /// Why that can't be. Where people see only their own steps, it names
+    /// nobody.
+    pub fn closed(&self, actor: &Actor, private: bool) -> anyhow::Error {
+        if self.ended() {
+            return problem(409, "no_undo", ENDED);
+        }
         if let Some(who) = self
             .who
             .as_ref()
-            .filter(|who| !self.is_empty() && who.id != actor.id)
+            .filter(|who| !self.is_empty() && who.id != actor.id && !private)
         {
             let who = &who.id;
             let why = format!("{who} made the latest change, so only {who} can undo it.");

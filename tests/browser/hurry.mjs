@@ -41,6 +41,13 @@ async function payToo(url, what) {
   const {status} = await send(url,'Demo teammate',{op:'change',id:'other-' + body.at,room:'main',at:body.at,action:{kind:'choose',choice:number}});
   assert.equal(status,200);
 }
+// Somebody else gives it another name.
+async function rename(url, from, to) {
+  const {body} = await send(url,'Demo teammate',{op:'view',room:'main'});
+  const {number} = body.choices.find(({label}) => label === 'Save ' + from);
+  const {status} = await send(url,'Demo teammate',{op:'change',id:'other-' + body.at,room:'main',at:body.at,action:{kind:'choose',choice:number,fields:{what:to}}});
+  assert.equal(status,200);
+}
 // Somebody else presses that.
 async function theirs(url, words) {
   const {body} = await send(url,'Demo teammate',{op:'view',room:'main'});
@@ -117,7 +124,7 @@ const box = (page,id) => page.evaluate(id => document.getElementById(id).getBoun
 // What the cursor is on, and whether what the page says lies over it.
 const cursor = page => page.evaluate(() => {
   const node = document.activeElement, place = document.getElementById('notices');
-  const top = place.textContent ? place.getBoundingClientRect().top : innerHeight;
+  const top = place.textContent.trim() ? place.getBoundingClientRect().top : innerHeight;
   return {name:node.dataset.field ?? node.textContent,covered:node.getBoundingClientRect().bottom > top && !node.closest('#notices') && node.matches('button,a,input,select,textarea,summary')};
 });
 
@@ -389,12 +396,18 @@ for (const [name,engine] of engines) {
     broken = false;
     await page.getByRole('button',{name:'Try again'}).click();
     await line(page,'a chair').waitFor({state:'detached'});
-    // Somebody else goes on twice while they are typing.
+    // Somebody else goes on while they are typing. The page only shows that.
     await entry(page).getByLabel('What').fill('a vase');
     await payToo(url,'a lamp');
+    await line(page,'a lamp').waitFor({state:'detached'});
+    assert.equal(await heard('This page has changed.'),0);
+    // Until it is about what they are typing in.
+    await line(page,'a bench').getByText('Change it').click();
+    await line(page,'a bench').getByLabel('New name').fill('a long bench');
+    await rename(url,'a bench','a sofa');
     await page.locator('#refresh').getByText('This page has changed. Your edits will be kept.').waitFor();
-    const news = page.waitForResponse(async answer => answer.url().endsWith('/api') && (await answer.json()).at === 4);
-    await payToo(url,'a bench');
+    const news = page.waitForResponse(async answer => answer.url().endsWith('/api') && (await answer.json()).at === 5);
+    await payToo(url,'a stool');
     await news;
     await page.waitForTimeout(200);
     assert.equal(await heard('This page has changed.'),1);
@@ -544,7 +557,7 @@ for (const [name,engine] of engines) {
     await toast.getByText('The page changed, so this wasn’t done: “Paid · a box”. Look at it again.').waitFor();
     assert.equal(await line(page,'a crate').count(),1);
     assert.equal(await at(),7);
-    // Somebody else did something in between, and they haven't seen that yet.
+    // Somebody else did something in between, and their button is still the same.
     const reading = page.waitForRequest(request => request.postDataJSON()?.op === 'view');
     await page.route('**/api',async route => {
       if (route.request().postDataJSON().op === 'view' && await at() === 8) await payToo(url,'a stool');
@@ -552,26 +565,38 @@ for (const [name,engine] of engines) {
     });
     await pay('a table','a shelf');
     await reading;
-    await toast.getByText('wasn’t done: “Paid · a shelf”').waitFor();
+    await line(page,'a shelf').waitFor({state:'detached'});
     assert.equal(await line(page,'a stool').count(),0);
-    assert.equal(await line(page,'a shelf').count(),1);
-    assert.equal(await at(),9);
+    assert.equal(await at(),10);
+    // Now it isn't.
+    await page.route('**/api',async route => {
+      if (route.request().postDataJSON().op === 'view' && await at() === 11) await rename(url,'a door','a gate');
+      return route.fallback();
+    });
+    await pay('a rug','a door');
+    await toast.getByText('wasn’t done: “Paid · a door”').waitFor();
+    assert.equal(await line(page,'a gate').count(),1);
+    assert.equal(await at(),12);
     // It was midnight in between, and a button can be about today.
     const midnight = async route => {
       if (route.request().postDataJSON().op !== 'view') return route.fallback();
       const response = await route.fetch();
-      return route.fulfill({response,json:{...await response.json(),now:'2026-12-19T00:00:00'}});
+      const view = await response.json(), another = item => ({...item,offer:item.offer.replace(/^[^.]*/,'2026-12-19')});
+      return route.fulfill({response,json:view.choices ? {...view,choices:view.choices.map(another),now:'2026-12-19T00:00:00'} : view});
     };
     await page.route('**/api',midnight);
-    await pay('a crate','a door');
-    await toast.getByText('wasn’t done: “Paid · a door”').waitFor();
-    assert.equal(await at(),10);
+    await pay('a crate','a gate');
+    await toast.getByText('wasn’t done: “Paid · a gate”').waitFor();
+    assert.equal(await at(),13);
     // It stays until somebody has read it, and goes on.
     await page.waitForTimeout(4000);
-    assert.match(await toast.innerText(),/a door/);
+    assert.match(await toast.innerText(),/a gate/);
     await page.unroute('**/api',midnight);
-    await pay('a door');
-    await line(page,'a door').waitFor({state:'detached'});
+    await rename(url,'a gate','a hatch');
+    await line(page,'a hatch').waitFor();
+    assert.match(await toast.innerText(),/a gate/);
+    await pay('a hatch');
+    await line(page,'a hatch').waitFor({state:'detached'});
     assert.equal(await toast.textContent(),'');
   });
 
@@ -579,21 +604,22 @@ for (const [name,engine] of engines) {
   // is the same.
   for (const slow of [false,true]) for (const touch of [false,true]) {
     const how = (slow ? 'slow' : 'fast') + ' answers, ' + (touch ? 'a finger' : 'a mouse');
-    test(name + ' · two quick presses are one, and whoever goes on means each · ' + how,async t => {
+    test(name + ' · each quick press on a button counts, and two are one where that isn’t so clear · ' + how,async t => {
       const {page,url} = await open(t,engine,{hasTouch:touch},rooms);
       const {press,did} = await counting(page,url,slow,touch);
       for (const [button,times,gap,done] of [
-        ['Next month',2,120,['Month 2']],
-        ['Next month',4,60,['Month 3','Month 4','Month 5','Month 6']],
+        ['Next month',2,120,['Month 2','Month 3']],
+        ['Next month',4,60,['Month 4','Month 5','Month 6','Month 7']],
         ['Add 1',5,120,Array(5).fill('Add 1')],
         // The next room is there by then, and the next press counts again.
         ['Clean',2,200,['Clean Anemone']],
-        ['Copy',2,60,['Copy']],
+        ['Copy',2,60,['Copy','Copy']],
         ['Copy',3,60,['Copy','Copy','Copy']],
-        // A form that says it all by itself is like a button.
+        // On a form, two are a slip. One that says it all by itself is like a button
+        // for whoever goes on.
         ['Order',2,60,['Order']],
         ['Order',4,60,['Order','Order','Order','Order']],
-        ['Undo',2,60,['undone']],
+        ['Undo',2,60,['undone','undone']],
         ['Undo',3,120,['undone','undone','undone']],
         ['Redo',4,60,Array(4).fill('Order')]
       ]) {
@@ -1162,7 +1188,7 @@ for (const [name,engine] of engines) {
   test(name + ' · what they press while the page looks again isn’t done later',async t => {
     const {page,url} = await open(t,engine,{},rooms);
     const {did} = await counting(page,url,false);
-    let quicker = () => theirs(url,'Clean · Heather'), go;
+    let quicker = () => theirs(url,'Clean · Anemone'), go;
     const looks = new Promise(done => { go = done; });
     await page.route('**/api',async route => {
       if (route.request().postDataJSON().op !== 'change') await looks;
@@ -1180,7 +1206,7 @@ for (const [name,engine] of engines) {
     await page.locator('#error').getByText('This page changed in the meantime').waitFor();
     await page.locator('#said').getByText('This wasn’t done: “Clean · Daisy”. Press it again if you still want that.').waitFor();
     await page.getByRole('button',{name:/^Next month/}).click();
-    assert.deepEqual(await did(),['Clean Heather','Month 2']);
+    assert.deepEqual(await did(),['Clean Anemone','Month 2']);
   });
 
   test(name + ' · a click in a field that just slid away goes there, also with a mouse that rests',async t => {
@@ -1506,7 +1532,7 @@ for (const [name,engine] of engines) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(url);
-    await page.getByLabel('Participant key').fill(keys[0].key);
+    await page.getByLabel('Your key').fill(keys[0].key);
     await page.keyboard.press('Enter');
     const approve = page.getByRole('button',{name:'Approve'});
     const drafts = page.locator('.review');
@@ -2034,16 +2060,18 @@ for (const [name,engine] of engines) {
         await back();
         await page.getByRole('button',{name:'Close message'}).first().click();
 
-        // The page says something while it is open.
+        // Somebody else does something else while it is open.
         await question();
-        await payToo(url,jobs.shift());
-        await page.getByRole('button',{name:'Review changes'}).waitFor();
+        const job = jobs.shift(), news = page.waitForResponse(answer => answer.url().endsWith('/api'));
+        await payToo(url,job);
+        await news;
         await page.waitForTimeout(100);
         await free();
+        assert.deepEqual([await line(page,job).count(),await page.locator('#refresh').textContent()],[1,'']);
         await ask.getByRole('button',{name:'Cancel'}).click();
         await back();
-        // Nothing holds it up now, so the page takes that in by itself.
-        await page.getByRole('button',{name:'Review changes'}).waitFor({state:'detached'});
+        // Nothing holds it up now, so the page takes that in.
+        await line(page,job).waitFor({state:'detached'});
       }
     }
     assert.ok(await line(page,'a shelf').isVisible());
@@ -2375,17 +2403,16 @@ for (const [name,engine] of engines) {
     await page.locator('#said').getByText('The page moved just then, so this press did nothing.',{exact:true}).waitFor();
     assert.equal(await item(page,'Drum').count(),0);
     await page.goto(url);
-    // Two clicks of one hand are one, and nothing to talk about.
+    // Two quick clicks go two steps back, and so do two that aren't, also if each
+    // takes long. There is nothing to say about one that has nothing left to undo.
     answers.hold();
     await undo.dblclick();
     answers.go();
-    await page.locator('#said').getByText('Undid: Red').waitFor();
-    assert.deepEqual((await history()).slice(4).map(step => step.kind),['applied','undone']);
-    // Whoever presses it three times goes three steps back, also if each takes
-    // long. There is nothing to say about one that has nothing left to undo.
-    await page.getByRole('button',{name:'Undo Blue',exact:true}).waitFor();
+    await page.locator('#said').getByText('Undid: Blue').waitFor();
+    await page.getByRole('button',{name:'Undo Green',exact:true}).waitFor();
+    assert.deepEqual((await history()).slice(4).map(step => step.kind),['applied','undone','undone']);
     answers.hold();
-    for (let i = 0; i < 3; i++) await undo.click();
+    for (let i = 0; i < 2; i++) await undo.click();
     answers.go();
     await page.locator('#said').getByText('Undid: Red').waitFor();
     await page.getByRole('button',{name:'Undo Red',exact:true}).waitFor();
@@ -2473,17 +2500,23 @@ for (const [name,engine] of engines) {
     const field = line(page,'a door').getByLabel('New name');
     await field.fill('a red door');
     const before = await inSight(page);
+    // Something else doesn't stop them.
     await payToo(url,'a chair');
+    await line(page,'a chair').waitFor({state:'detached'});
+    assert.equal(await field.inputValue(),'a red door');
+    await rename(url,'a door','a gate');
     const look = page.getByRole('button',{name:'Review changes'});
     await look.waitFor();
     const bar = await box(page,'refresh');
     assert.ok(bar.top >= 500 && bar.bottom <= 700,JSON.stringify(bar));
-    assert.deepEqual(await covered(page,before),[]);
+    assert.deepEqual((await covered(page,before)).filter(key => !/chair/.test(key)),[]);
     await field.press('Enter');
     await line(page,'a door').getByText('This page changed in the meantime, so this wasn’t saved.').waitFor();
     await look.click();
     await look.waitFor({state:'detached'});
-    await field.press('Enter');
+    const now = line(page,'a gate').getByLabel('New name');
+    assert.equal(await now.inputValue(),'a red door');
+    await now.press('Enter');
     await line(page,'a red door').waitFor();
   });
 
@@ -2492,7 +2525,7 @@ for (const [name,engine] of engines) {
     await line(page,'a door').getByText('Change it').click();
     const field = line(page,'a door').getByLabel('New name');
     await field.fill('a red door');
-    await payToo(url,'a chair');
+    await rename(url,'a door','a gate');
     const look = page.getByRole('button',{name:'Review changes'});
     await look.waitFor();
     let broken = true;
@@ -2508,11 +2541,11 @@ for (const [name,engine] of engines) {
     assert.equal(await field.inputValue(),'a red door');
     await look.click();
     await look.waitFor({state:'detached'});
-    await field.press('Enter');
+    await line(page,'a gate').getByLabel('New name').press('Enter');
     await line(page,'a red door').waitFor();
   });
 
-  test(name + ' · what waits can be saved after somebody else changed the page',async t => {
+  test(name + ' · what they send and what waits goes through when somebody else did something else',async t => {
     const {page,url} = await open(t,engine);
     let go;
     const sent = new Promise(done => { go = done; });
@@ -2524,19 +2557,39 @@ for (const [name,engine] of engines) {
     await add(page,'a vase');
     await payToo(url,'a chair');
     go();
-    await entry(page).getByText('This page changed in the meantime, so this wasn’t saved.').waitFor();
+    for (const what of ['a rug','a vase']) await line(page,what).waitFor();
+    assert.equal(await line(page,'a chair').count(),0);
+    assert.equal(await page.locator('#waiting').textContent() + await page.locator('#error').textContent(),'');
+  });
+
+  test(name + ' · what waits can be saved after somebody else changed the page',async t => {
+    const {page,url} = await open(t,engine);
+    let go;
+    const sent = new Promise(done => { go = done; });
+    await page.route('**/api',async route => {
+      if (route.request().postDataJSON().op === 'change') await sent;
+      await route.continue();
+    });
+    await line(page,'a door').getByText('Change it').click();
+    await line(page,'a door').getByLabel('New name').fill('a red door');
+    await line(page,'a door').getByLabel('New name').press('Enter');
+    await add(page,'a vase');
+    await rename(url,'a door','a gate');
+    go();
+    await line(page,'a door').getByText('This page changed in the meantime, so this wasn’t saved.').waitFor();
     // As long as they haven't seen what is new, nothing can go.
     const look = page.getByRole('button',{name:'Review changes'}), save = page.getByRole('button',{name:'Save now'});
     await look.waitFor();
     assert.equal(await save.isVisible(),false);
     await look.click();
-    await line(page,'a chair').waitFor({state:'detached'});
+    await line(page,'a gate').waitFor();
     assert.equal(await page.locator('#waiting p').innerText(),'Not saved yet: “Anna · a vase · 12.50”');
     await save.click();
     await line(page,'a vase').waitFor();
-    assert.equal(await entry(page).getByLabel('What').inputValue(),'a rug');
-    await entry(page).getByLabel('What').press('Enter');
-    await line(page,'a rug').waitFor();
+    const name = line(page,'a gate').getByLabel('New name');
+    assert.equal(await name.inputValue(),'a red door');
+    await name.press('Enter');
+    await line(page,'a red door').waitFor();
   });
 
   test(name + ' · long words fit, and a link is only as wide as its words',async t => {
@@ -2592,7 +2645,7 @@ for (const [name,engine] of engines) {
     const page = await browser.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(url);
-    await page.getByLabel('Participant key').fill(keys[0].key);
+    await page.getByLabel('Your key').fill(keys[0].key);
     await page.keyboard.press('Enter');
     const what = entry(page).getByLabel('What');
     await what.fill('a rug');
@@ -2602,21 +2655,21 @@ for (const [name,engine] of engines) {
     assert.equal(await what.inputValue(),'a rug');
     await out.click();
     await page.getByRole('button',{name:'Leave'}).click();
-    await page.getByLabel('Participant key').waitFor();
+    await page.getByLabel('Your key').waitFor();
     assert.doesNotMatch(await page.locator('body').innerHTML(),/a rug/);
     // They press it while something is being saved, and walk away.
     await page.route('**/api',async route => {
       if (route.request().postDataJSON().op === 'change') await new Promise(done => setTimeout(done,400));
       return route.continue();
     });
-    await page.getByLabel('Participant key').fill(keys[0].key);
+    await page.getByLabel('Your key').fill(keys[0].key);
     await page.keyboard.press('Enter');
     await page.getByRole('button',{name:'Paid · a chair'}).click();
     await page.getByRole('button',{name:'Paid · a lamp'}).click();
     await out.click();
-    await page.getByLabel('Participant key').waitFor();
+    await page.getByLabel('Your key').waitFor();
     assert.equal(await page.locator('#error').innerText(),'');
-    await page.getByLabel('Participant key').fill(keys[1].key);
+    await page.getByLabel('Your key').fill(keys[1].key);
     await page.keyboard.press('Enter');
     await page.getByRole('button',{name:'Paid · a bench'}).waitFor();
     assert.equal(await page.getByRole('button',{name:/Paid · a (chair|lamp)/}).count(),0);
@@ -2624,12 +2677,14 @@ for (const [name,engine] of engines) {
     await page.route('**/api',route => route.request().postDataJSON().op === 'change' ? route.abort('failed') : route.continue());
     await add(page,'a vase');
     await page.getByRole('button',{name:'Try again'}).waitFor();
+    // The mouse still rests there from the last time.
+    await page.mouse.move(5,5);
     await out.click();
     await page.getByRole('button',{name:'Keep editing'}).click();
     assert.equal(await what.inputValue(),'a vase');
     await out.click();
     await page.getByRole('button',{name:'Leave'}).click();
-    await page.getByLabel('Participant key').waitFor();
+    await page.getByLabel('Your key').waitFor();
   });
 
   test(name + ' · an amount is found as the page writes it',async t => {

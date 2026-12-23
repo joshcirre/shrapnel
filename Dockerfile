@@ -5,7 +5,7 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY integrations/realtime/session.mjs integrations/realtime/session-cloudflare.mjs integrations/realtime/
 COPY tests tests
-COPY docs/syntax.md docs/syntax.md
+COPY docs docs
 COPY examples/browser examples/browser
 COPY examples/frag examples/frag
 COPY examples/on-call examples/on-call

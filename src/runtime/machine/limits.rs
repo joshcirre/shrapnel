@@ -8,6 +8,12 @@ const KEPT: u64 = 16 << 20;
 /// For all that is read or made on the way. That is about a second.
 const HANDLED: u64 = 1 << 30;
 
+/// The same for a call from a terminal. Nobody else waits for it, and what is
+/// piped in is as long as it is. The most memory it takes is about 1 GB.
+pub(super) const FAR_LARGEST: u64 = 256 << 20;
+const FAR_KEPT: u64 = 64 << 20;
+const FAR_HANDLED: u64 = 32 << 30;
+
 /// A new row takes room without any text in it, and so does an effect.
 pub(super) const ROW: u64 = 100;
 /// The same for a part of the page, for a button or a form, and for one of its
@@ -19,16 +25,18 @@ pub(super) const FIELD: u64 = 64;
 /// What is left of them.
 #[derive(Clone, Debug)]
 pub(super) struct Limits {
+    largest: u64,
     kept: u64,
     handled: u64,
     remembered: u64,
 }
 
 impl Limits {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(far: bool) -> Self {
         Self {
-            kept: KEPT,
-            handled: HANDLED,
+            largest: if far { FAR_LARGEST } else { LARGEST },
+            kept: if far { FAR_KEPT } else { KEPT },
+            handled: if far { FAR_HANDLED } else { HANDLED },
             remembered: 0,
         }
     }
@@ -36,8 +44,16 @@ impl Limits {
     /// Every value passes here once it is there.
     pub(super) fn made(&mut self, value: &Value) -> Result<()> {
         let size = weight(value);
-        ensure!(size <= LARGEST, halt::HEAVY);
+        ensure!(size <= self.largest, halt::HEAVY);
         self.handle(size)
+    }
+
+    /// The same for one that got longer at its end. Only what is new there
+    /// counts, whatever `whole` was before.
+    pub(super) fn grew(&mut self, whole: &mut u64, by: u64) -> Result<()> {
+        *whole += by;
+        ensure!(*whole <= self.largest, halt::HEAVY);
+        self.handle(by)
     }
 
     pub(super) fn handle(&mut self, size: u64) -> Result<()> {

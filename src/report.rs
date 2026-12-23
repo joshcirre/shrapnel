@@ -474,6 +474,20 @@ pub fn place(at: &Value) -> String {
     format!("{}, line {}{file}", text(&at["in"]), at["line"])
 }
 
+/// Where it stopped, and the calls that led there.
+pub fn places(item: &Value) -> Vec<String> {
+    let mut lines = vec![];
+    for (index, at) in item["place"].as_array().into_iter().flatten().enumerate() {
+        let word = if index == 0 { "in" } else { "from" };
+        lines.push(format!("  {word} {}", place(at)));
+        lines.push(format!("    {}", text(&at["code"])));
+        if index == 0 && item["values"].as_object().is_some_and(|v| !v.is_empty()) {
+            lines.push(format!("    with {}", pairs(&item["values"])));
+        }
+    }
+    lines
+}
+
 fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()> {
     let boom = terminal::mark("💥");
     writeln!(
@@ -482,13 +496,8 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
         text(&item["app"]),
         text(&item["error"])
     )?;
-    for (index, at) in item["place"].as_array().into_iter().flatten().enumerate() {
-        let word = if index == 0 { "in" } else { "from" };
-        writeln!(to, "  {word} {}", place(at))?;
-        writeln!(to, "    {}", text(&at["code"]))?;
-        if index == 0 && item["values"].as_object().is_some_and(|v| !v.is_empty()) {
-            writeln!(to, "    with {}", pairs(&item["values"]))?;
-        }
+    for line in places(item) {
+        writeln!(to, "{line}")?;
     }
     if item["when"].is_string() {
         writeln!(to, "  It happened on {}.", text(&item["when"]))?;
@@ -606,6 +615,9 @@ fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()
             change::show(&item["new"])
         )
     };
+    if let Some(gives) = now.get("gives") {
+        writeln!(to, "  It gives {}", change::brief(gives))?;
+    }
     let changes = now["changes"].as_array();
     let changes = changes.map_or(&[][..], Vec::as_slice);
     for line in change::rows(changes, "is new:", change) {

@@ -118,8 +118,11 @@ footer .flat { font-size:13px }
 .recording .solid { justify-content:center }
 .recording .caption:empty { display:none }
 .recording .code { display:block; margin-top:8px; padding:10px; background:var(--subtle); border-radius:8px; overflow-wrap:anywhere; user-select:all; color:var(--ink) }
-/* A packaged app has one person and a window of its own. */
-.personal .topbar, .personal .fork, .personal #reviews:not(:has(.review)) { display:none }
+/* The page of somebody who uses the app, in a window of its own or in a browser. */
+.personal .topbar, .personal .log .num, .personal #reviews:not(:has(.review)) { display:none }
+/* What waits for their answer comes first. */
+.personal #layout > aside { display:contents }
+.personal #reviews { order:-1 }
 .personal #rail:not(:has(.badge)), .personal:not(.past) #history { display:none }
 .personal .caption:empty { display:none }
 .personal #layout { grid-template-columns:minmax(0,1fr) }
@@ -129,13 +132,17 @@ footer .flat { font-size:13px }
    doesn't move with the list that it brings something back to. What the page says
    takes the place of “Saved”, and a long one only makes the bar grow upwards. */
 .personal footer { position:sticky; bottom:var(--keyboard, 0px); z-index:1; flex-wrap:wrap; align-items:end; gap:1px 8px; margin:auto -8px 0; padding:5px 8px; background:var(--canvas) }
-.personal #layout { margin-bottom:22px }
+.personal #layout { margin-bottom:46px }
 .personal footer > :is(#storage,#notices) { flex:1; min-width:0; min-height:30px }
 .personal footer > #notices { position:static; max-width:none; margin:0; box-shadow:none }
 .personal footer > #notices > * { padding:0 5px 0 10px }
 .personal #notices:has(p) + #storage { display:none }
 .personal footer .flat { min-height:30px; padding-block:0 }
 .personal .footer-tools { margin:0 -8px 0 auto }
+#who { display:flex; align-items:center; gap:2px; min-width:0 }
+#who:empty { display:none }
+#who .user { font-size:13px; padding-left:8px; color:var(--muted) }
+#who .flat { flex:none }
 /* “Saved” is not true yet, where that takes longer than usual. */
 .personal.saving #storage { visibility:hidden; transition:visibility 0s 1s }
 /* Each has its own half, however long the names are. */
@@ -210,7 +217,7 @@ footer .flat { font-size:13px }
   .personal footer :is(.flat,#storage) { min-height:44px }
 }
 @media print {
-  #held, #layout > aside { display:none }
+  #held, #layout > aside, .personal #layout > aside { display:none }
   #layout, .personal :is(main,#workspace) { display:block }
   .personal main { min-height:0 }
   #screen .caption { margin-top:4px }

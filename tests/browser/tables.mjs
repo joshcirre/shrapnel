@@ -145,11 +145,12 @@ for (const [name,engine] of engines) {
     const {page,url} = await open(t,engine);
     const line = row(page,'Design');
     const table = await box(page.locator('#screen .table').first());
-    // The page can move up, so that they see the form.
-    const place = async () => {
-      const {left,top} = await box(line.locator('.compact'));
-      return [left,top + await page.evaluate(() => window.scrollY)].map(Math.round);
-    };
+    // The page can move up, so that they see the form. It can still be on its way,
+    // so both numbers are from one moment.
+    const place = () => line.locator('.compact').evaluate(node => {
+      const {left,top} = node.getBoundingClientRect();
+      return [left,top + window.scrollY].map(Math.round);
+    });
     const before = await place();
     await line.getByText('Change').click();
     const form = line.getByRole('form',{name:'Save'});
@@ -165,7 +166,6 @@ for (const [name,engine] of engines) {
     const other = view.choices.find(choice => choice.label === 'Remove' && choice.detail === 'Printing');
     const reply = await send(url,'Demo teammate',{op:'change',id:'other',room:'main',at:view.at,offer:other.offer,action:{kind:'choose',choice:other.number}});
     assert.equal(reply.status,200,JSON.stringify(reply.body));
-    await page.locator('#refresh button').click();
     await page.waitForFunction(() => ![...document.querySelectorAll('#screen td')].some(cell => cell.textContent === 'Printing'));
     assert.equal(await form.getByLabel('What').inputValue(),'Design and');
     await form.getByLabel('What').fill('Design and more');
@@ -220,7 +220,8 @@ for (const [name,engine] of engines) {
     await page.keyboard.press('Enter');
     const notice = page.locator('#said');
     await notice.filter({hasText:'New: Website'}).waitFor();
-    assert.equal((await notice.innerText()).split('\n')[0],'New: Website');
+    // The name alone could be one that was there before.
+    assert.equal((await notice.innerText()).split('\n')[0].replaceAll('\u00a0',' '),'New: Website · 1 · € 12.50');
     await notice.getByRole('button',{name:'Show'}).click();
     const line = row(page,'Website');
     assert.ok(await line.evaluate(node => { const {top,bottom} = node.getBoundingClientRect(); return node === document.activeElement && top >= 0 && bottom <= innerHeight; }));

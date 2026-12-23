@@ -18,10 +18,30 @@ pub struct Options {
     /// Path to the sessions build of the Rust interpreter
     #[arg(long)]
     wasm: Option<PathBuf>,
+    /// The time zone of today() and now() for everybody, such as
+    /// Europe/Amsterdam. Without it, each person gets the time of their device
+    #[arg(long)]
+    zone: Option<String>,
+    /// Show rooms, forks, step numbers and Verify replay to everybody
+    #[arg(long)]
+    rooms: bool,
 }
 
 pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Result<Value> {
-    let Options { name, wasm, out } = options;
+    let Options {
+        name,
+        wasm,
+        out,
+        zone,
+        rooms,
+    } = options;
+    if let Some(zone) = &zone {
+        ensure!(
+            zone.contains('/'),
+            "Write a zone by its place, such as --zone Europe/Amsterdam."
+        );
+        live::known_zone(zone)?;
+    }
     ensure!(
         (1..=63).contains(&name.len())
             && !name.starts_with('-')
@@ -52,7 +72,11 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     let data =
         json!({"image":image,"origin":origin,"fingerprint":app.fingerprint,"records":records});
     let most = app.max_request();
-    let web = json!({"html":live::HTML,"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
+    let mut shown = json!({"demo":false});
+    if rooms {
+        shown["rooms"] = json!(true);
+    }
+    let web = json!({"config":shown,"zone":zone,"html":live::HTML,"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
         "policy":live::POLICY,"maxRequest":most,"tooLong":too_long(most).body});
     let config = json!({
         "name":name, "main":"worker.mjs", "compatibility_date":"2026-12-01",

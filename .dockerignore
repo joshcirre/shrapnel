@@ -10,7 +10,7 @@
 !examples/tab/
 !examples/junior-check/
 !tests/
-!docs/syntax.md
+!docs/
 !Cargo.toml
 !Cargo.lock
 !build.rs

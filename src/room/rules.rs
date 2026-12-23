@@ -126,11 +126,10 @@ fn flatten<'a>(
     Ok(())
 }
 
-impl App {
+impl Program {
     fn bodies(&self) -> Result<BTreeMap<(&'static str, String), Body<'_>>> {
-        let program = &self.program;
         let mut found = BTreeMap::new();
-        for item in outline(&program.source)? {
+        for item in outline(&self.source)? {
             let Declaration {
                 kind,
                 name,
@@ -139,13 +138,13 @@ impl App {
                 ..
             } = item;
             let (class, layout, body) = match kind {
-                "fn" => ("fn", "fn", &program.functions[&name].body),
-                "component" => ("component", "component", &program.components[&name].body),
-                "workflow" => ("action", "fuse", &program.actions[&name].body),
-                "proposal" => ("action", "draft", &program.actions[&name].body),
-                "action" => ("action", "spark", &program.actions[&name].body),
+                "fn" => ("fn", "fn", &self.functions[&name].body),
+                "component" => ("component", "component", &self.components[&name].body),
+                "workflow" => ("action", "fuse", &self.actions[&name].body),
+                "proposal" => ("action", "draft", &self.actions[&name].body),
+                "action" => ("action", "spark", &self.actions[&name].body),
                 "screen" => {
-                    let Some(screen) = &program.screen else {
+                    let Some(screen) = &self.screen else {
                         continue;
                     };
                     ("screen", "page", &screen.body)
@@ -156,7 +155,7 @@ impl App {
             let written = steps.len();
             flatten(body, "", 0, &mut steps.into_iter(), &mut rules)?;
             debug_assert_eq!(rules.len(), written, "{kind} {name} has a line too many");
-            let word = if program.uses_layout { layout } else { kind };
+            let word = if self.uses_layout { layout } else { kind };
             // There is one page. A new title is not a new page.
             let key = if class == "screen" {
                 String::new()
@@ -168,23 +167,6 @@ impl App {
             found.insert((class, key), Body { title, line, rules });
         }
         Ok(found)
-    }
-
-    /// Where something stopped: the statement, then one line for each call
-    /// that led there.
-    pub(super) fn place(&self, halt: &Halt) -> Result<Vec<Value>> {
-        let mut found = self.cited(&halt.steps)?;
-        found.dedup_by(|next, last| next["in"] == last["in"]);
-        Ok(found)
-    }
-
-    /// The code of every statement it was in. Line numbers move when somebody
-    /// edits the program, so this leaves them out.
-    pub(super) fn trail(&self, halt: &Halt) -> Result<Vec<(Value, Value)>> {
-        let each = self.cited(&halt.steps)?.into_iter();
-        Ok(each
-            .map(|mut at| (at["in"].take(), at["code"].take()))
-            .collect())
     }
 
     pub(super) fn cited(&self, steps: &[usize]) -> Result<Vec<Value>> {
@@ -208,8 +190,7 @@ impl App {
     }
 
     fn line(&self, line: usize) -> String {
-        self.program
-            .source
+        self.source
             .lines()
             .nth(line.saturating_sub(1))
             .unwrap_or_default()
@@ -221,14 +202,31 @@ impl App {
     /// files, so say which one it is in.
     fn cite(&self, title: &str, line: usize) -> Value {
         let mut item = json!({"in":title,"line":line,"code":self.line(line)});
-        let place = line
-            .checked_sub(1)
-            .and_then(|at| self.program.lines.get(at));
+        let place = line.checked_sub(1).and_then(|at| self.lines.get(at));
         if let Some((file, original)) = place {
             item["file"] = json!(file);
             item["line"] = json!(original);
         }
         item
+    }
+}
+
+impl App {
+    /// Where something stopped: the statement, then one line for each call
+    /// that led there.
+    pub(super) fn place(&self, halt: &Halt) -> Result<Vec<Value>> {
+        let mut found = self.program.cited(&halt.steps)?;
+        found.dedup_by(|next, last| next["in"] == last["in"]);
+        Ok(found)
+    }
+
+    /// The code of every statement it was in. Line numbers move when somebody
+    /// edits the program, so this leaves them out.
+    pub(super) fn trail(&self, halt: &Halt) -> Result<Vec<(Value, Value)>> {
+        let each = self.program.cited(&halt.steps)?.into_iter();
+        Ok(each
+            .map(|mut at| (at["in"].take(), at["code"].take()))
+            .collect())
     }
 
     fn tally(&self, step: &Step) -> Tally {
@@ -338,13 +336,47 @@ pub(super) fn calls(code: &Value, found: &mut Names) {
 
 /// Every statement of a program, with any nested ones inside it.
 pub(super) fn every_statement(app: &App) -> Result<Vec<Value>> {
-    let bodies = app.bodies()?;
+    let bodies = app.program.bodies()?;
     let rules = bodies.values().flat_map(|body| &body.rules);
     Ok(rules.map(|rule| json!(rule.step)).collect())
 }
 
+/// Add whatever uses one of these, also by way of another function.
+fn callers(bodies: &[&BTreeMap<(&'static str, String), Body<'_>>], reached: &mut Names) {
+    loop {
+        let known = reached.len();
+        for (key, body) in bodies.iter().copied().flatten() {
+            let mut used = Names::new();
+            for rule in &body.rules {
+                calls(&json!(rule.step), &mut used);
+            }
+            if !used.is_disjoint(reached) {
+                reached.insert(key.1.clone());
+            }
+        }
+        if reached.len() == known {
+            return;
+        }
+    }
+}
+
+/// Actions and functions that do something else for somebody else.
+pub(super) fn personal(app: &App) -> Result<Names> {
+    let bodies = app.program.bodies()?;
+    let asks = |rule: &Rule<'_>| json!(rule.step).to_string().contains(ASKS);
+    let asking = bodies
+        .iter()
+        .filter(|(_, body)| body.rules.iter().any(asks));
+    let mut found = asking.map(|(key, _)| key.1.clone()).collect();
+    callers(&[&bodies], &mut found);
+    Ok(found)
+}
+
+/// `me()` in the code that `every_statement` gives.
+const ASKS: &str = r#"{"Call":["me",[]]}"#;
+
 pub(super) fn changes(from: &App, to: &App) -> Result<Changes> {
-    let (old, new) = (from.bodies()?, to.bodies()?);
+    let (old, new) = (from.program.bodies()?, to.program.bodies()?);
     let mut code = vec![];
     let mut reached = Names::new();
     for key in old
@@ -375,21 +407,7 @@ pub(super) fn changes(from: &App, to: &App) -> Result<Changes> {
         );
     }
     // A caller of a changed function can change without a new line of its own.
-    loop {
-        let known = reached.len();
-        for (key, body) in old.iter().chain(&new) {
-            let mut used = Names::new();
-            for rule in &body.rules {
-                calls(&json!(rule.step), &mut used);
-            }
-            if !used.is_disjoint(&reached) {
-                reached.insert(key.1.clone());
-            }
-        }
-        if reached.len() == known {
-            break;
-        }
-    }
+    callers(&[&old, &new], &mut reached);
     Ok(Changes {
         code,
         actions: reached,
@@ -400,7 +418,7 @@ pub(super) fn changes(from: &App, to: &App) -> Result<Changes> {
 /// match, so that one set of recorded arguments can be put to both. The rows
 /// are those of the new program, so the old one has to find its columns there.
 pub(super) fn changed_functions(from: &App, to: &App) -> Result<Names> {
-    let (old, new) = (from.bodies()?, to.bodies()?);
+    let (old, new) = (from.program.bodies()?, to.program.bodies()?);
     let reads = |need: &String| {
         let table = need.split('.').next().unwrap_or_default();
         let now = to.program.tables.get(table);
@@ -436,7 +454,7 @@ fn alike(a: &State, b: &State) -> bool {
 
 /// Changed code the replay never reached, or only ever saw go one way.
 pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
-    let (old, new) = (from.bodies()?, to.bodies()?);
+    let (old, new) = (from.program.bodies()?, to.program.bodies()?);
     let mut gaps = vec![];
     for (key, body) in &new {
         let before = old.get(key).map_or(&[][..], |body| &body.rules);
@@ -450,7 +468,7 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
             let differ = calls.iter().any(|call| {
                 let ask = |app: &App| {
                     app.program
-                        .answer(&key.1, &call.args, &call.state, &app.grants)
+                        .answer(&key.1, &call.args, &call.state, (&app.grants, "web"), None)
                         .map_err(|error| format!("{error:#}"))
                 };
                 match (ask(from), ask(to)) {
@@ -464,7 +482,7 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
                 let line = fresh
                     .first()
                     .map_or(body.line, |index| body.rules[*index].line);
-                let mut gap = to.cite(&body.title, line);
+                let mut gap = to.program.cite(&body.title, line);
                 gap["seen"] = json!(match to.program.functions[&key.1].writes {
                     true => "did the same as before every time",
                     false => "same answer as before every time",
@@ -476,7 +494,7 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
         }
         let Some(first) = fresh.first() else { continue };
         if body.rules.iter().all(|rule| to.tally(rule.step).runs == 0) {
-            let mut gap = to.cite(&body.title, body.rules[*first].line);
+            let mut gap = to.program.cite(&body.title, body.rules[*first].line);
             gap["seen"] = json!("never ran");
             gap["changes"] = json!(fresh.len());
             gaps.push(gap);
@@ -499,7 +517,7 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
                 continue;
             }
             let mut report = |seen: String| {
-                let mut gap = to.cite(&body.title, rule.line);
+                let mut gap = to.program.cite(&body.title, rule.line);
                 gap["seen"] = json!(seen);
                 gaps.push(gap);
             };
@@ -538,14 +556,14 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
 
 /// Rules and branches in a single program that `hunt` never reached or only saw go one way.
 pub(super) fn untested_alone(app: &App) -> Result<Vec<Value>> {
-    let bodies = app.bodies()?;
+    let bodies = app.program.bodies()?;
     let mut gaps = vec![];
     for body in bodies.values() {
         for rule in &body.rules {
             if matches!(rule.step, Step::Require(..) | Step::Fail(_)) {
                 let tally = app.tally(rule.step);
                 if let Some(seen) = one_way(rule.step, tally) {
-                    let mut gap = app.cite(&body.title, rule.line);
+                    let mut gap = app.program.cite(&body.title, rule.line);
                     gap["seen"] = json!(seen);
                     gaps.push(gap);
                 }
@@ -557,7 +575,7 @@ pub(super) fn untested_alone(app: &App) -> Result<Vec<Value>> {
 
 /// Guards the new program no longer has, and how often each one refused.
 pub(super) fn removed(from: &App, to: &App) -> Result<Vec<Value>> {
-    let (old, new) = (from.bodies()?, to.bodies()?);
+    let (old, new) = (from.program.bodies()?, to.program.bodies()?);
     let mut gone = vec![];
     for (key, body) in &old {
         let after = new.get(key).map_or(&[][..], |body| &body.rules);
@@ -569,7 +587,7 @@ pub(super) fn removed(from: &App, to: &App) -> Result<Vec<Value>> {
                     Step::Fail(_) => tally.runs,
                     _ => tally.no,
                 };
-                let mut item = from.cite(&body.title, rule.line);
+                let mut item = from.program.cite(&body.title, rule.line);
                 item["refused"] = json!(refused);
                 gone.push(item);
             }
@@ -594,6 +612,16 @@ pub(super) fn authority(from: &App, to: &App) -> Vec<Value> {
         };
         note(name, "review", json!(old.proposal), json!(new.proposal));
         note(name, "open_to", json!(old.channels), json!(new.channels));
+    }
+    // A function reads rows for whoever may ask it.
+    let (old, new) = (&from.program.questions, &to.program.questions);
+    for name in old
+        .keys()
+        .chain(new.keys().filter(|name| !old.contains_key(*name)))
+    {
+        let open =
+            |all: &BTreeMap<String, Names>| json!(all.get(name).cloned().unwrap_or_default());
+        note(name, "open_to", open(old), open(new));
     }
     for name in from.program.effects.keys() {
         if to.program.effects.contains_key(name) {

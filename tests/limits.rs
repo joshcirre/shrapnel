@@ -242,12 +242,12 @@ fn a_session_from_before_the_limits_still_does_everything() {
 fn a_test_of_the_program_says_so_too() {
     let dir = tempfile::tempdir().unwrap();
     let app = write(dir.path(), "notes", NOTES);
-    fails(&["--app", text(&app), "check"], TOO_MUCH);
+    fails(&["--app", text(&app), "check", "--json"], TOO_MUCH);
     let (passed, report) = frag(&["test", text(&app), "--json"]);
     assert!(!passed && report.to_string().contains(TOO_MUCH), "{report}");
     let page = page("for i in many(17):\n    text big()");
     let app = write(dir.path(), "page", &page);
-    fails(&["--app", text(&app), "check"], TOO_MUCH);
+    fails(&["--app", text(&app), "check", "--json"], TOO_MUCH);
 }
 
 /// Whoever writes a program that takes too much hears that from any command,

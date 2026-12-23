@@ -9,15 +9,52 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The program in this folder: `app.shr`, or the only one that is there.
 pub fn local_app() -> Option<PathBuf> {
     let file = PathBuf::from("app.shr");
-    file.is_file().then_some(file)
+    if file.is_file() {
+        return Some(file);
+    }
+    <[_; 1]>::try_from(programs()).ok().map(|[file]| file)
+}
+
+/// The programs in this folder itself. A file that only holds functions for
+/// the others isn't one.
+fn programs() -> Vec<PathBuf> {
+    let files = fs::read_dir(".").into_iter().flatten().flatten();
+    let files = files.map(|file| PathBuf::from(file.file_name()));
+    let program = |file: &PathBuf| {
+        file.extension().is_some_and(|ext| ext == "shr")
+            && file.is_file()
+            && !is_module(file).unwrap_or(false)
+    };
+    let mut files: Vec<_> = files.filter(program).collect();
+    files.sort();
+    files
+}
+
+/// What to say where no command can tell which program it is about.
+pub fn missing() -> String {
+    let files: Vec<_> = programs()
+        .iter()
+        .map(|file| file.display().to_string())
+        .collect();
+    let [first, .., last] = files.as_slice() else {
+        return NO_PROJECT.into();
+    };
+    let others = files[..files.len() - 1].join(", ");
+    format!(
+        "There are several programs here: {others} and {last}. Say which one, as in `frag check {first}`, or with `--app {first}`."
+    )
 }
 
 pub fn roots(mut paths: Vec<PathBuf>, app: Option<PathBuf>) -> Result<BTreeSet<PathBuf>> {
     paths.extend(app);
     if paths.is_empty() {
-        let path = local_app().unwrap_or_else(|| "apps".into());
+        paths = local_app().map_or_else(programs, |file| vec![file]);
+    }
+    if paths.is_empty() {
+        let path = PathBuf::from("apps");
         ensure!(path.try_exists()?, "{NO_PROJECT}");
         paths.push(path);
     }
@@ -84,7 +121,7 @@ fn write(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
-pub const NO_PROJECT: &str = "No app.shr here. Run frag new inbox, enter the new directory, or use --app PATH. Try frag boom for a saved investigation.";
+pub const NO_PROJECT: &str = "No app.shr here. Write one, `frag docs` says how. Or run frag new inbox, enter the new directory, or use --app PATH. Try frag boom for a saved investigation.";
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Template {
@@ -142,14 +179,16 @@ pub fn new(dir: &Path, template: Template) -> Result<Value> {
     fs::create_dir(dir).with_context(|| format!("Creating {}", dir.display()))?;
     write(
         &dir.join(".gitignore"),
-        "/.shrapnel/\n/target/\n/.wrangler/\n*.sqlite*\n*.shrun\n.env\n.env.*\n.dev.vars\n.dev.vars.*\n",
+        "/.shrapnel/\n/target/\n/.wrangler/\n*.sqlite*\n*.shrun\nmembers*.json\n*.links.txt\n.env\n.env.*\n.dev.vars\n.dev.vars.*\n",
     )?;
     write(
         &dir.join(".shrapnel-version"),
         &format!("{}\n", crate::distribution::VERSION),
     )?;
     write(&dir.join("README.md"), guide)?;
-    write(&dir.join("AGENTS.md"), include_str!("templates/agents.md"))?;
+    // What is so for a project, and then the page for every app.
+    let agents = include_str!("templates/agents.md").to_owned() + crate::docs::start();
+    write(&dir.join("AGENTS.md"), &agents)?;
     if matches!(template, Template::Agent) {
         write(&dir.join("app.test.json"), &crate::demo::test_recording()?)?;
     }

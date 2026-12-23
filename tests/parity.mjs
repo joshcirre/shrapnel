@@ -40,7 +40,12 @@ export function transcript(keys) {
         assert.equal((await fetch(other+path)).status,404);
       }
       await same('Demo lead',view,401);
-      await same(human,view,403,{origin:'https://other.invalid'});
+      // A server on somebody's own computer also says which option lets it in.
+      for (const url of [local,other]) {
+        const refused = await send(url,human,view,{origin:'https://other.invalid'});
+        assert.equal(refused.status,403);
+        assert.match(refused.body,/^Invalid origin/);
+      }
       await same(human,view,415,{'content-type':'text/plain'});
       await same(agent,'x'.repeat(60 * 1024 + 1),413);
       await same(human,{op:'verify',role:'agent'},400);

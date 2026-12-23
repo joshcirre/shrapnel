@@ -1,0 +1,633 @@
+// What people call something, for `frag docs WORD`. Each entry has the words
+// on its first line, then what to say before anything else, and then where it
+// is: the page and a heading, and in brackets the words of the lines that
+// matter if the rest of that part doesn't. An error message goes here too, by
+// words that are always in it. What isn't in Shrapnel begins with "There is no",
+// "Nothing", "A program can't" or "An app can't". The tests check each place.
+
+// What it doesn't have
+
+reminder, notification, push notification, alarm, schedule, scheduler, cron, cronjob, timer, background, background job, worker job, every day, every morning, open by itself, setTimeout, setInterval, sleep, delay, interval, autostart, countdown
+There are no reminders or timers. Nothing runs while the app is closed, and nothing starts by itself at a time. Show what is due when somebody opens it, as in `metric "Late" jobs.count(due < today()) tone danger if late > 0`. A page that uses `now()` is made again every minute.
+> desktop: Dates and the clock
+
+me, who, whoami, actor, user, users, current user, currentUser, current_user, username, logged in, signed in, role, roles, permission, permissions, admin, access control, authorization, who is acting, unknown value me, whose, manager, boss, only for some, per person, per user
+`me()` is the name of whoever acts or looks, from the key that signed them in. Don't ask for it in a field. Put `if people.count(name: me(), boss: true) > 0:` around what is only for some, and a `require` in the action. In a packaged app and in a terminal it is `"You"`.
+> syntax: Who does it
+> hosting: Keys and links
+
+drill me, act as, acts as, as another person, as somebody else
+`me "Maya"` in a drill says who does and sees what comes after it, and `me Maya` does it in `frag look`. `--me Maya` begins as her, there and in `frag run`. Before it, `human` is one person and `agent` an agent.
+> syntax: Drills (me)
+> syntax: Who does it
+> look: Steps
+
+login, log in, sign in, signin, signup, auth, authentication, oauth, sso, logout, session cookie, cookie, password
+There is no login to program. A packaged app belongs to one person and asks nothing. `frag serve` lets in whoever has a key from the file that `frag keys` makes, or the link with it, and `me()` says whose it was.
+> hosting: How people sign in
+> hosting: Keys and links
+> syntax: Who does it
+
+chart, charts, graph, plot, pie, histogram, diagram, sparkline, line chart, bar chart, trend
+There are no charts. Put the amounts below each other with a `bar` for each, as in `bar format(month, "MMMM") from 0 to spent of most decimals 2`, or in a `table`.
+> syntax: Pages (bar)
+> syntax: A table with columns
+
+calendar, month grid, agenda, date picker, datepicker, week view, planner
+There is no calendar on a page. A `field` for a `Date` has the one of the browser to pick a day. For the rest, use a tab for each month or week, or a `table` with a row for each day.
+> syntax: A tab for each month
+> syntax: Loops
+
+image, images, picture, pictures, photo, photos, img, logo, avatar, video, audio, sound, music, camera, canvas, svg, geolocation, gps, barcode, qr, qr code
+There are no pictures, sounds or maps in an app, and it can't use a camera or a location. A `link` can open something on the web, also from an address in a row.
+> syntax: Links out of the app
+> syntax: What it doesn't have (pictures attached)
+
+attachment, attach, attached file, document, store file, open file
+Nothing can be attached to a row, and a program can't open a file by itself. A form can take the text of a file that somebody chooses, such as CSV.
+> syntax: The text of a file
+> syntax: Read a file or a pasted list
+
+excel, xlsx, xls, google sheets
+There is no Excel file, in or out. A CSV goes both ways: people save their spreadsheet as CSV and choose it in a form, and `save` gives one that a spreadsheet opens.
+> syntax: Read a file or a pasted list
+> syntax: A file for a spreadsheet
+
+pdf
+There is no function that makes a PDF, and none that reads one. `print "Print it":` puts its content on paper, and the dialog of the computer can save it as a PDF.
+> syntax: On paper and on the clipboard
+
+group, grouping, group by, groupby, aggregate, pivot, subtotal, per category, count per month, sum per month, total per month, each month, each week, statistics, overview, summary, monthly report, weekly report
+There is no grouping of rows. Go through the groups yourself, and add up for each. For a table of categories: `for kind in kinds by name:` with `fact kind.name decimal(costs.sum(cents, kind: kind.id), 2)`. For the items of a list, `tally` counts how often each is there.
+> syntax: What it doesn't have (grouping lent)
+> syntax: A tab for each month
+> syntax: Functions (tally)
+
+route, router, routing, second page, several pages, multiple pages, navigation, navbar, menu, sidebar, subpage, navigate, redirect, another page, detail page
+An app has one page, and an action can't open anything on it. Use `tabs` for the parts of the app, also one from a loop, and `details` for more about one row.
+> syntax: Pages (tabs details search)
+> syntax: A tab for each month
+
+remember, chosen, selected, selection, usestate, ui state, local storage, localstorage, filter state, current tab, open tab
+A program can't see which tab is open or what somebody looks for, and a page keeps no choice. Use `tabs`, `details` and `search`, or keep the choice in a row of a table with one row.
+> syntax: What it doesn't have (remembers chosen)
+> syntax: Pages (tab typed stored)
+
+no-window, without a window, try the finished app
+`Jobs.app/Contents/MacOS/Jobs --data try --no-window` starts a packaged app with its data in the folder `try`, and prints an address for a browser. It runs until you stop it, by its process ID. `frag look try` shows the page with the data in that folder, also while the app runs.
+> desktop: Package the app (window address key version)
+
+inbox, queue, all day, stream of, one current draft, several drafts, many drafts, triage, incoming mail, read mail, read a mailbox, mailbox, imap, gmail, outlook, who is the program
+An app can't fetch anything itself. A program outside of it sends each mail or order to a `pub(http) spark`, which keeps it in a row, and a person decides with a button. A `draft` doesn't fit there, because an agent has only one at a time.
+> sessions: Work that comes in all day
+> calls: With a request
+
+network, http request, fetch, request, requests, ajax, axios, webhook, rest, third party, external api, internet, online, openai, stripe, payment provider
+A program can't reach the network. A `link` opens a site, a mail or a phone number for the person. Work that needs an answer from outside is a `fuse`, and the program that runs it asks for that.
+> syntax: Links out of the app
+> workflows: A workflow you can interrupt
+
+email, e-mail, mail, send email, smtp, sms, whatsapp, slack, text message
+Nothing sends a mail or a message by itself. `link "Mail" to "mailto:{email}?subject=…&body=…"` opens one in the person's own mail program, already filled in. To take in the mails that come, see `frag docs mailbox`.
+> syntax: Links out of the app
+
+json, parse json, to json
+Nothing reads or writes JSON in a program. Read a CSV file with `read_csv(text)`. The rows that an app starts with are in a JSON file next to it.
+> syntax: Read a file or a pasted list
+> syntax: The first rows
+
+regex, regexp, regular expression, pattern, wildcard, like, valid email, validate email, email address
+There are no patterns for text, except for dates. Use `contains`, `starts_with`, `ends_with`, `split`, `slice` and `replace`, or go through `split(text, "")` letter by letter.
+> syntax: Functions (contains starts_with ends_with split slice replace)
+
+another day, on another day, other day, pretend it is
+Put `today 2026-07-04` in a drill, and use `frag look --now 2026-07-04T09:00` to see the page of that day. `SHRAPNEL_NOW=2026-07-04` in front of a command does it for the others, and for a packaged app.
+> desktop: Dates and the clock (shrapnel_now)
+
+timezone, time zone, utc, gmt, dst, summer time, daylight saving
+There are no time zones. `today()` and `now()` are what the clock of the computer says. With `frag serve --members` that is the clock of the host, for everybody.
+> desktop: Dates and the clock
+> hosting: Whose clock
+
+modal, dialog, popup, popover, pop-up, overlay, drawer, window, lightbox, prompt
+There is no dialog of your own. `confirm "Delete it?"` asks before a button, and `details "Change it":` keeps a form folded until somebody opens it.
+> syntax: Buttons and forms
+
+autocomplete, suggest, suggestion, suggestions, typeahead, datalist, combobox, typed before, words that come back
+`field what "What" suggest jobs.what` offers the texts that are in that column already, and takes any other. No table for the words is needed. To pick one of the rows of a table, write `from tools show name`.
+> syntax: Fields of a form
+
+multiselect, multi select, multiple choice, several rows, edit several rows, inline edit, editable table, bulk, select all, dynamic form, dependent field, conditional field, depends on another field
+There is no form for several rows at once, and no field that depends on another one in the same form. Give each row its own button or form, or put an `if` around two forms.
+> syntax: Fields of a form
+
+drag, drop, drag and drop, reorder, move up, drag to sort
+Nothing can be dragged. Keep a `place: Int` in the row, sort `by place`, and add buttons that swap two places. A file can be dropped on a field for one.
+> syntax: Rows
+
+css, style, styling, color, colour, colors, theme, dark mode, font, font size, bold, italic, align, center, margin, width, height, html, tailwind, markdown, class name, large text, larger text, bigger text, from a distance
+There is no styling, and no HTML. Colours come from `tone`, and the size of a text from what it is: a `title`, `heading`, `text` or `caption`. Nothing is larger than a `title`.
+> syntax: Pages (tone panel grid caption)
+
+two columns, side by side, next to each other, column layout, flex, flexbox, grid, stack, panel, card, cards, header, notice, divider
+For two columns, write a `grid:` with a `stack:` for each, or with a `panel:` that has a `stack:` in it. A `split:` is for two parts that stand below each other on a phone.
+> syntax: Pages (grid split stack panel header notice group rule)
+
+react, vue, svelte, jsx, javascript, typescript, useeffect, hook, hooks, dom, framework
+There is no JavaScript in an app, and no framework. The `page` is written in Shrapnel, and it is worked out again after each change.
+> syntax: A page with a greeting
+
+tooltip, placeholder, help text, hint, info icon
+There is no tooltip and no placeholder. Put a `caption` above the form, or say it in the label of the field.
+> syntax: Fields of a form
+
+keyboard, shortcut, hotkey, keypress, key press, focus, cursor, autofocus, tab order
+A program can't set keys or move the cursor. Enter sends a form, and the cursor starts in the first empty field.
+> screens: What a press does
+
+animation, animate, transition, confetti, spinner, loading, progress bar, skeleton
+There are no animations, and nothing to wait for. A `bar` shows how far something is.
+> syntax: Pages (bar)
+
+encrypt, encryption, hash, secret, secrets, token, privacy, private, gdpr, erase, forget, permanently delete, api key
+There is no encryption. What people type stays in the history of the file, also after a `delete`. Whoever has the file can read all of it. In an app that uses `me()`, people see on the page only their own steps.
+> syntax: Rows (deleted erase)
+> sessions: Boundaries
+
+translate, translation, i18n, locale, language of the app, german, dutch, french
+There is no translation. Write the texts of the page in the language of the people. The names of months and days from `format` are English, so write those yourself if you need others.
+> syntax: Functions (format pattern english)
+
+sync, synchronize, two computers, cloud, other computer, second computer
+There is no sync between two computers. Host the app with `frag serve` if both have to see the same rows, or take everything along once in a copy.
+> desktop: Package it with its data
+> hosting: Keys and links
+
+sql, join tables, left join, orm, query language
+There is no SQL. Go through the rows of one table, and get the row of the other by its ID, as in `let client = clients.get(job.client)`.
+> syntax: Rows
+
+lambda, closure, callback, arrow function, higher order, pass a function
+There are no functions as values. Go through a list with `for`.
+> syntax: Loops
+
+recursion, recursive, tree, nested set
+A function can't call itself. Go through the rows once for each level, with a `for` inside a `for`.
+> syntax: Functions (itself above)
+> syntax: Loops
+
+stdin, standard input, pipe, stdout, argv, args, command line arguments, piped in, piped
+What is piped in goes to the last `Text` of a `pub(cli)` action or function, or to one with `-` in its place.
+> calls: What is piped in
+> calls: What to type
+
+exit code, exit status, fails in a terminal
+A command ends with 0, with 1 if a rule stopped it, and with 2 if somebody called it the wrong way.
+> calls: What it prints, and how it ends
+
+// The language
+
+app name, "start with app", start with app, name of the app, app
+`app Name` is the first line, and the name is one word, as in `app GardenJobs`. The `title` on the page can have spaces.
+> syntax: Write Shrapnel. Run Frag.
+
+table, tables, declare a table, schema, model, column, columns
+`table jobs { id: Int, what: Text, day: Date?, paid: Bool = false }` declares what the app keeps. On a page, `table "What", "Price":` shows columns. That is another thing, see below.
+> syntax: Rows
+> syntax: A table with columns
+> syntax: A default for a column
+> syntax: Types
+
+show a table, table on a page, table with columns, buttons in a row, buttons in a table, column for buttons, header for buttons, too wide, wider than, data table, datatable, row in a table, "row has", this row has, end of a row only go, header row, total row
+> syntax: A table with columns
+> syntax: Pages
+
+rows, insert, name the new id first, get, update a row, add a row, delete, delete a row, where, find, lookup, select, query, filter, find by, order, order by, sort, sort by, sorting, desc, descending, limit, top 5, latest, newest, first rows of
+> syntax: Rows
+> syntax: Loops
+> syntax: A default for a column
+
+count, sum, total, average, avg, maximum, highest, lowest, reduce
+`jobs.count(paid: false)`, `jobs.sum(cents, client: id)` and `jobs.max(day)` work on the rows of a table. An average is a `sum` divided by a `count`. For a list, add up in a `var` with a `for`.
+> syntax: Rows
+> syntax: Loops
+
+running total, cumulative, balance
+Add up in a `var` while you go through the rows, as in `balance += entry.cents`, and show it in the same `row`.
+> syntax: On paper and on the clipboard
+
+leaderboard, ranking, rank, standings, place in a list, calculated order, something calculated, order by a function
+After `by` can come something that is worked out for each row, as in `for team in teams by points(team) desc, name:`. Number the rows with `var place = 0` and `place += 1` in the loop.
+> syntax: Rows (order worked desc)
+
+sorted, sort a list, tally, distinct, unique items, how often, most common
+`sorted(names)` puts a list in order, and `sorted(names, desc)` the other way. `for one in tally(names):` goes through the different items, most first, with `one.item` and `one.count`.
+> syntax: Functions (sorted tally)
+> syntax: Loops (sorted)
+
+missing row, there is no row, row is gone, row that isn't there
+A `get`, `update` or `delete` of a row that isn't there is a mistake in the app, and a drill can't expect it as `blocked`. Ask first, as in `require jobs.count(id: id) > 0 else "That job is gone."`. `jobs.find(id: id)` gives none then.
+> syntax: Rows (gone)
+
+unique, duplicate, duplicates, already exists, twice
+Ask before the insert, as in `require clients.count(name: trim(name)) == 0 else "You have that client."`. Compare without capitals if people type it, by keeping a `lower(name)` in a column.
+> syntax: Rows
+
+relation, relations, foreign key, references, belongs to, has many, cascade, one to many, many to many, parent, child
+Keep the ID of the other row in an `Int`, as in `client: Int`, and read it with `let client = clients.get(job.client)`. Nothing deletes along by itself, so an action that deletes a client also goes through the jobs.
+> syntax: Rows
+
+default of a column, default value of a column, column default
+A column can have one that is fixed, as in `paid: Bool = false`. Rows that are there already get it in an update.
+> syntax: A default for a column
+
+id, uuid, primary key, auto increment, autoincrement
+Every table has `id: Int`, and a new row gets its number by itself. Leave the `id` out of an `insert`.
+> syntax: Rows
+
+needs, must declare, permission to read, unknown capability
+`needs jobs.write` lists the tables that an action changes, also through a function that it calls. What only reads needs no such line.
+> syntax: What an action can change
+> syntax: Functions that change tables
+
+type, int, bool, boolean, integer, unknown type, expected date, expected time, expected int, expected text, expected bool, got text, got int, got date
+> syntax: Types
+> syntax: A value that can be none
+
+list, vec, vector, array, dictionary, dict, hashmap, set, map of
+`Vec<Text>` is a list of one type. There is no dictionary: use a table, or a list of a `struct`. To show a list on the page, use a `for`.
+> syntax: Values that change
+> syntax: Types
+> syntax: Loops
+
+struct, record, object, class, tuple, interface
+`struct Size { wide: Int, high: Int }` is a value with fields, written as `Size { wide: 3, high: 4 }`. It has no functions of its own. What has to be kept goes in a table.
+> syntax: Types
+
+enum, status, category, choice, choices, options of an enum
+`enum Kind { Garden, Repair "Small repair" }` is a fixed list. If people should be able to add one, use a table instead.
+> syntax: Words for the values of an enum
+> syntax: Fields of a form
+
+optional, ?, none, null, nil, nullable, undefined, missing value, maybe, can be none, empty cell, none in a table, always there, never none, both sides of ??, left side is always there, ??, coalesce, empty value
+> syntax: A value that can be none
+> syntax: Operators
+
+let, var, undefined variable, variable, assign, assignment, mutable
+> syntax: Values that change
+
+const, constant, setting, settings, config, configuration, preference, environment variable, env
+A value that never changes is a function, as in `fn limit() -> Int:` with `return 20`. A setting that people change is a table with one row, which the seed fills, and a form that changes it.
+> syntax: Values that change
+> syntax: The first rows
+
+if, else, elif, switch, match, ternary, condition, case, conditional
+`if`, `else if` and `else`, each with its body on a new line. An `if` gives no value, so change a `var` in each branch or write a function that returns.
+> syntax: Values that change
+
+for, while, loop, loops, range, each, foreach, iterate, map, times, repeat, break, continue
+> syntax: Loops
+> syntax: Rows
+
+and, or, not, operator, modulo, divide, division, precedence, ==, !=, %, +, -, *, /, <, >, <=, >=
+> syntax: Operators
+> syntax: Functions
+
+percent, percentage, round, rounding, nearest
+`/` rounds toward zero. For a whole percentage to the nearest one, write `(part * 100 + all / 2) / all`.
+> syntax: Functions (percent whole)
+> syntax: Operators
+
+money, currency, price, float, double, decimal numbers, decimals, cents, amount, euro, dollar, vat, tax, 12.50
+Numbers are whole. Keep cents in an `Int`. A field with `decimals 2` takes 12.50 or 12,50, `decimal(cents, 2)` shows it, and so does `metric "Worth" cents decimals 2 unit "€"`. There is no currency of the computer to ask for.
+> syntax: Fields of a form
+> syntax: Functions (decimal read_decimal grouped)
+
+date, dates, first of the month, first day of, day, days, deadline, due, add days, days between, duration, stopwatch, elapsed, minutes, hours, seconds, week, month, year, age, clock
+`due + 7` is a week later, `today() - due` counts days, `now() - started` whole minutes, and `seconds(started, now())` seconds. Months go with `add_months`. The first day of this week is `today() - (weekday(today()) - 1)`, and of this month `date(year(today()), month(today()), 1)`.
+> syntax: Operators (date datetime days minutes)
+> syntax: Functions (date time datetime year month weekday add_months format today now)
+> syntax: Types
+> desktop: Dates and the clock
+
+format, format a date, date format, strftime, month name, weekday name
+> syntax: Functions (format pattern weekday)
+
+function, functions, fn, split, helper, helpers, own function, builtin, built-in, standard library, library, unknown function, declare a function above
+> syntax: Functions
+> syntax: A row for a function
+> syntax: Functions that change tables
+
+shared code, call an action, action from an action, functions cannot, changes rows, only functions can return, only an action can call
+An action can't call another one. Put what they share in a function with `needs jobs.write`. A call that changes rows stands alone, as in `let id = add(name)`, and not in an `if` or in a list. An action has a `return` only if it gives something back to whoever called it by its name.
+> syntax: Functions that change tables
+> syntax: Actions
+
+row of a table, takes a row, pass a row
+> syntax: A row for a function
+
+import, include, module, package manager, dependency, npm, several files, split the file
+`import helpers` takes the functions, components and types of `helpers.shr` next to it. There are no packages. Most apps are one file. For a file that somebody has, see `frag docs file`.
+> syntax: Reading older programs (import)
+
+indent, indentation, unexpected indentation, unexpected indent, expected an indented block, colon
+A line that ends in `:` has its body below it, four spaces further in. Everything in one body begins at the same place.
+> syntax: Write Shrapnel. Run Frag.
+
+comment, comments
+A comment starts with `//`. A line with `#` is none.
+> syntax: Write Shrapnel. Run Frag.
+
+text, string, concat, concatenate, interpolation, template, newline, new line, escape, quote, quotes, brace, braces, expected an identifier
+> syntax: Text
+> syntax: Functions
+
+component, props, reuse, widget, custom element
+`component Job(job: jobs):` is a part of a page with a name. It takes values and rows, and stands above the page that shows it as `Job(job)`.
+> syntax: A row for a function
+> syntax: A page with a greeting
+
+action, actions, spark, event handler, on click, onclick, mutation, transaction, atomic, rollback, commit, pub, web in pub, must include web, expected `->`
+> syntax: Actions
+> syntax: Rows
+
+require, positive, negative, negative number, validate, validation, check input, fail, throw, error, stop, guard, try, catch, exception
+`require cents > 0 else "Say what it costs."` stops an action with that sentence, and nothing it did is kept. A field already refuses what doesn't fit its type, and an empty text.
+> syntax: Actions
+> syntax: Fields of a form
+
+say, message, toast, flash, snackbar, feedback, success message, confirmation
+> syntax: Say what came of it
+
+random, random number, random question, drill with random, dice, shuffle, pick one, draw, quiz
+`random(1, 6)` works in an action, not on a page. A drill and the same steps of `frag look` get the same numbers each time. A drill can't see which one came, so expect what holds for any of them, such as what the app says to an answer that is always wrong.
+> syntax: Functions (random)
+> syntax: What a drill starts from (random)
+
+// The page
+
+page, screen, view, layout, element, elements, part of a page, unknown element, widget list
+> syntax: Pages
+> syntax: A table with columns
+> syntax: Fields of a form
+> screens: What a press does
+
+tab, tabs, details, accordion, collapse, fold, folded, expand
+> syntax: Pages (tab tabs details folded)
+> syntax: A tab for each month
+
+search, search box, find on the page
+> syntax: Pages (search match badge)
+
+pagination, paginate, page number, load more, infinite scroll, many rows, long list
+There are no page numbers. Show the first ones with `limit 50`, the rest in a tab for each year or month, and put a `search` around the list.
+> syntax: Rows (limit)
+> syntax: A tab for each month
+> desktop: Limits (steps)
+
+metric, fact, number on the page, kpi, dashboard, tone, badge
+> syntax: Pages
+
+button, click, press, confirm, are you sure, detail, delete button, primary, main button
+> syntax: Buttons and forms
+> screens: What a press does
+
+checkbox, toggle, tick, tick off, check off, checklist, done, radio, yes or no, yes no
+There is no checkbox. A field for a `Bool` asks for yes or no. In a list that people tick off, give each row a button and let the row say that it is done.
+> syntax: Buttons and forms
+> syntax: Fields of a form
+
+form, forms, field, fields, input, textarea, bind, hidden field, default, default value, prefill, edit, edit a row, edit a row in a table, edit form, change a row, two choices offer the same decision, same decision, choose one of the list, no editable fields, not editable
+Every parameter of the action gets a `field`, or a `bind` that nobody sees. To change a row, `bind` its ID and give each field a `default` from the row. Two forms for one action need a `bind` that differs, and a button next to a form an action of its own.
+> syntax: Fields of a form
+> syntax: Buttons and forms
+> syntax: A default for a column
+
+dropdown, drop-down, select box, selectbox, pick a row, picker, pick from a list, from
+A field for an `enum` is a list by itself. `field client "For" from clients show name` offers the rows of a table, and the action gets the ID.
+> syntax: Fields of a form
+
+file, upload, import a file, file upload, choose a file, import csv, csv, csv file, read a file, read_csv, paste, pasted list, bank, bank statement
+> syntax: Read a file or a pasted list
+> syntax: The text of a file
+> syntax: A file for a spreadsheet
+
+export, export csv, download, save, spreadsheet, save a file, write a file, semicolon, same table
+What is in a `save` is only in the file. To show the same rows on the page, put them in a component, and write the `table` with it in both places. `as "jobs.csv" with ";":` is for a spreadsheet in Dutch, German or French.
+> syntax: A file for a spreadsheet
+> syntax: On paper and on the clipboard
+
+print, paper, invoice, receipt, copy, clipboard, copy to clipboard
+> syntax: On paper and on the clipboard
+
+link, url, address, website, href, mailto, tel, phone number
+> syntax: Links out of the app
+
+empty state, empty list, nothing yet, no rows
+A list or a table without rows shows nothing at all, and also not its names. Write `if jobs.count() == 0:` above it, with a `text` that says what to do first.
+> syntax: A table with columns (without nothing yet)
+> syntax: Pages
+
+recurring, recur, every week, weekly, monthly, repeating, next time, habit
+Nothing comes back by itself. Keep how many days go by in the row, and set the next day when somebody presses that it is done, as in `jobs.update(job, due: today() + found.every)`.
+> first-app: Make the app
+> syntax: Operators
+
+emoji, icon, icons
+A text, a button and a tab can have an emoji in their words. There are no other icons on a page. The one of the app itself goes in with `frag desktop --icon app.icns`, on a Mac.
+> desktop: Package the app
+
+reset, clear, delete all, delete everything, start over
+Go through the rows, as in `for job in jobs:` with `jobs.delete(job.id)`. People can undo it, and `confirm` asks them first.
+> syntax: Rows
+> syntax: Buttons and forms
+
+// Tests
+
+always, invariant, invariants, property, constraint, rule, rules, business rule, broken_invariants, never holds, must always
+> syntax: A rule that always holds
+> hunt: What it looks for
+
+reply, crash in a drill, start, waiting, denied, expect waiting, expect emits, expect failed, expect denied, expect done, fuse drill, test a fuse, test a workflow, mock a model, never_reached
+> syntax: A drill for a fuse
+> hunt: What it looks for
+
+drill, drills, test, tests, unit test, testing, expect, assert, mock, human, expect blocked, doesn't offer, page has no metric, page has no fact, page doesn't say, place expect blocked, expected approval, expect undo
+> syntax: Drills
+> syntax: What a drill starts from
+> look: Steps
+
+loop in a drill, for in a drill, many steps, repeat a step
+`for day in 0 to 6:` in a drill does the steps below it once for each number, day or item of a list.
+> syntax: A loop in a drill
+
+look, screenshot, picture of the page, see the page, browser, print debugging, console log, printf, debugger, headless, playwright, puppeteer, selenium, devtools
+Use `frag look`, and no browser script. It prints the page as text after some steps, and takes a picture with `--picture page.png`.
+> look: See the page without a browser
+> look: Steps
+> look: Pictures
+
+check, --seed, heaviest action, all mistakes
+> desktop: Limits (steps seed check)
+> hunt: Look at one version
+
+hunt, longest_path, fuzz, fuzzing, find bugs, random test, property test
+> hunt: Look at one version
+
+// How much it can do
+
+steps, too many steps, step limit, budget, limit of steps, instruction budget exhausted, instruction budget, too much text, do less at once, takes more with every row, doesn't open anymore, slow, performance, speed, index, many records, big table, big file, too large, limits, limitations
+An action and a page each stop after 1,000,000 steps. `frag check --seed ROWS` says what takes the most. Ask for equal values, as in `for job in jobs where job.client == id:`, because those rows are found without looking at the others. Use `count` and `sum` in place of a loop, and work something out before the loop if it is the same for every row. A file of 10,000 lines fits if each line only asks for equal values. With a loop over all rows for each line, it stops at about 500.
+> desktop: Limits (steps)
+> syntax: What it doesn't have (steps)
+> syntax: Values that change (list)
+
+seed, first rows, invalid seed, seed missing, other data, example data, demo data, sample data, initial data, fixture, fixtures, start with rows, exceed 2 mib
+> syntax: The first rows
+
+what it can't do, limitation, missing feature, not supported
+> syntax: What it doesn't have
+
+common mistakes, wrong guesses, cheat sheet, cheatsheet, coming from
+> syntax: Common mistakes
+
+// Giving it to people
+
+desktop, mac, macos, package, packaging, executable, binary, .app, exe, build, already exists. move, data, data folder, where is the data, app already exists, database, sqlite, database file
+> desktop: Package the app
+> first-app: Make the app
+> first-app: Give it to somebody
+
+sign, signing, notarize, gatekeeper, can't be opened, damaged, open anyway, installer, dmg, windows, linux, intel mac, ship, send it to somebody, give it to somebody, distribute
+> first-app: Give it to somebody
+> desktop: Package the app
+> desktop: Limits (window linux windows signed)
+
+backup, back up, copy of the app, move to a new computer, new computer, with-data
+> desktop: Package it with its data
+
+undo, redo, take back, hide undo, no undo
+Undo and Redo are at the bottom of the page. You write nothing for them, and a program can't hide them. After a `pub(web) final spark` there is none.
+> desktop: Undo
+> sessions: Undo and redo
+> syntax: A decision that stays
+
+final, vote, can't be undone, no way back, irreversible, close a month, stays
+`pub(web) final spark vote(…):` can't be taken back, and neither can what came before it. `expect not undo` in a drill says so.
+> syntax: A decision that stays
+
+history, log, audit, audit log, who did what, who did this, who approved, who approved what, who changed, look into a session, state
+Where a program uses `me()`, people see of each other's steps only that something happened. Let the action add a row if they should see who did it.
+> sessions: Look into a session
+> desktop: Undo
+> syntax: Who does it
+
+share, sharing, serve, several people, multiuser, multi-user, multiplayer, team, colleagues, phone, tablet, wifi, lan, network address, other people, keys, key, members, member, participant, participants, invite, invitation, sign-in link, link for each, unique participant ids, participant keys, same network, link with a key
+`frag keys --out members.json Ana Ben` makes a key for each, and `frag serve --members members.json --lan` lets others on the network open the app. It prints the command that makes a link for each of them. An `--agent` can only propose, and an `--observer` only looks.
+> hosting: Keys and links
+> hosting: On your own network
+> hosting: What they see
+> hosting: How people sign in
+
+invalid origin, another address, --host
+> hosting: On your own network
+> hosting: On the internet
+
+deploy, deployment, host, hosting, publish, put online, production, server, cloudflare, docker, vps, https, tls, proxy, domain
+> hosting: On the internet
+> hosting: Docker
+> hosting: Cloudflare Worker with a SQLite-backed Durable Object
+> deploy: Static hosting
+
+static site, html file, one file, offline, pack, standalone
+`frag pack --out app.html` makes one file that runs in any browser. Nothing is kept on a server, and everybody has their own run.
+> deploy: Publish a standalone player
+> deploy: What deployment changes
+
+realtime, real-time, live, live updates, websocket, websockets, polling, refresh, reload
+You write nothing for it. `frag serve` shows each change to everybody who has the page open.
+> hosting: Live updates
+> sessions: Wire protocol
+
+somebody else, page changed in the meantime, page has changed, stale_checkpoint, stale checkpoint, this room moved, conflict, concurrency, race condition, lock, looked at step, look again, two people at once, same time
+What somebody pressed counts if the page of now still has the same button or form. Otherwise they are asked to look again. A program that sends requests gets `409 stale_checkpoint` then, asks for a new view and sends it once more.
+> sessions: Two people at once
+> sessions: Reviewer and browser protocol (stale_checkpoint offer)
+
+terminal, cli, command line, command line tool, console, console app, script, shell, bash, run from a script, run, frag run
+`pub(cli) spark add(name: Text):` is a command: `frag run app.shr add Ana` while you make it, and `./app add Ana` once `frag desktop --out app` made it. It needs no page.
+> calls: In a terminal
+> calls: What to type
+> calls: What it prints, and how it ends
+
+call, frag call
+In a drill, `call add("Ana")` calls what has `pub(cli)` or `pub(http)`. A terminal does it with `frag run`, and a device with `POST /call/add`. `frag call` is for a workspace.
+> calls: Test it
+> calls: In a terminal
+> calls: With a request
+> workspaces: Reproduce the handoff from the CLI
+
+device, sensor, machine, keypad, arduino, iot, api, endpoint, http api, rest api, curl, post /call, /call, post /api, incoming webhook, send data, send data to the app, key for a device, gives, unknown_call, bad_call
+`pub(http) spark check(code: Text) -> Bool:` answers `POST /call/check` of `frag serve`, with a key from `frag keys --device NAME`. It needs no button. A program that presses the buttons of a page sends `POST /api`.
+> calls: With a request
+> calls: A key for a device
+> sessions: Call an action by its name
+> sessions: Reviewer and browser protocol
+
+agent, agents, ai, llm, language model, assistant, draft, approve, approval, proposal, propose, review, four eyes, second person, pending
+An agent proposes a `draft`, and nothing changes until a person approves it. It works on the page of `frag serve` over `POST /api`, with a key that has the role `agent`. It has one draft at a time, so see `frag docs queue` for work that comes in all day.
+> syntax: A draft you can test
+> sessions: Write a decision
+> sessions: Agent protocol
+> sessions: What invalidates a draft
+
+audience, evidence, facts, observe, what an agent sees
+> screens: What makes the same screen useful to an agent
+> trials: Make another app testable
+
+fuse, workflow, signal, wire, emit, effect, async, await, promise, wait for an answer, provider, functions cannot emit, <-
+> syntax: An agent that waits for you
+> syntax: A drill for a fuse
+> workflows: A workflow you can interrupt
+> workflows: Language reference
+
+// Changing an app that people use
+
+rollout, many customers, move sessions, all customers
+> upgrades: Move many sessions
+> upgrades: Change the tables
+
+update, upgrade, new version, release, migrate, migration, add a column, new column, rename a column, change a table, began with another version, program changed, --fill, fill, --after
+> upgrades: Change the tables
+> upgrades: Change an app people are already using
+> desktop: Ship it
+> first-app: Make it better
+
+compare, two versions, regression
+> hunt: Find a case where two versions differ
+> compare: Check a patch against a recording
+
+revert, versions, go back, old version, downgrade
+> upgrades: Go back
+
+report, error report, crash report, sentry, crash, stack trace, bug report, debug, reproduce, mistake in the app
+> desktop: Get the report
+> desktop: Try a fix
+> desktop: What is in a report
+
+customer, tenant, per customer, white label, customize, open fn
+> customers: Give one customer their own version
+
+install, installation, frag, version, path, command not found, doctor
+> alpha: Install Frag
+> alpha: Switch versions
+
+recover, recovery, resume, checkpoint, boom, interrupted, shard
+> recovery: Reopen the public example
+> recovery: What survives
+
+revision
+> screens: What a revision means
+
+older syntax, brace syntax, workspace, scenario, expose
+> syntax: Reading older programs

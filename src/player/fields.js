@@ -169,6 +169,14 @@ function selectOf(field, rows) {
   }
   return select;
 }
+// The texts that a field suggests. Those of a long list are on the page once.
+function textsOf({suggest}, {lists,texts}) {
+  if (texts.has(suggest)) return texts.get(suggest);
+  const list = el('datalist','',...(typeof suggest === 'number' ? lists[suggest] : suggest).map(text => new Option(text,text)));
+  list.id = 'texts-' + texts.size;
+  texts.set(suggest,list);
+  return list;
+}
 function control(field, value, lists) {
   const {kind,decimals,lines} = field;
   const rows = rowsOf(field,lists);
@@ -206,6 +214,10 @@ function control(field, value, lists) {
     // Without this a browser lets people type a year of six digits.
     else if (kind !== 'Time') input.max = '9999-12-31' + (kind === 'DateTime' ? 'T23:59' : '');
     if (kind === 'DateTime' && value && !value.endsWith(':00')) input.step = '1';
+  } else if (field.suggest !== undefined && !/[\r\n]/.test(value)) {
+    // One line is all it holds. A text with more of them would lose the rest.
+    input = el('input');
+    input.type = 'text';
   } else {
     input = el('textarea',lines ? '' : 'line-field');
     input.rows = lines || 1;

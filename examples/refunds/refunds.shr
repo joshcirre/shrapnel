@@ -36,7 +36,6 @@ drill "A large refund waits for a second person":
     expect "Refunded" == 180
 
 page "Refunds":
-    needs orders.read
     title "Refunds"
     metric "Refunded" orders.sum(refunded)
     for o in orders:

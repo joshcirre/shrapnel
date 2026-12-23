@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {chromium, firefox, webkit} from 'playwright-core';
 import axe from 'axe-core';
-import {bin,browsers,drill,root,start,members,send} from '../host.mjs';
+import {bin,browsers,daysOff,drill,root,start,members,send} from '../host.mjs';
 import {draft} from '../watch-contract.mjs';
 
 async function open(t, engine = chromium) {
@@ -400,16 +400,19 @@ test('a lost answer and a draft bring what was said to the right person',async t
 
 test('keyed observer has no write controls, key or hidden evidence in the document or URL',async t => {
   const keys = members();
-  const {url} = await start(t,{keys});
+  const {url} = await start(t,{keys,extra:['--rooms']});
   const launch = await open(t);
   const page = await launch(url,320);
-  await visible(page,'Join a shared room');
-  await page.getByLabel('Participant key').fill('wrong');
-  await click(page,'Join room');
-  await visible(page,'A valid session credential is required.');
+  await visible(page,'Open the link that you got, or enter your key here. This device remembers it until you sign out.');
+  await page.getByLabel('Your key').fill('wrong');
+  await click(page,'Sign in');
+  await visible(page,'That isn’t a whole key. Copy all of it, or open the link that you got.');
+  await page.getByLabel('Your key').fill('0'.repeat(64));
+  await click(page,'Sign in');
+  await visible(page,'This key doesn’t work any more. Ask for a new link.');
   const observer = keys.at(-1);
-  await page.getByLabel('Participant key').fill(observer.key);
-  await click(page,'Join room');
+  await page.getByLabel('Your key').fill(observer.key);
+  await click(page,'Sign in');
   await visible(page,'Viewer · observer');
   assert.equal(await page.locator('.choice,#screen form,.demo,.fork,.actions').count(),0);
   assert.ok(!page.url().includes(observer.key));
@@ -419,7 +422,7 @@ test('keyed observer has no write controls, key or hidden evidence in the docume
   await click(page,'Sign out');
   assert.equal(await page.getByText('Exports are failing').count(),0);
   await page.reload();
-  await visible(page,'Join a shared room');
+  await page.getByLabel('Your key').waitFor();
 });
 
 test('pressing a button keeps what you typed in another form, and only the form you send starts over',async t => {
@@ -568,29 +571,28 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     assert.equal(await dollars(page).last().inputValue(),next);
     await page.unroute('**/api');
 
-    // Somebody about to replace a value keeps their place when others act.
+    // Somebody about to replace a value keeps their place when others act, and the
+    // page shows what that was.
     await dollars(page).first().click();
     await dollars(page).first().press('ControlOrMeta+a');
     await dollars(other).last().fill('6');
     await dollars(other).last().press('Enter');
-    await page.getByRole('button',{name:'Review changes'}).waitFor();
+    await page.waitForFunction(() => document.querySelector('.step').textContent === 'Step 03');
     await page.keyboard.type('7');
     assert.equal(await dollars(page).first().inputValue(),'7');
 
-    // Enter is too late when the room has moved. A second one must not send the
-    // suggestion to a page they have not read.
+    // Their form is still the same, so Enter sends it, and a second one is a slip.
     const refunds = await launch(url);
     await dollars(refunds).first().click();
-    const before = await step(refunds);
     await dollars(other).last().fill('2');
     await dollars(other).last().press('Enter');
-    await refunds.getByRole('button',{name:'Review changes'}).waitFor();
-    await refunds.keyboard.press('Enter');
-    await refunds.waitForFunction(text => document.querySelector('.step').textContent !== text,before);
-    const after = await step(refunds);
-    await refunds.keyboard.press('Enter');
+    await refunds.waitForFunction(() => document.querySelector('.step').textContent === 'Step 04');
+    for (let i = 0; i < 2; i++) {
+      await refunds.keyboard.press('Enter');
+      await refunds.waitForFunction(() => document.querySelector('.step').textContent === 'Step 05');
+    }
     await refunds.waitForTimeout(300);
-    assert.equal(await step(refunds),after);
+    assert.equal(await step(refunds),'Step 05');
   });
 }
 
@@ -622,11 +624,10 @@ test('an entry that an update made possible is saved once',async t => {
   const upgrade = (...more) => JSON.parse(execFileSync(bin,['--app',app,'upgrade',db,'--by','Ana','--json',...more]));
   assert.ok(upgrade('--approve',upgrade().approve).applied);
   await start(t,{db,restart:true,port:Number(new URL(before.url).port)});
-  await page.getByRole('button',{name:'Review changes'}).click({timeout:20000});
+  const offer = page.locator('#unfinished');
+  await offer.locator('p').waitFor({timeout:20000});
   assert.deepEqual(await typed(),['Rent','900']);
   // One line, where it moves nothing. What they entered is behind it.
-  await page.locator('#said').getByRole('button',{name:'Close message'}).click();
-  const offer = page.locator('#unfinished');
   assert.equal(await offer.locator('p').textContent(),'“Add a bill · Rent, 900” and 1 more didn’t work earlier. Now they do.');
   await offer.getByRole('button',{name:'Show'}).click();
   await page.locator('.offer',{hasText:'Rent'}).getByRole('button',{name:'Do it now'}).click();
@@ -724,3 +725,422 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     assert.deepEqual(body.history.map(({label}) => label),['Next month','This month','Next month','This month']);
   });
 }
+
+// Three people with keys of their own, each with a phone or a computer.
+const counter = 'tests/fixtures/door/counter.shr';
+async function shared(t, engine, options = {}, origin) {
+  const keys = options.keys ?? members();
+  const {url} = await start(t,{app:counter,...options,keys});
+  const browser = await engine.launch(options.launch?.(url));
+  t.after(() => browser.close());
+  const errors = [];
+  t.after(() => assert.deepEqual(errors,[]));
+  const base = origin?.(url) ?? url;
+  const device = async (settings = {}) => {
+    const context = await browser.newContext({viewport:{width:1000,height:800},...settings});
+    return async (path = '') => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(6000);
+      page.on('pageerror',error => errors.push(String(error)));
+      await page.goto(base + path);
+      return page;
+    };
+  };
+  const as = async (number, settings) => {
+    const page = await (await device(settings))('/#key=' + keys[number].key);
+    await page.locator('#screen > *').first().waitFor();
+    return page;
+  };
+  const view = async (number = 0) => (await send(url,'Bearer ' + keys[number].key,{op:'view',room:'main'})).body;
+  return {keys,url,base,device,as,view};
+}
+const orders = page => page.locator('.metric .value').textContent();
+const press = (page, name) => page.locator('#screen').getByRole('button',{name}).first().click();
+const signedIn = (page, name) => page.locator('#who').getByText(name,{exact:true}).waitFor();
+
+for (const [name,engine] of browsers({chromium,firefox,webkit})) {
+  test(name + ' · a link signs somebody in, and Sign out forgets that everywhere',async t => {
+    const {keys,url,device} = await shared(t,engine);
+    const [lead,maya] = keys.map(({key}) => key);
+    const open = await device();
+    const page = await open('/#key=' + lead);
+    await signedIn(page,'Lead');
+    const stored = page => page.evaluate(() => [location.href,localStorage.getItem('key'),document.documentElement.outerHTML.includes(localStorage.getItem('key') ?? '?')]);
+    assert.deepEqual(await stored(page),[url + '/',lead,false]);
+    assert.equal(await page.title(),'Counter');
+    // The key isn't in what the back button goes to, and a reload stays signed in.
+    await page.reload();
+    await signedIn(page,'Lead');
+    await page.goto(url + '/?at=0');
+    await page.getByRole('button',{name:'Order Steak'}).waitFor();
+    const other = await open();
+    await signedIn(other,'Lead');
+    // A link of somebody else asks first, also in the address of an open page.
+    const follow = key => other.evaluate(key => { location.hash = 'key=' + key; },key);
+    await follow(maya);
+    await other.getByText('You are signed in as Lead on this device.').waitFor();
+    assert.equal(other.url(),url + '/');
+    await click(other,'Stay Lead');
+    await other.reload();
+    await signedIn(other,'Lead');
+    await follow(maya);
+    await click(other,'Go on as Maya');
+    await signedIn(other,'Maya');
+    // The other tab is the same person on the same device.
+    await signedIn(page,'Maya');
+    // A message can cut a long link short, and that is what they copy.
+    await follow(maya.slice(0,20) + '…');
+    await visible(other,'That isn’t a whole link. You are still signed in as Maya.');
+    await follow('0'.repeat(64));
+    await visible(other,'That link doesn’t work any more. You are still signed in as Maya.');
+    await click(other,'Sign out');
+    for (const tab of [page,other]) {
+      await tab.getByLabel('Your key').waitFor();
+      assert.equal(await tab.getByText('Open orders').count(),0);
+      assert.equal(await tab.evaluate(() => localStorage.length + document.cookie.length),0);
+    }
+    await page.goBack().catch(() => {});
+    await page.goto(url);
+    await page.getByLabel('Your key').waitFor();
+    // They can also paste the whole link.
+    await page.getByLabel('Your key').fill(url + '/#key=' + maya);
+    await page.keyboard.press('Enter');
+    await signedIn(page,'Maya');
+  });
+
+  test(name + ' · people see the page of the app, and nothing that is for its maker',async t => {
+    const {as,keys,url} = await shared(t,engine);
+    const lead = await as(0), maya = await as(1,{viewport:{width:320,height:700}}), agent = await as(2), viewer = await as(3);
+    await maya.getByText('Prices').click();
+    await maya.getByLabel('Price of Soup').fill('7.50');
+    await click(maya,'Another price for Soup');
+    await visible(maya,'Sent. It isn’t done until somebody else approves it.');
+    await visible(lead,'Waits for you');
+    await visible(lead,'Maya asks');
+    await visible(maya,'It isn’t done until somebody else approves it.');
+    await press(agent,'Order Steak');
+    await lead.getByRole('button',{name:'Approve'}).nth(1).waitFor();
+    await click(lead,'History');
+    const words = page => page.evaluate(() => document.body.innerText);
+    for (const page of [lead,maya,agent,viewer]) {
+      assert.doesNotMatch(await words(page),/participant|reviewer|observer|\broom|\bdraft|\bstep\b|\bfork|verify|checkpoint|proposal|#\d|shrapnel/i);
+      await fits(page);
+      await audit(page);
+    }
+    // A copy that somebody makes over HTTP shows nobody a list of them.
+    assert.equal((await send(url,'Bearer ' + keys[0].key,{op:'change',id:'copy',room:'main',at:0,action:{kind:'fork',name:'copy'}})).status,200);
+    await lead.waitForTimeout(700);
+    assert.equal(await lead.locator('#rooms').isVisible(),false);
+    // Only who can approve it has something to do with it.
+    assert.deepEqual([await viewer.locator('.review').count(),await maya.locator('.review').count(),await lead.locator('.review').count()],[0,2,2]);
+    await lead.locator('.review',{hasText:'Soup'}).getByRole('button',{name:'Send back'}).click();
+    await lead.getByLabel('What should be different?').fill('Seven is enough');
+    await lead.getByRole('dialog').getByRole('button',{name:'Send back'}).click();
+    await visible(maya,'Lead sent this back');
+    await visible(maya,'Seven is enough');
+    await lead.locator('.review',{hasText:'Steak'}).getByRole('button',{name:'Approve'}).click();
+    await lead.waitForFunction(() => document.querySelector('.metric .value').textContent === '1');
+    assert.match(await lead.locator('#history').innerText(),/Approved: Order Steak[^]*Sent back: Another price for Soup[^]*Seven is enough[^]*Asked: Order Steak[^]*Junior/);
+    assert.equal(await viewer.getByRole('button',{name:'Undo'}).count(),0);
+  });
+
+  test(name + ' · people hear in their own words what became of something that waits',async t => {
+    const {as} = await shared(t,engine);
+    const lead = await as(0), maya = await as(1);
+    const words = page => page.evaluate(() => document.body.innerText);
+    // A form that is done folds away, also when what it asked for waits.
+    const ask = async price => {
+      await maya.getByText('Prices').click();
+      await maya.getByLabel('Price of Soup').fill(price);
+      await click(maya,'Another price for Soup');
+    };
+    await ask('7.50');
+    const card = lead.locator('.review');
+    await card.getByRole('button',{name:'Approve'}).waitFor();
+    // The soup that it was about is another row now.
+    await press(lead,'Order Soup');
+    for (const [page,then] of [[lead,'Send it back, and Maya can ask again.'],[maya,'Look at the page of now, and ask again.']]) {
+      await visible(page,'Something changed, so this can’t be approved any more');
+      await visible(page,then);
+      assert.doesNotMatch(await words(page),/proposal|record|dishes|#\d/);
+    }
+    assert.equal(await card.getByRole('button',{name:'Approve'}).isEnabled(),false);
+    await ask('8.00');
+    await visible(maya,'Sent. It takes the place of what you asked before, and isn’t done until somebody else approves it.');
+    await lead.waitForFunction(() => document.querySelectorAll('.review').length === 1 && !document.querySelector('.review.stale'));
+    // It is done now, and the page of whoever asked no longer says that it waits.
+    await click(lead,'Approve');
+    await visible(maya,'Lead approved this: Another price for Soup');
+    assert.doesNotMatch(await words(maya),/isn’t done until/);
+  });
+
+  test(name + ' · whoever pressed on an older page gets it, as long as that is still there',async t => {
+    const {as,view} = await shared(t,engine);
+    const lead = await as(0), maya = await as(1);
+    // Nothing new reaches Maya.
+    let away = true;
+    await maya.route('**/watch',route => route.abort());
+    await maya.route('**/api',route => away && route.request().postDataJSON().since !== undefined ? route.abort() : route.continue());
+    await maya.reload();
+    await maya.getByRole('button',{name:'Order Steak'}).waitFor();
+    for (const dish of ['Soup','Soup']) await press(lead,'Order ' + dish);
+    await lead.waitForFunction(() => document.querySelector('.metric .value').textContent === '2');
+    assert.equal(await orders(maya),'0');
+    await press(maya,'Order Steak');
+    await maya.waitForFunction(() => document.querySelector('.metric .value').textContent === '3');
+    // The button said how many there were, and that is another number now.
+    await press(lead,'Order Steak');
+    await lead.waitForFunction(() => document.querySelector('.metric .value').textContent === '4');
+    await press(maya,'Order Steak');
+    await visible(maya,'This page changed in the meantime, so this wasn’t saved. Look at what is new, then try again.');
+    assert.equal(await orders(maya),'4');
+    assert.equal((await view()).at,4);
+  });
+
+  test(name + ' · the page goes along while somebody types',async t => {
+    const {as} = await shared(t,engine);
+    const lead = await as(0), maya = await as(1);
+    const note = maya.getByLabel('Note',{exact:true}), state = () => note.evaluate(node =>
+      [node.value,node.selectionStart,node.selectionEnd,node === document.activeElement,Math.round(node.getBoundingClientRect().top)]);
+    await note.click();
+    await maya.keyboard.type('The oven is hot');
+    for (let i = 0; i < 3; i++) await maya.keyboard.press('Shift+ArrowLeft');
+    const before = await state();
+    assert.deepEqual(before.slice(0,4),['The oven is hot',12,15,true]);
+    await press(lead,'Order Steak');
+    await maya.getByRole('button',{name:'Steak is ready'}).waitFor();
+    assert.equal(await orders(maya),'1');
+    assert.deepEqual(await state(),before);
+    await maya.keyboard.type('cold');
+    // So does whoever goes through the page with the keyboard.
+    // Their own press puts the cursor back in the first form, once it is saved.
+    await lead.waitForFunction(() => document.querySelector('.metric .value').textContent === '1');
+    await lead.getByRole('button',{name:'Sign out'}).focus();
+    await press(maya,'Order Steak');
+    await lead.waitForFunction(() => document.querySelector('.metric .value').textContent === '2');
+    assert.equal(await lead.evaluate(() => document.activeElement.textContent),'Sign out');
+    // What the form says about itself stays as well.
+    await click(maya,'Leave a note');
+    const missing = maya.locator('.entry-error:not(:empty)');
+    await missing.waitFor();
+    const says = await missing.textContent();
+    await press(lead,'Order Soup');
+    await maya.getByRole('button',{name:'Soup is ready'}).waitFor();
+    assert.equal(await missing.textContent(),says);
+    await maya.getByLabel('Your name').fill('Maya');
+    await maya.keyboard.press('Enter');
+    await visible(lead,'Maya: The oven is cold');
+    // Only what they are typing in themselves needs another look.
+    await maya.getByText('Prices').click();
+    await maya.getByLabel('Price of Soup').fill('1234.50');
+    lead.on('dialog',dialog => dialog.accept());
+    await lead.getByRole('button',{name:'Sold out'}).nth(1).click();
+    await visible(maya,'This page has changed. Your edits will be kept.');
+    assert.equal(await maya.getByLabel('Price of Soup').inputValue(),'1234.50');
+    await click(maya,'Review changes');
+    await maya.locator('#lost').getByText('You typed “Price of Soup: 1234.50” in a form that is gone.').waitFor();
+  });
+
+  for (const hasTouch of [false,true]) {
+    test(name + ' · quick taps on one button count each time, and never on something else · ' + (hasTouch ? 'a finger' : 'a mouse'),async t => {
+      const {as,view} = await shared(t,engine);
+      const page = await as(0,{hasTouch});
+      const twice = async button => {
+        const {x,y,width,height} = await button.boundingBox();
+        const spot = [x + width / 2,y + height / 2];
+        if (!hasTouch) await page.mouse.move(...spot);
+        await page.waitForTimeout(700);
+        for (const clickCount of [1,2]) {
+          if (hasTouch) await page.touchscreen.tap(...spot);
+          else {
+            await page.mouse.down({clickCount});
+            await page.mouse.up({clickCount});
+          }
+          await page.waitForTimeout(90);
+        }
+        await page.waitForTimeout(500);
+      };
+      const done = async () => (await view()).history.map(({kind,label}) => kind === 'undone' ? kind : label);
+      await twice(page.getByRole('button',{name:'Order Steak'}));
+      assert.deepEqual(await done(),['Order Steak','Order Steak']);
+      // It is gone after the first one, and another one may be there.
+      await twice(page.getByRole('button',{name:'Steak is ready'}));
+      assert.deepEqual((await done()).slice(2),['Steak is ready']);
+      // This takes something away, and the next dish comes in its place.
+      await twice(page.getByRole('button',{name:'Sold out'}).first());
+      assert.deepEqual((await done()).slice(3),['Sold out']);
+      await twice(page.getByRole('button',{name:'Undo'}));
+      assert.deepEqual((await done()).slice(4),['undone','undone']);
+      assert.doesNotMatch(await page.locator('#said').innerText(),/did nothing|wasn’t done/);
+    });
+  }
+}
+
+test('an app that asks who is there has a page for each, and tells nobody what the others did',async t => {
+  const {app,keys} = await daysOff(t,['Maya','Jo','Zoë van der Berg']);
+  const {as} = await shared(t,chromium,{app,keys});
+  const pages = [];
+  for (const [at,{id}] of keys.entries()) {
+    const page = await as(at,{viewport:{width:[1260,390,700][at],height:800}});
+    await signedIn(page,id);
+    await click(page,'History');
+    pages.push(page);
+  }
+  const [maya,jo,zoe] = pages;
+  await jo.getByLabel('Day',{exact:true}).fill('2027-08-03');
+  await click(jo,'Ask for a day');
+  await visible(jo,'3 August');
+  await visible(maya,'3 August');
+  const agree = maya.getByRole('button',{name:/^Agree/});
+  await agree.waitFor();
+  assert.equal(await jo.getByRole('button',{name:/^Agree/}).count(),0);
+  assert.equal(await jo.getByRole('button',{name:/^Undo/}).count(),1);
+  await agree.click();
+  await visible(maya,'Maya agreed');
+  await visible(jo,'Maya agreed');
+  // Nobody can take that back, nor what came before it.
+  for (const page of pages) assert.equal(await page.getByRole('button',{name:/^Undo/}).count(),0);
+  // Something happened, and what that was is not for her.
+  await zoe.locator('#history').getByText('Somebody else').first().waitFor();
+  assert.doesNotMatch(await zoe.locator('body').innerText(),/\bJo\b|Maya|August|Agree/);
+  assert.match(await jo.locator('#history').innerText(),/Ask for a day/);
+  assert.doesNotMatch(await jo.locator('#history').innerText(),/Maya|Agree/);
+  for (const page of pages) {
+    await audit(page);
+    await fits(page);
+  }
+});
+
+test('where each has a page of their own, only whoever asked hears what became of it',async t => {
+  const {as} = await shared(t,chromium,{app:'tests/fixtures/door/wishes.shr'});
+  const lead = await as(0), maya = await as(1), viewer = await as(3);
+  const ask = async what => {
+    await maya.getByLabel('What',{exact:true}).fill(what);
+    await click(maya,'Ask for it');
+  };
+  for (const page of [lead,maya,viewer]) await click(page,'History');
+  await ask('A bell');
+  await visible(lead,'Maya asks');
+  await click(lead,'Send back');
+  await lead.getByLabel('What should be different?').fill('Which one?');
+  await lead.getByRole('dialog').getByRole('button',{name:'Send back'}).click();
+  await visible(maya,'Lead sent this back');
+  await ask('A brass bell');
+  await lead.locator('.review').getByRole('button',{name:'Approve'}).click();
+  await visible(maya,'Lead approved this: Ask for it');
+  await visible(maya,'A brass bell');
+  // Something was asked and answered, in the words for people.
+  await viewer.locator('#history').getByText('Approved',{exact:true}).waitFor();
+  const words = await viewer.evaluate(() => document.body.innerText);
+  assert.match(words,/Approved[^]*Asked[^]*Sent back[^]*Asked/);
+  assert.doesNotMatch(words,/Maya|Lead|bell|draft/i);
+});
+
+test('a network without HTTPS has links and live updates',async t => {
+  // No key and no app data ever leaves this computer: the name goes to loopback.
+  const {as,url} = await shared(t,chromium,{extra:['--lan=127.0.0.1','--host','kitchen.test'],
+    launch:() => ({args:['--host-resolver-rules=MAP kitchen.test 127.0.0.1']})},url => url.replace('127.0.0.1','kitchen.test'));
+  const lead = await as(0), maya = await as(1);
+  assert.equal(await maya.evaluate(() => [location.hostname,isSecureContext,!!navigator.clipboard].join()),'kitchen.test,false,false');
+  const reads = [];
+  maya.on('request',request => { if (request.url().endsWith('/api')) reads.push(request.postDataJSON().op); });
+  await maya.waitForTimeout(2500);
+  assert.deepEqual(reads,[]);
+  await press(lead,'Order Steak');
+  await maya.getByRole('button',{name:'Steak is ready'}).waitFor();
+  assert.deepEqual(reads,['view']);
+  assert.ok(url.startsWith('http://127.0.0.1:'));
+});
+
+test('a member who left is signed out at once, and a new link brings them back',async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-members-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const list = join(dir,'members.json');
+  const frag = (...args) => execFileSync(bin,['keys','--out',list,...args]);
+  frag('Ana','Zoë van der Berg');
+  const {url} = await start(t,{app:counter,list});
+  const launch = await open(t,chromium);
+  const link = async name => '/#key=' + JSON.parse(await readFile(list,'utf8')).find(({id}) => id === name).key;
+  const page = await launch(url + await link('Zoë van der Berg'),390);
+  await signedIn(page,'Zoë van der Berg');
+  await fits(page);
+  // A keypad has a key as well, and nothing to look at.
+  frag('--add','--device','Keypad');
+  await page.goto(url + await link('Keypad'));
+  await visible(page,'That key is for a device, which has no page. You are still signed in as Zoë van der Berg.');
+  // Letters without the dashes, as somebody types them from paper.
+  const typed = (await link('Ana')).slice(6).replaceAll('0','o').replaceAll('1','l');
+  frag('--remove','Zoë van der Berg');
+  await visible(page,'This key doesn’t work any more. Ask for a new link.');
+  assert.equal(await page.evaluate(() => localStorage.length),0);
+  assert.doesNotMatch(await page.locator('body').innerHTML(),/Zoë|Steak/);
+  await page.getByLabel('Your key').fill(typed.replaceAll('-',' ').toUpperCase());
+  await page.keyboard.press('Enter');
+  await signedIn(page,'Ana');
+  await click(page,'Sign out');
+  await page.getByLabel('Your key').fill((await link('Keypad')).slice(6));
+  await page.keyboard.press('Enter');
+  await visible(page,'This key is for a device, which has no page. Ask for a link of your own.');
+  assert.equal(await page.evaluate(() => localStorage.length),0);
+  frag('--add','Zoë van der Berg');
+  await page.goto(url + await link('Zoë van der Berg'));
+  await signedIn(page,'Zoë van der Berg');
+  await click(page,'Sign out');
+  // Somebody can have written keys of their own.
+  const [words,signs] = ['Frog-Lamp-Moon-Tree-Cake-Ship-Bird','0123456789-0123456789-0123456789-+&#%'];
+  await writeFile(list,JSON.stringify([{id:'Ana',role:'reviewer',key:words},{id:'Ben',role:'reviewer',key:signs}]));
+  frag('--links',url);
+  const own = (await readFile(join(dir,'members.links.txt'),'utf8')).match(/^http.*$/gm);
+  for (const [who,key] of [['Ana',words],['Ben',own[1]],['Ben',signs]]) {
+    await page.getByLabel('Your key').fill(key);
+    await page.keyboard.press('Enter');
+    await signedIn(page,who);
+    await click(page,'Sign out');
+  }
+});
+
+test('after an update of the app nobody has to call whoever runs it any more',async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-update-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'counter.shr'), db = join(dir,'team.sqlite'), keys = members();
+  const source = await readFile(join(root,counter),'utf8');
+  await writeFile(app,source.replace('"Sold out"','"No more"'));
+  await writeFile(join(dir,'counter.seed.json'),await readFile(join(root,counter.replace('.shr','.seed.json')),'utf8'));
+  const before = await start(t,{app:counter,db,keys});
+  const page = await (await open(t))(before.url + '/#key=' + keys[0].key);
+  await page.getByRole('button',{name:'Order Steak'}).waitFor();
+  const upgrade = (...more) => JSON.parse(execFileSync(bin,['--app',app,'upgrade',db,'--by','Ana','--json',...more]));
+  assert.ok(upgrade('--approve',upgrade().approve).applied);
+  await press(page,'Order Steak');
+  const told = page.locator('#error',{hasText:'Tell whoever runs it.'});
+  await told.waitFor();
+  await before.close();
+  await start(t,{db,restart:true,keys,port:Number(new URL(before.url).port)});
+  await page.getByRole('button',{name:'No more'}).first().waitFor({timeout:20000});
+  assert.equal(await told.count(),0);
+});
+
+test('without an answer a link is kept for the next try',async t => {
+  const {device,keys} = await shared(t,chromium);
+  const context = await device(), page = await context();
+  await page.getByLabel('Your key').waitFor();
+  let away = true;
+  await page.route('**/api',route => away ? route.abort() : route.continue());
+  await page.evaluate(key => { location.hash = 'key=' + key; },keys[0].key);
+  await visible(page,'There is no answer. Check your connection.');
+  assert.doesNotMatch(page.url(),/key/);
+  await click(page,'Try again');
+  await visible(page,'There is no answer. Check your connection.');
+  away = false;
+  await page.reload();
+  await signedIn(page,'Lead');
+  // They can still see that it doesn't answer now.
+  away = true;
+  await page.route('**/watch',route => route.abort());
+  await page.reload();
+  await visible(page,'There is no answer. Check your connection.');
+  away = false;
+  await click(page,'Try again');
+  await signedIn(page,'Lead');
+  assert.equal(await page.locator('#error').innerText(),'');
+});

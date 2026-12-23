@@ -119,7 +119,7 @@ fn terminal_summaries_leave_json_and_legacy_callers_unchanged() {
             .unwrap()
             .starts_with("app MyInbox\n")
     );
-    assert!(stdout(&cwd, &["check", "--emoji"]).starts_with("💥  Checked MyInbox"));
+    assert!(stdout(&cwd, &["check", "--emoji"]).starts_with("💥  MyInbox is fine. "));
     assert!(stdout(&cwd, &["test"]).contains("pass  drill"));
     assert!(stdout(&cwd, &["query", "--kind", "spark"]).contains("spark route"));
     assert_eq!(
@@ -128,7 +128,7 @@ fn terminal_summaries_leave_json_and_legacy_callers_unchanged() {
     );
     assert_eq!(
         json(&cwd, &["check", "--emoji", "--json"]),
-        json(&cwd, &["check"])
+        json(&cwd, &["check", "--json"])
     );
     let agent = json(
         root,
@@ -153,6 +153,6 @@ fn terminal_summaries_leave_json_and_legacy_callers_unchanged() {
     assert!(legacy.status.success());
     assert_eq!(
         serde_json::from_slice::<Value>(&legacy.stdout).unwrap(),
-        json(&cwd, &["check"])
+        json(&cwd, &["check", "--json"])
     );
 }

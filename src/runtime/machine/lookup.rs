@@ -378,7 +378,15 @@ impl<'e> Loop<'e> {
                 self.fixed(a) && self.fixed(b)
             }
             Expr::Call(
-                Builtin::Random | Builtin::Split | Builtin::Replace | Builtin::ReadCsv,
+                Builtin::Random
+                | Builtin::Split
+                | Builtin::Replace
+                | Builtin::ReadCsv
+                | Builtin::Repeat
+                | Builtin::PadLeft
+                | Builtin::PadRight
+                | Builtin::Sorted
+                | Builtin::Tally,
                 _,
             ) => false,
             Expr::Call(_, args) => args.iter().all(|arg| self.fixed(arg)),
@@ -442,6 +450,7 @@ fn parts<'e>(expr: &'e Expr, look: &mut dyn FnMut(&'e Expr)) {
         | Expr::Grouped(a)
         | Expr::Part(a, _)
         | Expr::Named(a, _)
+        | Expr::Got(_, a, _)
         | Expr::Count(_, Some((_, a))) => look(a),
         Expr::Compare(a, _, b)
         | Expr::Logic(a, _, b)

@@ -479,14 +479,15 @@ fn keeps(name: &str, standard: &Program, custom: &Program) -> Result<()> {
         "{name} {}, and in the base app it only gives an answer. Return an answer instead.",
         now.does()
     );
+    let more = now.needs.difference(&was.needs).filter(|need| {
+        let table = need.strip_suffix(".read");
+        table.is_none_or(|table| !was.needs.contains(&format!("{table}.write")))
+    });
+    let more: Vec<_> = more.cloned().collect();
     ensure!(
-        now.needs.is_subset(&was.needs),
-        "{name} can use only what the base app allows there. Remove {} from its needs.",
-        now.needs
-            .difference(&was.needs)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ")
+        more.is_empty(),
+        "{name} can use only what the base app allows there. Leave out what needs {}, or write that after `needs` in {name} of the base app.",
+        more.join(", ")
     );
     ensure!(
         now.fails.is_subset(&was.fails),
@@ -964,7 +965,11 @@ page "Desk":
             ),
             (
                 "fn needs_second(cents: Int) -> Bool:\n    needs refunds.read\n    return refunds.count() > 1\n",
-                "Remove refunds.read",
+                "Leave out what needs refunds.read, or write that after `needs` in needs_second of the base app.",
+            ),
+            (
+                "fn needs_second(cents: Int) -> Bool:\n    return refunds.count() > 1\n",
+                "Leave out what needs refunds.read",
             ),
             (
                 "fn needs_second(cents: Int, id: Int) -> Bool:\n    return cents > id\n",
@@ -1095,6 +1100,9 @@ pub(web) spark visit(name: Text):
             &format!(
                 "{GREET}\n    needs log.write, members.read\n    for m in members where m.id != member:\n        let id = log.insert(text: m.name)\n        log.insert(text: \"{{id}}\")"
             ),
+            // What it can write, it can read.
+            &format!("{GREET}\n    needs log.write\n    log.insert(text: \"{{log.count()}}\")"),
+            &format!("{record}\n    let found = members.get(member)\n    return found.visits"),
             // They may do less, or nothing.
             &format!("{GREET}\n    return"),
             &format!("{record}\n    return 0"),
@@ -1105,11 +1113,11 @@ pub(web) spark visit(name: Text):
         for (body, reason) in [
             (
                 format!("{GREET}\n    needs members.write\n    members.insert(name: name, visits: 0)"),
-                "greet can use only what the base app allows there. Remove members.write",
+                "greet can use only what the base app allows there. Leave out what needs members.write",
             ),
             (
                 format!("{record}\n    needs log.write\n    return log.insert(text: \"\")"),
-                "Remove log.write from its needs",
+                "Leave out what needs log.write",
             ),
             (
                 format!("{GREET}\n    log.insert(text: name)"),

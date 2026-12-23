@@ -30,6 +30,14 @@ To begin with the rows that people have now, use `frag hunt live.sqlite`, or nam
 
 It exits with status 1 if it comes across a mistake in the version that it looks at, which is the one in `--app` if there are two. A comparison stops at the first changed outcome, so it can miss one. Run the new version by itself as well. With one version, the status is also 1 if the page offered nothing to try. `found` in its JSON is true for a mistake, and for a case where two versions differ.
 
+## What it looks for
+
+- **A mistake in the app**, such as a division by zero or a row that isn't there.
+- **A broken rule.** Write what has to be true as an [`always`](syntax.md#a-rule-that-always-holds), and it looks for decisions that break it. This is how it finds a wrong number.
+- **A fuse that goes wrong.** It starts each [`fuse`](syntax.md#a-drill-for-a-fuse), gives all kinds of answers, says yes and no, and stops it halfway to see whether it comes to the same point again. What it finds is a drill to paste into your app.
+
+`never_reached` in its JSON lists each `require` that no attempt ran into. Those rules may be right, but nothing here tried them.
+
 ## Find a case where two versions differ
 
 Name the new version in `--app` and the older one after `hunt`. It makes the same decisions on both until they disagree.
@@ -77,6 +85,8 @@ To see how a customer differs from the standard app, start with their file: `fra
 ## How it looks
 
 - It uses the buttons, forms and approvals the app offers to a person or an agent. A step marked `Agent` is something an agent would do. Anyone could follow the path it prints.
+- In an app that uses [`me()`](syntax.md#who-does-it), it also goes there as up to three people that the code or the rows name. If they name nobody, it goes as two others, so it finds what takes two people. The path says who, and the drill has a line such as `me "Maya"`.
+- It also [calls](calls.md) what is there for a terminal or a device, with values from the code and the rows. The step of a device is marked `Device`. In a drill they start with `call`. A function with a `pub` that gives something else is a difference too.
 - Values come from the code and the rows. A changed `100` is tried as 99, 100 and 101. A coupon code is tried as it is spelled in the rows.
 - For [the text of a file](syntax.md#the-text-of-a-file) it takes the ones in your drills, and leaves out the last line, half of the file or one cell, or puts empty lines in.
 - It goes deep on the actions that changed, then across the whole app, then on drafts that wait for approval. One version has no changes, so it starts with the whole app. Last, it tries many more values everywhere. It finds a limit on the fourth use of a coupon by using the coupon four times.
@@ -90,6 +100,13 @@ A changed outcome stops the search. If there isn't one, you get the closest thin
 ## When it finds nothing
 
 That isn't proof. The report says how much it tried, how many decisions in a row, whether it stopped at a limit and which changed lines it never reached. A guard the search can't reach is often one that the page already makes impossible.
+
+An app that starts empty may not get past its first form, because that needs a text the search can't guess. `tried` is small then, and `longest_path` too. Begin with what a drill did.
+
+```sh
+frag look app.shr --after "A job gets late" --keep rows.sqlite
+frag hunt rows.sqlite
+```
 
 It stops after 30 seconds, 40,000 tries or 6 steps in a row. Raise those with `--seconds 300`, `--tries 400000` or `--steps 10`. Time is usually what runs out on a page with a thousand rows or more.
 

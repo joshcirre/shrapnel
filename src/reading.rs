@@ -6,9 +6,9 @@ use shrapnel::{
     language::{Kind, Program},
     room::{
         storage::{Database, holds_session},
-        weigh::told,
+        weigh::{heaviest, told},
     },
-    runtime::decimal,
+    runtime::{decimal, measured},
     store,
 };
 use std::path::{Path, PathBuf};
@@ -120,12 +120,40 @@ pub fn size_of(page: &Value) -> String {
     format!("{steps} of {limit} steps{size}")
 }
 
+/// `add_file with 12,345 of 1,000,000 steps, in "Import a file"`, for the action
+/// of the drills that takes most.
+pub fn exertion(action: &Value) -> Option<String> {
+    let [steps, limit] = ["steps", "limit"].map(|key| grouped(count(action, key)));
+    let name = action["action"].as_str()?;
+    Some(format!(
+        "{name} with {steps} of {limit} steps, in {}",
+        action["drill"]
+    ))
+}
+
+/// A person has more rows, or a longer file, than somebody who writes a drill.
+pub fn strained(action: &Value) -> Option<String> {
+    let [steps, limit] = ["steps", "limit"].map(|key| count(action, key));
+    let name = action["action"].as_str().filter(|_| steps > limit / 10)?;
+    let line = heaviest(action).map(|line| format!(" Most steps go to {}.", change::clean(&line)));
+    Some(format!(
+        "{name} takes {} steps in the drill {}, and {} is the limit. With {} times as much to do it stops, and nothing is changed.{}",
+        grouped(steps),
+        action["drill"],
+        grouped(limit),
+        limit / steps + 1,
+        line.unwrap_or_default()
+    ))
+}
+
 /// People add rows, so a page that is at a tenth of the limit gets there.
 pub fn crowded(page: &Value) -> Option<String> {
     let [steps, limit] = ["steps", "limit"].map(|key| count(page, key));
     (steps > limit / 10).then(|| {
+        let whose = page["seen_by"].as_str().map(|who| format!(" of {who}"));
         format!(
-            "The page takes {} of the {} steps it can take. It takes more with every row, and then it doesn't open anymore. Show only the first rows with `limit`, or only the ones that matter with `where`. `count`, `sum`, `min` and `max` take far fewer steps than a `for` with the same conditions.",
+            "The page{} takes {} of the {} steps it can take. It takes more with every row, and then it doesn't open anymore. Show only the first rows with `limit`, or only the ones that matter with `where`. `count`, `sum`, `min` and `max` take far fewer steps than a `for` with the same conditions.",
+            whose.unwrap_or_default(),
             grouped(steps),
             grouped(limit)
         )
@@ -202,6 +230,12 @@ pub fn run(command: &Command, app: Option<&Path>, db: bool) -> Option<Result<boo
     }
 }
 
+/// What happened in a session, for the person whose app it is.
+pub fn history(file: &Path, json: bool) -> Result<()> {
+    let show = change::Show { json, text: !json };
+    print(&Database::told(file, "main")?, &show, print_history).map(drop)
+}
+
 /// Print all of it at once.
 fn print(report: &Value, show: &change::Show, readable: fn(&mut String, &Value)) -> Result<bool> {
     if !terminal::readable(show.json, show.text) {
@@ -252,14 +286,19 @@ fn print_rows(out: &mut String, report: &Value) {
     let metrics = report["metrics"].as_object().into_iter().flatten();
     let metrics: Vec<_> = metrics
         .map(|(name, value)| {
-            let digits = report["decimals"][name].as_u64();
-            let number = value.as_i64().unwrap_or_default();
-            let number = digits.map_or(number.to_string(), |digits| decimal(number, digits as u32));
+            let digits = report["decimals"][name]
+                .as_u64()
+                .map(|digits| digits as u32);
+            let number = measured(value.as_i64().unwrap_or_default(), digits, "");
             format!("{} {number}", change::clean(name))
         })
         .collect();
     if !metrics.is_empty() {
-        line!(out, "On the page: {}", metrics.join(", "));
+        let whose = match report["seen_by"].as_str() {
+            Some(who) => format!(" for {}", change::clean(who)),
+            None => String::new(),
+        };
+        line!(out, "On the page{whose}: {}", metrics.join(", "));
     }
     if report["page"].is_object() {
         line!(out, "The page takes {}", size_of(&report["page"]));
@@ -434,10 +473,13 @@ fn print_history(out: &mut String, report: &Value) {
                 _ => format!("{label} · {kind}"),
             }
         );
-        if let Some(filled) = item["filled"].as_str() {
+        let filled = item["filled"].as_str();
+        if let Some(filled) = filled {
             line!(out, "          {}", change::clean(filled));
         }
-        if item["action"].is_string() {
+        // Of a call that is the same, and a text in it can be very long.
+        let called = filled.is_some() && item["label"] == item["action"];
+        if item["action"].is_string() && !called {
             let args = if item["args"].is_null() {
                 &empty
             } else {

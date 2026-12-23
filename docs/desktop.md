@@ -9,10 +9,10 @@ Somebody uses your app on their own computer, and it fails. You usually get a st
 [From an empty folder to an app for somebody else](first-app.md) goes through it once with a small program of your own.
 
 ```sh
-frag --app examples/tab/tab.shr desktop --out Tab.app --sentry YOUR_DSN
+frag desktop examples/tab/tab.shr --out Tab.app --sentry YOUR_DSN
 ```
 
-`Tab.app` holds the program, the database and the screen. It needs nothing else installed. Use a name without `.app` for one plain executable, which is what Linux and Windows use. It runs on the kind of computer you built it on.
+`Tab.app` holds the program, the database and the screen. It needs nothing else installed. Use a name without `.app` for one plain executable, which is what Linux and Windows use. It runs on the kind of computer you built it on. With `--replace`, it writes over an earlier one of this program, and over nothing else. The new one keeps its folder for the data. Leave out the program if there is one in the folder where you are, or an `app.shr`.
 
 Each person's data stays in one file on their computer. It holds every decision they made, also the text in rows that they [deleted](syntax.md#rows) since. On macOS it is `~/Library/Application Support/Tab/app.sqlite`. The folder has the name after `app` in your program, and the command prints it as `data_folder`.
 
@@ -34,9 +34,15 @@ To try the app without touching your own data, start it from a terminal with a f
 ./Tab --data try --no-window
 ```
 
-The second one prints an address instead of opening a window, such as `http://127.0.0.1:56570/#key=a6ee…`. The computer picks a free port each time. Open it in a browser to see the page as the person gets it. `serve --demo` shows it narrower, with drafts and a history beside it. Or send [requests](sessions.md#reviewer-and-browser-protocol) with the part after `#key=`, as in `Authorization: Bearer a6ee…`. `--version` prints the release and the number of the package, such as `tab@23160976bcde (1785499200000)`. On macOS, Finder shows the version, such as `2 (23160976bcde)`. That is the number of the release, counted from the first one that [`--after`](#ship-it) knows of, and the part after the `@`.
+`frag look try` prints the page of the app with the data in that folder, and `--picture page.png` takes [a picture of it](look.md) without opening a window. It changes nothing.
+
+The second line above prints an address instead of opening a window, such as `http://127.0.0.1:56570/#key=a6ee…`. The computer picks a free port each time. Open it in a browser to see the page as the person gets it. `serve --demo` shows it narrower, with drafts and a history beside it. Or send [requests](sessions.md#reviewer-and-browser-protocol) with the part after `#key=`, as in `Authorization: Bearer a6ee…`. `--version` prints the release and the number of the package, such as `tab@23160976bcde (1785499200000)`. On macOS, Finder shows the version, such as `2 (23160976bcde)`. That is the number of the release, counted from the first one that [`--after`](#ship-it) knows of, and the part after the `@`.
 
 Leave out `--sentry` and nothing is sent anywhere. The failure is still saved in that file.
+
+### Use it in a terminal
+
+An app that has something with `pub(cli)` is also a command, on the same rows. `./tab add 30 pizza` does what the button does, and a window that is open shows it. An app without a page only is a command. [Call an app](calls.md#in-a-terminal) has the words to type and what comes back.
 
 ### Package it with its data
 
@@ -64,7 +70,7 @@ A copy is signed for this computer only, also if yours is notarized. Somebody el
 
 ### Undo
 
-The bar at the bottom of the page has **Undo** and **Redo**, with the decision that they take back or do again, such as “Undo Delete · Dune”. Each press goes one more step, up to 100 decisions, also after the app was closed. A double click [is one press](screens.md#what-a-press-does). The rows are as they were before, and the history keeps every step. You write nothing for it, and [what it does](sessions.md#undo-and-redo) is the same in a shared session. Nobody can take back what they did before an update of the app, so ask with [`confirm`](screens.md) before something that deletes a lot.
+The bar at the bottom of the page has **Undo** and **Redo**, with the decision that they take back or do again, such as “Undo Delete · Dune”. Each press goes one more step, up to 100 decisions, also after the app was closed. Two [quick presses](screens.md#what-a-press-does) go two steps. The rows are as they were before, and the history keeps every step. You write nothing for it, a program can't hide it, and [what it does](sessions.md#undo-and-redo) is the same in a shared session. Nobody can take back what they did before an update of the app or a [`final`](syntax.md#a-decision-that-stays) decision, so ask with [`confirm`](screens.md) before something that deletes a lot.
 
 ### Dates and the clock
 
@@ -75,7 +81,7 @@ The bar at the bottom of the page has **Undo** and **Redo**, with the decision t
 - **Nothing runs while the app is closed.** There are no reminders. It works out what is late when somebody opens it.
 - **A wrong clock gives wrong dates.** The app believes the computer. If somebody sets it back, new rows get the earlier date. History stays in the order in which things happened.
 
-To see your app on another day, say which day it is. This works for a packaged app, and for `frag` with `serve`, `play`, `call`, `state` and `hunt`. Use a folder of its own, so that your real data doesn't get a date from the future.
+`frag look --now 2026-12-24` prints [the page on another day](look.md). To use your app on one, say which day it is. This works for a packaged app, and for `frag` with `look`, `serve`, `play`, `call`, `state` and `hunt`. Use a folder of its own, so that your real data doesn't get a date from the future.
 
 ```sh
 frag --app examples/loans/loans.shr desktop --out Loans.app
@@ -130,13 +136,14 @@ That is the program she had, on the rows the failing step read. It isn't a simul
 - **Her text is replaced.** `Priya` is sent as `text 2`. The same text gets the same replacement everywhere, so comparisons still hold. Two texts that only differ in capitals or spaces are marked as such. Text that your program or its seed file contains stays, because the program may compare with it.
 - **A file keeps its lines and cells,** and so does a list with columns that somebody pasted. Then a mistake in reading it also happens in the report. Days and amounts in it stay, unless they could be something else, such as an account written as `20260731` or `12345678.00`. Any other number, such as a phone number, gets other digits, and every other cell gets a replacement.
 - **Numbers, dates, times and yes/no values are sent as they are.** They are usually what went wrong. So is the moment when it happened. Don't send reports from an app where a number or a date is private, such as a birthday.
+- **Nobody is named.** In an app that uses [`me()`](syntax.md#who-does-it), whoever was there is `person 1`, also in the rows that say so. The others are `person 2` and so on.
 - **A value that was none stays none.** A choice from an `enum` keeps its name, because the program lists it.
 - **Rows the action didn't need are left out.** Those it read are kept, up to 200 in each table, so a fix that only looks right fails here too. So are those of a table it hadn't come to yet, because a fix goes on to it. If it failed because it had too much to do, all of them are kept.
 - **The report contains your program and its seed file.** Anyone who can open the event in Sentry can read both.
 - **The last 10 steps before it are included,** with text replaced the same way. They often show how the rows got that way. Of a long text in one of them, only the beginning is included.
 - **Keys and the rest of her history are never in it.**
 
-Some mistakes only happen with the exact text. Then the event says so and names the fields, and the attached report doesn't run. Ask for it, or use `frag report SESSION.sqlite NUMBER --with-text` on a file you may read.
+Some mistakes only happen with the exact text. Then the event says so and names the fields, or `me()` if it takes somebody's name, and the attached report doesn't run. Ask for it, or use `frag report SESSION.sqlite NUMBER --with-text` on a file you may read.
 
 Tell people that your app sends reports.
 
@@ -257,7 +264,7 @@ Any [shared session](sessions.md) can send the same reports.
 frag --app app.shr serve --demo --sentry YOUR_DSN
 ```
 
-That is for your own computer. [Give each person a key](hosting.md) instead of `--demo` when others use it.
+That is for your own computer. [Give each person a link](hosting.md) instead of `--demo` when others use it.
 
 You can also take one from a session file.
 
@@ -282,6 +289,7 @@ The first command lists what people tried and couldn't do. `fault` marks a mista
 - A macOS app is signed for your own computer only. To give it to others, [sign and notarize it](first-app.md#give-it-to-somebody) with your own Apple identity.
 - There is no automatic download of updates. People replace the app themselves.
 - A page takes more steps with every row. `frag check` says how many it takes with the seed. Above a tenth of the limit it warns, and lists the parts that take the most: each tab, component, table, loop or condition at the top of the page, and the line inside of it that most of its steps go to. `frag check app.shr --seed ROWS` does that with other rows, which can be a year of made-up ones in a JSON file, a session or the app's data folder, also from the version before if all that is new is tables, and columns with a default or a `?`. The drills keep the app's own seed. `frag state` says the same about the version that a session runs.
+- An action takes more steps with a longer text or a longer list. `frag check` and `frag test` say which action of the drills takes the most, and warn above a tenth of the limit. So let a drill give it as much as a person would, for instance with [a loop](syntax.md#a-loop-in-a-drill) or `repeat("2026-12-01;12.50\n", 2500)`. If one goes over the limit in a drill, or with `frag call`, the message says which line takes most of its steps. `split`, `sorted`, `tally` and `join` take a step or less for each item, and a loop over the same list takes several.
 - Only SQLite sessions keep failed attempts. Postgres and Workers don't.
 - A session opened with `--out` starts every row at its first [revision](screens.md). `reproduce` itself uses the real ones.
 - A program that nests calls more than 48 deep can't be reproduced from a report.

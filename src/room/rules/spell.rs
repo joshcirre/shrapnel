@@ -42,6 +42,10 @@ pub(super) fn spell(program: &Program, expr: &Expr) -> String {
             let wide = strength(value) < ATOM || matches!(**value, Expr::Item(..));
             format!("not {}", bracketed(say(value), wide))
         }
+        Expr::Call(Builtin::Sorted, args) => match args.get(1) {
+            Some(Expr::Value(Value::Bool(true))) => format!("sorted({}, desc)", say(&args[0])),
+            _ => format!("sorted({})", say(&args[0])),
+        },
         Expr::Call(function, args) => format!("{}({})", function.name(), list(args)),
         Expr::Range(first, last) => format!("{} to {}", say(first), say(last)),
         Expr::Item(items, at) => {
@@ -75,9 +79,16 @@ pub(super) fn spell(program: &Program, expr: &Expr) -> String {
             let name = if column.is_some() { "sum" } else { "count" };
             format!("{table}.{name}({})", among(column.as_ref(), filters))
         }
+        Expr::Extreme(table, id, false, filters) if id == "id" && !filters.is_empty() => {
+            format!("{table}.find({})", among(None, filters))
+        }
         Expr::Extreme(table, column, highest, filters) => {
             let name = if *highest { "max" } else { "min" };
             format!("{table}.{name}({})", among(Some(column), filters))
+        }
+        Expr::Got(table, id, column) => {
+            let column = column.iter().map(|column| format!(".{column}"));
+            format!("{table}.get({}){}", say(id), column.collect::<String>())
         }
         Expr::Insert(table, fields) => {
             let fields = fields.iter();

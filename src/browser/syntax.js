@@ -11,9 +11,9 @@ const shrapnelWords=new Set(('app import module table struct enum signal wire mo
   'step change fork answer replace with restore example compare original alternative prefix '+
   'explain retest prompt task include voxels instrument beats demo rewind sound '+
   'approve reject pending stale clear layer from show var where by desc limit delete tabs tab details '+
-  'search print copy save as confirm optional decimals unit lines file today now undo redo random say says break continue').split(' '));
+  'search print copy save as confirm primary optional decimals unit lines suggest file today now undo redo random say says break continue me final http call gives saves').split(' '));
 // A value between braces can have quotes of its own. Dates are one word.
-const syntaxParts=/(?:\/\/.*)|raw\s+"(?:[^"\\]|\\.)*"?|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"?|<-|->|==|!=|<=|>=|\+=|-=|[A-Za-z_][A-Za-z_0-9]*|\d{4}-\d\d-\d\d(?:T\d\d:\d\d)?|\d\d:\d\d|\d+|\s+|./gu;
+const syntaxParts=/(?:\/\/.*)|raw\s+"(?:[^"\\]|\\.)*"?|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"?|<-|->|==|!=|<=|>=|\+=|-=|[A-Za-z_][A-Za-z_0-9]*|\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d)?)?|\d\d:\d\d|\d+|\s+|./gu;
 const syntaxNames=/^[a-zA-Z_]/;
 // Preserve the public styling hooks used by existing browser programs.
 const syntaxHooks={keyword:'keyword',type:'type',string:'string',comment:'comment',literal:'number',arrow:'keyword'};

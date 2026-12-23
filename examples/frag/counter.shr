@@ -15,6 +15,5 @@ component Tally(n: Int):
         button "Add one" -> add(1)
 
 page "Counter":
-    needs totals.read
     let row = totals.get(1)
     Tally(row.count)

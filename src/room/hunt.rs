@@ -1,5 +1,6 @@
 //! Look for a case where two programs disagree. The only moves are the app's
-//! own buttons, forms and approvals, so a person could take every path here.
+//! own buttons, forms and approvals, and what somebody can call by its name,
+//! so a person could take every path here.
 //! Values come from the code and the rows, starting around the numbers that
 //! changed. Finding nothing proves nothing, so the report says what was tried.
 //! Mistakes in the app turn up on the way. With one program, they are all it
@@ -13,7 +14,7 @@ use super::{
     rehearse::with_digits,
     report::digitless,
     rules::{self, Changes},
-    scenarios::cast,
+    scenarios::{Cast, cast},
     storage::Database,
     upgrade::{Plan, migrate},
     *,
@@ -24,6 +25,7 @@ use crate::{
 };
 use std::{
     collections::{HashSet, VecDeque},
+    iter,
     path::Path,
     time::{Duration, Instant},
 };
@@ -79,16 +81,92 @@ enum Reach {
 #[derive(Clone, Debug, PartialEq)]
 enum Move {
     Choose {
-        agent: bool,
+        /// Which of the people.
+        by: usize,
         decision: Decision,
         /// What the same button did in the older version, if not this.
         was: Option<Decision>,
     },
     Approve,
+    /// Call an action by its name, or ask a function, which changes nothing.
+    Call {
+        /// Which of the people, or a device.
+        by: Option<usize>,
+        decision: Decision,
+    },
     /// Read the page. This ends a path and changes nothing.
     Look {
-        agent: bool,
+        by: usize,
     },
+}
+
+/// Who makes the moves: a person, an agent, and for a program that asks who is
+/// there also some others.
+struct People {
+    list: Vec<Actor>,
+    reviewer: Actor,
+    device: Actor,
+}
+
+/// How many of those that the code or the rows name.
+const KNOWN: usize = 3;
+
+impl People {
+    fn agent(&self, by: usize) -> bool {
+        self.list[by].role == Role::Agent
+    }
+
+    fn caller(&self, by: Option<usize>) -> &Actor {
+        by.map_or(&self.device, |by| &self.list[by])
+    }
+
+    /// Whose page says what a move led to. A drill reads it as a person.
+    fn looks(&self, base: &Snapshot, act: &Move) -> &Actor {
+        let by = match act {
+            Move::Choose { by, .. } | Move::Look { by } => *by,
+            Move::Call { by, .. } => by.unwrap_or(0),
+            Move::Approve => {
+                let author = base.pending.first().map(|draft| &draft.author);
+                let mut list = self.list.iter();
+                list.position(|it| Some(it) == author).unwrap_or(0)
+            }
+        };
+        &self.list[if self.agent(by) { 0 } else { by }]
+    }
+
+    /// Some that the code or the rows name, if either program asks. An app that
+    /// everybody can join begins without any, and a rule can ask for two others.
+    fn known([from, to]: [&App; 2], state: &State) -> Self {
+        let Cast {
+            human,
+            reviewer,
+            agent,
+            device,
+        } = cast();
+        let mut list = vec![human, agent];
+        if from.program.uses_me || to.program.uses_me {
+            let mut add = |name: &str, most: usize| {
+                let same = |it: &Actor| it.id.to_lowercase() == name.to_lowercase();
+                if list.len() < 2 + most && !list.iter().any(same) && !same(&reviewer) {
+                    list.push(Actor {
+                        id: name.to_owned(),
+                        role: Role::Reviewer,
+                    });
+                }
+            };
+            for name in [from.known(state), to.known(state)].concat() {
+                add(&name, KNOWN);
+            }
+            for name in [SOMEBODY, "Somebody else"] {
+                add(name, 2);
+            }
+        }
+        Self {
+            list,
+            reviewer,
+            device,
+        }
+    }
 }
 
 struct Done {
@@ -98,6 +176,7 @@ struct Done {
     kind: Cow<'static, str>,
     entry: Entry,
     metrics: BTreeMap<String, i64>,
+    gives: Option<Value>,
 }
 
 enum Turn {
@@ -191,10 +270,10 @@ fn relabelled<'a>(old: &'a Projection, new: &'a Projection) -> Vec<(&'a Choice, 
     pairs
 }
 
-/// What each side offers in one situation, to a person and to an agent.
+/// What each side offers in one situation, to each of the people.
 struct Views {
-    old: [Arc<Projection>; 2],
-    new: [Arc<Projection>; 2],
+    old: Vec<Arc<Projection>>,
+    new: Vec<Arc<Projection>>,
 }
 
 /// A mistake in the new program, and the shortest way to it so far.
@@ -243,6 +322,9 @@ const ROOM: u64 = 128 << 20;
 struct Hunt<'a> {
     from: &'a App,
     to: &'a App,
+    people: People,
+    /// Actions that do something else for somebody else.
+    personal: Names,
     start: Situation,
     /// The checkpoint the first decision is made at.
     at: usize,
@@ -268,8 +350,9 @@ struct Hunt<'a> {
 }
 
 impl App {
-    fn look(&self, base: &Snapshot, role: Role) -> Arc<Projection> {
-        self.screen(&base.state, role, false).unwrap_or_default()
+    fn look(&self, rows: &State, actor: &Actor) -> Arc<Projection> {
+        let rows = self.seen_by(rows, &actor.id);
+        self.screen(&rows, actor.role, false).unwrap_or_default()
     }
 
     /// Find the same decision on this app's screen. A form can gain or lose a
@@ -318,12 +401,42 @@ impl App {
         })
     }
 
+    /// The same for what somebody calls.
+    fn fit_call(&self, decision: &Decision) -> Option<Decision> {
+        if !self.program.callables().contains(&decision.action) {
+            return None;
+        }
+        let form = Projection {
+            choices: vec![self.form(&decision.action)?],
+            ..Projection::default()
+        };
+        Some(self.fit(&form, decision)?.1)
+    }
+
+    /// What a function answers, as if it was a page.
+    fn asked(&self, base: &Snapshot, actor: &Actor, decision: &Decision) -> Turn {
+        let Decision { action, args } = decision;
+        let from = self.program.drilled_from(action).channel();
+        let rows = self.seen_by(&base.state, &actor.id);
+        let rows = self.dated(&rows);
+        let allowed = (&self.grants, from);
+        let trace = self.trace.as_ref();
+        match self.program.answer(action, args, &rows, allowed, trace) {
+            Ok((gives, _, said)) => Turn::Seen(Arc::new(Projection {
+                elements: vec![json!({"gives":gives,"says":said})],
+                ..Projection::default()
+            })),
+            Err(error) => Turn::refused(error, false),
+        }
+    }
+
     fn chosen_files(&self, found: &mut BTreeMap<String, Vec<String>>) {
+        let seed = self.seed.by(Some(cast().human.id.into()));
         for (_, step) in self.program.scenarios.values().flatten() {
             let ScenarioStep::Choose { action, args, .. } = step else {
                 continue;
             };
-            let args = self.program.scenario_values(args, &self.seed, &Row::new());
+            let args = self.program.scenario_values(args, &seed, &Row::new());
             for (name, value) in args.unwrap_or_default() {
                 let input = format!("{action}.{name}");
                 if self.program.files.contains(&input)
@@ -344,19 +457,19 @@ impl App {
         side: Side,
         base: &Snapshot,
         at: usize,
-        act: &Move,
-        views: Option<&[Arc<Projection>; 2]>,
+        (people, act): (&People, &Move),
+        views: Option<&[Arc<Projection>]>,
     ) -> Turn {
-        let cast = cast();
         let mut seen = None;
         let (actor, action) = match act {
-            Move::Look { agent } => {
-                let role = if *agent { Role::Agent } else { Role::Reviewer };
-                let page = self.screen(&base.state, role, true);
+            Move::Look { by } => {
+                let Actor { id, role } = &people.list[*by];
+                let rows = self.seen_by(&base.state, id);
+                let page = self.screen(&rows, *role, true);
                 // What is in a file can go wrong too, or be something else.
                 let page = page.and_then(|page| match page.files.is_empty() {
                     true => Ok(page),
-                    false => self.files(&base.state, role, Files::All).map(Arc::new),
+                    false => self.files(&rows, *role, Files::All).map(Arc::new),
                 });
                 return match page {
                     Ok(view) => Turn::Seen(view),
@@ -367,20 +480,33 @@ impl App {
                 let Some(draft) = base.pending.first() else {
                     return Turn::Absent;
                 };
-                (&cast.reviewer, Operation::Approve { proposal: draft.id })
+                (&people.reviewer, Operation::Approve { proposal: draft.id })
             }
-            Move::Choose {
-                agent,
-                decision,
-                was,
-            } => {
+            Move::Call { by, decision } => {
+                let actor = people.caller(*by);
+                let Some(decision) = self.fit_call(decision) else {
+                    return Turn::Absent;
+                };
+                if self.program.asks(&decision.action) {
+                    return self.asked(base, actor, &decision);
+                }
+                let through = self.program.drilled_from(&decision.action);
+                let Decision { action, args } = decision;
+                let call = Operation::Call {
+                    through,
+                    action,
+                    args,
+                };
+                (actor, call)
+            }
+            Move::Choose { by, decision, was } => {
                 let was = was.as_ref().filter(|_| side == Side::Old);
                 let decision = was.unwrap_or(decision);
-                let actor = if *agent { &cast.agent } else { &cast.human };
-                seen = views.map(|views| &views[usize::from(*agent)]);
+                let actor = &people.list[*by];
+                seen = views.map(|views| &views[*by]);
                 let fresh = match seen {
                     Some(_) => Arc::default(),
-                    None => self.look(base, actor.role),
+                    None => self.look(&base.state, actor),
                 };
                 let view = seen.unwrap_or(&fresh);
                 let Some((index, decision)) = self.fit(view, decision) else {
@@ -402,6 +528,8 @@ impl App {
             offer: None,
             action,
         };
+        let looks = people.looks(base, act);
+        let base = &base.at(None, self.who(&actor.id));
         let outcome = match views {
             Some(_) => self.attempt_on(actor, &request, base, seen.map(AsRef::as_ref)),
             None => self.transition(actor, &request, base),
@@ -431,10 +559,7 @@ impl App {
         }
         let metrics = match views {
             Some(_) => BTreeMap::new(),
-            None => self
-                .screen(&after, Role::Reviewer, false)
-                .map(|view| view.metrics.clone())
-                .unwrap_or_default(),
+            None => self.look(&after, looks).metrics.clone(),
         };
         Turn::Done(Box::new(Done {
             next: outcome.snapshot,
@@ -442,6 +567,7 @@ impl App {
             kind,
             entry,
             metrics,
+            gives: outcome.gives,
         }))
     }
 }
@@ -540,8 +666,12 @@ impl Turn {
             } => json!({"result":"refused","reason":reason}),
             Self::Refused { reason, .. } => json!({"result":"stale","reason":reason}),
             Self::Done(done) => {
-                json!({"result":if done.kind == "proposed" {"waits"} else {"goes_through"},
-                    "effects":done.entry.effects})
+                let mut report = json!({"result":if done.kind == "proposed" {"waits"} else {"goes_through"},
+                    "effects":done.entry.effects});
+                if let Some(gives) = &done.gives {
+                    report["gives"] = gives.clone();
+                }
+                report
             }
         }
     }
@@ -587,7 +717,13 @@ impl Hunt<'_> {
     }
 
     /// What two turns from the same situation disagree about, if anything.
-    fn compare(&self, here: &Situation, old: &Turn, new: &Turn) -> Option<(Class, Value)> {
+    fn compare(
+        &self,
+        here: &Situation,
+        act: &Move,
+        old: &Turn,
+        new: &Turn,
+    ) -> Option<(Class, Value)> {
         let class = match (old, new) {
             (Turn::Refused { fault: None, .. }, Turn::Refused { fault: Some(_), .. }) => {
                 Class::Outcome
@@ -612,7 +748,8 @@ impl Hunt<'_> {
                         .collect::<BTreeMap<_, _>>()
                 };
                 let moved = written(a) != written(b) && !self.rows(&a.after, &b.after).is_empty();
-                if moved || a.kind != b.kind || a.entry.effects != b.entry.effects {
+                let sent = a.entry.effects != b.entry.effects;
+                if moved || a.kind != b.kind || sent || a.gives != b.gives {
                     Class::Outcome
                 } else if a
                     .metrics
@@ -631,15 +768,16 @@ impl Hunt<'_> {
             let after = |turn: &Turn, app: &App, base: &Snapshot| match turn.done() {
                 Some(done) => (done.after.clone(), done.metrics.clone()),
                 None => {
-                    let metrics = app.look(base, Role::Reviewer).metrics.clone();
+                    let looks = self.people.looks(base, act);
+                    let metrics = app.look(&base.state, looks).metrics.clone();
                     (base.state.clone(), metrics)
                 }
             };
             let (left, was) = after(old, self.from, &here.old);
             let (right, now) = after(new, self.to, &here.new);
             detail["rows"] = json!(self.rows(&left, &right));
-            let page = self.to.screen(&right, Role::Reviewer, false);
-            let digits = page.map(|page| page.decimals.clone()).unwrap_or_default();
+            let looks = self.people.looks(&here.new, act);
+            let digits = self.to.look(&right, looks).decimals.clone();
             detail["metrics"] = was
                 .iter()
                 .filter_map(|(name, a)| {
@@ -655,16 +793,19 @@ impl Hunt<'_> {
     fn act(&self, here: &Situation, act: &Move) -> (Turn, Turn) {
         let at = self.at + here.path.len();
         (
-            self.from.take(Side::Old, &here.old, at, act, None),
-            self.to.take(Side::New, &here.new, at, act, None),
+            (self.from).take(Side::Old, &here.old, at, (&self.people, act), None),
+            (self.to).take(Side::New, &here.new, at, (&self.people, act), None),
         )
     }
 
     fn views(&self, here: &Situation) -> Views {
-        let both = |app: &App, base| [Role::Reviewer, Role::Agent].map(|role| app.look(base, role));
+        let all = |app: &App, base: &Snapshot| {
+            let people = self.people.list.iter();
+            people.map(|actor| app.look(&base.state, actor)).collect()
+        };
         Views {
-            old: both(self.from, &here.old),
-            new: both(self.to, &here.new),
+            old: all(self.from, &here.old),
+            new: all(self.to, &here.new),
         }
     }
 
@@ -681,18 +822,18 @@ impl Hunt<'_> {
         old == new && old.is_some_and(|(proposal, _)| proposal)
     }
 
-    /// Everything a person or an agent could do next, likely moves first.
+    /// Everything somebody could do next, likely moves first.
     fn moves(&mut self, here: &Situation, views: &Views, reach: Reach) -> Vec<Move> {
         let wide = reach == Reach::Wide;
+        let most = if wide { 120 } else { 24 };
         let mut found: Vec<((bool, usize, usize), Move)> = vec![];
         let mut seen = HashSet::new();
         let mut human = Names::new();
         if here.old.pending.len() == 1 || here.new.pending.len() == 1 {
             found.push(((false, 0, 0), Move::Approve));
         }
-        for agent in [false, true] {
-            let side = usize::from(agent);
-            let (old, new) = (&views.old[side], &views.new[side]);
+        for (by, (old, new)) in views.old.iter().zip(&views.new).enumerate() {
+            let agent = self.people.agent(by);
             let mut groups: BTreeMap<&str, Vec<&Choice>> = BTreeMap::new();
             let pairs = relabelled(old, new);
             for choice in old.choices.iter().chain(&new.choices) {
@@ -704,6 +845,15 @@ impl Hunt<'_> {
                 // for a person, so leave those copies for later.
                 let action = &choice.decision.action;
                 if !agent {
+                    // The same button does the same for the next person, if it
+                    // doesn't ask who that is.
+                    let same = |views: &[Arc<Projection>]| views[0].choices.contains(choice);
+                    if by > 0
+                        && !self.personal.contains(action)
+                        && (same(&views.old) || same(&views.new))
+                    {
+                        continue;
+                    }
                     human.insert(action.clone());
                 } else if human.contains(action)
                     && (reach != Reach::Drafts || self.same_draft(action))
@@ -722,9 +872,9 @@ impl Hunt<'_> {
                 }
                 // Rows in a long list mostly behave alike. Take those the
                 // code names, and different others in each situation.
-                let most = if wide { 32 } else { 12 };
-                self.tally.sampled |= choices.len() > most;
-                let stride = choices.len().div_ceil(most).max(1);
+                let several = if wide { 32 } else { 12 };
+                self.tally.sampled |= choices.len() > several;
+                let stride = choices.len().div_ceil(several).max(1);
                 let skip = self.tally.situations.saturating_sub(1) % stride;
                 let named = choices.iter().filter(|choice| {
                     let mut fixed = choice.decision.args.values().filter_map(Value::as_i64);
@@ -734,18 +884,8 @@ impl Hunt<'_> {
                     .take(4)
                     .chain(choices.iter().skip(skip).step_by(stride));
                 for (index, choice) in picked.enumerate() {
-                    let options: Vec<_> = choice
-                        .fields
-                        .iter()
-                        .map(|field| {
-                            let files = self.files.get(&format!("{action}.{}", field.name));
-                            let files = files.map_or(&[][..], Vec::as_slice);
-                            candidates(field, &self.near, &self.far, files, &here.old.state, wide)
-                        })
-                        .collect();
-                    for (distance, fields) in
-                        combine(&choice.fields, &options, if wide { 120 } else { 24 })
-                    {
+                    let options = self.options(here, choice, wide);
+                    for (distance, fields) in combine(&choice.fields, &options, most) {
                         let mut decision = choice.decision.clone();
                         let was = pairs.iter().find(|(_, now)| std::ptr::eq(*now, *choice));
                         let was = was.map(|(was, _)| {
@@ -758,20 +898,57 @@ impl Hunt<'_> {
                         if let Some((_, fitted)) = self.to.fit(new, &decision) {
                             decision = fitted;
                         }
-                        if seen.insert((agent, decision.clone())) {
-                            let act = Move::Choose {
-                                agent,
-                                decision,
-                                was,
-                            };
+                        if seen.insert((by, decision.clone())) {
+                            let act = Move::Choose { by, decision, was };
                             found.push(((quiet, distance, index), act));
                         }
                     }
                 }
             }
         }
+        let mut called = self.from.program.callables();
+        called.extend(self.to.program.callables());
+        for (index, name) in called.into_iter().enumerate() {
+            let quiet = !self.changes.touches(name);
+            if quiet && reach == Reach::Changed {
+                continue;
+            }
+            let form = self.to.form(name).or_else(|| self.from.form(name));
+            let Some(form) = form else { continue };
+            // Without `me()` it is the same for whoever calls it.
+            let first = match self.to.program.drilled_from(name) {
+                Through::Cli => Some(0),
+                Through::Http => None,
+            };
+            let others = 2..self.people.list.len();
+            let others = others.filter(|_| self.personal.contains(name)).map(Some);
+            let callers: Vec<_> = iter::once(first).chain(others).collect();
+            let options = self.options(here, &form, wide);
+            for (distance, args) in combine(&form.fields, &options, most) {
+                let decision = Decision {
+                    action: name.clone(),
+                    args,
+                };
+                for by in &callers {
+                    let (by, decision) = (*by, decision.clone());
+                    let act = Move::Call { by, decision };
+                    found.push(((quiet, distance, index), act));
+                }
+            }
+        }
         found.sort_by_key(|(order, _)| *order);
         found.into_iter().map(|(_, act)| act).collect()
+    }
+
+    /// What to try in each field of a form.
+    fn options(&self, here: &Situation, form: &Choice, wide: bool) -> Vec<Vec<Value>> {
+        let action = &form.decision.action;
+        let each = form.fields.iter().map(|field| {
+            let files = self.files.get(&format!("{action}.{}", field.name));
+            let files = files.map_or(&[][..], Vec::as_slice);
+            candidates(field, &self.near, &self.far, files, &here.old.state, wide)
+        });
+        each.collect()
     }
 
     /// The situation after a decision both programs agreed on.
@@ -814,11 +991,10 @@ impl Hunt<'_> {
         let pending = |side: &Snapshot| {
             let draft = side.pending.first()?;
             let fresh = draft.check_reads(&side.state).is_ok();
-            let by = draft.author.role;
             Some((
                 draft.entry.call.clone(),
                 draft.entry.effects.clone(),
-                by,
+                draft.author.clone(),
                 fresh,
             ))
         };
@@ -844,6 +1020,9 @@ impl Hunt<'_> {
     ) -> Result<Glance> {
         let (a, b) = match (old, new) {
             (Turn::Absent, Turn::Absent) => return Ok(Glance::Agree(None)),
+            (Turn::Seen(a), Turn::Seen(b)) if a.elements == b.elements => {
+                return Ok(Glance::Agree(None));
+            }
             (Turn::Refused { reason: a, .. }, Turn::Refused { reason: b, .. }) => {
                 let best = self.best.as_ref().map(|best| best.class);
                 let known = match (old.fault().is_some(), new.fault().is_some()) {
@@ -860,7 +1039,7 @@ impl Hunt<'_> {
             (Turn::Done(a), Turn::Done(b)) => (a, b),
             _ => return Ok(Glance::Unsure),
         };
-        if self.compare(here, old, new).is_some() {
+        if self.compare(here, act, old, new).is_some() {
             return Ok(Glance::Unsure);
         }
         let next = self.advance(here, act, a, b);
@@ -877,11 +1056,15 @@ impl Hunt<'_> {
         if !seen.insert(key) {
             return Ok(Glance::Agree(None));
         }
-        let numbers = |app: &App, done: &Done| {
-            let view = app.screen(&done.after, Role::Reviewer, false);
+        let numbers = |app: &App, base: &Snapshot, done: &Done| {
+            let rows = app.seen_by(&done.after, &self.people.looks(base, act).id);
+            let view = app.screen(&rows, Role::Reviewer, false);
             view.map(|view| view.metrics.clone()).ok()
         };
-        let (Some(was), Some(now)) = (numbers(self.from, a), numbers(self.to, b)) else {
+        let (Some(was), Some(now)) = (
+            numbers(self.from, &here.old, a),
+            numbers(self.to, &here.new, b),
+        ) else {
             return Ok(Glance::Unsure);
         };
         let differ = was.iter().any(|(k, v)| now.get(k).is_some_and(|w| w != v));
@@ -898,9 +1081,12 @@ impl Hunt<'_> {
         [(self.from, &here.old), (self.to, &here.new)]
             .iter()
             .all(|(app, base)| {
-                [Role::Agent, Role::Observer]
-                    .iter()
-                    .all(|role| app.screen(&base.state, *role, false).is_ok())
+                let agent = &*self.people.list[1].id;
+                let mut others = [(Role::Agent, agent), (Role::Observer, SOMEBODY)].into_iter();
+                others.all(|(role, name)| {
+                    let rows = app.seen_by(&base.state, name);
+                    app.screen(&rows, role, false).is_ok()
+                })
             })
     }
 
@@ -993,13 +1179,17 @@ impl Hunt<'_> {
                 }
                 continue;
             }
-            for agent in [false, true] {
+            for by in 0..self.people.list.len() {
                 if self.best.is_none() {
-                    let look = Move::Look { agent };
+                    let look = Move::Look { by };
                     let (old, new) = self.act(&here, &look);
                     self.notice(&here, &look, &old, &new);
-                    self.best = self.compare(&here, &old, &new).map(|(class, mut detail)| {
-                        detail["to_agent"] = json!(agent);
+                    let found = self.compare(&here, &look, &old, &new);
+                    self.best = found.map(|(class, mut detail)| {
+                        detail["to_agent"] = json!(self.people.agent(by));
+                        if by > 1 {
+                            detail["to"] = json!(self.people.list[by].id);
+                        }
                         Case {
                             class,
                             path: [&here.path[..], &[look]].concat(),
@@ -1017,8 +1207,9 @@ impl Hunt<'_> {
                 }
                 self.tally.tries += 1;
                 self.tally.deepest = self.tally.deepest.max(here.path.len() + 1);
-                let old = (self.from).take(Side::Old, &here.old, at, &act, Some(&views.old));
-                let new = (self.to).take(Side::New, &here.new, at, &act, Some(&views.new));
+                let turn = (&self.people, &act);
+                let old = (self.from).take(Side::Old, &here.old, at, turn, Some(&views.old));
+                let new = (self.to).take(Side::New, &here.new, at, turn, Some(&views.new));
                 self.notice(&here, &act, &old, &new);
                 let deeper = here.path.len() + 1 < self.limits.steps;
                 if let Glance::Agree(next) = self.glance(&here, &act, (&old, &new), &mut seen)? {
@@ -1031,7 +1222,7 @@ impl Hunt<'_> {
                 }
                 let (old, new) = self.act(&here, &act);
                 self.notice(&here, &act, &old, &new);
-                let found = self.compare(&here, &old, &new);
+                let found = self.compare(&here, &act, &old, &new);
                 let class = found.as_ref().map(|(class, _)| *class);
                 if let Some((class, detail)) = found
                     && self.best.as_ref().is_none_or(|best| best.class < class)
@@ -1092,9 +1283,11 @@ impl Hunt<'_> {
             // A row the page cannot show is not worth looking at.
             let mut next = migrate(self.from, self.to, plan, &state, None)?;
             next.limited = true;
-            if self.from.screen(&state, Role::Reviewer, false).is_err()
-                || self.to.screen(&next, Role::Reviewer, false).is_err()
-            {
+            let opens = |app: &App, rows: &State| {
+                let rows = app.seen_by(rows, &self.people.list[0].id);
+                app.screen(&rows, Role::Reviewer, false).is_ok()
+            };
+            if !opens(self.from, &state) || !opens(self.to, &next) {
                 continue;
             }
             self.start.old.state = state;
@@ -1185,7 +1378,7 @@ impl Hunt<'_> {
         let mut here = self.start.clone();
         for act in path {
             let (old, new) = self.act(&here, act);
-            if let Some((found, detail)) = self.compare(&here, &old, &new)
+            if let Some((found, detail)) = self.compare(&here, act, &old, &new)
                 && found == class
             {
                 let path = [&here.path[..], std::slice::from_ref(act)].concat();
@@ -1277,26 +1470,14 @@ impl Hunt<'_> {
     }
 
     fn steps(&self, path: &[Move]) -> Vec<Value> {
-        let cast = cast();
         let mut author = None;
         path.iter()
             .map(|act| match act {
-                Move::Look { agent } => {
-                    let actor = if *agent { &cast.agent } else { &cast.human };
-                    json!({"actor":actor.id,"action":null})
-                }
-                Move::Choose {
-                    agent,
-                    decision,
-                    was,
-                } => {
-                    let actor = if *agent {
-                        &cast.agent.id
-                    } else {
-                        &cast.human.id
-                    };
+                Move::Look { by } => json!({"actor":self.people.list[*by].id,"action":null}),
+                Move::Choose { by, decision, was } => {
+                    let actor = &self.people.list[*by].id;
                     let action = self.to.program.actions.get(&decision.action);
-                    if *agent || action.is_some_and(|action| action.proposal) {
+                    if self.people.agent(*by) || action.is_some_and(|action| action.proposal) {
                         author = Some((actor, decision));
                     }
                     let mut step =
@@ -1306,10 +1487,14 @@ impl Hunt<'_> {
                     }
                     step
                 }
+                Move::Call { by, decision } => {
+                    let actor = &self.people.caller(*by).id;
+                    json!({"actor":actor,"action":decision.action,"args":decision.args})
+                }
                 Move::Approve => {
                     let (by, decision) =
-                        author.map_or((&cast.human.id, None), |(a, d)| (a, Some(d)));
-                    json!({"actor":cast.reviewer.id,"drafted_by":by,
+                        author.map_or((&self.people.list[0].id, None), |(a, d)| (a, Some(d)));
+                    json!({"actor":self.people.reviewer.id,"drafted_by":by,
                         "action":decision.map(|d| &d.action),"args":decision.map(|d| &d.args)})
                 }
             })
@@ -1402,6 +1587,14 @@ impl Database {
             near.read(&Value::Array(rules::every_statement(&to)?), false);
             near.ints.insert(0);
         }
+        let people = People::known([&from, &to], &state);
+        let mut personal = Names::new();
+        if from.program.uses_me || to.program.uses_me {
+            personal.extend(rules::personal(&from)?);
+            personal.extend(rules::personal(&to)?);
+            let names = people.list.iter().filter(|it| it.role != Role::Agent);
+            near.texts.extend(names.map(|it| it.id.clone()));
+        }
         let mut files = BTreeMap::new();
         for app in [&to, &from] {
             app.chosen_files(&mut files);
@@ -1409,6 +1602,8 @@ impl Database {
         let mut hunt = Hunt {
             from: &from,
             to: &to,
+            people,
+            personal,
             start: Situation {
                 old: era(state),
                 new: era(start_rows),
@@ -1533,7 +1728,7 @@ impl Database {
                     }
                     None => {
                         case_report["no_drill"] = json!(
-                            "`hunt` only writes one about a refusal or a metric. Check what else the page says with `expect \"…\"` in your own."
+                            "`hunt` only writes one about a refusal, a metric or what a call gives. Check what else the page says with `expect \"…\"` in your own."
                         );
                     }
                 }

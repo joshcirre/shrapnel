@@ -1,0 +1,161 @@
+// Who swims how many laps, in a pool with a clock at the end of each lane.
+app Pool
+
+enum Stroke { Crawl, Breast "Breaststroke", Back "Backstroke" }
+
+table swimmers { id: Int, name: Text, coach: Bool = false }
+table laps { id: Int, who: Text, day: Date, at: DateTime, stroke: Stroke = Stroke.Crawl, by: Text }
+table goals { id: Int, who: Text, what: Text, on: Date, agreed: Text = "" }
+table notes { id: Int, who: Text, text: Text }
+struct Count { who: Text, laps: Int }
+
+fn is_coach() -> Bool:
+    return swimmers.count(name: me(), coach: true) > 0
+
+fn known(name: Text) -> Text:
+    for one in swimmers where lower(one.name) == lower(trim(name)) limit 1:
+        return one.name
+    return ""
+
+fn swam(who: Text, day: Date) -> Int:
+    return laps.count(who: who, day: day)
+
+// The clock at the end of a lane saw somebody touch the wall
+pub(http) spark touch(name: Text) -> Int:
+    needs laps.write
+    let who = known(name)
+    require who != "" else "Nobody here is called {name}."
+    laps.insert(who: who, day: today(), at: now(), by: me())
+    let count = swam(who, today())
+    say "Lap {count} for {who}."
+    return count
+
+fn swim(count: Int, stroke: Stroke) -> Int:
+    needs laps.write
+    require count > 0 and count < 201 else "Add 1 to 200 laps at once."
+    for one in 1 to count:
+        laps.insert(who: me(), day: today(), at: now(), stroke: stroke, by: me())
+    return swam(me(), today())
+
+pub(web) spark lap():
+    needs laps.write
+    let count = swim(1, Stroke.Crawl)
+    say "{me()} has {count} laps today."
+
+// Add laps that no clock saw, at this moment
+pub(web, cli) spark add(count: Int, stroke: Stroke?):
+    needs laps.write
+    let all = swim(count, stroke ?? Stroke.Crawl)
+    say "{me()} has {all} laps today."
+
+// How many laps each swimmer has on a day, or today
+pub(cli, http) fn day(day: Date?) -> Vec<Count>:
+    var names: Vec<Text> = []
+    for lap in laps where lap.day == (day ?? today()):
+        names += [lap.who]
+    var all: Vec<Count> = []
+    for one in tally(names):
+        all += [Count { who: one.item, laps: one.count }]
+    return all
+
+// Laps per goal of whoever asks
+pub(cli, http) fn pace(day: Date) -> Int:
+    return swam(me(), day) / max(goals.count(who: me()), 1)
+
+pub(web) spark ask(what: Text, on: Date):
+    needs goals.write
+    require on > today() else "Choose a day after today."
+    goals.insert(who: me(), what: trim(what), on: on)
+
+pub(web) final spark agree(goal: Int):
+    needs goals.write
+    let asked = goals.get(goal)
+    require is_coach() else "Only a coach can agree."
+    require asked.who != me() else "Another coach has to agree to yours."
+    goals.update(goal, agreed: me())
+    say "{me()} agreed to {asked.what}."
+
+pub(web) spark load(content: Text):
+    needs swimmers.write
+    var count = 0
+    for cells in read_csv(content):
+        let name = trim(first(cells) ?? "")
+        if name != "" and known(name) == "":
+            swimmers.insert(name: name)
+            count += 1
+    say "{count} new swimmers."
+
+pub(web) draft close(why: Text):
+    needs notes.write
+    notes.insert(who: me(), text: why)
+
+page "Pool":
+    title "Hello {me()}"
+    let mine = swam(me(), today())
+    grid:
+        metric "My laps today" mine
+        metric "All laps today" laps.count(day: today())
+    for note in notes:
+        notice tone warning:
+            text "{note.who}: {note.text}"
+    tabs:
+        tab "Today":
+            button "One more lap" primary -> lap()
+            form "Add laps" -> add:
+                field count "How many" default 10
+                field stroke "Stroke" default Stroke.Crawl
+            search "Find a lap":
+                table "Lap", "At", "Stroke", "Seen by":
+                    for lap in laps where lap.who == me() by lap.at desc limit 50:
+                        row lap.id, format(lap.at, "H:mm:ss"), lap.stroke, lap.by
+        tab "Goals":
+            for goal in goals where goal.who == me() or is_coach() by goal.on:
+                panel:
+                    heading goal.what
+                    fact goal.who format(goal.on, "D MMMM")
+                    if goal.agreed != "":
+                        badge "{goal.agreed} agreed" tone good
+                    else if is_coach() and goal.who != me():
+                        button "Agree" detail goal.what confirm "Agree to {goal.what}? You can't undo this." -> agree(goal.id)
+            form "Ask for a goal" -> ask:
+                field what "Goal" suggest goals.what
+                field on "On" default today() + 30
+        if is_coach():
+            tab "Everybody":
+                form "Add swimmers" -> load:
+                    field content "A list with a name on each line" file csv, txt
+                print "Print the list":
+                    save "For the club" as "laps-{today()}.csv":
+                        table "Who", "Laps":
+                            for one in swimmers by one.name:
+                                row one.name, swam(one.name, today())
+                    table "Who", "Laps":
+                        for one in swimmers by one.name:
+                            row one.name, swam(one.name, today())
+                form "Close the pool" -> close:
+                    field why "Why"
+
+drill "A day with a clock, a terminal and a coach":
+    now 2026-07-04T09:00:30
+    for who in ["Ana", "Ben"]:
+        me who
+        human add(2, Stroke.Back)
+        expect says "{who} has 2 laps today."
+        call touch(who) expect gives 3
+        now 2026-07-04T09:01:05
+        call add(1, none)
+        expect "My laps today" == 4
+        expect undo
+        human undo
+        expect "My laps today" == 3
+        human ask("A mile", 2026-08-01)
+    expect day(none) == [Count { who: "Ana", laps: 3 }, Count { who: "Ben", laps: 3 }]
+    me "Cleo"
+    human agree(1)
+    expect says "Cleo agreed to A mile."
+    expect not undo
+    call touch("Zoe") expect blocked "Nobody here is called Zoe."
+    me "Ana"
+    expect "Cleo agreed"
+    expect "9:00:30"
+    expect not agree(2)

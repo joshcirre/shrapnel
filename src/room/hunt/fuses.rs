@@ -401,7 +401,7 @@ fn kind_candidates(
             }
             None => {}
         },
-        Kind::Revision | Kind::Row(_) | Kind::Nothing => {
+        Kind::Revision | Kind::Row(_) | Kind::Tally(_) | Kind::Nothing => {
             out.push(Value::Null);
         }
     }

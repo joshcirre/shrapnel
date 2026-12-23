@@ -28,8 +28,8 @@ async function joinRoom(engine,url,member,browsers) {
     };
   });
   await page.goto(url);
-  await page.getByLabel('Participant key').fill(member.key);
-  await page.getByRole('button',{name:'Join room'}).click();
+  await page.getByLabel('Your key').fill(member.key);
+  await page.getByRole('button',{name:'Sign in'}).click();
   await page.waitForFunction(()=>window.received.length === 1);
   assert.ok(!page.url().includes(member.key));
   return page;
@@ -41,7 +41,7 @@ test('Worker delivers one draft to two browsers and acknowledges both sign-outs'
   const browsers = [];
   let local;
   try {
-    execFileSync(bin,['--app',drill,'worker','--out',dir],{cwd:root});
+    execFileSync(bin,['--app',drill,'worker','--rooms','--out',dir],{cwd:root});
     await writeFile(join(dir,'.dev.vars'),"SHRAPNEL_MEMBERS='"+JSON.stringify(keys)+"'\n",{mode:0o600});
     local = await dev(dir);
     const lead = await joinRoom(chromium,local.url,keys[0],browsers);

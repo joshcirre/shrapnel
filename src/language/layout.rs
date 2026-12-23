@@ -20,17 +20,20 @@ pub(super) fn expand<'a>(
     end: Token<'a>,
     source: &[&str],
     locate: &impl Fn(usize, usize) -> Location,
+    broken: bool,
 ) -> Result<Vec<Token<'a>>> {
     let app = words[0];
     let first = words.partition_point(|word| word.0 == app.0);
     if first != 2 || !identifier_token(words[1].1) {
         bail!(
-            anyhow::anyhow!("Start with `app Name` on its own line").context(locate(app.0, app.2))
+            anyhow::anyhow!(unnamed(&words[1..first], source[app.0 - 1]))
+                .context(locate(app.0, app.2))
         );
     }
     let mut layout = Layout {
         source,
         locate,
+        broken,
         out: Vec::with_capacity(words.len() + 3),
     };
     layout.indentation(app)?;
@@ -38,6 +41,47 @@ pub(super) fn expand<'a>(
     layout.body(&words[first..], app.2, end, false)?;
     layout.out.push(at(end, "}"));
     Ok(layout.out)
+}
+
+/// What to say when the first line has something else than one word as a name.
+fn unnamed(words: &[Token], line: &str) -> String {
+    let named = |word: &Token| {
+        let first = |c: char| c.is_alphanumeric() || matches!(c, '"' | '_' | '-' | '\'' | '&');
+        word.1.starts_with(first)
+    };
+    let [first, ..] = words else {
+        return "Give the app a name of one word, as in `app Tasks`".into();
+    };
+    if !words.iter().all(named) {
+        return "Start with `app Name` on its own line".into();
+    }
+    let last = words[words.len() - 1];
+    let whole = line[first.2 - 1..last.2 - 1 + last.1.len()].replace('"', "");
+    let part = |part: &str| {
+        let part = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        let (first, rest) = part.split_at(part.len().min(1));
+        first.to_ascii_uppercase() + rest
+    };
+    // Without its accents a word can become another one.
+    let name: String = match whole.is_ascii() {
+        true => whole
+            .split(|c: char| !c.is_alphanumeric())
+            .map(part)
+            .collect(),
+        false => String::new(),
+    };
+    let (kind, name) = match name.is_empty() {
+        true => ("one word of plain letters", "Tasks"),
+        false => ("one word", name.as_str()),
+    };
+    format!(
+        "The name of an app is {kind}, as in `app {name}`. What people read goes in `page \"{whole}\":`."
+    )
+}
+
+/// Whether a line that ends in this goes on in the next one.
+pub(super) fn goes_on(word: &str) -> bool {
+    matches!(word, "+" | "-" | "*" | "/" | "%" | "+=" | "-=" | "??" | ",")
 }
 
 /// Whether the next declaration starts here, so that a comma before it was the
@@ -69,7 +113,22 @@ fn declares(line: Token, rest: &[Token]) -> bool {
 struct Layout<'a, 's> {
     source: &'s [&'s str],
     locate: &'s dyn Fn(usize, usize) -> Location,
+    /// Whether something is wrong for sure, so that a bracket without its other
+    /// one shouldn't take the next statements along.
+    broken: bool,
     out: Vec<Token<'a>>,
+}
+
+/// Whether a value ended with this word, and another statement begins with the
+/// next one.
+fn parts(first: Token, word: Token, next: Token) -> bool {
+    let more = |word: &str| goes_on(word) || matches!(word, "and" | "or" | "not" | "raw");
+    next.0 != word.0
+        && next.2 <= first.2
+        && !more(word.1)
+        && !more(next.1)
+        && !["(", "[", "{"].contains(&word.1)
+        && (identifier_token(next.1) || next.1.starts_with('"'))
 }
 
 impl<'a> Layout<'a, '_> {
@@ -110,12 +169,16 @@ impl<'a> Layout<'a, '_> {
                 }
                 _ => {}
             }
-            let goes_on = matches!(
-                token.1,
-                "+" | "-" | "*" | "/" | "%" | "+=" | "-=" | "??" | ","
-            );
+            if self.broken
+                && let Some(bracket) = open.last().filter(|bracket| bracket.1 != "{")
+                && let Some(next) = input.get(i + 1)
+                && parts(input[0], token, *next)
+            {
+                return Err(anyhow::anyhow!("Unclosed `{}`", bracket.1)
+                    .context((self.locate)(bracket.0, bracket.2)));
+            }
             if open.is_empty()
-                && (!goes_on || token.1 == "," && declares(input[0], &input[i + 1..]))
+                && (!goes_on(token.1) || token.1 == "," && declares(input[0], &input[i + 1..]))
                 && input.get(i + 1).is_none_or(|next| next.0 != token.0)
             {
                 return Ok(i + 1);
@@ -276,10 +339,10 @@ impl<'a> Layout<'a, '_> {
         let first = line[0];
         match first.1 {
             "pub" => {
-                let usage = "Use `pub(cli) fuse name(...):`, `pub(web) spark name(...):` or `pub(agent) draft name(...):`";
+                let usage = "Use `pub(web) spark name(...):`, `pub(cli) spark name(...):`, `pub(cli) fn name(...) -> Text:`, `pub(agent) draft name(...):` or `pub(cli) fuse name(...):`";
                 ensure!(
                     line.get(1).is_none_or(|word| word.1 != "fn"),
-                    "Leave out `pub`. Everything below a `fn` can use it."
+                    "Leave out `pub`. Everything below a `fn` can use it. Write `pub(cli) fn` if people should ask it in a terminal, or `pub(http) fn` for a device."
                 );
                 let close = line.iter().position(|w| w.1 == ")").context(usage)?;
                 ensure!(opens && close > 2 && line[1].1 == "(", "{usage}");
@@ -294,17 +357,36 @@ impl<'a> Layout<'a, '_> {
                         }),
                     "List public channels inside pub(...), separated by commas"
                 );
-                let op = *line.get(close + 1).context(usage)?;
+                let mut rest = &line[close + 1..];
+                // Everywhere but in front of `spark`, unless a parameter or the
+                // action is called that.
+                let odd = line.windows(2).enumerate().any(|(i, two)| {
+                    let next = line.get(i + 2).map_or(":", |word| word.1);
+                    let inside = i < close && i + 1 != close;
+                    let after = two[0].1 == ")" && i != close && next == ":";
+                    let before = ["spark", "draft", "fuse"].contains(&two[0].1);
+                    two[1].1 == "final" && (inside || after || before && identifier_token(next))
+                });
+                if odd {
+                    bail!(
+                        "Write `final` in front of `spark`, as in `pub(web) final spark stop(id: Int):`"
+                    );
+                }
+                let last = rest.first().filter(|word| word.1 == "final").copied();
+                rest = &rest[usize::from(last.is_some())..];
+                let op = *rest.first().context(usage)?;
                 let kind = match op.1 {
                     "fuse" => "workflow",
                     "spark" => "action",
                     "draft" => "proposal",
+                    "fn" => "fn",
                     _ => bail!("{usage}"),
                 };
                 self.out.push(at(first, "expose"));
                 self.out.extend_from_slice(&line[2..close]);
+                self.out.extend(last);
                 self.out.push(at(op, kind));
-                self.out.extend_from_slice(&line[close + 2..]);
+                self.out.extend_from_slice(&rest[1..]);
             }
             "wire" => {
                 ensure!(
@@ -317,8 +399,17 @@ impl<'a> Layout<'a, '_> {
                 self.out.extend_from_slice(&line[5..]);
                 self.out.push(at(*line.last().unwrap(), "}"));
             }
+            "final" => {
+                bail!(
+                    "Write `final` in front of `spark`, as in `pub(web) final spark stop(id: Int):`"
+                )
+            }
             "spark" | "draft" | "fuse" => {
-                let channel = if first.1 == "draft" { "agent" } else { "cli" };
+                let channel = match first.1 {
+                    "spark" => "web",
+                    "draft" => "agent",
+                    _ => "cli",
+                };
                 bail!("Declare a channel first, e.g. `pub({channel}) {}`", first.1)
             }
             keyword => {

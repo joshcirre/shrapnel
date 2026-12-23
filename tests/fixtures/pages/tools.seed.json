@@ -1,0 +1,8 @@
+{
+  "loans": [
+    {"id": 1, "tool": "Ladder", "who": "Ben", "since": "2025-11-02", "back": false},
+    {"id": 2, "tool": "Drill", "who": "Chris", "since": "2026-12-08", "back": false},
+    {"id": 3, "tool": "drill", "who": "Dana", "since": "2025-10-12", "back": true}
+  ],
+  "remarks": []
+}
