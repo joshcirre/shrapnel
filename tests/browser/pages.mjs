@@ -143,8 +143,12 @@ test('the editor colors dates, amounts and the words of a page',async () => {
   const el = (tag,kind,...parts) => ({kind:kind.replace('tok-',''),text:parts.join(''),dataset:{},classList:{add() {}}});
   const line = new Function('el',source + ';return syntaxLine')(el);
   const kinds = (text,kind) => line(text).filter(part => part.kind === kind).map(part => part.text.trim());
-  for (const word of ['var','where','by','desc','delete','tabs','tab','details','search','confirm','optional','decimals','lines','from','show','undo','redo','says']) {
+  const player = await readFile(join(root,'src/player/render.js'),'utf8');
+  const known = /\\b\(\?:([a-z|]+)\)\\b/.exec(player)[1].split('|');
+  for (const word of ['var','where','by','desc','delete','tabs','tab','details','search','confirm','optional','decimals','lines','from','show','undo','redo','says',
+    'me','final','suggest','primary','cli','http','call','gives','saves']) {
     assert.equal(kinds(word + ' x','keyword').join(),word,word);
+    assert.ok(known.includes(word),'The player shows ' + word + ' as another word.');
   }
   assert.ok(line('today 2026-03-20').some(part => part.text === '2026-03-20' && part.kind));
   assert.equal(line('text "{loan.item} on {format(loan.due, "D MMM")}"').map(part => part.text ?? part).join(''),
@@ -709,8 +713,11 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     const notice = page.locator('#said');
     const fresh = what => page.locator('.panel').filter({has:page.getByRole('heading',{name:'Émile, ' + what,exact:true})}).first();
     const near = locator => locator.evaluate(node => { const {top,bottom} = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; });
+    const box = page.locator('details',{hasText:'New order'});
+    const folded = () => box.evaluate(node => !node.open && node.contains(document.activeElement));
     const draft = async (what, before) => {
       const entry = form(page,'Start a draft');
+      await box.locator('summary').click();
       await entry.getByLabel('Customer').selectOption({label:'Émile'});
       await entry.getByLabel('What').fill(what);
       // Real keys bring the form into sight, as with a person.
@@ -718,12 +725,10 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
       await before?.();
       await page.keyboard.press('Enter');
     };
-    await page.locator('summary',{hasText:'New order'}).click();
     await draft('a sofa');
     await said(notice,'New: Émile, a sofa');
-    // The form stays open, with the cursor where the next one starts.
-    assert.equal(await page.locator('details',{hasText:'New order'}).evaluate(node => node.open),true);
-    assert.equal(await cursor(page),'customer');
+    // The form folds away, with the cursor where the next one starts.
+    assert.equal(await folded(),true);
     assert.equal(await near(fresh('a sofa')),false);
     if (name === 'chromium') await audit(page);
     await notice.getByRole('button',{name:'Show'}).click();
@@ -745,12 +750,12 @@ for (const [name,engine] of browsers({chromium,firefox,webkit})) {
     await fresh('a clock').scrollIntoViewIfNeeded();
     await page.waitForFunction(() => !document.querySelector('#said').textContent);
 
-    // The field for the next one was at the edge of the window, and isn't under it.
+    // The name of the form was at the edge of the window, and isn't under it.
     await page.setViewportSize({width:1100,height:560});
-    const field = form(page,'Start a draft').getByLabel('Customer');
+    const field = box.locator('summary');
     await draft('a lamp',() => field.evaluate(node => scrollBy(0,node.getBoundingClientRect().bottom - innerHeight + 30)));
     await said(notice,'New: Émile, a lamp');
-    assert.equal(await cursor(page),'customer');
+    assert.equal(await folded(),true);
     const [under,over] = [await field.boundingBox(),await notice.boundingBox()];
     assert.ok(under.y + under.height <= over.y,JSON.stringify([under,over]));
     await page.setViewportSize({width:1100,height:800});
@@ -1334,7 +1339,7 @@ page "Full":
     ]);
   });
 
-  test(name + ' · a double click decides once',{timeout:60000},async t => {
+  test(name + ' · a double click decides once, or twice on a button that stays',{timeout:60000},async t => {
     const {url} = await start(t,{app:calls,now:today});
     for (const what of ['Milk','Bread','Eggs']) await choose(url,'call',{who:null,what,minutes:1});
     const page = await open(t,engine,url);
@@ -1358,10 +1363,10 @@ page "Full":
       await ask.waitFor({state:'detached'});
     }
     assert.equal(await steps(),5);
-    // Also if the same button is there by then, with a text that counts.
+    // The same button is still there after the first one, with a text that counts.
     await twice(page,button('Longer','Eggs, 1 so far'));
-    await button('Longer','Eggs, 2 so far').waitFor();
-    assert.equal(await steps(),6);
+    await button('Longer','Eggs, 3 so far').waitFor();
+    assert.equal(await steps(),7);
   });
 
   test(name + ' · a form is empty as soon as it is sent, and full again when that fails',{timeout:60000},async t => {

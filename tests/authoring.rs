@@ -1,6 +1,6 @@
 use serde_json::Value;
 use shrapnel::{language::compile, room::Image};
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 const LIVE: &str = include_str!("fixtures/fire-drill/live.shr");
 const INPUT: &str = include_str!("fixtures/fire-drill/live.seed.json");
@@ -772,6 +772,13 @@ fn syntax_guide_reference_compiles_and_shows_true_results() {
     let tables = &base[..base.find("\ndrill \"").unwrap()];
     assert!(programs.len() > 8);
     for part in &programs[4..] {
+        if part.starts_with("app ") {
+            // Its seed is the next thing in the guide.
+            let (_, after) = guide.split_once(part).unwrap();
+            let seed = blocks(after, "json").first().copied();
+            test_app(part, seed.unwrap_or("{}"));
+            continue;
+        }
         let source = if part.starts_with("page ") {
             format!("{tables}\n{part}")
         } else {
@@ -808,13 +815,7 @@ fn syntax_guide_reference_compiles_and_shows_true_results() {
 /// What a person copies out of a guide should work as it is.
 #[test]
 fn complete_programs_in_the_guides_compile() {
-    let template = include_str!("../src/templates/agents.md");
-    for part in blocks(template, "shrapnel") {
-        if part.lines().any(|line| line.starts_with("app ")) {
-            test_app(part, "{}");
-        }
-    }
-    let mut guides = vec![template.to_string()];
+    let mut guides = vec![];
     for entry in fs::read_dir("docs").unwrap() {
         guides.push(fs::read_to_string(entry.unwrap().path()).unwrap());
     }
@@ -833,26 +834,12 @@ fn complete_programs_in_the_guides_compile() {
 
 #[test]
 fn documented_frag_commands_and_guides_stay_in_sync_with_cli() {
-    let help = Command::new(BIN).arg("--help").output().unwrap();
-    assert!(help.status.success());
-    let help_text = String::from_utf8(help.stdout).unwrap();
-    let mut commands = std::collections::BTreeSet::new();
-    let mut in_commands = false;
-    for line in help_text.lines() {
-        if line.trim() == "Commands:" {
-            in_commands = true;
-            continue;
-        }
-        if in_commands {
-            if line.trim().is_empty() {
-                break;
-            }
-            if let Some(cmd) = line.split_whitespace().next() {
-                commands.insert(cmd.to_owned());
-            }
-        }
-    }
-    assert!(commands.contains("guide"), "{commands:?}");
+    let known = |name: &str| {
+        let help = Command::new(BIN).args([name, "--help"]).output().unwrap();
+        !String::from_utf8_lossy(&help.stderr).contains("unrecognized subcommand")
+    };
+    assert!(known("docs") && known("guide") && !known("wat"));
+    let mut commands = std::collections::BTreeMap::new();
 
     let skill = include_str!("../skills/shrapnel/SKILL.md");
     assert!(
@@ -861,29 +848,21 @@ fn documented_frag_commands_and_guides_stay_in_sync_with_cli() {
         skill.len()
     );
 
-    let list_out = Command::new(BIN)
-        .args(["guide", "list", "--json"])
-        .output()
-        .unwrap();
-    assert!(list_out.status.success());
-    let list_json: Value = serde_json::from_slice(&list_out.stdout).unwrap();
     let mut guide_texts = vec![
         include_str!("../README.md").to_owned(),
         include_str!("../src/templates/agents.md").to_owned(),
         skill.to_owned(),
     ];
-    for entry in list_json["topics"].as_array().unwrap() {
-        let name = entry["name"].as_str().unwrap();
-        let out = Command::new(BIN)
-            .args(["guide", name, "--json"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "frag guide {name} failed");
-        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
-        guide_texts.push(parsed["content"].as_str().unwrap().to_owned());
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    for entry in fs::read_dir(docs).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|end| end == "md") {
+            guide_texts.push(fs::read_to_string(path).unwrap());
+        }
     }
+    assert!(guide_texts.len() > 10);
 
-    let check_invocation = |snippet: &str, context: &str| {
+    let mut check_invocation = |snippet: &str, context: &str| {
         let Some(tail) = snippet.strip_prefix("frag ") else {
             return;
         };
@@ -903,7 +882,9 @@ fn documented_frag_commands_and_guides_stay_in_sync_with_cli() {
             let clean = sub.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
             if !clean.is_empty() && clean.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
                 assert!(
-                    commands.contains(clean),
+                    *commands
+                        .entry(clean.to_owned())
+                        .or_insert_with(|| known(clean)),
                     "Documented `frag {clean}` not found in CLI commands: {context}"
                 );
             }
@@ -1144,11 +1125,11 @@ fn a_drill_that_fails_says_what_is_there() {
         ),
         (
             "click remove(1)",
-            "Line 21, column 5: Near `click`: A step in D begins with human, agent,",
+            "Line 21, column 5: Near `click`: A step in D begins with human, agent, call,",
         ),
         (
             "remove(1)",
-            "column 5: Near `remove`: A step in D begins with human, agent, approve, reject, today, now or expect. Say who does it, as in `human remove(…)`.",
+            "column 5: Near `remove`: A step in D begins with human, agent, call, approve, reject, me, today, now, for or expect. Say who does it, as in `human remove(…)`.",
         ),
     ] {
         let error = drill(step).unwrap_err();
@@ -1247,7 +1228,7 @@ fn two_forms_that_could_send_the_same_are_named() {
     assert_eq!(app(&tool("bind kind = Kind.Tool")), Ok(()));
     let error = app(&tool("field kind \"Sort\"")).unwrap_err();
     assert!(
-        error.contains("for lend: “Lend a book” and “Lend a tool”. People can send anything in a field, so give each a fixed value that differs"),
+        error.contains("for lend: “Lend a book” and “Lend a tool”. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, let one call an action of its own"),
         "{error}"
     );
 }

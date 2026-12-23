@@ -112,7 +112,7 @@ fn a_drill_and_its_rows_can_leave_columns_out() {
     fs::write(&seed, r#"{"tasks":[{"id":1,"title":"a"}]}"#).unwrap();
     let (ok, report) = frag(&["--app", text(&app), "test"]);
     assert!(ok, "{report}");
-    let (_, report) = frag(&["--app", text(&app), "check"]);
+    let (_, report) = frag(&["--app", text(&app), "check", "--json"]);
     assert_eq!(report["defaults"], json!({"tasks":{"done":false}}));
     // Without a default it still has to be there, and so does a right value.
     for (row, reason) in [
@@ -124,8 +124,26 @@ fn a_drill_and_its_rows_can_leave_columns_out() {
         (r#"{"id":1,"title":"a","don":true}"#, "Unexpected field don"),
     ] {
         fs::write(&seed, format!(r#"{{"tasks":[{row}]}}"#)).unwrap();
-        fails(&["--app", text(&app), "check"], reason);
+        fails(&["--app", text(&app), "check", "--json"], reason);
     }
+}
+
+/// Whoever writes the first rows leaves out the same columns as an `insert` can.
+#[test]
+fn the_first_rows_can_leave_out_what_can_be_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = write(
+        dir.path(),
+        "hives",
+        "app Hives\n\ntable hives { id: Int, name: Text, next: Date?, was: Date? = 2026-01-31 }\n\npage \"Hives\":\n    needs hives.read\n    metric \"No day\" hives.count(next: none)\n    metric \"Was\" hives.count(was: 2026-01-31)\n    metric \"Never\" hives.count(was: none)\n",
+    );
+    let seed =
+        r#"{"hives":[{"id":1,"name":"a"},{"id":2,"name":"b","next":"2026-02-01","was":null}]}"#;
+    fs::write(dir.path().join("hives.seed.json"), seed).unwrap();
+    let mut desk = Desk::new(&dir.path().join("hives.sqlite"), &app, NOW);
+    let metrics = json!({"No day":1,"Was":1,"Never":1});
+    assert_eq!(desk.view()["metrics"], metrics);
+    desk.verify();
 }
 
 #[test]

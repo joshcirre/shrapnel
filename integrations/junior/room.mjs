@@ -142,7 +142,7 @@ export function roomTools(z,options) {
     },
     propose:{
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
-      description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. ' + entries + ' If the choice has an offer, send it along, because the choices can change with the time. A draft requires human approval. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
+      description:'Submit or replace your draft for human review. Copy at and the choice number from observe. Supply all editable fields by name. ' + entries + ' Send the offer of the choice along. Then this still counts when somebody else decided something in the meantime, as long as the choice stayed the same. A draft requires human approval. If the checkpoint moved, observe again. Retry identical input after a lost reply.',
       inputSchema:decision,
       outputSchema:receipt,
       async execute(input) { return receipt.parse(await client.propose(input)); }

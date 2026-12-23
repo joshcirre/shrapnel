@@ -1,0 +1,72 @@
+app Counter
+
+// Ana, Ben and a helper work with this at the same time, each on their own phone.
+table dishes { id: Int, name: Text, price: Int, open: Int = 0 }
+table notes { id: Int, text: Text, by: Text }
+
+pub(web) spark add_dish(name: Text, price: Int):
+    needs dishes.write
+    dishes.insert(name: trim(name), price: price)
+
+pub(web, agent) spark order(dish: Int):
+    needs dishes.read, dishes.write
+    let it = dishes.get(dish)
+    dishes.update(dish, open: it.open + 1)
+
+pub(web) spark finish(dish: Int):
+    needs dishes.read, dishes.write
+    let it = dishes.get(dish)
+    require it.open > 0 else "Somebody took them already."
+    dishes.update(dish, open: 0)
+    say "{it.open} × {it.name} for the table."
+
+pub(web) spark sold_out(dish: Int):
+    needs dishes.write
+    dishes.delete(dish)
+
+pub(web) spark note(text: Text, by: Text):
+    needs notes.write
+    notes.insert(text: text, by: by)
+
+pub(web) draft change_price(dish: Int, price: Int):
+    needs dishes.read, dishes.write
+    let it = dishes.get(dish)
+    require price > 0 else "Nothing is free."
+    dishes.update(dish, price: price)
+
+page "Counter":
+    needs dishes.read, notes.read
+    metric "Open orders" dishes.sum(open)
+    for dish in dishes:
+        panel:
+            heading dish.name
+            button "Order {dish.name}" detail "{dish.open} open" -> order(dish.id)
+            if dish.open > 0:
+                button "{dish.name} is ready" -> finish(dish.id)
+            button "Sold out" detail dish.name tone danger -> sold_out(dish.id)
+    panel:
+        heading "For the next shift"
+        form "Leave a note" -> note:
+            field text "Note" lines 3
+            field by "Your name"
+        for one in notes:
+            text "{one.by}: {one.text}"
+    details "Prices":
+        form "Add a dish" -> add_dish:
+            field name "Dish"
+            field price "Price" decimals 2
+        for dish in dishes:
+            form "Another price for {dish.name}" -> change_price:
+                bind dish = dish.id
+                field price "Price of {dish.name}" decimals 2 default dish.price
+
+drill "Two of the same":
+    human order(1)
+    human order(1)
+    expect "Open orders" == 2
+    human finish(1)
+    expect "Open orders" == 0
+
+drill "A price waits for somebody else":
+    human change_price(1, 2250)
+    human change_price(1, 0) expect blocked "Nothing is free."

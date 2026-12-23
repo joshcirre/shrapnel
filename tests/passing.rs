@@ -115,6 +115,42 @@ fn taking_a_row_reads_its_table() {
 }
 
 #[test]
+fn a_column_or_a_row_comes_right_from_its_table() {
+    let long = "fn try(id: Int) -> Text:
+    let loan = loans.get(id)
+    let friend = friends.get(loan.friend)
+    let more = loan.id + 1
+    if late(loan):
+        return \"{friend.name} {more}\"
+    return loan.item";
+    let short = "fn try(id: Int) -> Text:
+    let more = loans.get(id).id + 1
+    if late(loans.get(id)):
+        return \"{friends.get(loans.get(id).friend).name} {more}\"
+    return loans.get(id).item";
+    let dir = tempfile::tempdir().unwrap();
+    let mut shown = vec![];
+    for (name, code) in [("long", long), ("short", short)] {
+        let page = "text \"{try(1)}, {try(2)}\"\n    for loan in loans";
+        let source = LENT
+            .replace("component Line", &format!("{code}\n\ncomponent Line"))
+            .replacen(
+                "for loan in loans",
+                page,
+                usize::from(LENT.contains("page")),
+            );
+        let program = compile(&source).unwrap();
+        let needs = &program.functions["try"].needs;
+        assert!(needs.contains("loans.read") && needs.contains("friends.read"));
+        let place = dir.path().join(name);
+        fs::create_dir(&place).unwrap();
+        shown.push(says(&desk(&place, &source).view()));
+    }
+    assert_eq!(shown[0], shown[1]);
+    assert!(shown[0].contains(&"Maya 2, Saw".into()), "{:?}", shown[0]);
+}
+
+#[test]
 fn a_row_goes_nowhere_else() {
     let keep = "Keep the ID of the row here, which is an Int, and read it with `loans.get(id)`.";
     let name = "This takes a row of loans by its name. That is one from `for found in loans:`, or from `let found = loans.get(id)`.";
@@ -124,7 +160,14 @@ fn a_row_goes_nowhere_else() {
     };
     for (code, reason) in [
         (try_("return late(id)"), name),
-        (try_("return late(loans.get(id))"), name),
+        (
+            try_("return late(friends.get(id))"),
+            "This takes a row of loans",
+        ),
+        (
+            try_("return loans.get(id)"),
+            "This is a whole row. Name one of its columns, as in `loans.get(id).id`",
+        ),
         (try_("return late(loan: none)"), name),
         (
             try_("return late(loan.id)"),
@@ -169,6 +212,10 @@ fn a_row_goes_nowhere_else() {
         (
             "fn try(pot: pots) -> Bool:\n    return true\n\ntable pots { id: Int }".into(),
             "Unknown type pots. It comes further down. Put it above this.",
+        ),
+        (
+            "fn try(all: Vec<Tally<Text>>) -> Bool:\n    return true".into(),
+            "Unknown type Tally. Give a function the item and the count apart",
         ),
     ] {
         let source = LENT.replace("component Line", &format!("{code}\n\ncomponent Line"));

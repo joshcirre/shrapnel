@@ -261,13 +261,14 @@ function choiceKeys(choices) {
 
 // A form exposes only the named inputs. The interpreter supplies any fixed
 // arguments and checks the submission just as it does for a text agent.
-function renderForm(item, index, page) {
+function renderForm(item, index, page, trail) {
   const {previous} = page;
   const form = el('form', 'entry');
   form.noValidate = true;
   form.setAttribute('aria-label', item.label);
   form.dataset.form = page.keys[index];
-  if (item.detail) form.append(el('p', 'detail', item.detail));
+  // Right below the name of what it is about, the same name says nothing new.
+  if (item.detail && !trail.includes(item.detail)) form.append(el('p', 'detail', item.detail));
   const inputs = new Map();
   const error = el('div', 'entry-error');
   error.setAttribute('role', 'alert');
@@ -280,6 +281,8 @@ function renderForm(item, index, page) {
     label.htmlFor = id;
     const input = control(field, editing ? previous.args[field.name] : field.default, page.lists);
     input.id = id;
+    const texts = field.suggest === undefined ? undefined : textsOf(field, page);
+    if (texts) input.setAttribute('list', texts.id);
     input.dataset.field = field.name;
     // A whole file is too much for an attribute.
     if (field.file) input.initial = input.value;
@@ -301,11 +304,11 @@ function renderForm(item, index, page) {
     });
     inputs.set(field.name, {field, input, problem});
     form.append(el('div', 'entry-field', maybe ? el('div', 'entry-label', label, maybe) : label, input,
-      field.file && fileBox(field, input, label), problem));
+      field.file && fileBox(field, input, label), texts?.parentElement ? null : texts, problem));
   }
   const submit = el('button', solid(item.tone), item.label, icon('arrow'));
   submit.type = 'submit';
-  const preview = page.preview ? el('button', 'line', 'Preview impact') : null;
+  const preview = page.preview ? el('button', 'line', page.preview) : null;
   if (preview) preview.type = 'submit';
   const actions = preview ? el('div', 'entry-actions', submit, preview) : submit;
   submit.disabled = page.readOnly;
@@ -343,7 +346,6 @@ function renderForm(item, index, page) {
   async function send(previewOnly) {
     const fields = read();
     if (!fields) return;
-    sentText = [...inputs.values()].map(({field, input}) => typedText(field, fields[field.name], input.type !== 'text')).join('\n');
     sending = true;
     if (preview) preview.disabled = true;
     try {
@@ -386,7 +388,12 @@ function renderForm(item, index, page) {
     else if (read()) ask(actions, item, form.contains(document.activeElement) ? document.activeElement : submit, () => agree(form,item.confirm));
   });
   form.addEventListener('pointerdown', () => { delete form.dataset.saved; });
+  // Whether they went into the texts that a field suggests, and picked none yet.
+  let picking = false;
+  form.addEventListener('input', () => { picking = false; });
   form.addEventListener('keydown', event => {
+    if (event.key === 'Tab') picking = false;
+    else if (event.target.list && ['ArrowDown','ArrowUp'].includes(event.key)) picking = true;
     if (event.key === 'Tab') delete form.dataset.saved;
     // One Enter or space too many, right after they sent it, would open the panel for
     // a file. A space does that when it comes up.
@@ -402,10 +409,13 @@ function renderForm(item, index, page) {
     const text = event.target.matches('textarea');
     if (text && !event.metaKey && !event.ctrlKey && (event.shiftKey || !event.target.matches('.line-field'))) return;
     if (event.target.matches('select')) return;
-    event.preventDefault();
     // It was just saved and nobody has typed. A second Enter is a slip.
     const slip = event.repeat || form.dataset.saved === 'slip';
     delete form.dataset.saved;
+    // The browser knows whether this Enter picks a text or sends the form. In
+    // Safari any Enter while it shows some would only close them.
+    if (picking && event.target.list && !slip) return;
+    event.preventDefault();
     if (!slip) form.requestSubmit(submit);
   });
   return form;
@@ -439,6 +449,7 @@ function renderButton(part, page) {
     option = el('button', 'choice', number, copy, icon('arrow'));
   }
   if (item.tone && item.tone !== 'normal') option.classList.add(item.tone);
+  if (item.primary) option.classList.add('primary');
   option.type = 'button';
   option.disabled = page.readOnly;
   option.dataset.choice = page.keys[index];
@@ -458,9 +469,9 @@ const undated = text => text.replace(/\b(?:(?:jan|febr)(?:uary)?|feb|mar(?:ch)?|
 let signs = new Map();
 function signsOf({choices,rows = []}, keys) {
   const found = new Map();
-  for (const [i, {label,detail = '',fields,row = rows[i]}] of choices.entries()) {
+  for (const [i, {label,detail = '',fields,confirm,tone,row = rows[i]}] of choices.entries()) {
     const name = JSON.stringify([!!fields,row || '',undated(label)]);
-    const sign = {key:keys[i],form:!!fields,name,label,row:!!row,detail:undated(detail),words:[label,detail].filter(Boolean).join(' · ')};
+    const sign = {key:keys[i],form:!!fields,name,label,row:!!row,detail:undated(detail),each:!fields && !confirm && tone !== 'danger',words:[label,detail].filter(Boolean).join(' · ')};
     found.has(name) ? found.get(name).push(sign) : found.set(name,[sign]);
   }
   for (const alike of found.values()) if (alike.length > 1) alike.forEach((sign, at) => { sign.place = [at,alike.length,sign.label].join(); });
@@ -478,7 +489,8 @@ function pressedOn(target) {
   const form = node.matches('.entry [type=submit]:not(.line)') && node.form.dataset.form;
   const words = node.getAttribute('aria-label') ?? node.textContent;
   const about = node.closest('[data-about]')?.dataset.about ?? '';
-  return signs.get(node.dataset.choice ?? form) ?? {asked:!!node.closest('.ask'),words,name:(node.dataset.way ?? node.href ?? words) + about};
+  const {way} = node.dataset;
+  return signs.get(node.dataset.choice ?? form) ?? {asked:!!node.closest('.ask'),words,name:(way ?? node.href ?? words) + about,each:!!way};
 }
 // The same one on this page. If there are more, it is the one that decides the same.
 const signAgain = on => isSame(signs.get(on.key),on) ? signs.get(on.key) : [...signs.values()].find(one => isSame(one,on));
@@ -580,10 +592,13 @@ window.addEventListener('scroll', () => {
   else comeBy({clientX:x,clientY:y,pointerType,target});
 });
 
-// Two quick presses in one place are one, whatever is there by the second one.
-// Whoever goes on means each of them, and then the second one counts as well, as
-// long as that is still the same button. The browser counts them, but not every
-// one does that for a finger.
+// Somebody who orders two steaks presses twice, and quickly. So each press on a
+// button of the program counts, as long as it is still the same button, and so it
+// does on Undo. Some people press everything twice. On a form, a question, a button
+// that takes something away and what only changes the page, two quick presses are
+// one, and so they are where something else is by the second one. Whoever goes on
+// there means each of them, and then the second one counts as well. The browser
+// counts them, but not every one does that for a finger.
 let last, count = 1, taps = 1, tap;
 // The form that they typed or picked something in after they pressed `last`. It
 // always goes.
@@ -594,6 +609,7 @@ document.addEventListener('input', event => {
 }, true);
 const isEntered = on => !!on?.form && lastTyped.key === on.key && lastTyped.at > (last?.at ?? 0);
 const goesOn = on => count > 1 && !!last && !isEntered(on);
+const isSlip = on => goesOn(on) && count === 2 && !(on?.each && isSame(on,last.on));
 // The page had only just told them why their last press there did nothing when this
 // one began. A screen reader can press without a pointer.
 const isUnread = on => (tap?.at > last?.refused ? tap.at : performance.now()) - last?.refused < 350 && isSame(on,last.on) && !isEntered(on);
@@ -608,7 +624,7 @@ const isNext = on => !!on?.row && !!last && place.done && isSame(place.on,last.o
 const moved = 'The page moved just then, so this press did nothing.';
 // How many presses this one stands for.
 function weigh(on, slid) {
-  const again = goesOn(on), half = again && count === 2, more = again && !last.refused;
+  const again = goesOn(on), half = isSlip(on), more = again && !last.refused, twice = again && count === 2;
   const same = again && isSame(on,last.on), held = last?.held;
   const at = performance.now();
   count = 1;
@@ -625,7 +641,7 @@ function weigh(on, slid) {
     mention(moved + ' Press again if you want “' + cutTo(60,on.words.trim()) + '”.');
     return 0;
   }
-  last = {on,at,typed:on.form && fieldsIn(formNamed(on.key)).some(written)};
+  last = {on,at,twice,typed:on.form && fieldsIn(formNamed(on.key)).some(written)};
   return same && held ? 2 : 1;
 }
 document.addEventListener('pointerdown', event => {
@@ -694,7 +710,7 @@ let pressed, left;
 document.addEventListener('mousedown', event => {
   count = Math.max(count,event.detail);
   const on = pressedOn(event.target), more = goesOn(on);
-  const half = more && (count === 2 || !on) || isUnread(on);
+  const half = isSlip(on) || more && !on || isUnread(on);
   // The field that they came for can be somewhere else as well.
   const field = aim?.field && event.target.dataset?.key !== aim.field && [...onPage('[data-key]')].find(({dataset}) => dataset.key === aim.field);
   if (half || field || aim?.slid || aim?.meant) event.preventDefault();
@@ -763,8 +779,6 @@ function uncover(node) {
   }
   return true;
 }
-// What the last form said when it was sent.
-let sentText;
 let formKeys = new Set();
 // Puts a page in front of somebody. `needed` are forms that hold text and have
 // to be there, also when folded away. `saved` is a form that just went through,
@@ -786,7 +800,10 @@ function draw(frame, {needed = [], saved, own, ...host}) {
       unfold(folded, false);
       folded.dispatchEvent(new Event('fold'));
     }
-    if (folded && here) folded.querySelector('summary').focus({preventScroll:true});
+    if (!folded || !here) return;
+    const name = folded.querySelector('summary');
+    name.focus({preventScroll:true});
+    if (done && !inView(name)) name.scrollIntoView({block:'nearest'});
   };
   if (saved && !keys.includes(saved)) leave(form, true);
   const known = formKeys;
@@ -795,7 +812,7 @@ function draw(frame, {needed = [], saved, own, ...host}) {
   widths?.disconnect();
   blocks = [];
   drawing = true;
-  const page = {frame, lists:frame.lists, keys, nodes:new Map(), needed:new Set(needed), ...host};
+  const page = {frame, lists:frame.lists, texts:new Map(), bars:barWords(frame.elements), keys, nodes:new Map(), needed:new Set(needed), ...host};
   page.plain = isPlain(frame);
   page.small = smallParts(frame.elements, page.plain);
   const [first, ...rest] = frame.elements;
@@ -817,9 +834,10 @@ function draw(frame, {needed = [], saved, own, ...host}) {
   root.style.overflowAnchor = '';
   stir();
   const again = form && formNamed(form.dataset.form);
-  if (here && nextEntry(again, top, away)) return true;
-  // One that says what they made of it is done. One that starts over stays open.
-  if (saved && again) leave(again, sentText === fieldsIn(again).map(input => input.value).join('\n'));
+  // They opened it for this. What they just put in there is worth to look at.
+  const done = saved && again && foldOf(again) && !again.closest('.inside')?.querySelector('[data-added]');
+  if (!done && here && nextEntry(again, top, away)) return true;
+  if (saved && again) leave(again, done);
   // They are somewhere else by now, or this isn't their own doing. Undo leaves
   // the cursor in its form, which can be gone after that.
   const gone = left && left === cursor.closest('.entry')?.dataset.form && !formNamed(left);
@@ -909,12 +927,38 @@ function gather(parts, page, trail, listed) {
     const facts = listed && kind === 'fact' && isShort([part,...more]);
     const alone = !more.length && (part.kind !== 'button');
     const line = kind === 'tools' && !alone ? el('div','tools',...nodes) : facts ? el('div','facts',...nodes) : undefined;
-    const words = ['text','caption'];
+    // A `text` stands below a heading, however short. A caption is about it.
     const beside = listed && i === 1 && (facts || kind === 'tools' && alone && part.kind === 'details' ||
-      words.includes(kind) && !part.text.includes('\n') && !words.includes(groups[2]?.kind));
+      kind === 'caption' && !part.text.includes('\n') && !['text','caption'].includes(groups[2]?.kind));
     if (beside) (line ?? nodes[0]).classList.add('beside');
     return line ?? nodes;
   });
+}
+
+// What each bar says at its end. From 0 that is how much of how much. Bars next to
+// each other with one whole are a chart, where only their own number says something.
+// As `bar_text` in Rust.
+function barText({text,from,to,of,unit,decimals}, chart) {
+  // A line that is too long ends between two amounts, and not after a €.
+  const said = (value, unit) => isMoney(unit) ? measured(value, decimals, unit).replace(' ','\u00a0') : measured(value, decimals, unit);
+  // Its unit or its name can say of how much already.
+  const bare = text => text.replace(/^[.,]+|[.,]+$/g,'').replaceAll(',','');
+  const named = /^(of|\/) /.test(unit) || text.split(/[^\d.,]+/).some(word => bare(word) === bare(measured(of, decimals)));
+  const alone = chart || named || from !== 0 || of <= 0 || unit === '%';
+  return alone ? said(to - from, unit) : said(to, isMoney(unit) ? unit : '') + ' / ' + said(of, unit);
+}
+function barWords(elements) {
+  const said = new Map();
+  function visit(parts) {
+    const bars = parts.filter(({kind}) => kind === 'bar');
+    const chart = bars.length > 1 && bars.every(({of}) => of === bars[0].of);
+    const texts = bars.map(bar => barText(bar, chart));
+    const size = Math.max(0, ...texts.map(({length}) => length));
+    bars.forEach((bar, i) => said.set(bar, {text:texts[i],size}));
+    for (const {children} of parts) if (children) visit(children);
+  }
+  visit(elements);
+  return said;
 }
 
 // The unit is smaller than its number.
@@ -959,7 +1003,7 @@ function renderPart(part, page, trail) {
   if (kind === 'rule') return el('hr', css);
   if (kind === 'fact' || kind === 'metric') {
     const name = el('span', 'name', text);
-    const score = el('strong', 'value', unit ? amount(value, decimals, unit) : decimals ? decimal(value, decimals) : String(value));
+    const score = el('strong', 'value', typeof value === 'string' ? value : unit ? amount(value, decimals, unit) : measured(value, decimals));
     const {length} = score.textContent;
     score.style.setProperty('--length', length);
     // An amount or a date stays in one piece. A sentence gets lines of its own.
@@ -976,7 +1020,7 @@ function renderPart(part, page, trail) {
   }
   if (kind === 'bar') {
     const money = isMoney(unit);
-    const number = value => money ? measured(value, decimals, unit) : decimals ? decimal(value, decimals) : String(value);
+    const number = value => measured(value, decimals, money ? unit : '');
     // More than the whole fills it, and below zero there is nothing to fill.
     // The numbers stay what they are.
     const whole = Math.max(part.of, 1);
@@ -986,15 +1030,17 @@ function renderPart(part, page, trail) {
     fill.hidden = width <= 0;
     fill.style.setProperty('--offset', (from / whole * 100) + '%');
     fill.style.setProperty('--width', width + '%');
-    const span = part.to - part.from;
-    const length = measured(span, decimals, unit);
-    const result = el('div', css, el('span', 'name', text), el('div', 'track', fill), el('span', 'duration', length));
+    const {text:end, size} = page.bars.get(part);
+    const result = el('div', css, el('span', 'name', text), el('div', 'track', fill), el('span', 'duration', end));
+    // Those next to each other end in one line. A long text has its track below it.
+    result.style.setProperty('--ends', size + 'ch');
+    if (size > 14) result.classList.add('below');
     const after = money ? '' : ' ' + unit;
     result.title = number(part.from) + '–' + number(part.to) + after + ' / ' + number(part.of) + after;
     if (money) result.classList.add('money');
     return result;
   }
-  if (kind === 'form') return renderForm(frame.choices[part.index], part.index, page);
+  if (kind === 'form') return renderForm(frame.choices[part.index], part.index, page, trail);
   if (kind === 'button') return renderButton(part, page);
   throw new Error('This player cannot render ' + kind);
 }
@@ -1019,7 +1065,7 @@ function sourcePanel(source, tabs, initial, agent) {
     } else {
       const slice = view === 'Screen' ? lines.slice(screenLine) : lines;
       for (const line of slice) {
-        const pieces = line.split(/(\/\/.*$|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"|<-|->|\b(?:app|pub|spark|draft|fuse|signal|wire|page|drill|workflow|await|fails|fail|layer|model|read|approval|import|if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear|var|where|by|desc|limit|to|delete|tabs|tab|details|search|print|copy|save|as|with|confirm|optional|decimals|unit|lines|file|from|show|today|now|undo|redo|random|none|say|break|continue)\b)/g);
+        const pieces = line.split(/(\/\/.*$|"(?:\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\}|[^"\\]|\\.)*"|<-|->|\b(?:app|pub|spark|draft|fuse|signal|wire|page|drill|workflow|await|fails|fail|layer|model|read|approval|import|if|else|return|let|component|action|screen|workspace|fn|needs|expose|table|require|for|button|form|field|bind|enum|struct|evidence|module|example|expect|scenario|agent|human|approve|reject|proposal|audience|default|effect|emit|provide|preview|blocked|pending|stale|clear|var|where|by|desc|limit|to|delete|tabs|tab|details|search|print|copy|save|as|with|confirm|primary|optional|decimals|unit|lines|suggest|file|from|show|today|now|undo|redo|random|none|say|break|continue|me|final|web|cli|http|call|gives|says|saves)\b)/g);
         pieces.forEach((part,i) => {
           if (i % 2 === 0) code.append(part);
           else code.append(el('span', part.startsWith('"') ? 'string' : part.startsWith('//') ? 'comment' : 'keyword', part));

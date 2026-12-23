@@ -10,6 +10,36 @@ pub(super) struct Page<'a> {
     pub brief: bool,
 }
 
+/// What many fields of a page can have in common.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Shared<'a> {
+    Rows(&'a Arc<Vec<Listed>>),
+    Texts(&'a Arc<Vec<String>>),
+}
+
+impl<'a> Shared<'a> {
+    fn of(field: &'a crate::runtime::Field) -> Option<Self> {
+        let rows = field.choices.as_ref().map(Self::Rows);
+        rows.or_else(|| field.suggest.as_ref().map(Self::Texts))
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Rows(list) => list.len(),
+            Self::Texts(list) => list.len(),
+        }
+    }
+
+    fn is(&self, other: &Shared) -> bool {
+        match (self, other) {
+            (Self::Rows(a), Shared::Rows(b)) => Arc::ptr_eq(a, b),
+            (Self::Texts(a), Shared::Texts(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 impl Proposal {
     pub(super) fn previews(&self) -> Vec<&crate::runtime::Effect> {
         self.entry
@@ -75,13 +105,21 @@ impl Journal {
         self.len() + self.upgrades.len()
     }
 
+    /// Whether people see only what they did themselves. A page for one person
+    /// has what is not for others, and so do its buttons and forms. Next to the
+    /// numbers of two steps, a name alone can say what somebody chose.
+    pub(super) fn private(&self, app: &App) -> bool {
+        let mut programs = self.past.iter().map(AsRef::as_ref).chain([app]);
+        programs.any(|app| app.program.uses_me)
+    }
+
     /// What the page of a step is drawn with: the program and the moment that
-    /// people had then, and the rows.
+    /// people had then, and the rows for whoever looks.
     pub(super) fn page_at<'a>(
         &'a self,
         app: &'a App,
-        room: &str,
-        at: usize,
+        actor: &Actor,
+        (room, at): (&str, usize),
         clock: Option<&Clock>,
     ) -> Result<(&'a App, Option<Clock>, Cow<'a, Snapshot>)> {
         let snapshot = self.holding(room, at)?.snapshot(at)?;
@@ -92,7 +130,7 @@ impl Journal {
             Some(then) if at != self.room(room)?.revision() => Some(then.clone()),
             _ => app.when(clock)?,
         };
-        let mut snapshot = snapshot.at(clock.as_ref());
+        let mut snapshot = snapshot.at(clock.as_ref(), app.who(&actor.id));
         snapshot.to_mut().state.limited = true;
         Ok((app, clock, snapshot))
     }
@@ -119,7 +157,7 @@ impl Journal {
         let held = self.holding(name, at)?;
         let current_app = app;
         let current = at == head;
-        let (app, clock, mut snapshot) = self.page_at(app, name, at, clock)?;
+        let (app, clock, mut snapshot) = self.page_at(app, actor, (name, at), clock)?;
         let own = snapshot.stamp.as_ref().is_some_and(|it| it.actor == *actor);
         if own && current {
             snapshot.to_mut().state.added = self.added(name, at);
@@ -129,13 +167,13 @@ impl Journal {
             true => (app.screen(&snapshot.state, actor.role, true)?, vec![]),
             false => app.shown(&snapshot.state, actor.role)?,
         };
-        // Forms in a long list often offer the same rows. Send those once.
-        let mut lists: Vec<(&Arc<Vec<Listed>>, usize)> = vec![];
+        // Forms in a long list often offer the same rows or texts. Send those once.
+        let mut lists: Vec<(Shared, usize)> = vec![];
         for list in view.choices.iter().flat_map(|choice| &choice.fields) {
-            let Some(list) = list.choices.as_ref().filter(|list| list.len() > 8) else {
+            let Some(list) = Shared::of(list).filter(|list| list.len() > 8) else {
                 continue;
             };
-            match lists.iter_mut().find(|(known, _)| Arc::ptr_eq(known, list)) {
+            match lists.iter_mut().find(|(known, _)| known.is(&list)) {
                 Some((_, uses)) => *uses += 1,
                 None => lists.push((list, 1)),
             }
@@ -159,37 +197,38 @@ impl Journal {
                 if let Some(tone) = &choice.tone {
                     item["tone"] = json!(tone);
                 }
+                if choice.primary {
+                    item["primary"] = json!(true);
+                }
                 if !choice.fields.is_empty() {
                     let mut fields = choice.fields.clone();
                     // Writing down a shared list for each form, only to take it
                     // out again, would take seconds for a thousand of them.
                     let shared = fields.iter_mut().map(|field| {
-                        let list = field.choices.as_ref()?;
-                        let mut known = lists.iter();
-                        let at = known.position(|(known, _)| Arc::ptr_eq(known, list))?;
-                        field.choices = None;
-                        Some(at)
+                        let list = Shared::of(field)?;
+                        let at = lists.iter().position(|(known, _)| known.is(&list))?;
+                        let name = match list {
+                            Shared::Rows(_) => "choices",
+                            Shared::Texts(_) => "suggest",
+                        };
+                        (field.choices, field.suggest) = (None, None);
+                        Some((name, at))
                     });
                     let shared: Vec<_> = shared.collect();
                     item["fields"] = json!(fields);
                     for (at, list) in shared.into_iter().enumerate() {
-                        if let Some(list) = list {
-                            item["fields"][at]["choices"] = json!(list);
+                        if let Some((name, list)) = list {
+                            item["fields"][at][name] = json!(list);
                         }
                     }
                 }
-                if clock.is_some() || !brief {
-                    // Stable across reorderings and changes in defaults.
-                    // Never move a draft to a different bound record.
-                    item["form_id"] = json!(choice.offer()?);
-                }
-                if let Some(clock) = &clock {
-                    let day = if view.daily || view.ticking {
-                        clock.day()
-                    } else {
-                        "any"
-                    };
-                    item["offer"] = json!(choice.seen(day)?);
+                // Stable across reorderings and changes in defaults.
+                // Never move a draft to a different bound record.
+                let offer = choice.offer()?;
+                let day = clock.as_ref().filter(|_| view.daily || view.ticking);
+                item["offer"] = json!(choice.seen(&offer, day.map_or("any", Clock::day))?);
+                if !brief {
+                    item["form_id"] = json!(offer);
                 }
                 if clock.is_some() && !brief {
                     item["about"] = json!(choice.about()?);
@@ -201,9 +240,14 @@ impl Journal {
                 Ok(item)
             })
             .collect::<Result<_>>()?;
+        // Whoever has to decide on a draft sees all of it.
+        let private = self.private(current_app);
+        let shared =
+            |draft: &Proposal| !private || actor.role == Role::Reviewer || draft.author == *actor;
         let reviews: Vec<_> = snapshot
             .pending
             .iter()
+            .filter(|pending| shared(pending))
             .map(|pending| {
                 // Show the impact using only metrics visible to this participant.
                 // A stale draft never advertises an outcome it can no longer deliver.
@@ -235,6 +279,11 @@ impl Journal {
         // requesting an earlier checkpoint, even for a long-lived room.
         let start = at.saturating_sub(if brief { 4 } else { RECENT });
         let told = |stamp: &Stamp| {
+            let own = stamp.actor == *actor || stamp.note.author.as_ref() == Some(&actor.id);
+            let host = matches!(&*stamp.kind, "forked" | "upgraded");
+            if private && !own && !host {
+                return json!({"at":stamp.at,"kind":stamp.kind});
+            }
             let mut entry = json!(stamp);
             if let Some(detail) = stamp.note.detail.as_ref().filter(|_| !brief) {
                 entry["detail"] = json!(detail);
@@ -253,8 +302,10 @@ impl Journal {
             entry
         };
         let history: Vec<_> = held.stamps(start, at).into_iter().map(told).collect();
+        let screen = app.program.screen.as_ref();
+        let title = screen.map_or(&app.program.workspace, |screen| &screen.title);
         let mut data = json!({"room":name,"workspace":app.program.workspace,"actor":actor,
-            "title":app.program.screen.as_ref().unwrap().title,"cursor":self.cursor(),
+            "title":title,"cursor":self.cursor(),
             "at":at,"revision":head,"current":current,"choices":choices,"reviews":reviews,
             "metrics":view.metrics,"history":history});
         if !lists.is_empty() {
@@ -267,7 +318,7 @@ impl Journal {
                 data["lasts"] = json!(clock.lasts(view.ticking));
             }
         }
-        let refused = self.refused(name, start..=at, actor, brief);
+        let refused = self.refused(private, name, start..=at, actor, brief);
         if !refused.is_empty() {
             data["refused"] = Value::Array(refused);
         }

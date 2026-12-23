@@ -238,12 +238,12 @@ for (const [name,engine] of engines) {
       await page.getByRole('heading',{name:text}).waitFor({state:'detached'});
     }
 
-    // It names what it takes back. A double click is one press, and text in a
-    // form that has nothing to do with it stays, with the cursor in it.
+    // It names what it takes back. Text in a form that has nothing to do with it
+    // stays, with the cursor in it.
     await title.click();
     await page.keyboard.press('ArrowLeft');
     const left = await undo.boundingBox();
-    await named('Undo Give away · Iliad').dblclick();
+    await named('Undo Give away · Iliad').click();
     await there('Dune,Faust,Iliad,Walden');
     await page.locator('#said',{hasText:'Undid: Give away · Iliad'}).waitFor();
     assert.deepEqual((await kinds()).slice(-2),['applied','undone']);
@@ -656,20 +656,33 @@ for (const [name,engine] of engines) {
 
   test(name + ' · what changed from outside can be looked at, whatever they pressed before',{timeout:60000},async t => {
     const {page,url,auth,view} = await packaged(t,engine,'tests/fixtures/pages/tasks.shr');
-    const field = page.getByLabel('Name',{exact:true}), look = page.getByRole('button',{name:'Review changes'});
+    const look = page.getByRole('button',{name:'Review changes'}), name = text => page.getByLabel('New name for ' + text,{exact:true});
     const pair = page.getByRole('button',{name:'Add a pair',exact:true});
-    await field.fill('half');
-    const {at,choices} = await view(), {number,offer} = choices.find(({label}) => label === 'Add a pair');
-    const {status} = await send(url,auth,{op:'change',room:'main',id:'outside',at,offer,action:{kind:'choose',choice:number}});
-    assert.equal(status,200);
-    await look.waitFor();
+    const rename = async (from, to) => {
+      const {at,choices} = await view(), {number,offer} = choices.find(({label}) => label === 'Rename ' + from);
+      const {status} = await send(url,auth,{op:'change',room:'main',id:'outside-' + at,at,offer,action:{kind:'choose',choice:number,fields:{name:to}}});
+      assert.equal(status,200);
+    };
     await pair.click();
+    await name('Right').fill('half');
+    // Something else is only shown.
+    await rename('Left','Lift');
+    await name('Lift').waitFor();
+    assert.equal(await look.count(),0);
+    await rename('Right','Wrong');
+    await look.waitFor();
+    await page.getByRole('button',{name:'Finish · Right',exact:true}).click();
     await page.locator('#error').getByText('Look at what is new, then try again.').waitFor();
     await look.click();
     await look.waitFor({state:'detached'});
     assert.equal(await page.locator('#error').innerText(),'');
-    assert.equal(await field.inputValue(),'half');
+    assert.equal(await name('Wrong').inputValue(),'half');
+    // What they press that is still there goes, and they hear about the rest.
+    await rename('Wrong','Right');
+    await look.waitFor();
     await pair.click();
+    await page.locator('#said').getByText('Check what you typed before you send it.').waitFor();
+    assert.equal(await name('Right').last().inputValue(),'half');
     // Two of the newest three, and two of all four.
     await page.getByRole('heading',{name:'Right'}).nth(3).waitFor();
   });

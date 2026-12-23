@@ -6,6 +6,7 @@ mod access;
 mod ahead;
 #[cfg(feature = "native")]
 mod archive;
+mod calls;
 #[cfg(feature = "native")]
 pub mod clock;
 #[cfg(feature = "native")]
@@ -18,6 +19,7 @@ mod journal;
 #[cfg(feature = "native")]
 mod opening;
 mod pages;
+mod people;
 #[cfg(feature = "cloud")]
 pub mod postgres;
 #[cfg(feature = "native")]
@@ -40,10 +42,11 @@ mod views;
 mod way;
 #[cfg(feature = "native")]
 pub mod weigh;
+mod words;
 
 use crate::{
     digest,
-    language::{Names, Program, Tenant},
+    language::{Names, Program, Tenant, is_person},
     play::FieldError,
     runtime::{
         Call, Choice, Clock, Decision, Entry, Execution, Listed, Projection, Row, State, Table,
@@ -52,9 +55,18 @@ use crate::{
 };
 pub use access::Access;
 use anyhow::{Context, Result, bail, ensure};
+pub use calls::{EXTRA, MAX_CALL, Through, instead, named};
+#[cfg(feature = "native")]
+pub use journal::only_calls;
+#[cfg(feature = "native")]
+pub use scenarios::{alike, few};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A stored decision has the text twice, and no version reads one beyond
 /// `MAX_EVENT`. How many letters that is depends on the text, so only the page
@@ -79,13 +91,23 @@ const MAX_REFUSALS: usize = 10_000;
 const RECENT: usize = 20;
 const FORMAT: &str = "shrapnel.session/1";
 
+/// Who acts, as the rows of a program that asks for `me()` have it.
+type Me = Arc<str>;
+/// Somebody the program can't know, to see whether their page opens too.
+const SOMEBODY: &str = "Somebody";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Reviewer,
     Agent,
     Observer,
+    /// A sensor, a keypad or a script. It has no page, and can only call what
+    /// has `pub(http)`.
+    Device,
 }
+
+const EVERYONE: [Role; 3] = [Role::Reviewer, Role::Agent, Role::Observer];
 
 impl Role {
     fn channel(self) -> &'static str {
@@ -93,6 +115,7 @@ impl Role {
             Self::Reviewer => "web",
             Self::Agent => "agent",
             Self::Observer => "observer",
+            Self::Device => "http",
         }
     }
 }
@@ -134,6 +157,15 @@ pub enum Operation {
     #[serde(rename = "undo_from_a_newer_version", alias = "undo")]
     Undo {
         to: usize,
+    },
+    /// Call an action by its name, on the rows of that moment. No page offers
+    /// it. The same goes for a version from before this.
+    #[serde(rename = "call_from_a_newer_version", alias = "call")]
+    Call {
+        through: Through,
+        action: String,
+        #[serde(default, skip_serializing_if = "Row::is_empty")]
+        args: Row,
     },
 }
 
@@ -199,6 +231,19 @@ pub enum Request {
         /// The moment that their page was drawn for, as its view says it.
         now: Option<String>,
     },
+    /// Call an action by its name, or ask a function, on the rows of now.
+    Call {
+        #[serde(default = "main_room")]
+        room: String,
+        action: String,
+        #[serde(default)]
+        args: Row,
+        /// Whoever sends the same again with the same one gets the same answer.
+        id: Option<String>,
+        /// Only a host on the same computer can say that it is a terminal.
+        #[serde(skip)]
+        through: Through,
+    },
     Verify {},
     /// Stop offering something that failed before an update.
     Dismiss {
@@ -221,8 +266,12 @@ pub enum Request {
 
 #[cfg(feature = "native")]
 impl Request {
-    fn writes(&self) -> bool {
-        matches!(self, Self::Change(_) | Self::Propose { .. })
+    fn writes(&self, app: &App) -> bool {
+        match self {
+            Self::Change(_) | Self::Propose { .. } => true,
+            Self::Call { action, .. } => !app.program.asks(action),
+            _ => false,
+        }
     }
 
     /// A step that may be too old to be in memory.
@@ -264,6 +313,7 @@ impl Request {
                 let input = Mutation::agent(room, *at, choice, fields, offer.clone())?;
                 Some(input.id)
             }
+            Self::Call { id, .. } => id.clone(),
             _ => None,
         })
     }
@@ -279,6 +329,8 @@ fn valid_name(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
 }
+const ODD_ID: &str =
+    "Use a unique request ID up to 48 letters, digits, dots, underscores or dashes.";
 
 /// An internal journal record. Clients may submit requests, never events.
 /// The digest pins the resolved decision, observations, effects and lineage.
@@ -289,11 +341,27 @@ pub struct Event {
     pub seq: usize,
     pub actor: Actor,
     pub request: Mutation,
+    /// What a choice came to. A call says it itself.
     pub decision: Option<Decision>,
     pub digest: String,
     /// When it was, for a program that asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
+}
+
+#[cfg(feature = "native")]
+impl Event {
+    /// What somebody did with it, unless it was a review or the like.
+    fn decided(&self) -> Option<Cow<'_, Decision>> {
+        match (&self.decision, &self.request.action) {
+            (Some(decision), _) => Some(Cow::Borrowed(decision)),
+            (_, Operation::Call { action, args, .. }) => Some(Cow::Owned(Decision {
+                action: action.clone(),
+                args: args.clone(),
+            })),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -314,7 +382,7 @@ impl Reply {
         }
     }
 
-    fn problem(error: anyhow::Error) -> Self {
+    pub fn problem(error: anyhow::Error) -> Self {
         if let Some(reason) = error.downcast_ref::<Problem>() {
             let mut reply = Self::error(reason.status, reason.code, &reason.message);
             if let Some(at) = reason.current {
@@ -404,6 +472,10 @@ struct Note {
     said: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     when: Option<String>,
+    /// Who wrote the draft that this is about, for a program where people see
+    /// only their own steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -421,13 +493,17 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    /// The same step at another moment, if there is one.
-    fn at(&self, clock: Option<&Clock>) -> Cow<'_, Self> {
-        if clock.is_none() || self.state.clock.as_ref() == clock {
+    /// The same step at another moment and for somebody else, if the program
+    /// asks for those.
+    fn at(&self, clock: Option<&Clock>, me: Option<Me>) -> Cow<'_, Self> {
+        let own = &self.state;
+        let same = clock.is_none() || own.clock.as_ref() == clock;
+        if same && (me.is_none() || own.me == me) {
             return Cow::Borrowed(self);
         }
+        let clock = clock.or(own.clock.as_ref()).cloned();
         Cow::Owned(Self {
-            state: self.state.at(clock.cloned()),
+            state: own.at(clock).by(me.or(own.me.clone())),
             pending: self.pending.clone(),
             stamp: self.stamp.clone(),
             era: self.era,
@@ -494,6 +570,14 @@ impl Room {
             .filter(|stamp| stamp.at > after && stamp.at <= at)
             .collect()
     }
+    /// Whoever did something here last. If a page is for one person, this is
+    /// one that somebody looks at.
+    #[cfg(feature = "native")]
+    fn regular(&self) -> Option<&str> {
+        let mut stamps = self.stamps(0, self.revision()).into_iter().rev();
+        let last = stamps.find(|it| it.actor.role == Role::Reviewer && it.kind != "upgraded");
+        last.map(|stamp| &*stamp.actor.id)
+    }
     /// Everything up to one of its steps, as the start of another room.
     fn prefix(&self, at: usize) -> Result<Self> {
         self.snapshot(at)?;
@@ -519,6 +603,9 @@ pub struct App {
     moment: Option<Clock>,
     /// Two of the same program can have them together.
     pages: Arc<pages::Pages>,
+    #[cfg(feature = "native")]
+    effort: std::sync::Mutex<weigh::Effort>,
+    signed: Arc<people::Signed>,
 }
 
 /// Trusted deployment data. Participant credentials are always separate.
@@ -554,17 +641,20 @@ impl Image {
         let program = self.program()?;
         let mut seed = program.seed(&self.seed)?;
         seed.limited = true;
+        App::usable(&program)?;
         App::still(program, seed, self.grants.clone())
     }
 
     fn compiled(&self, limited: bool) -> Result<App> {
         let program = self.program()?;
+        App::usable(&program)?;
         let own = self.drill_seed.as_deref();
         let who = self.tenant.as_ref();
         Ok(App::drilled(program, self.grants.clone(), &self.seed, own, who, limited)?.0)
     }
 
-    fn program(&self) -> Result<Program> {
+    /// The program alone, without a try of its drills.
+    pub fn program(&self) -> Result<Program> {
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_IMAGE,
             "Session source and seed exceed 2 MiB"
@@ -641,6 +731,28 @@ impl App {
         crate::play::Player::new(program, self.seed, self.grants)
     }
     pub fn new(program: impl Into<Arc<Program>>, seed: State, grants: Names) -> Result<Self> {
+        let program = program.into();
+        Self::usable(&program)?;
+        Self::for_drills(program, seed, grants)
+    }
+
+    fn usable(program: &Program) -> Result<()> {
+        ensure!(
+            program.screen.is_some() || program.callable(),
+            program.wording(
+                "Add a screen to serve this workspace",
+                "Nobody can use this app yet. Add a `page`, or a `spark` or `fn` with `pub(cli)` for a terminal or `pub(http)` for a device"
+            )
+        );
+        Ok(())
+    }
+
+    /// Also for an app that only has a `fuse`, which nobody can open.
+    pub fn for_drills(
+        program: impl Into<Arc<Program>>,
+        seed: State,
+        grants: Names,
+    ) -> Result<Self> {
         let app = Self::still(program, seed, grants)?;
         let when = match app.seed.values().all(|rows| rows.is_empty()) {
             true => "without any rows",
@@ -650,13 +762,12 @@ impl App {
         Ok(app)
     }
 
-    fn still(program: impl Into<Arc<Program>>, seed: State, grants: Names) -> Result<Self> {
+    fn still(program: impl Into<Arc<Program>>, mut seed: State, grants: Names) -> Result<Self> {
         let program = program.into();
-        ensure!(
-            program.screen.is_some(),
-            "Add a screen to serve this workspace"
-        );
+        // Whoever acts or looks here has a name of their own.
+        seed.me = None;
         let fingerprint = digest(&(FORMAT, &*program, &seed, &grants))?;
+        let signed = people::Signed::of(&program)?;
         Ok(Self {
             program,
             seed,
@@ -665,28 +776,50 @@ impl App {
             trace: None,
             moment: None,
             pages: Arc::default(),
+            #[cfg(feature = "native")]
+            effort: Default::default(),
+            signed: signed.into(),
         })
     }
 
     /// Whether everybody's page opens on these rows, on a day like any other.
+    /// The app can't know who will come, but the rows can name some of them.
     fn welcomes(&self, rows: &State, when: &str) -> Result<()> {
+        if self.program.screen.is_none() {
+            return Ok(());
+        }
         let clock = self.program.uses_clock.then(Clock::fixed);
-        let rows = rows.at(clock);
-        let pages = [
-            (Role::Reviewer, "The page"),
-            (Role::Agent, "The page of an agent"),
-            (Role::Observer, "The page of an observer"),
-        ];
-        for (role, page) in pages {
-            self.try_page(&rows, role).map_err(|error| {
+        let rows = rows.at(clock).by(self.who(SOMEBODY));
+        let opens = |rows: &State, role, page: &str| {
+            self.try_page(rows, role).map_err(|error| {
                 let what = format!("{page} fails {when}");
                 #[cfg(feature = "native")]
-                return self.explained(error, what, &rows);
+                return self.explained(error, what, rows);
                 #[cfg(not(feature = "native"))]
                 error.context(what)
-            })?;
+            })
+        };
+        opens(&rows, Role::Reviewer, "The page")?;
+        opens(&rows, Role::Agent, "The page of an agent")?;
+        opens(&rows, Role::Observer, "The page of an observer")?;
+        for rows in self.others(&rows) {
+            let who = rows.me.as_deref().unwrap_or_default();
+            opens(&rows, Role::Reviewer, &format!("The page of {who}"))?;
         }
         Ok(())
+    }
+
+    /// Who is there, if this program asks.
+    fn who(&self, name: &str) -> Option<Me> {
+        self.program.uses_me.then(|| name.into())
+    }
+
+    /// The same rows as somebody has them who acts or looks.
+    fn seen_by<'a>(&self, rows: &'a State, name: &str) -> Cow<'a, State> {
+        match self.who(name) {
+            me if me.is_none() || me == rows.me => Cow::Borrowed(rows),
+            me => Cow::Owned(rows.by(me)),
+        }
     }
 
     /// The moment that this program gets to see, out of what its host said.
@@ -722,6 +855,18 @@ impl App {
         drill_seed: Option<&str>,
         customer: Option<&Tenant>,
     ) -> Result<(Self, Vec<String>)> {
+        Self::usable(&program)?;
+        Self::tested(program, grants, seed, drill_seed, customer)
+    }
+
+    /// The same for an app that maybe only has a `fuse`, which nobody can open.
+    pub fn tested(
+        program: Program,
+        grants: Names,
+        seed: &str,
+        drill_seed: Option<&str>,
+        customer: Option<&Tenant>,
+    ) -> Result<(Self, Vec<String>)> {
         Self::drilled(program, grants, seed, drill_seed, customer, true)
     }
 
@@ -735,7 +880,7 @@ impl App {
     ) -> Result<(Self, Vec<String>)> {
         let mut rows = program.seed(drill_seed.unwrap_or(seed))?;
         rows.limited = limited;
-        let app = Self::new(program, rows, grants)?;
+        let app = Self::for_drills(program, rows, grants)?;
         let drills = match customer {
             None => app.scenarios()?,
             Some(tenant) => {
@@ -756,7 +901,10 @@ impl App {
             .seed(seed)
             .context("The session's own starting rows do not fit the app")?;
         rows.limited = limited;
-        Ok((Self::new(app.program, rows, app.grants)?, drills))
+        let own = Self::for_drills(app.program.clone(), rows, app.grants.clone())?;
+        #[cfg(feature = "native")]
+        let own = own.after_drills(&app);
+        Ok((own, drills))
     }
 
     /// Whether these rows fit the tables and the page opens on them.
@@ -767,14 +915,12 @@ impl App {
     }
 
     fn simulate(&self, state: &State, version: i64, call: Call) -> Result<Execution> {
-        self.program.simulate(
-            &self.dated(state),
-            version,
-            call,
-            &self.grants,
-            &[],
-            self.trace.as_ref(),
-        )
+        let state = self.dated(state);
+        let trace = self.trace.as_ref();
+        let done = (self.program).simulate(&state, version, call, &self.grants, None, trace)?;
+        #[cfg(feature = "native")]
+        self.exerts(&state, version, &done);
+        Ok(done)
     }
 }
 
@@ -809,6 +955,8 @@ pub struct Journal {
     /// What the latest decision says to whoever made it, for as long as it is
     /// the latest. They can ask again after a lost reply.
     said: Vec<String>,
+    /// What it gives back, for whoever called it by its name.
+    gives: Option<Value>,
     /// The session has it already.
     known: bool,
     /// When the next request is. Its host says so each time.
@@ -856,6 +1004,7 @@ impl Journal {
             refusals: Vec::new(),
             refused: None,
             said: vec![],
+            gives: None,
             known: false,
             moment: None,
             limited: true,

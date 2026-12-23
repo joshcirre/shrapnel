@@ -1,9 +1,11 @@
 // Start the real native server on an OS-assigned loopback port. Never use
-// a developer's credentials or shared database in integration tests.
+// a developer's credentials or shared database in integration tests. It listens
+// on loopback whatever a test asks for, or a firewall would open a dialog. Only the
+// cloud test needs every address.
 import {spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -21,7 +23,20 @@ export function members({withExport=false} = {}) {
       ...(withExport && id === 'Lead' ? {can_export:true} : {})}));
 }
 
-export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0, extra = [], now} = {}) {
+// The app of the guide that asks who is there, with keys for people who use it.
+export async function daysOff(t, people) {
+  const guide = await readFile(join(root,'docs/syntax.md'),'utf8');
+  const [app,rest] = guide.slice(guide.indexOf('app DaysOff')).split(/```\n\n/,2);
+  const seed = guide.slice(guide.indexOf(rest)).split('```json\n')[1].split('```')[0];
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-days-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'days.shr'),app);
+  await writeFile(join(dir,'days.seed.json'),seed);
+  return {app:join(dir,'days.shr'),
+    keys:people.map(id => ({id,role:'reviewer',key:randomBytes(32).toString('hex')}))};
+}
+
+export async function start(t, {app = drill, db, keys, restart = false, binary = bin, cwd = root, postgres, cloud, port = 0, extra = [], now, list, more} = {}) {
   let temp;
   if (!db && !postgres) {
     temp = await mkdtemp(join(tmpdir(),'shrapnel-live-'));
@@ -29,8 +44,8 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
   }
   // Only cloud mode reads PORT. Keep local Postgres tests off the demo port.
   const args = postgres ? ['--app',app,'serve',...cloud ? ['--cloud'] : ['--postgres','--port','0']] :
-    ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port',String(port),...keys ? [] : ['--demo'],...extra];
-  const env = {...process.env,PORT:'0',...now && {SHRAPNEL_NOW:now}};
+    ['--app',restart ? db : app,...restart ? [] : ['--db',db],'serve','--port',String(port),...keys ? [] : list ? ['--members',list] : ['--demo'],...extra];
+  const env = {...process.env,PORT:'0',...!cloud && {SHRAPNEL_LISTEN:'127.0.0.1'},...now && {SHRAPNEL_NOW:now},...more};
   if (postgres) Object.assign(env,postgres);
   else delete env.DATABASE_URL;
   if (keys) env.SHRAPNEL_MEMBERS = JSON.stringify(keys);

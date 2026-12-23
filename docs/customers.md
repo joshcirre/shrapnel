@@ -42,7 +42,7 @@ Keep only what differs. Frag refuses a function that is the same as the base app
 
 ## What a customer can change
 
-- **What an `open fn` does.** It keeps the same inputs and result. It can't read more than the base function declares, and it can't send or ask for anything. It can change rows only if the base function does, and only in the tables that one names with `.write`. If the base function never turns a decision away, theirs can't do what might. It can't use `require`, read, update or delete a row by its ID, add a row with an ID of its own choice, divide by something that could be zero, take an item that a list may not have, or make a date that may not exist. It can still fail the way any code can, such as on a number that gets too large. Write a drill for the values you care about.
+- **What an `open fn` does.** It keeps the same inputs and result. It can read only the tables that the base function reads or names, as in `needs visits.read`, and it can't send or ask for anything. It can change rows only if the base function does, and only in the tables that one names with `.write`. If the base function never turns a decision away, theirs can't do what might. It can't use `require`, read, update or delete a row by its ID, add a row with an ID of its own choice, divide by something that could be zero, take an item that a list may not have, or make a date that may not exist. It can still fail the way any code can, such as on a number that gets too large. Write a drill for the values you care about.
 - **An `open drill`.** Mark a drill `open` when its example depends on a rule the customer may change. Theirs replaces it.
 - **Extra drills.** They run with the app's own.
 - **The rows they start with.** Put them in `northwind.seed.json`. Without that file they get the app's own rows. Drills always run on the app's rows.
@@ -110,5 +110,4 @@ Their rows and history stay. Use their file with `upgrade`, or `frag revert`, to
 ## Limits
 
 - Each customer has their own session file and their own rows. This isn't row-level separation inside one database.
-- A program can't see who is acting, so a rule can ask for a second person but not for a manager.
 - The customer's name is a label. It isn't a sign-in.

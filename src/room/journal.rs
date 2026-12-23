@@ -1,4 +1,4 @@
-use super::{views::Page, *};
+use super::{calls::Wanted, views::Page, *};
 
 /// What an event that was stored before has to come to again.
 pub(super) struct Outcome<'a> {
@@ -14,6 +14,7 @@ struct Prepared {
     size: usize,
     projected: Option<State>,
     said: Vec<String>,
+    gives: Option<Value>,
 }
 
 impl Mutation {
@@ -40,6 +41,40 @@ impl Mutation {
         })
     }
 
+    /// Whether this is what became of `sent`. It can be made on a later step
+    /// than the one that they sent it from, and a call is always made on the
+    /// rows of now. An update can add a value that whoever calls leaves out.
+    fn was(&self, sent: &Self) -> bool {
+        let given = |args: &Row| -> Row {
+            let args = args.iter().filter(|(_, value)| !value.is_null());
+            args.map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
+        };
+        match (&self.action, &sent.action) {
+            (
+                Operation::Call {
+                    through,
+                    action,
+                    args,
+                },
+                Operation::Call {
+                    through: from,
+                    action: name,
+                    args: other,
+                },
+            ) => {
+                (&self.room, through, action) == (&sent.room, from, name)
+                    && given(args) == given(other)
+            }
+            (Operation::Choose { fields, .. }, Operation::Choose { fields: other, .. })
+                if self.at > sent.at && self.offer.is_some() =>
+            {
+                (&self.room, &self.offer) == (&sent.room, &sent.offer) && fields == other
+            }
+            _ => self == sent,
+        }
+    }
+
     /// The step that this starts from or brings back, which can be an old one.
     #[cfg(feature = "native")]
     pub(super) fn earlier(&self) -> Option<usize> {
@@ -59,6 +94,15 @@ impl Mutation {
     }
 }
 
+/// Why a device gets nothing but answers to its calls.
+pub fn only_calls() -> anyhow::Error {
+    problem(
+        403,
+        "only_calls",
+        "A device can only call what has `pub(http)`. Give a person the role reviewer, agent or observer.",
+    )
+}
+
 impl Stamp {
     /// A draft changes nothing yet. Who approves it hears what it says.
     pub(super) fn drafted(&self) -> bool {
@@ -66,7 +110,64 @@ impl Stamp {
     }
 }
 
+fn changed(now: usize, message: String) -> anyhow::Error {
+    let problem = Problem {
+        status: 409,
+        code: "stale_checkpoint",
+        current: Some(now),
+        message,
+    };
+    problem.into()
+}
+
 impl Journal {
+    /// Somebody else can have decided something in the meantime. What they
+    /// pressed still counts if the page of now has exactly the same, and then
+    /// it is about what is there now. Only the rules of the action say no.
+    fn catch_up<'a>(
+        &self,
+        app: &App,
+        actor: &Actor,
+        sent: &'a Mutation,
+        clock: Option<&Clock>,
+    ) -> Result<Cow<'a, Mutation>> {
+        let (Operation::Choose { choice, fields }, Some(offer)) = (&sent.action, &sent.offer)
+        else {
+            return Ok(Cow::Borrowed(sent));
+        };
+        let now = self.room(&sent.room)?.revision();
+        if sent.at >= now || actor.role == Role::Observer {
+            return Ok(Cow::Borrowed(sent));
+        }
+        let clock = app.when(clock)?;
+        let step = self.holding(&sent.room, now)?.snapshot(now)?;
+        let mut step = step.at(clock.as_ref(), app.who(&actor.id));
+        if step.state.limited != self.limited {
+            step.to_mut().state.limited = self.limited;
+        }
+        let page = app.screen(&step.state, actor.role, false)?;
+        for (index, found) in page.choices.iter().enumerate() {
+            let named = match choice {
+                Pick::Number(_) => true,
+                Pick::Name(name) => found.decision.action == *name,
+            };
+            if named && found.stays(offer)? {
+                return Ok(Cow::Owned(Mutation {
+                    at: now,
+                    action: Operation::Choose {
+                        choice: Pick::Number(index + 1),
+                        fields: fields.clone(),
+                    },
+                    ..sent.clone()
+                }));
+            }
+        }
+        Err(changed(
+            now,
+            "The page changed in the meantime. This isn't on it anymore, or it says or begins with something else now. Look again.".into(),
+        ))
+    }
+
     fn prepare(
         &self,
         app: &App,
@@ -75,7 +176,7 @@ impl Journal {
         clock: Option<&Clock>,
         limited: bool,
     ) -> Result<Prepared> {
-        ensure!(valid_name(&actor.id), "Invalid participant ID");
+        ensure!(is_person(&actor.id), "Invalid member name");
         if actor.role == Role::Observer {
             return Err(problem(
                 403,
@@ -83,10 +184,11 @@ impl Journal {
                 "Observers cannot change the session.",
             ));
         }
-        ensure!(
-            valid_name(&request.id),
-            "Use a unique request ID up to 48 letters, digits, dots, underscores or dashes."
-        );
+        let call = matches!(request.action, Operation::Call { .. });
+        if actor.role == Role::Device && !call {
+            return Err(only_calls());
+        }
+        ensure!(valid_name(&request.id), ODD_ID);
         let room = self.room(&request.room)?;
         if let Operation::Fork { name } = &request.action {
             ensure!(
@@ -101,17 +203,16 @@ impl Journal {
                 "This session has reached its room limit."
             );
         } else if request.at != room.revision() {
-            return Err(Problem {
-                status: 409,
-                code: "stale_checkpoint",
-                current: Some(room.revision()),
-                message: format!(
-                    "This room moved from step {} to {}. Review the latest evidence.",
-                    request.at,
-                    room.revision()
-                ),
-            }
-            .into());
+            let (then, now) = (request.at, room.revision());
+            let more = match request.action {
+                Operation::Choose { .. } if then < now => {
+                    " Or send the `offer` of the choice with it. Then it still counts if the page of now has the same choice."
+                }
+                _ => "",
+            };
+            let message =
+                format!("You looked at step {then}, and this is at step {now}. Look again.{more}");
+            return Err(changed(now, message));
         }
         let snapshot = self
             .holding(&request.room, request.at)?
@@ -121,16 +222,23 @@ impl Journal {
             .then(|| self.modernize(app, Some(request.at as i64 + 1), snapshot))
             .transpose()?;
         let clock = app.when(clock)?;
-        let mut base = moved.as_ref().unwrap_or(snapshot).at(clock.as_ref());
+        let base = moved.as_ref().unwrap_or(snapshot);
+        let mut base = base.at(clock.as_ref(), app.who(&actor.id));
         if base.state.limited != limited {
             base.to_mut().state.limited = limited;
         }
         let outcome = match request.action {
             Operation::Undo { to } => {
                 let held = self.holding(&request.room, to)?;
-                app.undo(actor, request, &base, to, held.snapshot(to))?
+                let then = (to, held.snapshot(to));
+                app.undo(actor, request, &base, self.private(app), then)?
             }
-            _ => app.transition(actor, request, &base)?,
+            _ => {
+                let outcome = app.transition(actor, request, &base);
+                #[cfg(feature = "native")]
+                let outcome = outcome.map_err(|error| app.blamed(error));
+                outcome?
+            }
         };
         let previous = self.last_hash(app);
         let seq = self.len() + 1;
@@ -156,12 +264,26 @@ impl Journal {
             clock,
         };
         let size = serde_json::to_vec(&event)?.len();
-        let most = app.max_event();
+        let most = match &request.action {
+            Operation::Call {
+                through: Through::Cli,
+                ..
+            } => MAX_CALL * 2,
+            _ => app.max_event(),
+        };
         if size > most {
             return Err(problem(
                 413,
                 "too_large",
-                format!("The resolved decision exceeded {} KiB.", most / 1024),
+                format!(
+                    "The resolved decision exceeded {} KiB. Each text is in it twice. {}",
+                    most / 1024,
+                    match app.program.files.is_empty() {
+                        true =>
+                            "So send up to 60 KB at once, or up to 500 KB in a program with a field that takes a `file`.",
+                        false => "So send up to 500 KB at once.",
+                    }
+                ),
             ));
         }
         Ok(Prepared {
@@ -170,6 +292,7 @@ impl Journal {
             size,
             projected: outcome.projected,
             said: outcome.said,
+            gives: outcome.gives,
         })
     }
 
@@ -189,6 +312,7 @@ impl Journal {
         }
         let mut snapshot = prepared.snapshot;
         snapshot.state.limited = false;
+        snapshot.state.me = None;
         self.rooms
             .get_mut(input.target())
             .expect("checked room")
@@ -199,6 +323,7 @@ impl Journal {
         self.bytes += prepared.size;
         self.tip = Some(event.digest.clone());
         self.said = prepared.said;
+        self.gives = prepared.gives;
         #[cfg(feature = "native")]
         for offer in self.offers.values_mut().flatten() {
             offer.settle(&event);
@@ -216,6 +341,7 @@ impl Journal {
         request: Mutation,
         clock: Option<&Clock>,
     ) -> Result<Value> {
+        let request = self.catch_up(app, actor, &request, clock)?;
         let prepared = self.prepare(app, actor, &request, clock, self.limited)?;
         let snapshot = &prepared.snapshot;
         let proposal = snapshot.pending.last().context("Missing simulated draft")?;
@@ -308,28 +434,43 @@ impl Journal {
     }
 
     pub(crate) fn report(&self, app: &App) -> Value {
-        let mut report = json!({"verified":true,"events":self.len(),"rooms":self.rooms.len(),"bytes":self.bytes,
+        let mut report = json!({"verified":true,"events":self.len(),"rooms":self.rooms.len(),
             "fingerprint":app.fingerprint,"digest":self.tip});
+        // How much one more step adds can say what somebody chose in it.
+        if !self.private(app) {
+            report["bytes"] = json!(self.bytes);
+        }
         if !self.upgrades.is_empty() {
             report["upgrades"] = json!(self.upgrades.len());
         }
         report
     }
 
-    fn receipt(&self, event: &Event, reused: bool) -> Value {
+    fn receipt(&self, app: &App, event: &Event, reused: bool) -> Value {
         let request = &event.request;
         let room = request.target();
         let at = request.at + 1;
         let held = self.holding(room, at).and_then(|room| room.snapshot(at));
         let stamp = held.ok().and_then(|snapshot| snapshot.stamp.as_ref());
-        let drafted = stamp.is_some_and(Stamp::drafted);
         let receipt =
             json!({"id":request.id,"room":room,"revision":at,"event":stamp,"reused":reused});
+        if matches!(request.action, Operation::Call { .. }) {
+            let (said, gives) = match reused {
+                false => (self.said.clone(), self.gives.clone()),
+                true => self.once_more(app, event).unwrap_or_default(),
+            };
+            let mut receipt = saying(receipt, &said);
+            if let Some(gives) = gives {
+                receipt["gives"] = gives;
+            }
+            return receipt;
+        }
+        let drafted = stamp.is_some_and(Stamp::drafted);
         let latest = event.seq == self.len() && !drafted;
         saying(receipt, if latest { &self.said } else { &[] })
     }
 
-    fn change(
+    pub(super) fn change(
         &mut self,
         app: &App,
         actor: &Actor,
@@ -342,15 +483,16 @@ impl Journal {
         let known = self.ids.get(&(actor.id.clone(), mutation.id.clone()));
         let known = known.map(|index| &self.events[*index - self.dropped]);
         if let Some(prior) = known.or(self.recalled.as_ref()) {
-            if prior.actor != *actor || prior.request != *mutation {
+            if prior.actor != *actor || !prior.request.was(mutation) {
                 return Err(problem(
                     409,
                     "id_reused",
                     "This request ID was already used for a different decision.",
                 ));
             }
-            return Ok(self.receipt(prior, true));
+            return Ok(self.receipt(app, prior, true));
         }
+        let mutation = &*self.catch_up(app, actor, mutation, clock)?;
         let prepared = match self.prepare(app, actor, mutation, clock, self.limited) {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -374,7 +516,7 @@ impl Journal {
             )
         })?;
         self.install(prepared);
-        Ok(self.receipt(self.events.last().unwrap(), false))
+        Ok(self.receipt(app, self.events.last().unwrap(), false))
     }
 
     /// The transport authenticates the actor independently of the message.
@@ -393,6 +535,17 @@ impl Journal {
         {
             return Reply::error(403, "agent_required", "Configure a dedicated agent key.");
         }
+        let calls = matches!(request, Request::Call { .. });
+        let typed = matches!(
+            request,
+            Request::Call {
+                through: Through::Cli,
+                ..
+            }
+        );
+        if actor.role == Role::Device && !calls {
+            return Reply::problem(only_calls());
+        }
         let moment = self.moment.take();
         let clock = moment.as_ref();
         let result = match request {
@@ -410,7 +563,31 @@ impl Journal {
                 };
                 self.view(app, actor, &page, clock)
             }
+            Request::Change(Mutation {
+                action: Operation::Call { .. },
+                ..
+            }) => Err(problem(
+                400,
+                "bad_request",
+                "Send a call as `{\"op\":\"call\",\"action\":\"…\",\"args\":{…}}`.",
+            )),
             Request::Change(input) => self.change(app, actor, &input, clock, save),
+            Request::Call {
+                room,
+                action,
+                args,
+                id,
+                through,
+            } => {
+                let wanted = Wanted {
+                    room,
+                    name: action,
+                    args,
+                    id,
+                    through,
+                };
+                self.call(app, actor, wanted, clock, save)
+            }
             Request::Observe { room } => {
                 let page = Page {
                     room: &room,
@@ -443,7 +620,7 @@ impl Journal {
                 now,
             } => {
                 let asked = (number, &*file, now.as_deref());
-                self.file(app, actor.role, (&room, at), asked, clock)
+                self.file(app, actor, (&room, at), asked, clock)
             }
             Request::Recording {
                 after,
@@ -480,7 +657,17 @@ impl Journal {
         };
         match result {
             Ok(body) => Reply::ok(body),
-            Err(error) => Reply::problem(error),
+            Err(error) => {
+                let place = app.tripped(&error).filter(|_| typed);
+                let mut reply = Reply::problem(error);
+                if calls {
+                    reply.body["ok"] = json!(false);
+                }
+                if let Some(place) = place {
+                    reply.body["place"] = place;
+                }
+                reply
+            }
         }
     }
 }

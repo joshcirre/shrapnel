@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f6f6f3">
-  <title>Shrapnel · Shared room</title>
+  <title>Shrapnel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 40'%3E%3Cpath fill='%23ee5128' d='M19 0C20 10 4 13 4 25a14 14 0 0 0 28 0c0-6-3-11-7-14 1 4-1 7-3 8 2-8 0-15-3-19Z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
@@ -30,15 +30,15 @@
   </header>
   <main class="wrap" id="content" tabindex="-1">
     <section class="panel" id="sign-in" hidden>
-      <h1 class="heading">Join a shared room</h1>
-      <p class="text">Enter your personal key. It stays in memory until you leave this page.</p>
+      <h1 class="heading">Sign in</h1>
+      <p class="text">Open the link that you got, or enter your key here. This device remembers it until you sign out.</p>
       <form class="entry" id="join">
         <div class="entry-field">
-          <label for="key">Participant key</label>
-          <input id="key" type="password" autocomplete="off" required>
+          <label for="key">Your key</label>
+          <input id="key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
         </div>
         <div class="entry-error" id="key-error" role="alert"></div>
-        <button class="solid" type="submit">Join room</button>
+        <button class="solid" type="submit">Sign in</button>
       </form>
     </section>
     <div id="workspace" hidden>
@@ -57,6 +57,7 @@
         <div class="footer-tools">
           <button class="flat" type="button" id="past" aria-expanded="false" aria-controls="history" hidden>History</button>
           <button class="flat" type="button" id="hand-out" hidden>Save a copy</button>
+          <span id="who"></span>
           <button class="flat" type="button" id="verify">Verify replay</button>
           <button class="flat" type="button" id="source" hidden>View Shrapnel</button>
         </div>
@@ -72,7 +73,7 @@
       <div id="unfinished"></div>
     </div>
   </main>
-  <noscript>Enable JavaScript to participate in this room.</noscript>
+  <noscript>This page needs JavaScript.</noscript>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-bar">
       <h2 id="dialog-title"></h2>

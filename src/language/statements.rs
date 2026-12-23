@@ -70,7 +70,7 @@ impl Parser<'_> {
     /// Whether a loop goes through the rows of a table here.
     fn has_rows(&self, cx: &ContextTypes) -> bool {
         let word = |at: usize| self.words.get(self.pos + at).map_or("", |word| word.1);
-        let total = matches!(word(2), "count" | "sum" | "min" | "max");
+        let total = matches!(word(2), "count" | "sum" | "min" | "max" | "find");
         cx.program.tables.contains_key(word(0))
             && !cx.scope.contains_key(word(0))
             && match word(1) {
@@ -81,7 +81,7 @@ impl Parser<'_> {
     }
 
     /// The rest of `first to last`, and the type of what is in between.
-    fn range(&mut self, cx: &ContextTypes, first: (Expr, Kind)) -> Result<(Expr, Kind)> {
+    pub(super) fn range(&mut self, cx: &ContextTypes, first: (Expr, Kind)) -> Result<(Expr, Kind)> {
         let (first, kind) = first;
         ensure!(!kind.optional(), "{}", cx.maybe(&first));
         self.expect("to")?;
@@ -93,7 +93,7 @@ impl Parser<'_> {
         );
         ensure!(
             !matches!(self.peek(), "by" | "step" | "where" | "limit"),
-            "`to` goes one by one, and that is all it does. Calculate in the loop, as in `let even = i * 2`, or skip some with an `if`"
+            "`to` goes one by one, and that is all it does. Work out the rest from it, as in `i * 2`"
         );
         Ok((Expr::Range(Box::new(first), Box::new(last)), kind))
     }
@@ -113,6 +113,50 @@ impl Parser<'_> {
             ),
             false => error,
         })
+    }
+
+    /// What rows go by: a column, or a value that is worked out for each row.
+    fn order(&mut self, cx: &ContextTypes, table: &str, binding: &str) -> Result<Order> {
+        const OPERATORS: &str = "== != < <= > >= + - * / % ?? and or in";
+        let p = cx.program;
+        let here = self.pos;
+        let named = self.peek() == binding && self.next_is(".");
+        let word = |at: usize| self.words.get(here + at).map_or("", |word| word.1);
+        let at = if named { 2 } else { 0 };
+        let (column, next) = (word(at), word(at + 1));
+        let worked = matches!(next, "(" | ".") || OPERATORS.split(' ').any(|it| it == next);
+        let is_column = p.tables[table].iter().any(|(name, _)| name == column);
+        ensure!(
+            is_column || column != "desc",
+            "Write `desc` after it, as in `by due desc`"
+        );
+        ensure!(
+            named || !is_column || !worked || next == "(",
+            "Write `{binding}.{column}` in what is worked out for each row, as in `by {binding}.{column} {next} …`"
+        );
+        let (column, kind, worked) =
+            if worked || !identifier_token(column) || column == "not" || column == "true" {
+                let (value, kind) = self.infer(cx, 0)?;
+                (String::new(), kind, Some(value))
+            } else {
+                // `by task.due` says the same as `by due`.
+                self.pos += at;
+                let (column, kind) = self.column(table, &p.tables[table])?;
+                (column, kind.clone(), None)
+            };
+        let among = cx
+            .order(&kind)
+            .filter(|_| !matches!(kind.inner(), Kind::Vector(_)));
+        let Some(among) = among else {
+            self.pos = here;
+            bail!("{kind:?} has no order");
+        };
+        let desc = self.eat("desc");
+        ensure!(
+            !matches!(self.peek(), "asc" | "down" | "descending" | "reversed"),
+            "Rows go from low to high. Write `desc` for the other way round."
+        );
+        Ok(Order::new(column, desc, among).worked(worked))
     }
 
     /// `for x in table`, with a condition, an order, a limit, or none of them.
@@ -136,41 +180,24 @@ impl Parser<'_> {
             .eat("where")
             .then(|| self.expr(&nested, &Kind::Bool))
             .transpose()?;
+        // What the condition says about a row holds for the order as well.
+        let known = filter.as_ref().and_then(|test| nested.knowing(test, true));
+        let nested = known.unwrap_or(nested);
         let mut by: Vec<Order> = vec![];
         while if by.is_empty() {
             self.eat("by")
         } else {
             self.eat(",")
         } {
-            // `by task.due` says the same as `by due`.
-            if self.peek() == binding && self.next_is(".") {
-                self.pos += 2;
-            }
-            const ORDER: &str = "After `by` come only columns, as in `by due desc, name`. To sort by something else, keep it in a column.";
             let here = self.pos;
-            ensure!(!self.next_is("("), ORDER);
-            let (column, ty) = self.column(&table, &p.tables[&table])?;
-            let among = match ty.inner() {
-                Kind::Named(name) => p.variants.get(name.as_str()).cloned(),
-                Kind::Text | Kind::Bool => Some(vec![]),
-                kind => kind.counts().then(Vec::new),
-            };
-            let Some(among) = among else {
+            let order = self.order(&nested, &table, &binding)?;
+            if by.iter().any(|earlier| {
+                earlier.worked.is_none() && order.worked.is_none() && earlier.column == order.column
+            }) {
                 self.pos = here;
-                bail!("{ty:?} has no order");
-            };
-            if by.iter().any(|earlier| earlier.column == column) {
-                self.pos = here;
-                bail!("{column} is already part of the order");
+                bail!("{} is already part of the order", order.column);
             }
-            let desc = self.eat("desc");
-            const OPERATORS: &str = "== != < <= > >= + - * / % ?? . and or in";
-            ensure!(!OPERATORS.split(' ').any(|it| it == self.peek()), ORDER);
-            ensure!(
-                !matches!(self.peek(), "asc" | "down" | "descending" | "reversed"),
-                "Rows go from low to high. Write `desc` for the other way round."
-            );
-            by.push(Order::new(column, desc, among));
+            by.push(order);
         }
         ensure!(
             self.peek() != "where",
@@ -195,9 +222,7 @@ impl Parser<'_> {
                 self.round(p, cx.contract, nested.scope)?,
             ));
         }
-        let known = filter.as_ref().and_then(|test| nested.knowing(test, true));
-        let scope = &known.as_ref().unwrap_or(&nested).scope;
-        let body = self.round(p, cx.contract, Cow::Borrowed(scope))?;
+        let body = self.round(p, cx.contract, nested.scope)?;
         Ok(Step::Each(Box::new(Each {
             name: binding,
             table,
@@ -264,6 +289,22 @@ impl Parser<'_> {
             && !(self.next_is("(") && self.called(p).is_some())
     }
 
+    /// Whether only a column is taken of `table.get(id)`, which comes next.
+    fn of_a_row(&self) -> bool {
+        let mut open = 0;
+        for (at, word) in self.words.iter().enumerate().skip(self.pos + 3) {
+            match word.1 {
+                "(" | "[" | "{" => open += 1,
+                ")" | "]" | "}" => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                return self.words.get(at + 1).is_some_and(|next| next.1 == ".");
+            }
+        }
+        false
+    }
+
     /// `table.insert(…)`, `table.update(id, …)` or `table.delete(id)`. The
     /// first can keep its ID under a name.
     fn write(&mut self, cx: &ContextTypes, binding: Option<String>) -> Result<Step> {
@@ -279,10 +320,7 @@ impl Parser<'_> {
             "Only a spark, a draft or a fuse can write tables, or a function that one calls"
         );
         self.writes = true;
-        ensure!(
-            cx.contract.needs.contains(&qualified(&table, "write")),
-            "Must declare {table}.write"
-        );
+        cx.declared(&qualified(&table, "write"), String::new)?;
         self.expect(".")?;
         let (insert, delete) = (self.eat("insert"), self.eat("delete"));
         ensure!(
@@ -366,7 +404,7 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(")")?;
+        self.closes(")")?;
         if let Some(id) = id {
             return Ok(Step::Update(table, id, args));
         }
@@ -399,7 +437,12 @@ impl Parser<'_> {
     }
 
     /// The body of a loop.
-    fn round(&mut self, p: &Program, c: &Contract, scope: Cow<'_, Scope>) -> Result<Vec<Step>> {
+    pub(super) fn round(
+        &mut self,
+        p: &Program,
+        c: &Contract,
+        scope: Cow<'_, Scope>,
+    ) -> Result<Vec<Step>> {
         let around = std::mem::replace(&mut self.looping, true);
         let body = self.block(p, c, scope);
         self.looping = around;
@@ -467,7 +510,12 @@ impl Parser<'_> {
             scope,
         };
         let mut body = vec![];
+        let depth = self.open.len();
         while !self.eat("}") {
+            if self.begins(depth) {
+                body.push(self.instead(&cx)?);
+                continue;
+            }
             self.statement(self.pos);
             let var = self.peek() == "var" && !self.next_is(".") && !self.next_is("(");
             let step = if var || self.peek() == "let" {
@@ -487,7 +535,8 @@ impl Parser<'_> {
                 self.expect("=")?;
                 let row = p.tables.contains_key(self.peek())
                     && self.words.get(self.pos + 1).is_some_and(|x| x.1 == ".")
-                    && self.words.get(self.pos + 2).is_some_and(|x| x.1 == "get");
+                    && self.words.get(self.pos + 2).is_some_and(|x| x.1 == "get")
+                    && !self.of_a_row();
                 let added = !row && self.inserts(p);
                 ensure!(
                     !var || !(row || self.peek() == "await"),
@@ -512,7 +561,7 @@ impl Parser<'_> {
                         .outputs
                         .get(&effect)
                         .with_context(|| format!("Expected a reply from {effect}"))?;
-                    ensure!(c.needs.contains(&effect), "Must declare {effect}");
+                    cx.declared(&effect, String::new)?;
                     let args = self.args(&cx, &p.effects[&effect])?;
                     cx.scope.to_mut().insert(binding.clone(), output.clone());
                     Step::Await(binding, effect, args)
@@ -604,7 +653,7 @@ impl Parser<'_> {
                     };
                     ensure!(
                         !matches!(self.peek(), "by" | "where"),
-                        "Only rows of a table can be sorted or filtered by a loop"
+                        "Only rows of a table can be sorted or filtered by a loop. Sort a list first, as in `for {binding} in sorted(names)`, and skip some with an `if`."
                     );
                     ensure!(
                         self.peek() != "limit",
@@ -631,13 +680,20 @@ impl Parser<'_> {
             } else if c.rendering {
                 Step::Render(Box::new(self.display(&cx)?))
             } else if self.peek() == "return" {
+                let gives = c.function || c.returns.is_some();
+                let value =
+                    !self.next_is("}") && self.words[self.pos + 1].0 == self.words[self.pos].0;
                 ensure!(
-                    c.function || !self.looping,
-                    "Only functions can return. Write `break` to leave the `for`, or `continue` for its next round."
+                    gives || !value || c.workflow || c.rendering,
+                    "Say above what this gives back, as in `spark name(…) -> Text:`. To stop, use `require … else`."
                 );
                 ensure!(
-                    c.function,
-                    "Only functions can return. Use `require … else` to stop, or `if` to skip the rest."
+                    gives || !self.looping,
+                    "Only a function, or a spark that gives something back, can return. Write `break` to leave the `for`, or `continue` for its next round."
+                );
+                ensure!(
+                    gives,
+                    "Only a function, or a spark that gives something back, can return. Use `require … else` to stop, or `if` to skip the rest."
                 );
                 self.take()?;
                 match &c.returns {
@@ -683,20 +739,43 @@ impl Parser<'_> {
                 }
                 Step::Require(predicate, message)
             } else if self.eat("emit") {
-                ensure!(!c.function, "Functions cannot emit effects");
+                ensure!(
+                    !c.function,
+                    p.wording(
+                        "Functions cannot emit effects",
+                        "A function can't `emit`. Do that in the spark that uses it."
+                    )
+                );
                 let start = self.pos;
+                ensure!(
+                    !p.uses_layout || self.next_is("."),
+                    "`emit` hands a signal to a program outside of this one, as in `emit Mail.send(email)`. For anything in the app, change a table here. `say \"Saved.\"` tells people what they did."
+                );
                 let name = self.path()?;
                 self.site(start, Operation::Emit, &name);
-                let signature = p
-                    .effects
-                    .get(&name)
-                    .with_context(|| format!("Unknown effect {name}"))?;
+                let signature = p.effects.get(&name).with_context(|| match p.uses_layout {
+                    true => {
+                        let near = hints::near(&name, p.effects.keys().map(String::as_str));
+                        let advice = match near.is_empty() {
+                            true => format!(
+                                " Declare what goes to the program outside above it, as in `signal {name}(name: Text)`."
+                            ),
+                            false => near,
+                        };
+                        format!("Unknown signal {name}.{advice}")
+                    }
+                    false => format!("Unknown effect {name}"),
+                })?;
                 ensure!(
                     !p.outputs.contains_key(&name),
-                    "Use {} for {name}",
-                    p.wording("await", "`<-`")
+                    "Use {} for {name}{}",
+                    p.wording("await", "`<-`"),
+                    p.wording(
+                        "",
+                        ", because it gives an answer. Only a fuse can wait for that, as in `answer <- …`."
+                    )
                 );
-                ensure!(c.needs.contains(&name), "Must declare {name}");
+                cx.declared(&name, String::new)?;
                 Step::Emit(name, self.args(&cx, signature)?)
             } else if let Some((name, words)) = self.called(p).filter(|(name, _)| {
                 // A customer's version of it may no longer write anything.
@@ -716,6 +795,7 @@ impl Parser<'_> {
             };
             body.push(step);
         }
+        self.open.truncate(depth);
         Ok(body)
     }
 }

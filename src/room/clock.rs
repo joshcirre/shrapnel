@@ -33,17 +33,22 @@ impl Clock {
 }
 
 /// The moment that somebody chose instead of now, if they did.
-pub(super) fn chosen() -> Result<Option<String>> {
+pub fn chosen() -> Result<Option<String>> {
     let Ok(chosen) = std::env::var(CHOSEN) else {
         return Ok(None);
     };
-    let full = match chosen.len() {
-        10 => format!("{chosen}T09:00:00"),
-        16 => format!("{chosen}:00"),
-        _ => chosen,
-    };
-    let known = calendar::read_moment(&full).map(|_| Some(full));
+    let known = moment(&chosen).map(Some);
     known.with_context(|| format!("Write {CHOSEN} as 2026-12-24T09:00"))
+}
+
+/// A moment as people write it. A day alone begins at nine.
+pub fn moment(text: &str) -> Option<String> {
+    let full = match text.len() {
+        10 => format!("{text}T09:00:00"),
+        16 => format!("{text}:00"),
+        _ => text.to_owned(),
+    };
+    calendar::read_moment(&full).map(|_| full)
 }
 
 fn now(offset: Option<i64>) -> Result<String> {
@@ -85,5 +90,26 @@ mod tests {
         }
         assert!(noon.now.ends_with("T12:00:00") && noon.seed == 0);
         assert!(Clock::local(None).unwrap().lasts(true).unwrap() <= 60);
+    }
+
+    #[test]
+    fn a_moment_can_be_a_day_or_have_no_seconds() {
+        for (text, full) in [
+            ("2026-07-04", "2026-07-04T09:00:00"),
+            ("2026-07-04T14:05", "2026-07-04T14:05:00"),
+            ("2026-07-04T14:05:06", "2026-07-04T14:05:06"),
+        ] {
+            assert_eq!(moment(text).as_deref(), Some(full));
+        }
+        for text in [
+            "",
+            "today",
+            "2026-02-30",
+            "2026-07-04 14:05",
+            "2026-07-04T25:00",
+            "14:05",
+        ] {
+            assert_eq!(moment(text), None, "{text}");
+        }
     }
 }

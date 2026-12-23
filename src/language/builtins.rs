@@ -28,6 +28,7 @@ pub enum Builtin {
     Random,
     Today,
     Now,
+    Me,
     Date,
     Time,
     Datetime,
@@ -41,6 +42,12 @@ pub enum Builtin {
     Format,
     ReadCsv,
     ReadDecimal,
+    Repeat,
+    PadLeft,
+    PadRight,
+    Sorted,
+    Tally,
+    Seconds,
 }
 
 use Builtin as B;
@@ -81,12 +88,34 @@ const ALL: &[(&str, B, &str)] = &[
     ),
     ("decimal", B::Decimal, "decimal(cents, 2)"),
     ("pad", B::Pad, "pad(number, 2)"),
+    ("repeat", B::Repeat, "repeat(text, count)"),
+    (
+        "pad_left",
+        B::PadLeft,
+        "pad_left(text, length), which puts spaces in front of it",
+    ),
+    (
+        "pad_right",
+        B::PadRight,
+        "pad_right(text, length), which puts spaces after it",
+    ),
+    (
+        "sorted",
+        B::Sorted,
+        "sorted(list) for a list of numbers, texts, dates or values of an enum. sorted(list, desc) begins with the highest",
+    ),
+    (
+        "tally",
+        B::Tally,
+        "tally(list) for each different item with how often it is there, as in `for one in tally(words):` with `one.item` and `one.count`",
+    ),
     ("min", B::Min, "min(a, b) with two numbers, dates or times"),
     ("max", B::Max, "max(a, b) with two numbers, dates or times"),
     ("abs", B::Abs, "abs(number)"),
     ("random", B::Random, "random(lowest, highest)"),
     ("today", B::Today, "today()"),
     ("now", B::Now, "now()"),
+    ("me", B::Me, "me()"),
     ("date", B::Date, "date(year, month, day) or date(moment)"),
     ("time", B::Time, "time(hour, minute) or time(moment)"),
     ("datetime", B::Datetime, "datetime(date, time)"),
@@ -96,6 +125,11 @@ const ALL: &[(&str, B, &str)] = &[
     ("weekday", B::Weekday, "weekday(date), where Monday is 1"),
     ("hour", B::Hour, "hour(time)"),
     ("minute", B::Minute, "minute(time)"),
+    (
+        "seconds",
+        B::Seconds,
+        "seconds(from, to) for how many there are from one DateTime to another",
+    ),
     ("add_months", B::AddMonths, "add_months(date, count)"),
     ("format", B::Format, "format(date, \"D MMM YYYY\")"),
 ];
@@ -141,7 +175,14 @@ impl Builtin {
         !self.entry().2.contains(", ")
             || matches!(
                 self,
-                B::Date | B::Time | B::Weekday | B::First | B::Last | B::ReadDate
+                B::Date
+                    | B::Time
+                    | B::Weekday
+                    | B::First
+                    | B::Last
+                    | B::ReadDate
+                    | B::Sorted
+                    | B::Tally
             )
     }
 
@@ -173,13 +214,24 @@ impl Builtin {
             (B::ReadCsv, [Text]) => Vector(Vector(Text.into()).into()),
             (B::ReadTime, [Text]) => Optional(Time.into()),
             (B::Decimal | B::Pad, [Int, Int]) => Text,
+            (B::Repeat, [Text, Int]) => Text,
+            (B::PadLeft | B::PadRight, [Text | Int, Int]) => Text,
+            (B::Sorted, [Vector(of)]) if !matches!(**of, Vector(_) | Tally(_)) => {
+                Vector(of.clone())
+            }
+            (B::Tally, [Vector(of)]) if !matches!(**of, Vector(_) | Tally(_)) => {
+                let fields = vec![("item".into(), (**of).clone()), ("count".into(), Int)];
+                Vector(Tally(fields).into())
+            }
             (B::Min | B::Max, [a, b]) if a == b && a.counts() => a.clone(),
             (B::Abs, [Int]) | (B::Random, [Int, Int]) => Int,
             (B::Today, []) | (B::Date, [Int, Int, Int] | [DateTime]) => Date,
             (B::Now, []) | (B::Datetime, [Date, Time]) => DateTime,
+            (B::Me, []) => Text,
             (B::Time, [Int, Int] | [DateTime]) => Time,
             (B::Year | B::Month | B::Day | B::Weekday, [Date | DateTime]) => Int,
             (B::Hour | B::Minute, [Time | DateTime]) => Int,
+            (B::Seconds, [DateTime, DateTime]) => Int,
             (B::AddMonths, [kind @ (Date | DateTime), Int]) => kind.clone(),
             (B::Format, [Date | Time | DateTime, Text]) => Text,
             _ => return None,
@@ -260,7 +312,12 @@ impl Parser<'_> {
     ) -> Result<(Expr, Kind)> {
         self.expect("(")?;
         let (mut args, mut kinds) = (vec![], vec![]);
+        let mut desc = false;
         while self.peek() != ")" {
+            if function == B::Sorted && !args.is_empty() {
+                desc = self.eat("desc");
+                break;
+            }
             let (arg, kind) = self.infer(cx, 0)?;
             ensure!(!kind.optional(), "{}", cx.maybe(&arg));
             args.push(arg);
@@ -269,9 +326,10 @@ impl Parser<'_> {
                 break;
             }
         }
+        let (name, _, usage) = function.entry();
+        ensure!(function != B::Sorted || self.peek() == ")", "Use {usage}");
         self.expect(")")?;
         let end = std::mem::replace(&mut self.pos, start);
-        let (name, _, usage) = function.entry();
         let output = function.output(&kinds).with_context(|| {
             if let (B::Date | B::Time, [text], [Kind::Text]) = (function, &args[..], &kinds[..]) {
                 let kind = match function {
@@ -297,6 +355,7 @@ impl Parser<'_> {
         })?;
         match function {
             B::Today | B::Now => self.clock = true,
+            B::Me => self.me = true,
             B::Random => {
                 ensure!(
                     cx.contract.random,
@@ -324,6 +383,18 @@ impl Parser<'_> {
                     literal(&args[1]) != Some(""),
                     "{name} needs a text to look for"
                 );
+            }
+            B::Sorted => {
+                let among = cx.order(&kinds[0]).with_context(|| {
+                    self.pos = start;
+                    format!("{:?} has no order", kinds[0])
+                })?;
+                if desc || !among.is_empty() {
+                    args.push(Expr::Value(desc.into()));
+                }
+                if !among.is_empty() {
+                    args.push(Expr::Value(among.into()));
+                }
             }
             B::AddMonths => self.moves(&kinds[0], "+", &kinds[1], &args[1], MONTHS),
             B::Date if args.len() == 3 => {

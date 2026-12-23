@@ -2,7 +2,7 @@
 
 Use `pack` to share one or more Shrapnel programs in an offline HTML file. A player carries the expanded source, synthetic seed data, checked example runs, browser renderer and the WebAssembly interpreter. It makes no requests for application code, fonts or data. An app that uses the date takes it from the visitor's computer when a run begins. A saved run or a shared link keeps the day it was made.
 
-For a screen with [browser controls](browser.md), use `site`. It produces a hosted directory and a standalone `portable/index.html`. For durable multiplayer and human approval, see [Host a shared room](hosting.md). The [public gallery](https://shrapnel-lang.pages.dev/demos/) has examples of standalone players.
+For a screen with [browser controls](browser.md), use `site`. It produces a hosted directory and a standalone `portable/index.html`. To let several people use one app together, see [Share an app with people](hosting.md). The [public gallery](https://shrapnel-lang.pages.dev/demos/) has examples of standalone players.
 
 ## From a checkout
 

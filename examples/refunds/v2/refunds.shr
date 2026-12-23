@@ -43,7 +43,6 @@ drill "Nobody gets back more than they paid":
     human request(3, 20) expect blocked "That is more than Priya paid."
 
 page "Refunds":
-    needs orders.read
     title "Refunds"
     metric "Refunded" orders.sum(refunded)
     for o in orders:

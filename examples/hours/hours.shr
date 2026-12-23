@@ -31,7 +31,6 @@ fn monday(day: Date) -> Date:
 
 // An invoice for 2026 starts at 2026-001.
 fn next_number(year: Int) -> Int:
-    needs invoices.read
     var last = 0
     for invoice in invoices where invoice.year == year:
         last = max(last, invoice.number)
@@ -53,12 +52,12 @@ pub(web) spark change_client(client: Int, name: Text, rate: Int):
     clients.update(client, name: trim(name), rate: rate)
 
 pub(web) spark archive(client: Int, archived: Bool):
-    needs clients.write, entries.read
+    needs clients.write
     require entries.count(client: client, end: none) == 0 else "Stop the timer first."
     clients.update(client, archived: archived)
 
 pub(web) spark start(client: Int, note: Text):
-    needs clients.read, entries.write
+    needs entries.write
     let found = clients.get(client)
     require entries.count(end: none) == 0 else "A timer is already running."
     entries.insert(client: found.id, note: trim(note), start: now())
@@ -70,14 +69,14 @@ pub(web) spark stop(entry: Int):
     entries.update(entry, end: now(), minutes: now() - e.start)
 
 pub(web) spark add_entry(client: Int, note: Text, day: Date, began: Time, ended: Time):
-    needs clients.read, entries.write
+    needs entries.write
     let found = clients.get(client)
     require day <= today() else "That day hasn't happened yet."
     require ended > began else "The end has to be after the start."
     entries.insert(client: found.id, note: trim(note), start: datetime(day, began), end: datetime(day, ended), minutes: ended - began)
 
 pub(web) spark change_entry(entry: Int, client: Int, note: Text, start: DateTime, end: DateTime):
-    needs clients.read, entries.write
+    needs entries.write
     let found = clients.get(client)
     let e = entries.get(entry)
     require e.invoice == none else "That time is already on an invoice."
@@ -91,7 +90,7 @@ pub(web) spark delete_entry(entry: Int):
     entries.delete(entry)
 
 pub(web) spark bill(client: Int):
-    needs clients.read, entries.write, invoices.write
+    needs entries.write, invoices.write
     let c = clients.get(client)
     let minutes = entries.sum(minutes, client: client, end != none, invoice: none)
     require minutes > 0 else "There is nothing to invoice for {c.name}."
@@ -120,7 +119,6 @@ pub(web) spark take_back(invoice: Int):
     invoices.delete(invoice)
 
 component Entry(id: Int):
-    needs entries.read, clients.read
     let e = entries.get(id)
     let c = clients.get(e.client)
     if e.end != none:
@@ -142,7 +140,6 @@ component Entry(id: Int):
                     button "Delete" detail "{c.name} · {e.note}" confirm "Delete {clock(e.minutes)} for {c.name}?" tone danger -> delete_entry(e.id)
 
 component Client(id: Int):
-    needs clients.read, entries.read
     let c = clients.get(id)
     let week = monday(today())
     let open = entries.sum(minutes, client: id, end != none, invoice: none)
@@ -162,7 +159,6 @@ component Client(id: Int):
             button "Archive" detail c.name -> archive(id, true)
 
 component Invoice(id: Int):
-    needs invoices.read, clients.read, entries.read
     let i = invoices.get(id)
     let c = clients.get(i.client)
     let number = label(i.year, i.number)
@@ -246,7 +242,6 @@ drill "Numbers start again every year, and none goes missing":
     expect "Newest invoice" == "2027-001"
 
 page "Hours":
-    needs clients.read, entries.read, invoices.read
     let week = monday(today())
     header:
         label format(today(), "dddd, D MMMM")

@@ -11,19 +11,25 @@ function selector(label, options, value, handler) {
   return select;
 }
 function showRooms(view) {
+  if (personal) return;
   const rooms = byId('rooms');
   rooms.hidden = false;
   rooms.replaceChildren(icon('fork'),
     selector('Room',view.rooms.map(r => [r.name,r.name]),view.room,name => navigate(name)),icon('down'));
 }
 function showIdentity() {
-  const node = byId('identity');
+  if (packaged) return;
+  const node = byId(personal ? 'who' : 'identity');
   if (demo) {
     node.replaceChildren(el('div','select-wrap participant',
       selector('Demo participant',Object.entries(roles),credential.slice(5),role => join('Demo ' + role)),icon('down')));
   } else {
-    node.replaceChildren(el('span','user',frame.actor.id + ' · ' + frame.actor.role),
-      plainButton('flat',leave,'Sign out'));
+    const {id,role} = frame.actor;
+    // The keyboard can be on Sign out while others go on.
+    if (node.querySelector('.user')?.title === id) return;
+    const name = el('span','user',personal ? id : id + ' · ' + role);
+    name.title = id;
+    node.replaceChildren(name,plainButton('flat',leave,'Sign out'));
   }
 }
 // The way back through the latest decisions, for whoever made them, and forward
@@ -59,12 +65,13 @@ function showRail() {
   const before = [el('div','step',icon('clock'),personal ? 'This is how it was' : 'Step ' + padded(at))];
   if (current) {
     const last = frame.history.at(-1);
-    before.push(el('span','latest',last ? actionText(last) + ' · ' + last.actor.id : 'The start'));
+    before.push(el('span','latest',last ? actionText(last) + ' · ' + whose(last) : 'The start'));
   } else {
     before.push(el('span','badge warning','Read only'),
       button('flat',() => navigate(room),icon('back'),personal ? 'Back to now' : 'Latest · ' + revision));
   }
   rail.prepend(...before);
+  if (personal) return;
   const jump = button('flat jump', () => {
     byId('reviews').focus({preventScroll:true});
     byId('reviews').scrollIntoView({block:'start'});
@@ -88,7 +95,8 @@ function stillPicked(input, text, label) {
 function showScreen(edited, saved, own) {
   const picked = new Map([...onPage('select[data-key]')].map(input => [input.dataset.key,input.selectedOptions[0]?.text]));
   const stays = draw(frame,{
-    pick:choose, save:saveFile, later, readOnly:!frame.current, preview:frame.current && frame.actor.role === 'agent',
+    pick:choose, save:saveFile, later, readOnly:!frame.current,
+    preview:frame.current && frame.actor.role === 'agent' && (personal ? 'See what it changes' : 'Preview impact'),
     needed:[...edited.keys()].map(key => JSON.parse(key)[0]).concat(waiting.map(({key}) => key)), saved, own
   });
   for (const input of onPage('[data-key]')) {
@@ -205,7 +213,34 @@ function askedNow() {
   };
 }
 const pageTitle = () => loose(byId('intro').querySelector('.title')?.textContent ?? '');
-function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
+// What the forms say is wrong stays until somebody does something about it.
+function complaints() {
+  const said = form => form.querySelector('.entry-error[role=alert]');
+  const forms = new Map([...onPage('.entry')].map(form => [form.dataset.form,said(form).textContent]));
+  const fields = new Map([...onPage('[data-key]')].filter(input => handleOf(input).hasAttribute('aria-invalid'))
+    .map(input => [input.dataset.key,byId(input.id + '-error').textContent]));
+  return () => {
+    for (const form of onPage('.entry')) said(form).textContent = forms.get(form.dataset.form) ?? '';
+    for (const input of onPage('[data-key]')) if (fields.has(input.dataset.key)) blame(input,fields.get(input.dataset.key));
+  };
+}
+// Somebody else did something. The page shows it around the form where they are
+// typing, and that stays in its place.
+function goAlong(view) {
+  const cursor = document.activeElement, {key} = cursor.dataset;
+  const {scrollTop,scrollLeft,selectionDirection} = cursor;
+  const sees = !!key && inView(cursor), {top} = cursor.getBoundingClientRect();
+  const complain = complaints();
+  paint(view,edits(),undefined,false,false,true);
+  complain();
+  const now = document.activeElement;
+  if (!key || now.dataset.key !== key) return;
+  if (typeof now.selectionStart === 'number') now.setSelectionRange(now.selectionStart,now.selectionEnd,selectionDirection);
+  Object.assign(now,{scrollTop,scrollLeft});
+  if (sees) window.scrollBy(0,now.getBoundingClientRect().top - top);
+}
+// `others` says that it didn't change because of them.
+function paint(view, edited = new Map(), sent, saved = false, keyed = false, others = false) {
   moveBack();
   const focus = document.activeElement;
   const focusId = focus.getAttribute('aria-label');
@@ -225,7 +260,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   const wrong = previous?.room === view.room && previous.actor.id === view.actor.id ? blamed() : new Map();
   frame = view;
   offeredCursor = undefined;
-  behind = false;
+  behind = put = false;
   pauseUntil = 0;
   startClock(view);
   if (!localSession) {
@@ -235,7 +270,9 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
     if (demo && credential !== 'Demo lead') url.searchParams.set('as',credential.slice(5));
     history.replaceState(null,'',url);
   }
-  byId('error').replaceChildren();
+  // The page can come while they still read why something didn't go. After an update
+  // of the app that isn't so anymore.
+  if (!others || view.fingerprint !== previous?.fingerprint) byId('error').replaceChildren();
   byId('refresh').replaceChildren();
   byId('workspace').hidden = false;
   byId('sign-in').hidden = true;
@@ -252,8 +289,6 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   inbox();
   historyPanel();
   status(view.current ? 'Live' : 'History');
-  byId('storage').replaceChildren(icon('save'),localSession ? 'Practice room · Refresh to reset' :
-    demo ? 'Local demo · Saved on this computer' : personal ? 'Saved on this computer' : 'Shared room · Saved on the host');
   byId('verify').hidden = personal || frame.actor.role !== 'reviewer';
   if (localSession) byId('open-run').hidden = frame.revision !== 0 || frame.rooms.length > 1 || credential !== 'Demo lead';
   const fields = [...onPage('[data-key]')];
@@ -269,7 +304,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
   // Undo is in the bar, and they never left the field. Or the cursor waits there.
   const waits = focus.form?.dataset?.saved;
   const calm = (focus.value === '' || pressed?.closest?.('.undo') || waits !== undefined) && 'key' in focus.dataset;
-  const held = (typing === focus || tabbed === focus || calm) && !focus.isConnected && (!ours || begun) && !focus.validity.badInput &&
+  const held = (others && 'key' in focus.dataset || typing === focus || tabbed === focus || calm) && !focus.isConnected && (!ours || begun) && !focus.validity.badInput &&
     fields.find(input => input.dataset.key === moved(focus.dataset.key));
   // Who steps through the page with Tab stays there, and can press it once more.
   const stop = on && !focus.isConnected && nodeOf(on);
@@ -317,8 +352,15 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false) {
 // would press again. The page says which of its parts are about a row that their
 // decision put in. If that is one row and they see nothing of it, this leads there.
 // Where the app said something itself, there is no `word`, and it does only that.
-const nameIn = node => (node.matches('.heading,.title,.text') ? node :
-  node.querySelector(node.matches('.table-row') ? '.about:not(.blank)' : '.heading,.title,.text'))?.textContent;
+// A day or a country alone says little, so a row has the first three cells, from
+// the one that it is about.
+const nameIn = node => {
+  if (!node.matches('.table-row')) return (node.matches('.heading,.title,.text') ? node : node.querySelector('.heading,.title,.text'))?.textContent;
+  const cells = [...node.querySelectorAll('.table-row > tr:first-child > td:not(.end)')];
+  const about = Math.max(cells.findIndex(cell => cell.matches('.about')),0);
+  const from = cells[about]?.matches('.blank') ? 0 : about;
+  return cells.slice(from).filter(cell => !cell.matches('.blank')).slice(0,3).map(cell => cell.textContent).join(' · ') || undefined;
+};
 const keysIn = node => Array.from(node.querySelectorAll('[data-choice],[data-form]'),({dataset}) => decides(dataset.choice ?? dataset.form)).join();
 function arrival(word) {
   const all = [...onPage('[data-added]')];
@@ -418,6 +460,7 @@ window.mayClose = async answer => {
   if (leaves) answer('close');
 };
 function signOut(message = '') {
+  forgetKey();
   stopWatching();
   ++version;
   credential = '';
@@ -427,14 +470,16 @@ function signOut(message = '') {
   blocks = [];
   if (dialog.open) dialog.close();
   byId('dialog-body').replaceChildren();
-  for (const id of ['identity','rooms','rail','intro','unfinished','reviews','history','screen','refresh','error','announce']) {
+  for (const id of ['identity','who','rooms','rail','intro','unfinished','reviews','history','screen','refresh','error','announce']) {
     byId(id).replaceChildren();
   }
   hush(true);
   byId('rooms').hidden = true;
   byId('workspace').hidden = true;
   byId('brand').textContent = 'Shrapnel';
-  document.title = 'Shrapnel · Shared room';
+  document.title = 'Sign in';
+  // The next one begins at the page of now.
+  if (personal) history.replaceState(null,'',location.pathname);
   byId('key').value = '';
   byId('key-error').textContent = message;
   byId('sign-in').hidden = false;
@@ -453,12 +498,12 @@ async function join(auth) {
   busy = true;
   try {
     const at = localSession ? frame?.at : location.has('at') ? Number(location.get('at')) : undefined;
-    const room = localSession ? frame?.room : location.get('room');
+    const room = localSession ? frame?.room : personal ? 'main' : location.get('room');
     try { await reload(room || 'main',at,true); }
     catch (error) {
       if (!['unknown_room','unknown_checkpoint','invalid_choice','bad_request'].includes(error.code)) throw error;
       await reload('main',undefined,true);
-      toast('That room or step isn’t here any more. This is the main room.');
+      toast(personal ? 'That isn’t here any more. This is the page of now.' : 'That room or step isn’t here any more. This is the main room.');
     }
     byId('key').value = '';
     firstField();
@@ -516,14 +561,15 @@ async function start() {
     tabbed = undefined;
     if ('first' in typing.dataset) typing.dataset.again = '';
   });
-  for (const kind of ['input','keydown','pointerdown']) document.addEventListener(kind,() => { touched = Date.now(); });
+  for (const kind of ['input','keydown','pointerdown']) document.addEventListener(kind,markPicking);
+  document.addEventListener('change',event => { if (event.target.matches?.('select')) picking = false; });
   document.addEventListener('compositionstart',() => { composing = true; });
   document.addEventListener('compositionend',() => { composing = false; });
   byId('join').addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;
-    try { await join('Bearer ' + byId('key').value.trim()); }
-    catch (error) { signOut(error.message); }
+    byId('key-error').textContent = '';
+    await enterWith(keyIn(byId('key').value));
   });
   document.addEventListener('keydown',shortcut);
   document.addEventListener('pointerdown',event => {
@@ -569,13 +615,14 @@ async function start() {
     return;
   }
   const response = await fetch('/config',{cache:'no-store',redirect:'error'});
-  if (!response.ok) throw new Error('This room can’t be opened. Reload the page to try again.');
+  if (!response.ok) throw new Error('This page can’t be opened. Reload it to try again.');
   const config = await response.json();
   demo = config.demo === true;
-  personal = config.personal === true;
+  packaged = config.personal === true;
+  personal = packaged || !demo && config.rooms !== true;
   document.body.classList.toggle('personal',personal);
   byId('past').hidden = !personal;
-  byId('hand-out').hidden = !personal;
+  byId('hand-out').hidden = !packaged;
   byId('hand-out').onclick = () => attempt(openCopy);
   if (config.held) {
     byId('held').replaceChildren(el('section','notice warning',el('strong','','This update can’t open your data'),
@@ -590,20 +637,17 @@ async function start() {
     byId('source').hidden = false;
     const role = query.get('as');
     await join('Demo ' + (Object.hasOwn(roles,role) ? role : 'lead'));
-  } else if (personal) {
-    // The key came with the address. Keep it out of history and bookmarks.
-    const opened = new URLSearchParams(location.hash.slice(1));
-    let key = opened.get('key') || sessionStorage.getItem('key');
-    if (opened.has('once')) {
-      const answer = await fetch('/open',{method:'POST',body:opened.get('once'),cache:'no-store',redirect:'error'});
+  } else if (packaged) {
+    let key = inAddress.get('key') || sessionStorage.getItem('key');
+    if (inAddress.has('once')) {
+      const answer = await fetch('/open',{method:'POST',body:inAddress.get('once'),cache:'no-store',redirect:'error'});
       // Going back in the browser opens the same address again.
       if (answer.ok) key = (await answer.json()).key;
     }
     if (!key) throw new Error('Open this app again to continue.');
     sessionStorage.setItem('key',key);
-    history.replaceState(null,'',location.pathname);
     await join('Bearer ' + key);
-  } else signOut();
+  } else await openDoor();
   // Back, and closing the tab. The browser asks in its own words. A link to mail
   // or a phone stays here, and some browsers ask for that as well.
   let followed = 0;

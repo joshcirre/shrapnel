@@ -116,6 +116,9 @@ pub enum Display {
         confirm: Option<Expr>,
         #[serde(skip_serializing_if = "Option::is_none")]
         tone: Option<Toned>,
+        /// The button that matters most on a page.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        primary: bool,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         inputs: BTreeMap<String, Input>,
     },
@@ -137,7 +140,15 @@ pub struct Input {
     /// The endings of the files it takes. The text in one becomes the value.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file: Vec<String>,
+    /// The column with texts that somebody can pick instead of typing one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<Source>,
 }
+
+/// What can follow the label of a `field`.
+const FIELD: [&str; 7] = [
+    "default", "optional", "decimals", "lines", "from", "suggest", "file",
+];
 
 impl Input {
     fn plain(&self) -> bool {
@@ -146,6 +157,7 @@ impl Input {
             && self.lines.is_none()
             && self.from.is_none()
             && self.file.is_empty()
+            && self.suggest.is_none()
     }
 }
 
@@ -279,7 +291,7 @@ impl Parser<'_> {
             ensure!(
                 cap.strip_suffix(".read")
                     .is_some_and(|table| p.tables.contains_key(table)),
-                "{} and components can only request table reads, got {cap}",
+                "{} and components can only request table reads, got {cap}. What they read needs no line here",
                 p.wording("Screens", "Pages")
             );
         }
@@ -304,7 +316,7 @@ impl Parser<'_> {
                 name,
                 Component {
                     params,
-                    needs: c.needs,
+                    needs: c.uses(),
                     body,
                     makes: match within {
                         Within::Component(makes) => makes,
@@ -315,7 +327,7 @@ impl Parser<'_> {
         } else {
             p.screen = Some(Screen {
                 title: name,
-                needs: c.needs,
+                needs: c.uses(),
                 body,
             });
         }
@@ -339,7 +351,14 @@ impl Parser<'_> {
             "warning" => Tone::Warning,
             "danger" => Tone::Danger,
             invalid => {
+                let more = matches!(self.peek(), "." | "?" | "(" | "==" | "!=" | ">" | "<");
                 self.pos -= 1;
+                ensure!(
+                    !more,
+                    "Unknown tone {invalid}. Write a condition after it, as in `tone danger if late > 0`."
+                );
+                let advice = hints::instead(invalid);
+                ensure!(advice.is_empty(), "Unknown tone {invalid}.{advice}");
                 bail!("Unknown tone {invalid}. Use normal, accent, muted, good, warning or danger")
             }
         };
@@ -426,13 +445,21 @@ impl Parser<'_> {
     fn no_field(&self) -> String {
         let word = self.peek();
         if self.words[self.pos].0 == self.words[self.pos - 1].0 {
-            return "Expected `field`. What follows a label is `default`, `optional`, `decimals`, `lines`, `from` or `file`.".into();
+            let near = hints::near(word, FIELD);
+            return match near.is_empty() {
+                true => "Expected `field`. What follows a label is `default`, `optional`, `decimals`, `lines`, `from`, `suggest` or `file`.".into(),
+                false => format!("Unknown word {word}.{near}"),
+            };
         }
         let near = hints::near(word, ["field", "bind"]);
         if !near.is_empty() {
             return format!("Expected `field`.{near}");
         }
         let place = match word {
+            "input" | "textarea" | "select" | "checkbox" => {
+                return "Write `field name \"Name\"`. Its type in the spark decides what people get."
+                    .into();
+            }
             "if" | "for" => "around the whole form",
             _ => "above the form",
         };
@@ -466,6 +493,7 @@ impl Parser<'_> {
                 "lines" => ("lines", input.lines.is_some()),
                 "from" => ("from", input.from.is_some()),
                 "file" => ("file", !input.file.is_empty()),
+                "suggest" => ("suggest", input.suggest.is_some()),
                 _ => break,
             };
             ensure!(!again, "Repeated {word}");
@@ -503,10 +531,23 @@ impl Parser<'_> {
                     self.take()?;
                     input.file = self.endings()?;
                 }
+                "suggest" => {
+                    ensure!(
+                        *kind == Kind::Text,
+                        "Only a Text can `suggest` what to type. Write `from` to pick a row, as in `field client \"Client\" from clients show name`."
+                    );
+                    self.take()?;
+                    input.suggest = Some(self.used(cx)?);
+                }
                 _ => {
                     ensure!(
                         *kind == Kind::Int,
-                        "A row is picked by its ID, which is an Int. {name} is {ty:?}."
+                        "A row is picked by its ID, which is an Int. {name} is {ty:?}.{}",
+                        match kind {
+                            Kind::Text =>
+                                " To pick from texts, write a column, as in `suggest tools.name`.",
+                            _ => "",
+                        }
                     );
                     self.take()?;
                     input.from = Some(self.source(cx)?);
@@ -515,6 +556,15 @@ impl Parser<'_> {
             ensure!(
                 input.from.is_none() || input.decimals.is_none(),
                 "A row has no `decimals`"
+            );
+            ensure!(
+                input.suggest.is_none() || input.lines.is_none() && input.file.is_empty(),
+                "A field with `suggest` is one line that people type, so leave out {}",
+                if input.lines.is_some() {
+                    "`lines`"
+                } else {
+                    "`file`"
+                }
             );
         }
         Ok((label, default, input))
@@ -527,9 +577,8 @@ impl Parser<'_> {
             let ending = self.peek();
             let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
             let here = self.words[self.pos].0 == self.words[self.pos - 1].0;
-            let other = ["default", "optional", "decimals", "lines", "from", "file"];
             ensure!(
-                here && !other.contains(&ending) && !ending.is_empty() && ending.chars().all(plain),
+                here && !FIELD.contains(&ending) && !ending.is_empty() && ending.chars().all(plain),
                 "Write how the name of the file ends, without a dot or quotes, as in `file csv, txt`"
             );
             match ending {
@@ -559,8 +608,35 @@ impl Parser<'_> {
         self.expr(cx, ty)
     }
 
-    /// `clients show name`, or `clients(archived: false) show name`.
-    fn source(&mut self, cx: &ContextTypes) -> Result<Source> {
+    /// `tools.name`, or `tools(lent: false).name`.
+    fn used(&mut self, cx: &ContextTypes) -> Result<Source> {
+        let word = self.peek();
+        ensure!(
+            identifier_token(word) && word != "from" && !cx.program.types.contains_key(word),
+            "Name a column of a table, as in `suggest tools.name`. A list that is always the same is an `enum`."
+        );
+        let (table, fields, filters) = self.picked(cx)?;
+        let example = "Name one column after it, as in `suggest tools.name`";
+        ensure!(self.peek() != "show" && self.eat("."), example);
+        let start = self.pos;
+        let (column, ty) = self.column(&table, fields)?;
+        self.pos = match *ty.inner() == Kind::Text {
+            true => self.pos,
+            false => start,
+        };
+        ensure!(
+            self.pos > start,
+            "{column} is {ty:?}. Only a Text column has words to suggest."
+        );
+        Ok(Source {
+            table,
+            filters,
+            show: vec![column],
+        })
+    }
+
+    /// The table that a list comes from, and which of its rows.
+    fn picked<'f>(&mut self, cx: &ContextTypes<'f>) -> Result<(String, &'f Fields, Vec<Filter>)> {
         let start = self.pos;
         let table = self.name()?;
         let fields = cx.read_table(&table).inspect_err(|_| self.pos = start)?;
@@ -570,6 +646,13 @@ impl Parser<'_> {
         } else {
             vec![]
         };
+        Ok((table, fields, filters))
+    }
+
+    /// `clients show name`, or `clients(archived: false) show name`.
+    fn source(&mut self, cx: &ContextTypes) -> Result<Source> {
+        let start = self.pos;
+        let (table, fields, filters) = self.picked(cx)?;
         ensure!(
             self.peek() != "where",
             "Put conditions between brackets, as in `from {table}(archived: false) show …`"
@@ -771,16 +854,27 @@ impl Parser<'_> {
             "button" | "form" => {
                 let label = self.expr(cx, &Kind::Text)?;
                 let (mut detail, mut confirm, mut tone) = (None, None, None);
+                let mut primary = false;
                 loop {
                     let (word, again) = match self.peek() {
                         "detail" => ("detail", detail.is_some()),
                         "confirm" => ("confirm", confirm.is_some()),
                         "tone" => ("tone", tone.is_some()),
+                        "primary" => ("primary", primary),
                         _ => break,
                     };
                     ensure!(!again, "Repeated {word}");
                     match word {
                         "tone" => tone = Some(self.tone(cx)?),
+                        "primary" => {
+                            self.take()?;
+                            ensure!(
+                                self.peek() != "if",
+                                "A button is always `primary` or never. Write the button in an `if` and in its `else`."
+                            );
+                            // The button of a form always stands out.
+                            primary = kind == "button";
+                        }
                         _ => {
                             self.take()?;
                             let text = Some(self.expr(cx, &Kind::Text)?);
@@ -800,11 +894,19 @@ impl Parser<'_> {
                     self.pos = named;
                     bail!("{}", self.unknown_action(cx.program, &action));
                 };
+                let (web, agent) = (def.channels.contains("web"), def.channels.contains("agent"));
                 ensure!(
-                    def.channels.contains("web")
-                        || (def.proposal && def.channels.contains("agent")),
-                    "{action} must {}",
-                    cx.program.wording("expose web", "include web in pub(...)")
+                    web || def.proposal && agent,
+                    "{}",
+                    match (cx.program.uses_layout, agent) {
+                        (false, _) => format!("{action} must expose web"),
+                        (_, true) => format!(
+                            "Only an agent can use {action}. On the page that has to be a `draft`, as in `pub(agent) draft {action}`, and a person approves it. If people do this themselves, write `pub(web) spark {action}`."
+                        ),
+                        _ => format!(
+                            "Nobody can use {action} on a page. Write `web` for that, as in `pub(web, cli) spark {action}`."
+                        ),
+                    }
                 );
                 ensure!(
                     !def.workflow,
@@ -826,7 +928,13 @@ impl Parser<'_> {
                     self.expect("{")?;
                     let mut args = vec![];
                     let mut remaining: Scope = def.params.iter().cloned().collect();
+                    let depth = self.open.len();
                     while !self.eat("}") {
+                        if self.begins(depth) {
+                            remaining.remove(self.words[self.pos + 1].1);
+                            self.pos = mistakes::end(&self.words, self.pos, false);
+                            continue;
+                        }
                         let fixed = self.eat("bind");
                         ensure!(fixed || self.eat("field"), self.no_field());
                         let name = self.name()?;
@@ -861,6 +969,7 @@ impl Parser<'_> {
                             fields.push((name, ty, label));
                         }
                     }
+                    self.open.truncate(depth);
                     if !remaining.is_empty() {
                         let names = def.params.iter().map(|(name, _)| name.as_str());
                         let missing = names.filter(|name| remaining.contains_key(*name));
@@ -888,6 +997,7 @@ impl Parser<'_> {
                     defaults,
                     confirm,
                     tone,
+                    primary,
                     inputs,
                 }
             }
@@ -927,8 +1037,8 @@ impl Parser<'_> {
                         }
                     )
                 })?;
-                if let Some(missing) = def.needs.difference(&cx.contract.needs).next() {
-                    bail!("Must declare {missing} for {kind}");
+                for table in def.needs.iter().filter_map(|it| it.strip_suffix(".read")) {
+                    cx.contract.read(table)?;
                 }
                 self.site(start, Operation::Render, &kind);
                 Display::Use(

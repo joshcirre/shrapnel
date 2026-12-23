@@ -1,8 +1,13 @@
 //! Native session storage. Only committed commands go on disk. Readers
 //! share an in-memory journal and catch up with commits from other processes.
 use super::{upgrade::Plan, *};
+use crate::runtime::YOU;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use std::{collections::VecDeque, path::Path};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 /// A busy disk can keep a file locked for a while. An app that opens late is
 /// better than one that doesn't.
@@ -246,7 +251,8 @@ fn stored_refusals(db: &Connection, known: usize) -> Result<Vec<refusals::Refusa
 /// only a connection that may write can undo what was left unfinished.
 pub(crate) fn look(path: &Path) -> Result<Connection> {
     let open = |flags| -> rusqlite::Result<Connection> {
-        let db = Connection::open_with_flags(path, flags)?;
+        // One in memory has a URI for a name.
+        let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_URI)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
         Ok(db)
@@ -262,6 +268,26 @@ pub(crate) fn look(path: &Path) -> Result<Connection> {
         }
         found => Ok(found?),
     }
+}
+
+/// A new file that only its owner can read.
+fn private(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(|_| ())
+}
+
+/// A name for a new session in memory. Everybody in this process who opens it
+/// has the same one.
+fn nowhere() -> PathBuf {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
+    format!("file:/aside-{number}?vfs=memdb").into()
 }
 
 /// Whether a file is a session, and not a workspace or something else.
@@ -842,6 +868,10 @@ fn recall(
         let event: Event = serde_json::from_str(&text)?;
         let room = event.request.target().to_owned();
         reach(db, app, journal, &room, event.request.at + 1)?;
+        if matches!(event.request.action, Operation::Call { .. }) {
+            // What it said and gave back comes from the rows before it.
+            reach(db, app, journal, &room, event.request.at)?;
+        }
         journal.recalled = Some(event);
     }
     Ok(())
@@ -1010,6 +1040,67 @@ impl Database {
         Ok(())
     }
 
+    /// A session that somebody only looks around in. It is in memory, so nothing
+    /// of it stays anywhere, however this ends. It begins with what `log` has.
+    /// The drills don't run, so a page opens while one of them fails.
+    pub fn aside(image: Image, log: Option<&Journal>) -> Result<(Self, PathBuf)> {
+        let place = nowhere();
+        let app = passed(&image)?;
+        let mut opened = Self::with(&place, image, app)?;
+        if let Some(log) = log {
+            opened.fill(log)?;
+            opened.refresh()?;
+        }
+        Ok((opened, place))
+    }
+
+    /// The same with everything that is in a file now, which stays as it is.
+    pub fn aside_of(path: &Path) -> Result<(Self, PathBuf)> {
+        let place = nowhere();
+        // It is gone as soon as nobody has it open.
+        let _open = Connection::open(&place)?;
+        Self::copy(path, &place)?;
+        Ok((Self::beside(&place)?, place))
+    }
+
+    /// Write a session from memory to a new file, which only its owner can read.
+    pub fn keep(place: &Path, to: &Path) -> Result<()> {
+        let named = || format!("Cannot write {}", to.display());
+        private(to).with_context(named)?;
+        // A file goes to where the first database of a connection is, which has
+        // to be the disk.
+        let db = Connection::open_in_memory()?;
+        db.execute("ATTACH ?1 AS aside", [place.to_str()])?;
+        let to = to.to_str().context("Use a plain path.")?;
+        db.execute("VACUUM aside INTO ?1", [to])
+            .with_context(named)?;
+        Ok(())
+    }
+
+    /// The person who did something in the main room last.
+    pub fn regular(&self) -> Result<Option<String>> {
+        Ok(self.journal.room("main")?.regular().map(str::to_owned))
+    }
+
+    /// Whether each person has a page of their own.
+    pub fn personal(&self) -> bool {
+        self.app.program.uses_me
+    }
+
+    /// People that the code or the rows name, for an app that asks who is there.
+    pub fn known(&self) -> Result<Vec<String>> {
+        let room = self.journal.room("main")?;
+        let step = room.snapshot(room.revision())?;
+        Ok(self.app.known(&step.state))
+    }
+
+    /// Once more, for somebody else who looks at it.
+    pub fn beside(place: &Path) -> Result<Self> {
+        let image = Self::read_image(place)?;
+        let app = passed(&image)?;
+        Self::with(place, image, app)
+    }
+
     /// The decisions and the programs alone. The disk may only have lost what
     /// can be worked out again, or what a copy doesn't take along.
     pub fn rescue(path: &Path, to: &Path) -> Result<()> {
@@ -1105,6 +1196,16 @@ impl Database {
         };
         // Opening still works if this cannot be saved.
         let _ = opened.settle(if slow { 1 } else { archive::KEEP });
+        Ok(opened)
+    }
+
+    /// Begin a session in a package. Its maker saw the drills pass with this
+    /// same Frag, and nobody should wait for them to start.
+    pub fn begin(path: &Path, image: Image, released: u64) -> Result<Self> {
+        let app = passed(&image)?;
+        let opened = Self::with(path, image, app)?;
+        // Without it they only run again.
+        let _ = opened.drilled(released);
         Ok(opened)
     }
 
@@ -1427,7 +1528,7 @@ impl Database {
                 let last = room.snapshot(room.revision())?;
                 match upgrade::migrate(&from, &to, plan, &last.state, None) {
                     Ok(rows) => {
-                        let mut rows = rows.at(link.clock.clone());
+                        let mut rows = rows.at(link.clock.clone()).by(to.who(YOU));
                         rows.limited = true;
                         moved.push(rows);
                     }
@@ -1586,18 +1687,14 @@ impl Database {
     pub fn snapshot(path: &Path, image: Image, log: &Journal) -> Result<Value> {
         log.single_version()?;
         log.verify(&image.compile()?)?;
-        let mut options = std::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(path)
-            .context("Choose a new private snapshot file.")?;
-        let mut local = Self::open(path, image)?;
-        let tx = local.db.transaction()?;
+        private(path).context("Choose a new private snapshot file.")?;
+        Self::open(path, image)?.fill(log)?;
+        Self::verify(path)
+    }
+
+    /// Write all of a journal into a session where nothing happened yet.
+    fn fill(&mut self, log: &Journal) -> Result<()> {
+        let tx = self.db.transaction()?;
         for event in &log.events {
             tx.execute(
                 "INSERT INTO turns(seq,event) VALUES(?1,?2)",
@@ -1606,7 +1703,7 @@ impl Database {
         }
         tx.execute(
             "UPDATE session SET head=?1,digest=?2 WHERE id=1",
-            params![log.len(), log.last_hash(&local.app)],
+            params![log.len(), log.last_hash(&self.app)],
         )?;
         if !log.refusals.is_empty() {
             tx.execute_batch(REFUSALS)?;
@@ -1617,8 +1714,12 @@ impl Database {
                 params![index + 1, serde_json::to_string(refusal)?],
             )?;
         }
-        tx.commit()?;
-        Self::verify(path)
+        Ok(tx.commit()?)
+    }
+
+    /// The one it runs now. That can be an older one than somebody has.
+    pub fn program(&self) -> &Program {
+        &self.app.program
     }
 
     /// The last verified commit. A failed or deduplicated change never advances it.
@@ -1728,6 +1829,11 @@ impl Database {
         self.app.max_request()
     }
 
+    /// Whether the program ever asks what time it is.
+    pub fn uses_clock(&self) -> bool {
+        self.app.program.uses_clock
+    }
+
     /// Say when the next request is, as [`Journal::at`] does.
     pub fn at(&mut self, clock: Clock) -> &mut Self {
         self.journal.at(Some(clock));
@@ -1772,7 +1878,7 @@ impl Database {
         if let Request::Dismiss { number } = input {
             return self.dismiss(actor, number);
         }
-        let write = input.writes();
+        let write = input.writes(&self.app);
         let tx = self.db.transaction_with_behavior(if write {
             TransactionBehavior::Immediate
         } else {

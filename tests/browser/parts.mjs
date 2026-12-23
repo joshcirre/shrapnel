@@ -244,11 +244,11 @@ for (const [name,engine] of engines) {
     await before.close();
     const {page,url} = await open(t,engine,{app,session:{db},acceptDownloads:true});
     const late = ['late.csv','\ufeffName,Days late\r\nRent,1\r\n'];
-    // The page stays as it is while they type.
+    // The page goes along while they type.
     await page.getByLabel('Name').fill('Water');
     assert.deepEqual(await taken(page,() => press(page,'Late')),late);
     await add(url,'Gas')(1);
-    await page.locator('#refresh').getByText('This page has changed.').waitFor();
+    await page.getByText('2 bills').waitFor();
     assert.deepEqual(await taken(page,() => press(page,'Late')),late);
     // Another day is another page.
     await page.route('**/api',route => route.continue({postData:route.request().postData().replace('"now":"2026-12-18','"now":"2026-12-16')}));
@@ -282,14 +282,16 @@ for (const [name,engine] of engines) {
     await add('Ann','14:01');
     await add('Bo','23:58');
     await page.getByLabel('Name').fill('Cy');
-    await page.clock.runFor(60000);
+    // The page isn't of this minute yet, as after a computer slept.
+    await page.clock.pauseAt(new Date(2026,11,20,14,0,50));
+    await page.clock.setSystemTime(new Date(2026,11,20,14,1,20));
     const hours = line => ['hours.csv','\ufeffName,Ends\r\n' + line + '\r\n'];
     assert.deepEqual(await taken(page,() => press(page,'Hours of Ann')),hours('Ann,14:01'));
     assert.deepEqual(await taken(page,() => press(page,'Hours of Bo')),hours('Bo,23:58'));
-    // Once nobody types, the page is of now.
-    await page.getByLabel('Name').fill('');
+    // Then it is, also while they type.
     await page.clock.runFor(120000);
     await page.getByRole('button',{name:'Hours of Ann'}).waitFor({state:'detached'});
+    assert.equal(await page.getByLabel('Name').inputValue(),'Cy');
     assert.deepEqual(await taken(page,() => press(page,'Hours of Bo')),hours('Bo,23:58'));
   });
 }
@@ -305,7 +307,7 @@ for (const [name,engine] of engines) {
   test(name + ' · a number says what it counts on one line',async t => {
     const {page} = await open(t,engine,{viewport:{width:360,height:800}});
     const shown = await page.locator('#screen .metric .value, #screen .bar .duration').allInnerTexts();
-    assert.deepEqual(shown.map(text => text.replace(/\u00a0/g,' ')),['€ 401.45','-€ 264.45','40,145 g','$401.45','€ 401.45']);
+    assert.deepEqual(shown.map(text => text.replace(/\u00a0/g,' ')),['€ 401.45','-€ 264.45','40,145 g','$401.45','€ 401.45 / € 1,000.00']);
     assert.equal(await page.locator('#screen .bar').getAttribute('title'),'€ 0.00–€ 401.45 / € 1,000.00');
     const lines = await page.locator('#screen .metric .value, #screen .bar .duration').evaluateAll(list =>
       list.map(node => node.offsetHeight / parseFloat(getComputedStyle(node).lineHeight)));
@@ -321,7 +323,7 @@ for (const [name,engine] of engines) {
       const [track,fill] = [bar.querySelector('.track'),bar.querySelector('.fill')].map(node => node.getBoundingClientRect());
       return [Math.round(fill.width / track.width * 100),fill.right <= track.right + .5,bar.querySelector('.duration').textContent.replace(/\u00a0/g,' ')];
     }));
-    assert.deepEqual(await drawn(),[[90,true,'€ 900.00'],[0,true,'€ 0.00'],[100,true,'€ 25.00']]);
+    assert.deepEqual(await drawn(),[[90,true,'€ 900.00 / € 1,000.00'],[0,true,'€ 0.00 / € 500.00'],[100,true,'€ 25.00']]);
     for (const [goal,amount,now] of [['Bike','300','€ 1,200.00'],['Trip','-50','-€ 50.00']]) {
       const form = page.locator('form',{has:page.getByRole('button',{name:'Put aside for ' + goal})});
       await form.getByLabel('How much').fill(amount);
@@ -392,9 +394,149 @@ for (const [name,engine] of engines) {
   });
 }
 
+for (const [name,engine] of engines) {
+  test(name + ' · panels in a grid begin at one height, and an amount stays whole',async t => {
+    const {page} = await open(t,engine,{app:'tests/fixtures/pages/run.shr',viewport:{width:900,height:800}});
+    const panels = await page.locator('.grid > .panel').evaluateAll(all => all.map(node => {
+      const [box,heading,text] = [node,...node.querySelectorAll('.heading,.text')].map(part => part.getBoundingClientRect());
+      return [box.top,heading.top - box.top,text.top - heading.bottom < 12];
+    }));
+    assert.equal(panels.length,3);
+    for (const place of panels) assert.deepEqual(place,panels[0]);
+    // Each line ends where a number does.
+    const lines = await page.locator('.bar .duration').evaluateAll(all => all.map(node => {
+      const [text,range] = [node.firstChild,document.createRange()];
+      let last, said = '';
+      for (let at = 0; at < text.length; at += 1) {
+        range.setStart(text,at);
+        range.setEnd(text,at + 1);
+        const {top} = range.getBoundingClientRect();
+        if (last !== undefined && top > last + 4) said += '|';
+        last = top;
+        said += text.data[at];
+      }
+      return said.replace(/\u00a0/g,' ');
+    }));
+    assert.deepEqual(lines,['€ 25.00 / |€ 200.00','€ 12,345.00 / |€ 15,000.00','€ 120.00 / |€ 100.00']);
+  });
+}
+
+const tools = 'tests/fixtures/pages/tools.shr';
+const panel = (page,tool) => page.locator('.panel').filter({has:page.getByRole('heading',{name:tool,exact:true})});
+for (const [name,engine] of engines) {
+  test(name + ' · a field suggests what was there before, and takes something else',async t => {
+    const {page,url} = await open(t,engine,{app:tools});
+    const opened = () => page.locator('summary',{hasText:'Lend a tool'}).click();
+    const texts = field => field.evaluate(node => [...node.list.options].map(({value}) => value));
+    const tool = page.getByLabel('Tool',{exact:true}), who = page.getByLabel('Who has it',{exact:true});
+    await opened();
+    assert.deepEqual([await texts(tool),await texts(who)],[['drill','Ladder'],['Ben','Chris']]);
+    assert.equal(await tool.getAttribute('type'),'text');
+    await tool.fill('Saw');
+    await who.pressSequentially('Émile');
+    await page.keyboard.press('Enter');
+    await panel(page,'Saw').waitFor();
+
+    // Next time it is one of them.
+    await opened();
+    assert.deepEqual([await texts(tool),await texts(who)],[['drill','Ladder','Saw'],['Ben','Chris','Émile']]);
+    await press(page,'Lend it');
+    await page.locator('.entry-field',{has:tool}).locator('[id$=-error]:visible').waitFor();
+
+    // One Enter sends what they typed, also while the browser shows a text like it.
+    await tool.fill('Plane');
+    await who.click();
+    await page.keyboard.type('Ben',{delay:40});
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Enter');
+    await panel(page,'Plane').locator('.text',{hasText:'Ben'}).waitFor();
+
+    // A long list is on the page once, for all forms that have it.
+    for (let at = 2; at < 10; at += 1) {
+      const {status} = await send(url,'Demo teammate',{op:'change',room:'main',at,id:'more-' + at,action:{kind:'choose',choice:'lend',fields:{tool:'Tool ' + at,who:'Person ' + at}}});
+      assert.equal(status,200);
+    }
+    await page.reload();
+    await panel(page,'Tool 9').waitFor();
+    for (const row of ['Ladder','Saw']) await panel(page,row).locator('summary',{hasText:'Hand it on'}).click();
+    const now = page.getByLabel('Who has it now');
+    assert.deepEqual(await now.evaluateAll(all => all.map(node => node.list.options.length)),[12,12]);
+    assert.equal(await now.evaluateAll(all => new Set(all.map(node => node.list)).size),1);
+
+    // A text of two lines keeps them, although people pick from single ones.
+    const names = 'Dana\nand Eva';
+    const {body} = await send(url,'Demo teammate',{op:'view',room:'main'});
+    const {number:choice} = body.choices.find(({action,detail}) => action === 'hand_on' && detail === 'Ladder');
+    const {status} = await send(url,'Demo teammate',{op:'change',room:'main',at:body.at,id:'two',action:{kind:'choose',choice,fields:{who:names}}});
+    assert.equal(status,200);
+    await page.reload();
+    await panel(page,'Ladder').locator('.text',{hasText:'Dana'}).waitFor();
+    await panel(page,'Ladder').locator('summary',{hasText:'Hand it on'}).click();
+    assert.equal(await now.first().inputValue(),names);
+  });
+
+  test(name + ' · a form that is done folds away, unless it shows what it added',async t => {
+    const {page} = await open(t,engine,{app:tools});
+    const box = (row,label) => row.locator('details').filter({has:page.locator('summary',{hasText:label})});
+    const ladder = panel(page,'Ladder'), hand = box(ladder,'Hand it on'), remarks = box(ladder,'Remarks');
+    await hand.locator('summary').click();
+    // The heading of the panel says it already.
+    assert.equal(await hand.locator('.detail').count(),0);
+    await hand.getByLabel('Who has it now').fill('Dana');
+    await page.keyboard.press('Enter');
+    await ladder.locator('.text',{hasText:'Dana'}).waitFor();
+    assert.equal(await hand.evaluate(node => node.open),false);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),'Hand it on');
+
+    await remarks.locator('summary').click();
+    for (const words of ['Asked for it.','Comes on Friday.']) {
+      await remarks.getByRole('textbox').fill(words);
+      await remarks.getByRole('button',{name:'Add a remark'}).click();
+      await remarks.locator('.text',{hasText:words}).waitFor();
+      assert.equal(await remarks.evaluate(node => node.open),true);
+      assert.equal(await remarks.getByRole('textbox').inputValue(),'');
+    }
+  });
+
+  test(name + ' · each part of a panel has its place and its colour',async t => {
+    for (const width of [1100,390]) {
+      const {page} = await open(t,engine,{app:tools,viewport:{width,height:900}});
+      const ladder = panel(page,'Ladder');
+      const style = (locator,name) => locator.evaluate((node,name) => getComputedStyle(node)[name],name);
+      const [heading,who] = [ladder.locator('.heading'),ladder.locator('.text').first()];
+      const [above,below] = [await heading.boundingBox(),await who.boundingBox()];
+      assert.ok(below.y >= above.y + above.height && Math.abs(below.x - above.x) < 1,'a short text stands below its heading');
+      const [line,note] = await Promise.all(['.heading','.caption'].map(part => panel(page,'drill').locator(part).boundingBox()));
+      assert.ok(note.y < line.y + line.height && note.x > line.x + 40,'a short caption stands at the end of its line');
+
+      // Late is said by the edge and the heading. The rest can be read as ever.
+      const drill = panel(page,'Drill');
+      for (const [part,name,same] of [['.heading','color',false],['.text','color',true],['.bar .duration','color',true],['summary','color',true]])
+        assert.equal(await style(ladder.locator(part).first(),name) === await style(drill.locator(part).first(),name),same,part);
+      assert.notEqual(await style(ladder,'borderTopColor'),await style(drill,'borderTopColor'));
+
+      // A remark is a box, on the page and in a panel.
+      const lies = await page.locator('.notice').evaluateAll(all => all.map(node => {
+        const color = node => getComputedStyle(node).backgroundColor;
+        let around = node.parentElement;
+        while (/, 0\)|transparent/.test(color(around))) around = around.parentElement;
+        return [color(node) !== color(around),getComputedStyle(node).boxShadow !== 'none'].join();
+      }));
+      assert.deepEqual([...new Set(lies)],['true,true']);
+
+      // One of the two is filled, and they are as easy to press.
+      const [main,other] = ['Got it back','Call Ben'].map(name => ladder.locator('button',{hasText:name}));
+      assert.notEqual(await style(main,'backgroundColor'),await style(other,'backgroundColor'));
+      assert.deepEqual(await page.locator('#screen .metric .value').allInnerTexts(),['24,992']);
+      assert.deepEqual(await page.locator('#screen .bar .duration').allInnerTexts(),['411 / 30','10 / 30']);
+      await page.close();
+    }
+  });
+}
+
 test('everybody can read and reach these parts',{skip:!browsers({chromium}).length},async t => {
-  for (const width of [1100,360]) {
-    const {page} = await open(t,chromium,{viewport:{width,height:800},prepare:shut(false)});
+  for (const [width,app] of [[1100],[360],[1100,tools],[360,tools]]) {
+    const {page} = await open(t,chromium,{app,viewport:{width,height:800},prepare:shut(false)});
     const audit = async () => {
       const found = await page.evaluate(async () => (await window.axe.run(document,{
         runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}
@@ -405,6 +547,9 @@ test('everybody can read and reach these parts',{skip:!browsers({chromium}).leng
     };
     await page.evaluate(axe.source);
     await audit();
+    for (const fold of app ? await page.locator('summary').all() : []) await fold.click();
+    await audit();
+    if (app) continue;
     await page.getByRole('tab',{name:'Clients'}).click();
     await press(page,'Copy all');
     await page.locator('.to-copy').waitFor();
@@ -427,4 +572,24 @@ test('a page writes an amount as Rust does, for agents and static pages',async (
     [100,undefined,'¢','100 ¢'],
     [21,undefined,'%','21 %'],
   ]) assert.equal(measured(number,places,unit),text);
+});
+
+test('a page writes the end of a bar as Rust does, for drills',async () => {
+  const files = await Promise.all(['fields','render'].map(name => readFile(join(root,`src/player/${name}.js`),'utf8')));
+  const only = /function barText\(.*?\n}\n/s.exec(files[1])[0];
+  const {barText} = new Function('CSS','window',files[0] + only + '\nreturn {barText};')({supports:() => true},{});
+  // `a_bar_from_zero_says_of_how_much` has the same list.
+  for (const [from,to,of,unit,text,wanted,decimals] of [
+    [0,88,304,'','Pages','88 / 304'],
+    [0,1200,30400,'pages','x','1,200 / 30,400 pages'],
+    [0,40,100,'%','x','40 %'],
+    [0,12,20,'of 20','x','12 of 20'],
+    [0,5,0,'','x','5'],
+    [0,1200,30400,'','1200 of 30400 pages','1,200'],
+    [0,1200,30400,'','Pages, at most 30,400.','1,200'],
+    [0,1200,30400,'','Pages of 304','1,200 / 30,400'],
+    [8,1200,3000,'ms','x','1,192 ms'],
+    [0,1250,200000,'€','x','€ 12.50 / € 2,000.00',2],
+  ]) assert.equal(barText({from,to,of,unit,text,decimals}).replaceAll('\u00a0',' '),wanted);
+  assert.equal(barText({from:0,to:3,of:9,unit:'l',text:'x'},true),'3 l');
 });

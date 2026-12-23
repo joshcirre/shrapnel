@@ -9,16 +9,21 @@ use columns::Within;
 mod declarations;
 mod expressions;
 mod hints;
+#[cfg(feature = "native")]
+pub use hints::habit;
 pub mod index;
 use index::{Index, Operation};
 mod layout;
+mod mistakes;
+pub use mistakes::Several;
+use mistakes::{Open, Past, Place, Stopped};
 mod name;
 pub use name::Name;
 #[cfg(feature = "native")]
 mod notes;
 mod scenarios;
 mod screens;
-pub use scenarios::ScenarioStep;
+pub use scenarios::{ScenarioStep, about_a_fuse, is_person};
 mod statements;
 mod tenant;
 pub use screens::{Component, Display, Example, Input, Screen, Source, Tone, Toned};
@@ -26,11 +31,12 @@ pub use screens::{Component, Display, Example, Input, Screen, Source, Tone, Tone
 pub(crate) use tenant::drill_body;
 pub use tenant::{Tenant, starter};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
 };
 
@@ -137,6 +143,10 @@ pub enum Kind {
     /// A row of this table, as it was when somebody read it. Only a function
     /// and a component take one.
     Row(String),
+    /// An item of a list with how often it is there. Only `tally` makes one,
+    /// and nothing can declare or keep it.
+    #[serde(skip)]
+    Tally(Fields),
     /// Only `none` itself, before it is known what else could be there.
     #[serde(skip)]
     Nothing,
@@ -156,6 +166,7 @@ impl std::fmt::Debug for Kind {
             Self::Named(name) | Self::Row(name) => f.write_str(name),
             Self::Vector(item) => write!(f, "Vec<{item:?}>"),
             Self::Optional(kind) => write!(f, "{kind:?}?"),
+            Self::Tally(fields) => write!(f, "Tally<{:?}>", fields[0].1),
             Self::Nothing => f.write_str("none"),
         }
     }
@@ -172,6 +183,15 @@ impl Kind {
 
     pub fn optional(&self) -> bool {
         matches!(self, Self::Optional(_))
+    }
+
+    /// Whether a row is in it, which nobody can type.
+    fn has_row(&self) -> bool {
+        match self {
+            Self::Row(_) => true,
+            Self::Vector(kind) | Self::Optional(kind) => kind.has_row(),
+            _ => false,
+        }
     }
 
     /// Whether one value of it can be less than another.
@@ -238,7 +258,13 @@ impl Function {
 
 #[derive(Default)]
 struct Contract {
+    /// What somebody wrote down after `needs`.
     needs: Names,
+    /// The tables that it reads, also through what it calls. Nobody has to
+    /// write those down.
+    reads: RefCell<Names>,
+    /// Whether it can read tables. Not what a drill gives, and not a default.
+    looks: bool,
     fails: Names,
     returns: Option<Kind>,
     function: bool,
@@ -260,6 +286,28 @@ impl Contract {
                 self.needs.insert(qualified(table, "read"));
             }
         }
+    }
+
+    /// Write down that it reads this table.
+    fn read(&self, table: &str) -> Result<()> {
+        ensure!(
+            self.looks,
+            "Only an action, a function, a component and the page read {table}. Write the value itself here."
+        );
+        self.reads.borrow_mut().insert(table.to_owned());
+        Ok(())
+    }
+
+    /// Everything that it uses. A table that it can write is not there twice,
+    /// so a program is stored the same whoever wrote down what it reads.
+    fn uses(&mut self) -> Names {
+        let mut needs = std::mem::take(&mut self.needs);
+        for table in self.reads.take() {
+            if !needs.contains(&qualified(&table, "write")) {
+                needs.insert(qualified(&table, "read"));
+            }
+        }
+        needs
     }
 }
 
@@ -284,6 +332,9 @@ pub struct Program {
     /// host writes down a clock with every decision.
     #[serde(skip)]
     pub uses_clock: bool,
+    /// Whether it asks who is acting. Then a page is only for one person.
+    #[serde(skip)]
+    pub uses_me: bool,
     /// Inputs that a form takes as 12.50, such as `pay.cents`, with their
     /// digits. Any other form for the same action can do that too.
     #[serde(skip)]
@@ -311,6 +362,9 @@ pub struct Program {
     pub names: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub functions: BTreeMap<String, Function>,
+    /// The functions that somebody can ask by their name, and from where.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub questions: BTreeMap<String, Names>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub outputs: BTreeMap<String, Kind>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -337,6 +391,9 @@ pub struct Program {
     // program fingerprint so adding invariants never invalidates saved runs.
     #[serde(skip)]
     pub invariants: BTreeMap<String, Vec<Step>>,
+    /// Which round of a loop each step of a drill is part of.
+    #[serde(skip)]
+    pub rounds: BTreeMap<String, Vec<String>>,
     // What a customer's version may replace. A promise about future source,
     // not a difference in what this program does.
     #[serde(skip)]
@@ -373,10 +430,46 @@ pub struct Action {
     pub workflow: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub proposal: bool,
+    /// Nobody can take this back, nor what the same person did before it.
+    #[serde(rename = "final", skip_serializing_if = "std::ops::Not::not")]
+    pub last: bool,
     pub channels: Names,
     pub params: Fields,
+    /// What it gives back to whoever calls it by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<Kind>,
     pub needs: Names,
     pub body: Vec<Step>,
+}
+
+/// Where somebody can call an action or a function by its name: in a terminal,
+/// or with a request, as devices and scripts do.
+pub const CALLED: [&str; 2] = ["cli", "http"];
+
+impl Program {
+    /// Whether anything in it can be called by its name.
+    pub fn callable(&self) -> bool {
+        CALLED
+            .iter()
+            .any(|channel| self.calls(channel).next().is_some())
+    }
+
+    /// The names of all that somebody can call.
+    pub fn callables(&self) -> std::collections::BTreeSet<&String> {
+        CALLED.iter().flat_map(|from| self.calls(from)).collect()
+    }
+
+    /// The names that somebody can call from there. A workflow waits for
+    /// answers, which only a workspace keeps.
+    pub fn calls<'a>(&'a self, channel: &'a str) -> impl Iterator<Item = &'a String> {
+        let actions = self.actions.iter().filter(move |(_, action)| {
+            action.channels.contains(channel) && !action.workflow && !action.proposal
+        });
+        let questions = self.questions.iter();
+        let questions = questions.filter(move |(_, channels)| channels.contains(channel));
+        let names = actions.map(|(name, _)| name);
+        names.chain(questions.map(|(name, _)| name))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -438,6 +531,9 @@ pub struct Order {
     /// Where each of them is. There can be thousands.
     #[serde(skip)]
     places: HashMap<String, usize>,
+    /// What is worked out for each row, instead of a column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worked: Option<Expr>,
 }
 
 impl Order {
@@ -448,7 +544,12 @@ impl Order {
             desc,
             among,
             places,
+            worked: None,
         }
+    }
+
+    fn worked(self, worked: Option<Expr>) -> Self {
+        Self { worked, ..self }
     }
 
     pub(crate) fn place(&self, value: &Value) -> Option<usize> {
@@ -501,6 +602,9 @@ pub enum Expr {
     Extreme(String, String, bool, Vec<Filter>),
     /// Add a row, where its new ID goes to a `var` or out of a function.
     Insert(String, Assignments),
+    /// `name` in `clients.get(id).name`. Without a column it is the whole row,
+    /// for a function or a component that takes one.
+    Got(String, Box<Expr>, Option<String>),
 }
 
 type Token<'a> = (usize, &'a str, usize);
@@ -520,8 +624,10 @@ struct Parser<'a> {
     strays: Option<&'static str>,
     /// Whether 2026-07-31 is a date here.
     dates: bool,
-    /// Whether what was read so far needs a clock, or rolls dice.
+    /// Whether what was read so far needs a clock, asks who is there, or rolls
+    /// dice.
     clock: bool,
+    me: bool,
     random: bool,
     /// Whether it changes rows or says something.
     writes: bool,
@@ -535,6 +641,14 @@ struct Parser<'a> {
     rows: bool,
     /// Whether a loop is around this line.
     looping: bool,
+    /// The names that have one value each in this round of a drill's loop.
+    rounds: Vec<scenarios::Round>,
+    /// How much those have put into the steps so far.
+    held: u64,
+    /// The parts with a mistake that was found before.
+    passed: BTreeSet<Place>,
+    /// The parts around this word, with the smallest one last.
+    open: Vec<Open>,
 }
 
 // Applying candidate limits to the installed program would also change
@@ -706,7 +820,10 @@ fn written(text: &str) -> Option<usize> {
         fits.then_some(at + pattern.len())
     };
     let end = match fits(0, "0000-00-00") {
-        Some(end) => fits(end, "T00:00").unwrap_or(end),
+        Some(end) => ["T00:00:00", "T00:00"]
+            .into_iter()
+            .find_map(|time| fits(end, time))
+            .unwrap_or(end),
         None => fits(0, "00:00")?,
     };
     let more = text.as_bytes().get(end);
@@ -747,9 +864,20 @@ fn compile_mapped(
 /// line of each has an `open` in front that nobody wrote there.
 fn parse(
     source: &str,
+    origin: (&[(String, usize)], Option<&str>),
+    source_kind: SourceKind,
+    index: Option<&mut Index>,
+) -> Result<Program> {
+    parse_past(source, origin, source_kind, index, &mut Past::default())
+}
+
+/// The same without the parts that have a mistake already.
+fn parse_past<'a>(
+    source: &'a str,
     (lines, customer): (&[(String, usize)], Option<&str>),
     source_kind: SourceKind,
     index: Option<&mut Index>,
+    past: &mut Past<'a>,
 ) -> Result<Program> {
     let source_lines: Vec<_> = source.lines().collect();
     let locate = |line: usize, byte: usize| {
@@ -772,9 +900,19 @@ fn parse(
             },
         }
     };
+    // The layout only knows where a mistake is in the file it came from.
+    let failed = std::cell::Cell::new(0);
+    let locate = |line: usize, byte: usize| {
+        failed.set(line);
+        locate(line, byte)
+    };
     let mut words = Vec::with_capacity(source.len() / 6);
     for (line, s) in source_lines.iter().enumerate() {
+        if past.lines.contains(&(line + 1)) {
+            continue;
+        }
         lex(&mut words, line + 1, s, 0).map_err(|column| {
+            past.stopped = Some(Stopped::Line(line + 1));
             anyhow::anyhow!("Unterminated string").context(locate(line + 1, column))
         })?;
     }
@@ -786,9 +924,16 @@ fn parse(
     );
     let uses_layout = words.first().is_some_and(|word| word.1 == "app");
     if uses_layout {
-        words = layout::expand(&words, end, &source_lines, &locate)?;
+        if past.nameless {
+            let app = words[0];
+            let first = words.partition_point(|word| word.0 == app.0);
+            words.splice(1..first, [(app.0, "App", app.2)]);
+        }
+        words = layout::expand(&words, end, &source_lines, &locate, past.on)
+            .inspect_err(|_| past.stopped = Some(Stopped::Line(failed.get())))?;
     }
     words.push(end);
+    let all = (past.on && uses_layout).then(|| words.clone());
     let mut parser = Parser {
         words,
         lines: &source_lines,
@@ -802,6 +947,7 @@ fn parse(
         strays: None,
         dates,
         clock: false,
+        me: false,
         random: false,
         writes: false,
         whole: None,
@@ -810,9 +956,15 @@ fn parse(
         within: Within::Page,
         rows: false,
         looping: false,
+        rounds: vec![],
+        held: 0,
+        passed: std::mem::take(&mut past.parts),
+        open: vec![],
     };
-    let mut program = parser
-        .program()
+    let program = parser.program();
+    past.parts = std::mem::take(&mut parser.passed);
+    past.stopped = all.map(|words| Stopped::Part(std::mem::take(&mut parser.open), words));
+    let mut program = program
         .map_err(|error| parser.retell(error))
         .with_context(|| match (parser.seen(), parser.inside) {
             // The end of what stands between braces is not that of the file.
@@ -844,6 +996,7 @@ fn parse(
     program.source = source.to_owned();
     program.lines = lines.to_vec();
     program.uses_clock = parser.clock;
+    program.uses_me = parser.me;
     program.amounts = parser.amounts;
     program.files = parser.files;
     Ok(program)
@@ -1196,6 +1349,12 @@ impl Bundle {
 
     pub fn compile(&self) -> Result<Program> {
         parse(&self.source, self.origin(), self.kind, None)
+    }
+
+    /// The same, but an error is about every mistake that can be found.
+    pub fn check(&self) -> Result<Program> {
+        self.compile()
+            .map_err(|first| mistakes::all(&self.source, self.origin(), self.kind, first))
     }
 
     /// Where each line came from.

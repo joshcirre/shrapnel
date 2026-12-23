@@ -393,7 +393,11 @@ fn a_request_holds_no_more_than_it_should() {
         ),
         (json!({"seed":1}), 400, "unknown field `seed`"),
         (json!({"at":-1}), 400, "invalid value"),
-        (json!({"at":99}), 409, "This room moved"),
+        (
+            json!({"at":99}),
+            409,
+            "You looked at step 99, and this is at step 0.",
+        ),
         (json!({"id":"a b"}), 422, "Use a unique request ID"),
         (json!({"room":"other"}), 404, "This room does not exist."),
         (choose(json!(0)), 422, "Choose an action offered"),

@@ -848,11 +848,11 @@ fn a_hunt_says_which_day_it_was() {
     let drill = report["case"]["drill"].as_str().unwrap();
     let fixed = careful().replace("page \"Savings\"", &format!("{drill}\npage \"Savings\""));
     let fixed = write(dir.path(), "fixed", &fixed);
-    let (ok, report) = frag_at("2030-01-01", &["--app", text(&fixed), "check"]);
+    let (ok, report) = frag_at("2030-01-01", &["--app", text(&fixed), "check", "--json"]);
     assert!(ok, "{report}");
     let broken = SAVINGS.replace("page \"Savings\"", &format!("{drill}\npage \"Savings\""));
     let broken = write(dir.path(), "broken", &broken);
-    assert!(!frag_at("2030-01-01", &["--app", text(&broken), "check"]).0);
+    assert!(!frag_at("2030-01-01", &["--app", text(&broken), "check", "--json"]).0);
 }
 
 #[test]
@@ -876,6 +876,7 @@ fn a_hunt_can_look_on_another_day() {
     for (now, line) in [
         ("2026-12-22", "\n    today 2026-12-22\n"),
         ("2026-12-22T20:10", "\n    now 2026-12-22T20:10\n"),
+        ("2026-12-22T20:10:31", "\n    now 2026-12-22T20:10:31\n"),
     ] {
         let (_, report) = hunt(now, &new, &old);
         let drill = report["case"]["drill"].as_str().unwrap();
@@ -886,7 +887,7 @@ fn a_hunt_can_look_on_another_day() {
         ] {
             let source = source.replace("page \"Savings\"", &format!("{drill}\npage \"Savings\""));
             let app = write(dir.path(), name, &source);
-            assert_eq!(frag(&["check", text(&app)]).0, passes, "{drill}");
+            assert_eq!(frag(&["check", text(&app), "--json"]).0, passes, "{drill}");
         }
     }
     let (ok, report) = hunt("soon", &new, &old);
@@ -1314,4 +1315,30 @@ fn an_agent_drafts_on_one_day_what_is_approved_on_another() {
     let proof = desk.verify();
     drop(desk);
     assert_eq!(Database::verify(&file).unwrap(), proof);
+}
+
+/// On a page the moment has no seconds, and in an action it has. A door that
+/// opens in the middle of a minute is open before the page says so.
+#[test]
+fn a_drill_can_begin_in_the_middle_of_a_minute() {
+    let dir = tempfile::tempdir().unwrap();
+    let door = |rule: &str| {
+        let source = format!(
+            "app Door\n\ntable tries {{ id: Int, until: DateTime }}\n\npub(web) spark close():\n    needs tries.write\n    tries.insert(until: now() + 1)\n\npub(web) spark enter():\n    needs tries.write\n    for one in tries:\n        require one.until <= now() else \"Closed.\"\n        tries.delete(one.id)\n\npage \"Door\":\n    button \"Close\" -> close()\n    button \"Enter\" -> enter()\n    for one in tries:\n        if {rule}:\n            text \"Closed until {{format(one.until, \"H:mm:ss\")}}\"\n\ndrill \"Open to the second\":\n    now 2026-03-02T10:01:13\n    human close()\n    expect \"Closed until 10:02:13\"\n    now 2026-03-02T10:02:12\n    human enter()\n    expect blocked \"Closed.\"\n    now 2026-03-02T10:02:13\n    expect not \"Closed until\"\n    human enter()\n"
+        );
+        frag(&[
+            "--app",
+            text(&write(dir.path(), "door", &source)),
+            "check",
+            "--json",
+        ])
+    };
+    let (ok, said) = door("one.until > now()");
+    let why = "The page says \"Closed until 10:02:13\"";
+    assert!(
+        !ok && said["error"].as_str().unwrap().contains(why),
+        "{said}"
+    );
+    let (ok, said) = door("one.until - now() > 0");
+    assert!(ok, "{said}");
 }

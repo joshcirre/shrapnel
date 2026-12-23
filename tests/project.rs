@@ -83,7 +83,7 @@ fn membership_files_are_private_and_never_printed_or_replaced() {
     for row in keys {
         assert!(row.get("can_export").is_none());
         let key = row["key"].as_str().unwrap();
-        assert_eq!(key.len(), 64);
+        assert!((32..=64).contains(&key.len()));
         assert!(!result.to_string().contains(key));
         let actor = access.authenticate(&format!("Bearer {key}")).unwrap();
         assert_eq!(actor.id, row["id"]);

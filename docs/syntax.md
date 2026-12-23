@@ -1,5 +1,7 @@
 # Write Shrapnel. Run Frag.
 
+This is the whole reference, 75 KB of it. To make an app, run `frag docs` instead. It prints [one page](start.md), and most apps need no other. For one thing more, `frag docs WORD` prints only the part about it, as in `frag docs search`, `frag docs filter` or an error message between quotes.
+
 Use `app Name` at the top of a `.shr` file. Declare names before using them. A colon opens an indented body. Use spaces, line up siblings and dedent to finish the block. Blank lines and `//` comments are fine. Keep braces around record fields. Calls, records and model instructions joined with `+` can span lines.
 
 This page has two parts. First four small programs that run as they are. Then a reference: [types](#types), [values](#values-that-change), [loops](#loops), [actions](#actions), [operators](#operators), [rows](#rows), [functions](#functions), [text](#text), [pages](#pages), [drills](#drills), [common mistakes](#common-mistakes) and [what it doesn't have](#what-it-doesnt-have).
@@ -98,7 +100,6 @@ drill "A person gets the last word":
     expect "Ready" == 1
 
 page "Outbox":
-    needs notes.read
     metric "Ready" notes.count(ready: true)
     button "Publish" -> publish(1)
 ```
@@ -125,7 +126,7 @@ table loans {
 }
 
 pub(web) spark lend(item: Text, kind: Kind, friend: Int, cents: Int, due: Date?):
-    needs loans.write, friends.read
+    needs loans.write
 
     let person = friends.get(friend)
     require due == none or due >= today() else "That day has passed."
@@ -149,8 +150,6 @@ drill "A loan gets late":
     expect "Late" == 0
 
 page "Borrowed":
-    needs loans.read, friends.read
-
     title "Borrowed"
     let late = loans.count(returned: none, due < today())
     metric "Late" late tone danger if late > 0
@@ -181,7 +180,7 @@ frag --app borrowed.shr test
 frag --app borrowed.shr serve --demo
 ```
 
-The seed is what a new person starts with, so leave it out if they should start with nothing. It has to list every column without a [default](#a-default-for-a-column), with `null` for one that is none.
+The seed is what a new person starts with, so leave it out if they should start with nothing. A row in it can leave out a column that can be none, and one with a [default](#a-default-for-a-column). It needs its `id` and all the others.
 
 ### The first rows
 
@@ -204,7 +203,7 @@ If the page fails with these rows, `frag check` says at which line. It also dele
 | `Bool` | Yes or no | `true`, `false` | `true` |
 | `Date` | A day | `2026-07-31` | `"2026-07-31"` |
 | `Time` | Hours and minutes | `09:05` | `"09:05"` |
-| `DateTime` | A day and a time, to the second | `2026-07-31T14:05` | `"2026-07-31T14:05:00"` |
+| `DateTime` | A day and a time, to the second | `2026-07-31T14:05`, `2026-07-31T14:05:30` | `"2026-07-31T14:05:00"` |
 | `Kind` | One value of your own `enum` | `Kind.Book` | `"Book"` |
 | `Pick` | Your own `struct` | `Pick { name: "Maya" }` | `{"name":"Maya"}` |
 | `Vec<Text>` | A list of one type | `["a", "b"]` | `["a","b"]` |
@@ -271,7 +270,6 @@ The page, the choices of a field and every text with `{shape}` in it say DVD box
 ```shrapnel
 // The most days between two loans.
 fn longest_pause() -> Int:
-    needs loans.read
     var most = 0
     var last: Date? = none
     for loan in loans by since:
@@ -284,7 +282,7 @@ fn longest_pause() -> Int:
 
 Give a type where the first value doesn't say it, as in `var last: Date? = none` or `var names: Vec<Text> = []`. The function above puts `last` in `before`, because [only a `let` can be checked](#a-value-that-can-be-none) for `none`.
 
-Adding to a list with `+=` copies it, so in a long loop the cost grows with the square. `names += [name]` takes 130,000 steps for 1,000 names, and for 3,000 it is [too much](#what-it-doesnt-have). A text doesn't take more steps as it grows, and has room for some 6,000 lines of 25 letters.
+A loop can add to the end of a list with `names += [name]`, and to the end of a text with `list += "{name}\n"`. Neither copies what is there, so 10,000 names take ten times the steps of 1,000. In front of the rest, as in `[name] + names`, each round copies the whole list, and for 3,000 names that is [too much](#what-it-doesnt-have). A text holds a million letters.
 
 A value that never changes is a function at the top of the file.
 
@@ -299,7 +297,6 @@ fn days_to_pay() -> Int:
 
 ```shrapnel
 component Week(monday: Date):
-    needs loans.read
     for day in monday to monday + 6:
         fact format(day, "dddd") "{loans.count(due: day)} due"
 ```
@@ -308,7 +305,6 @@ component Week(monday: Date):
 
 ```shrapnel
 fn free_days(from: Date, wanted: Int) -> Vec<Date>:
-    needs loans.read
     var free: Vec<Date> = []
     for day in from to from + 60:
         if len(free) == wanted:
@@ -321,6 +317,8 @@ fn free_days(from: Date, wanted: Int) -> Vec<Date>:
 
 On a page they work the same way, also from inside a panel, which then shows what it has so far. A loop reads its rows before the first round, so `break` doesn't save reading them. Use `limit` and `where` for that. A `where` is worked out for all rows then too, so it doesn't see what the loop itself adds to a list. Put that question in an `if` in the loop.
 
+A loop goes through a list as it is. Write `for name in sorted(names):` for another order.
+
 ## Actions
 
 The page only reads, and offers buttons and forms. A change happens in an action.
@@ -328,12 +326,14 @@ The page only reads, and offers buttons and forms. A change happens in an action
 | Write | What it is |
 | --- | --- |
 | `pub(web) spark lend(…):` | Happens at once, all of it or nothing |
+| `pub(cli) spark start(…):`, `pub(http) spark check(…) -> Bool:` | The same, [called by its name](#called-by-its-name) from a terminal, or by a device or a script |
 | `pub(agent) draft publish(…):` | A proposal. Nothing changes until a person approves. |
 | `pub(cli) fuse assign(…):` | [Work in steps](workflows.md) that can wait for an answer |
+| `pub(web) final spark vote(…):` | At once, and [nobody can take it back](#a-decision-that-stays) |
 
-The words after `pub` say who can do it. `web` is a person on the page, also in a desktop app. `agent` is an agent. `cli` is `frag call`, and `frag play` without `--agent`. Name more than one as in `pub(web, agent)`. A button only shows for somebody who can use it.
+The words after `pub` say who can do it. `web` is a person on the page, also in a desktop app. `agent` is an agent. `cli` is a terminal, and `http` a request. Name more than one as in `pub(web, agent)`. A button only shows for somebody who can use it.
 
-Begin an action with what it needs, then with what has to be true. `require due >= today() else "That day has passed."` stops it with that sentence, and then nothing it did is kept. In an `if`, write `require false else "…"`. An action has no `return`, so what it shouldn't always do goes in an `if` with an `else`. One action can't start another. Put what they share in a [function](#functions-that-change-tables).
+Begin an action with [what it changes](#what-an-action-can-change), then with what has to be true. `require due >= today() else "That day has passed."` stops it with that sentence, and then nothing it did is kept. In an `if`, write `require false else "…"`. An action has a `return` only if it [gives something back](#called-by-its-name). In any other, what it shouldn't always do goes in an `if` with an `else`. One action can't start another. Put what they share in a [function](#functions-that-change-tables).
 
 ### Say what came of it
 
@@ -341,13 +341,131 @@ Begin an action with what it needs, then with what has to be true. `require due 
 
 ```shrapnel
 pub(web) spark borrow_tool(item: Text, friend: Int):
-    needs loans.write, friends.read
+    needs loans.write
     let person = friends.get(friend)
     loans.insert(item: trim(item), kind: Kind.Tool, friend: friend, cents: 0, since: today())
     say "{person.name} has {loans.count(friend: friend, returned: none)} of your things now."
 ```
 
 The page shows it as long as it takes to read, or until that person does something else. The history keeps the first 60 letters with the step, for a reviewer and whoever did it. Nothing else keeps it, so what has to last goes into a row, and what has to stay in sight, such as what they need for the next step, goes into a `notice` on the page. A draft says it when somebody approves it. A function that an action calls can say something too, but a page can't. There is room for ten sentences of up to 500 letters. The rest is left out.
+
+### Who does it
+
+`me()` is the name of whoever decides, and on a page the name of whoever looks. It is a `Text`. With it an app can have rows that belong to somebody, and rules for some people only. In this app, everybody sees their own days and only a boss can agree.
+
+```shrapnel
+app DaysOff
+
+table members { id: Int, name: Text, boss: Bool = false }
+table days { id: Int, who: Text, day: Date, by: Text = "" }
+
+fn is_boss() -> Bool:
+    return members.count(name: me(), boss: true) > 0
+
+pub(web) spark ask(day: Date):
+    needs days.write
+    require days.find(who: me(), day: day) == none else "You asked for that day already."
+    days.insert(who: me(), day: day)
+
+pub(web) final spark agree(id: Int):
+    needs days.write
+    let asked = days.get(id)
+    require is_boss() else "Only a boss can agree."
+    require asked.who != me() else "Somebody else has to agree to your own day."
+    days.update(id, by: me())
+
+drill "A boss agrees, and only then":
+    me "Jo"
+    human ask(2026-08-03)
+    expect not agree(1)
+    me "Maya"
+    expect "Jo" == "3 August"
+    human agree(1)
+    expect not undo
+    me "Sam"
+    expect not "Jo"
+
+page "Days off":
+    for asked in days where asked.who == me() or is_boss() by day:
+        panel:
+            fact asked.who format(asked.day, "D MMMM")
+            if asked.by != "":
+                text "{asked.by} agreed"
+            else if is_boss() and asked.who != me():
+                button "Agree" detail asked.who -> agree(asked.id)
+    form "Ask for a day" -> ask:
+        field day "Day"
+```
+
+Its first rows say who is a boss.
+
+```json
+{"members":[{"id":1,"name":"Maya","boss":true},{"id":2,"name":"Jo"}]}
+```
+
+- The host knows the name from [the key that signed somebody in](hosting.md). A request can't give another one. So don't ask for a name in a field, and don't make passwords or codes.
+- The host takes only what that person's own page offers them. So the `if` around the button above is a rule already. The `require` still holds when you put the action somewhere else on the page.
+- In a [desktop app](desktop.md), in `frag play` and in a page made with `frag page` there is one person, and `me()` is `"You"`. With `serve --demo` you can switch between `Lead`, `Maya`, `Demo-agent` and `Observer`. So give the first two a row in the seed to try a rule as two people. `frag look app.shr --me Maya` prints [her page](look.md).
+- A name has 1 to 60 characters, such as `Zoë van der Berg`. Two people can't have names that only differ in capitals. `==` does compare capitals, so write a name in the rows as it is in the list of members.
+- In a draft, `me()` is who wrote it, also when somebody else approves it. For an agent, it is the agent's name.
+- The name is kept with each decision, so a replay gives the same rows. It is no ID of a row. `members.find(name: me())` gives that one.
+- `frag check` and [`hunt`](hunt.md) also open the page as people that the code or the first rows name. So let the seed have one of each kind, such as a boss and somebody who isn't.
+- A decision that breaks the page of whoever makes it is refused as a mistake in the app. So is one that breaks it for one of the first two others that the code or the rows name.
+
+An app that begins without a list of people can add everybody the first time they do something. Write that once, and use it in each action, as in `let id = my_id()`.
+
+```shrapnel
+fn my_id() -> Int:
+    needs friends.write
+    let found = friends.find(name: me())
+    if found != none:
+        return found
+    return friends.insert(name: me())
+```
+
+**What others can see.** In an app that uses `me()`, the page, its buttons and its files are made for whoever asks for them. Of a step by somebody else, the history says only that something was done, not who did it or what it was. Next to the numbers on the page, a name could already say who voted for what. Attempts that were turned away show only to whoever made them. In a session that began with a version without `me()`, this goes for the older steps too, and it stays so if a later version doesn't use it. If people should see who did what, let the actions add a row to a table for that and show it on the page.
+
+Two things show more. A draft and its author are there for every reviewer, because they decide about it. And the file of the session, like [a recording](hosting.md#let-a-reviewer-download-a-recording) of it, holds everything that everybody did.
+
+### A decision that stays
+
+People can take back [their own latest decisions](sessions.md#undo-and-redo). With `final` before `spark`, as in `agree` above, nobody can take this one back, and nothing that was done before it either. The page offers no Undo then. Use it for a vote, or for a month that is closed.
+
+A reviewer can [start a room of their own](sessions.md#agent-protocol) from any step and press the button there. Nothing changes for the others, and that person sees what the page says then. So whoever may end a vote can look at the outcome before it ends. Let a `require` say who that is.
+
+A draft needs no `final`, because an approved one can't be taken back anyway.
+
+### Called by its name
+
+A terminal, a device or a script has no page to press a button on. It calls an action by its name.
+
+```shrapnel
+// Something that a friend borrowed
+pub(cli, web) spark borrow(friend: Text, item: Text) -> Int:
+    needs loans.write
+    for known in friends where lower(known.name) == lower(friend) limit 1:
+        let id = loans.insert(item: item, kind: Kind.Book, friend: known.id, cents: 0, since: today())
+        say "{known.name} has {item} since today."
+        return id
+    require false else "You have no friend {friend}."
+
+// What somebody still has
+pub(cli, http) fn has(friend: Int) -> Vec<Text>:
+    var items: Vec<Text> = []
+    for loan in loans where loan.friend == friend and loan.returned == none:
+        items += [loan.item]
+    return items
+
+drill "Maya borrows something":
+    call borrow("maya", "Dune") expect gives 1
+    expect says "Maya has Dune"
+    expect has(1) == ["Dune"]
+    call borrow("Jo", "Emma") expect blocked "You have no friend Jo."
+```
+
+`frag run app.shr borrow maya Dune` does it in a terminal, and `frag desktop` makes a command of the app. With `pub(http)`, `frag serve` answers `POST /call/has`. No button is needed for it, and an app that only does such things needs no page. [Call an app](calls.md) has the words to type, what is piped in, the answers and the keys for devices.
+
+`-> Int` says what the action gives back, for whoever called it. Then every way through it has to end with a `return`, or with `require false`. A button does nothing with the value. A `pub` in front of a `fn` lets somebody ask it. A function only reads then, and nobody stores what was asked.
 
 ## Operators
 
@@ -361,7 +479,7 @@ The page shows it as long as it takes to read, or until that person does somethi
 | `due + 14`, `due - 14` | `Date` | The day 14 days later or earlier |
 | `today() - due` | Two `Date` | Days, as an `Int` |
 | `now() + 90` | `DateTime` or `Time` | 90 minutes later. A `Time` can't go past midnight. |
-| `now() - started` | Two `DateTime` or two `Time` | Minutes, as an `Int` |
+| `now() - started` | Two `DateTime` or two `Time` | Whole minutes, as an `Int`. For less there is [`seconds`](#functions). |
 | `<` `<=` `>` `>=` | Two of the same `Int`, `Date`, `Time` or `DateTime` | `Bool` |
 | `==` `!=` | Two of any one type | `Bool` |
 | `and` `or` `not` | `Bool` | `Bool`. `not` takes only what is next to it, so write `not (a == b)`. |
@@ -376,25 +494,28 @@ Dividing by zero stops the action. So does a number beyond 9,007,199,254,740,991
 | Write | What it does |
 | --- | --- |
 | `let loan = loans.get(id)` | Reads one row. `loan` keeps what it said at that moment. |
+| `loans.get(id).item` | One column of a row. Use a `let` if you need more of them. |
 | `loans.insert(item: "Dune", …)` | Adds a row. Name every column, except `id`, the ones that can be none and the ones with a [default](#a-default-for-a-column). |
 | `let id = loans.insert(…)` | Adds it and keeps its new ID. `last = loans.insert(…)` does that with a `var`. |
 | `loans.update(id, due: none)` | Changes the columns you name. |
 | `loans.delete(id)` | Deletes one row. |
 | `for loan in loans:` | Every row, in the order of their IDs. |
 | `for loan in loans where not loan.paid by due, item desc:` | Some rows, in another order. Both parts are optional, and `where` comes first. |
+| `for loan in loans where loan.due != none by days_late(loan.due) desc, item:` | The order of something that is worked out for each row. Write the name of the row in it, as in `by loan.cents / 100`. |
 | `for loan in loans by since desc limit 5:` | Only the first five of them. `limit` comes last and takes any `Int`, but not one from the row. |
 | `loans.count()` | How many rows there are. |
 | `loans.count(returned: none, due < today())` | How many rows fit every condition. |
 | `loans.sum(cents, friend: id, since >= first)` | One `Int` column added up over the rows that fit. |
+| `loans.find(item: "Dune", returned: none)` | The ID of the first row that fits every condition, or none. Check that before you `get` the row, as in `if mine != none:`. |
 | `loans.min(since)`, `loans.max(cents, friend: id)` | The lowest or highest `Int`, `Date`, `Time` or `DateTime` in a column. It is none when no row fits, so write `loans.max(cents) ?? 0`. |
 
 An ID that the table picks was never used before, also not by a row that is gone. A `get`, `update` or `delete` of a row that isn't there stops the action, and nothing it did is kept. Ask first with `loans.count(id: id) > 0` if that can happen.
 
 A deleted row is gone from the tables and the page. [Undo](sessions.md#undo-and-redo) brings it back. The history still has it, because a replay starts from the first decision. So `delete` is no way to erase what somebody wrote from the file. To do that, they delete the file.
 
-Inside `count`, `sum`, `min` and `max` a condition starts with a column: `column: value`, or `column` with `==`, `!=`, `<`, `<=`, `>` or `>=`. Commas mean that all of them hold. In `where` you write any condition, with the name of the row: `loan.due`.
+Inside `count`, `find`, `sum`, `min` and `max` a condition starts with a column: `column: value`, or `column` with `==`, `!=`, `<`, `<=`, `>` or `>=`. Commas mean that all of them hold. In `where` you write any condition, with the name of the row: `loan.due`.
 
-Text is sorted without regard to capitals and accents, so Émile stands next to Emile. An enum goes in the order you declared it, and a row without a value comes last. `desc` turns one column around. After `by` come only columns, so keep what you sort by in one.
+Text is sorted without regard to capitals and accents, so Émile stands next to Emile. An enum goes in the order you declared it, and a row without a value comes last. `desc` turns one part of the order around.
 
 Rows that are equal in everything after `by` keep the order of their IDs. If the last column has `desc`, the newest of them comes first.
 
@@ -414,7 +535,9 @@ pub(web) spark lend_to(name: Text, item: Text):
     loans.insert(item: item, kind: Kind.Book, friend: friend, cents: 0, since: today())
 ```
 
-List the tables that an action, a function, a component or the page uses after `needs`. `loans.write` includes reading. Whoever calls a function needs what the function needs.
+### What an action can change
+
+After `needs` comes each table that an action or a function changes, with `.write`. So the first line says what it can do to somebody's rows. If a function changes a table, whoever calls it says so too. What only reads a table needs no such line, and neither do the page and a component. You can still write `needs loans.read`.
 
 ### A default for a column
 
@@ -466,6 +589,13 @@ These come with the language. A function of your own with the same name is used 
 | `decimal(cents, digits)` | `decimal(125000, 2)` | `"1,250.00"` |
 | `grouped(number)` | `grouped(1250000)` | `"1,250,000"` |
 | `pad(number, digits)` | `pad(7, 3)` | `"007"` |
+| `pad_left(text or number, letters)` | `pad_left("Ana", 5)` | `"  Ana"` |
+| `pad_right(text or number, letters)` | `pad_right("Ana", 5)` | `"Ana  "` |
+| `repeat(text, count)` | `repeat("ab", 3)` | `"ababab"` |
+| `sorted(list)` | `sorted(["b", "C", "a"])` | `["a", "b", "C"]` |
+| `sorted(list, desc)` | `sorted([1, 3, 2], desc)` | `[3, 2, 1]` |
+| `tally(list)` | `tally(["b", "a", "b"])[0].item` | `"b"` |
+| `tally(list)` | `tally(["b", "a", "b"])[0].count` | `2` |
 | `min(a, b)` | `min(3, 7)` | `3` |
 | `max(a, b)` | `max(2026-08-14, today())` | `2026-08-14` |
 | `abs(number)` | `abs(-3)` | `3` |
@@ -482,13 +612,14 @@ These come with the language. A function of your own with the same name is used 
 | `weekday(date)`, Monday is 1 | `weekday(today())` | `5` |
 | `hour(time)` | `hour(now())` | `14` |
 | `minute(time)` | `minute(14:05)` | `5` |
+| `seconds(from, to)` | `seconds(2026-07-31T14:05:09, 2026-07-31T14:07)` | `111` |
 | `add_months(date, count)` | `add_months(2026-01-31, 1)` | `2026-02-28` |
 | `format(date, pattern)` | `format(today(), "dddd, D MMMM YYYY")` | `"Friday, 31 July 2026"` |
 | `format(time, pattern)` | `format(14:05, "h:mm a")` | `"2:05 pm"` |
 | `random(lowest, highest)` | `random(1, 6)` | a number from 1 to 6 |
 
 - `number` gives an `Int?`. It is none for anything but a whole number, so write `number(text) ?? 0` or check it. `first` and `last` are none for an empty list.
-- `read_date` and `read_time` give a `Date?` and a `Time?`. Each reads one form, the one in the table, with or without spaces around it, and is none for anything else. They never guess which number is the month.
+- `read_date` and `read_time` give a `Date?` and a `Time?`. Each reads one form, the one in the table, with or without spaces around it, and is none for anything else. They never guess which number is the month, and a time with seconds is none too. For a day with a time, split the text and write `datetime(day, hour)` with the two.
 - A pattern for `read_date` has `D` or `DD`, `M` or `MM`, and `YYYY` or `YY`, which is 2000 to 2099. `D` and `M` take one or two digits. Write it between quotes right there. For one of two forms, write `read_date(text, "D-M-YYYY") ?? read_date(text)`.
 - `read_decimal` gives an `Int?`. It reads what people can type in a field with [`decimals`](#fields-of-a-form), and also `€ 12,50`, `12.50 EUR` and `12,50-`. It is none where that field would ask, and for an empty text.
 - `read_csv` reads [a file or a pasted list](#read-a-file-or-a-pasted-list).
@@ -496,12 +627,25 @@ These come with the language. A function of your own with the same name is used 
 - `contains`, `starts_with` and `ends_with` look at capitals. Compare without them as in `contains(lower(name), lower(part))`.
 - `replace_once` stops the action unless the old text is there exactly once.
 - `decimal` always shows all the digits that you ask for. Write how many as a number from 1 to 6, not as a `let`. The same goes for `read_decimal`.
+- `pad_left` and `pad_right` add spaces up to that many letters, and leave a longer text as it is. That is for a file or a text to copy. A page shows many spaces as one, so use a `table` there.
+- `sorted` puts a list in the order that [rows](#rows) have: texts without regard to capitals and accents, and an enum as you declared it.
+- `tally` gives each different item of a list once, those that are there most often first, as in the example below. It takes one step for each item.
 - `min` and `max` take two values. Use a `var` for more.
 - A date pattern has `YYYY YY`, `MMMM MMM MM M`, `DD D` and `dddd ddd`. A time has `HH H`, `hh h`, `mm`, `ss`, `a` and `A`. Names of months and days are English. Write other words outside of the pattern.
 - The functions for a date also take a `DateTime`, and so do the ones for a time.
+- `seconds` counts from one `DateTime` to another, and is below zero if the second one is earlier. For how long something took, write `seconds(started, now())` in the action that ends it. To give somebody 30 seconds, keep when it began and write `require seconds(began, now()) < 30 else "Too late."`, because `+` goes by minutes. On a page `now()` has no seconds.
 - `random` works in a spark, a draft or a fuse, and in a function that only those call. A page can't use it.
 
-`today()` and `now()` are the moment on [the person's computer](desktop.md#dates-and-the-clock). On a page, `now()` goes by the minute. That moment is stored with each decision, so a replay sees the same one. A fuse keeps the moment when it started, also when the answer comes a week later.
+```shrapnel
+table words { id: Int, word: Text, times: Int }
+
+// The hundred words that are in a text most often.
+pub(web) spark count_words(content: Text):
+    needs words.write
+    for one in slice(tally(split(lower(content), " ")), 0, 100):
+        words.insert(word: one.item, times: one.count)
+```
+`today()` and `now()` are the moment on [the person's computer](desktop.md#dates-and-the-clock). If several people [share the app](hosting.md#whose-clock), it is the same for all of them, and that of the computer that runs it. On a page, `now()` goes by the minute. That moment is stored with each decision, so a replay sees the same one. A fuse keeps the moment when it started, also when the answer comes a week later.
 
 Declare a function above the first place that uses it. It can't call itself.
 
@@ -513,14 +657,13 @@ fn percent(part: Int, all: Int) -> Int:
     return (part * 100 + all / 2) / all
 
 fn this_month() -> Int:
-    needs loans.read
     let first = date(year(today()), month(today()), 1)
     return loans.count(since >= first, since < add_months(first, 1))
 ```
 
 ### A row for a function
 
-A function and a component can take a row. Write the name of the table as the type, and give it the name of the row: one from a `for`, or from `let loan = loans.get(id)`. Only a name fits there, so `late(loans.get(id))` doesn't.
+A function and a component can take a row. Write the name of the table as the type, and give it the name of a row, from a `for` or a `let`, or a row right from its table, as in `late(loans.get(id))`.
 
 ```shrapnel
 fn late(loan: loans) -> Bool:
@@ -530,13 +673,12 @@ component Loan(loan: loans, friend: friends):
     text "{loan.item} with {friend.name}" tone danger if late(loan)
 
 component LateLoans():
-    needs loans.read, friends.read
     for loan in loans where late(loan) by due:
         let friend = friends.get(loan.friend)
         Loan(loan, friend)
 ```
 
-It is the row as it was when somebody read it, also after an `update`. Taking one counts as `needs loans.read`, so you can leave that out. A row can't go anywhere else: not into a list, a column, a result or an action, which all take its ID.
+It is the row as it was when somebody read it, also after an `update`. A row can't go anywhere else: not into a list, a column, a result or an action, which all take its ID.
 
 ### Functions that change tables
 
@@ -544,7 +686,6 @@ A function can insert, update and delete rows of the tables that it names with `
 
 ```shrapnel
 fn must_be_out(loan: Int):
-    needs loans.read
     let found = loans.get(loan)
     require found.returned == none else "{found.item} is back already."
 
@@ -556,7 +697,7 @@ fn lend_again(loan: Int, friend: Int) -> Int:
     return loans.insert(item: old.item, kind: old.kind, friend: friend, cents: old.cents, since: today())
 
 pub(web) spark pass_on(loan: Int, friend: Int, due: Date?):
-    needs loans.write, friends.read
+    needs loans.write
     let person = friends.get(friend)
     let new = lend_again(loan, person.id)
     loans.update(new, due: due)
@@ -615,11 +756,11 @@ An app has one `page`. Everything on it is worked out again after each change.
 | `title "…"`, `heading "…"`, `text "…"`, `label "…"`, `caption "…"`, `badge "…"`, `code "…"` | Text, from large to small |
 | `rule` | A line between two parts |
 | `fact "Since" format(loan.since, "D MMM")` | A name and a text |
-| `metric "Late" loans.count(due < today())` | A name and a whole number. Each name can be there once. |
+| `metric "Late" loans.count(due < today())` | A name and a whole number, as in 1,500. Each name can be there once. |
 | `metric "Worth" loans.sum(cents) decimals 2 unit "€"` | The same for cents, as € 12.50. A unit that is no sign of money comes after it, as in 12.50 EUR or 5 kg. |
-| `bar "Used" from 0 to used of limit decimals 2 unit "EUR"` | A part of a whole. More than the whole fills it, and the numbers next to it are the real ones. |
+| `bar "Used" from 0 to used of limit decimals 2 unit "EUR"` | A part of a whole. From 0, it says both numbers, as in 12.50 / 100.00 EUR. More than the whole fills it, and the numbers next to it are the real ones. |
 | `table "What", "Worth":` with `row loan.item, decimal(loan.cents, 2)` inside | [Columns with names](#a-table-with-columns), and a line for each `row` |
-| `header:`, `panel:`, `notice:`, `stack:`, `row:`, `grid:`, `split:` | A group of other parts. Use `panel` for one thing in a list. A page with one `panel` that has buttons shows it large and dark, as its one question, unless there is a form too. |
+| `header:`, `panel:`, `notice:`, `stack:`, `row:`, `grid:`, `split:` | A group of other parts. Use `panel` for one thing in a list, and `notice` for a box with a remark. For two columns, give a `grid:` a `stack:` for each, or a `panel:` with a `stack:` in it. A `split:` is the same for two parts, and puts them below each other on a phone. A `text` stands below what is before it. A short `caption` right after the heading of a panel stands at the end of its line. What is in a `row` stands next to each other. A page with one `panel` that has buttons shows it large and dark, as its one question, unless there is a form too. |
 | `tabs:` with `tab "Out":` and `tab "Back":` inside | One of them at a time. Only `tab` goes in `tabs`, also [from a loop](#a-tab-for-each-month). |
 | `details "Change it":` | Parts that stay folded until somebody opens them |
 | `search "Find a loan":` | A box that hides the parts inside that don't have the typed words. It looks inside groups, `tabs` and `details`. |
@@ -629,6 +770,7 @@ An app has one `page`. Everything on it is worked out again after each change.
 | `link "Write to them" to "mailto:{friend.email}"` | A link out of the app |
 | `Loan(loan)` | Your own `component` |
 | `button "Delete" -> remove(loan.id)` | One decision |
+| `button "I took it" primary -> take(dose.id)` | The button that matters most. It is filled, like the one of a form. |
 | `form "Save" -> lend:` | A decision with fields |
 
 A `search` compares with headings, texts, facts, metrics and all values in a row of a table. `emile` finds `Émile`, and `0612345678` finds `06-12345678`. From five digits on, spaces, dashes, dots, slashes and brackets in a number don't count. Captions, buttons, forms and the names of `details` often say the same for a whole list, so they find nothing. A `badge` only counts for a whole word. So `day` doesn't find `2 days late`, and `late` does. A heading goes away with the last thing under it.
@@ -637,7 +779,9 @@ A `details` around a match opens and shows only what matches. It folds again whe
 
 Which tab is open and what somebody types in a `search` is never stored, and the program can't see it. So looking around is no step in the history or for Undo, and an action can't open a tab. Everything in them counts for drills and agents, folded or not.
 
-Add `tone good`, `warning`, `danger`, `accent`, `muted` or `normal` at the end of a text, fact, metric, bar or group, before the colon of a group. Put `decimals` and `unit` before `tone`. With `tone danger if late > 0`, the part only looks like that while the condition holds, and normal otherwise. This works wherever a tone does, so also for a button and a form. A tone takes one `if` and no `else`.
+Add `tone good`, `warning`, `danger`, `accent`, `muted` or `normal` at the end of a text, fact, metric, bar or group, before the colon of a group. Put `decimals` and `unit` before `tone`. With `tone danger if late > 0`, the part only looks like that while the condition holds, and normal otherwise. This works wherever a tone does, so also for a button and a form. A tone takes one `if` and no `else`. On a `panel` it colours the edge and the heading, on a `notice` all of it.
+
+Bars next to each other with the same whole are a chart, so each says only its own number. So does one whose name or unit has the whole already, as in `bar "Read of 304 pages"`, one that doesn't begin at 0, and one with a whole of 0.
 
 ### A tab for each month
 
@@ -645,7 +789,6 @@ Tabs can come from a `for` and stand in an `if`, and a tab can have `tabs` of it
 
 ```shrapnel
 component Months():
-    needs loans.read
     let first = date(year(today()), month(today()), 1)
     tabs:
         for back in 0 to 2:
@@ -667,7 +810,6 @@ Name the columns after `table`. Each `row` in it has a value for every column, i
 
 ```shrapnel
 component Out():
-    needs loans.read, friends.read
     let out = loans.count(returned: none)
     if out == 0:
         text "Nothing is out."
@@ -683,7 +825,7 @@ component Out():
 
 - **Values** are what fits between the braces of a text. Write `""` for an empty place. A column can also have `""` as its name.
 - **Numbers** stand at the right by themselves, when a whole column has only numbers, amounts or percentages. One word after a number counts too, as in `100 g` and `10 pieces`, but `2 lemons` in the first column stays at the left. Empty places and a dash fit in.
-- **After the values** comes a `tone`, if there is one. `accent` makes a line bold with a rule above it, for a total. After a colon come the buttons, `details`, `copy`, `save` and links of that row. They stand at the end of its line. A `badge` isn't one of them, so write its words in a column.
+- **After the values** comes a `tone`, if there is one. `accent` makes a line bold with a rule above it, for a total. After a colon come the buttons, `details`, `copy`, `save` and links of that row. They stand at the end of its line and need no name of a column. A `badge` isn't one of them, so write its words in a column.
 - **In a `table`** only go rows, with `for`, `if`, `let` and `var` around them. Your own `component` can give rows too. A `row:` without values is the group of parts next to each other.
 - **Without rows** there is nothing on the page, not even the names. So say with a `text` that there is nothing yet.
 
@@ -697,7 +839,6 @@ What is in a `print` goes on white paper without its buttons, forms and search b
 
 ```shrapnel
 component Lent(id: Int):
-    needs loans.read, friends.read
     let friend = friends.get(id)
     var list = "What\tSince\tWorth"
     print "Print for {friend.name}":
@@ -719,7 +860,6 @@ Neither is a decision, so nothing is stored. Drills and agents see what is in a 
 
 ```shrapnel
 component Files():
-    needs loans.read, friends.read
     let this = year(today())
     save "{this} for your accountant" as "loans-{this}.csv":
         table "Day", "What", "Who", "Worth":
@@ -731,6 +871,7 @@ component Files():
             row "", "Together", "", decimal(total, 2)
 ```
 
+- **Only the file has it.** To show the same on the page, put the rows in a `component` without the `table`, and write `table "Day", "What":` with it twice: in the `save` and below it.
 - **The table** has `for`, `if`, `let` and `var` around its rows, or a `component` that gives them. A `row` has only its values. The file is made when somebody presses the button, so it can't change a `var` from outside.
 - **The name** stands between quotes and ends in `.csv`. If a value in it has something that a computer doesn't take in a name, such as a `/`, that is left out.
 - **Amounts** have no commas between thousands there, so `decimal(125000, 2)` is `1250.00`. A day is `2026-12-20`. Write both in the `row` itself. An amount from a `let` above the `save` still looks as it does on the page.
@@ -745,7 +886,6 @@ A file has 1,000,000 [steps](#what-it-doesnt-have) for itself, and 8 MB. `frag c
 
 ```shrapnel
 component AskBack(loan: loans):
-    needs friends.read
     let friend = friends.get(loan.friend)
     link "Look it up" to "https://example.com/search?q={loan.item}"
     link "Ask for it back" to "mailto:?subject={loan.item}&body=Hi {friend.name},\n\nDo you still have it?"
@@ -757,7 +897,7 @@ An address on the web that is always the same goes after `external`, as in `link
 
 ### Buttons and forms
 
-A button and a form take `detail "…"`, `confirm "Delete it?"` and `tone danger` in any order, all before the `->`. Two buttons can have the same label, so say which row they are about in the `detail`. The history shows it too, so that ten times “Paid” can be told apart. For a form it also shows what somebody filled in.
+A button and a form take `detail "…"`, `confirm "Delete it?"` and `tone danger` in any order, all before the `->`. A button can be `primary` too. Do that for one on a page, or for one in each panel of a list. Nothing else changes with it. Two buttons can have the same label, so say which row they are about in the `detail`. The history shows it too, so that ten times “Paid” can be told apart. For a form it also shows what somebody filled in. If the `detail` of a form is the same as the heading of its panel, the page shows it once.
 
 Beside the button that goes on, a `confirm` has one that says “Cancel”, or “Go back” if the question or the label has the word cancel in it.
 
@@ -769,12 +909,11 @@ The spark decides the type of each field. Give every parameter either a `field` 
 
 ```shrapnel
 pub(web) spark change(loan: Int, item: Text, friend: Int, cents: Int, due: Date?):
-    needs loans.write, friends.read
+    needs loans.write
     let person = friends.get(friend)
     loans.update(loan, item: trim(item), friend: person.id, cents: cents, due: due)
 
 component Change(loan: loans):
-    needs friends.read
     details "Change {loan.item}":
         form "Save {loan.item}" -> change:
             bind loan = loan.id
@@ -790,6 +929,8 @@ component Change(loan: loans):
 | `optional` | `Text` | It may stay empty, which gives `""` |
 | `decimals 2` | `Int` | People type 12.50 or 12,50, and the spark gets 1250. 1,234 is a thousand. The field shows what was read, and something unclear such as 1.234 gets a message. |
 | `lines 4` | `Text` | A bigger box |
+| `suggest loans.item` | `Text` | People type anything, or pick a text that this column has |
+| `suggest loans(back: none).item` | `Text` | Only those of some rows |
 | `file csv, txt` | `Text` | People choose a file, and the spark gets [its text](#the-text-of-a-file) |
 | `from friends show name` | `Int` | Pick a row. The spark gets its ID. |
 | `from friends(active: true) show name, city` | `Int` | Only some rows, with two columns in the list |
@@ -798,11 +939,13 @@ In a field for an `Int`, 1,234 is a thousand too, and 12,5 gets a message.
 
 A field with a type like `Date?` or `Text?` may stay empty by itself, and the spark gets `none`. Every other field has to be filled in. A field is an `Int`, `Text`, `Bool`, `Date`, `Time`, `DateTime` or an enum.
 
-Two buttons may do the same, and the same form can be on a page twice. Two different forms can't offer the same decision, and neither can a form and a button. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`. `frag check` doesn't see it if that only happens with other rows or on another day, so let a drill go there.
+Two buttons may do the same, and the same form can be on a page twice. Two different forms can't offer the same decision, and neither can a form and a button. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, or write an action of its own for the button. `frag check` doesn't see it if that only happens with other rows or on another day, so let a drill go there.
 
 A list of rows is in the order of what it shows, the first column first. So `from rates show percent, name` goes from 0 to 21. An enum is in the order you declared it, and people choose from [its words](#words-for-the-values-of-an-enum). Without those, they see `VeryLarge` as Very Large. Keep the choices in a table if people should be able to add one.
 
-After somebody sends a form, its fields start with their defaults again. If there is something to fill in, the cursor waits in the first field for the next entry. Whoever is faster than a slow connection can send that one too. It waits for its turn, and if the one before it is refused or somebody else changed the page, it asks first. A `details` around it folds again when the form shows what they just saved, and stays open when it starts over.
+Use `suggest` where people write the same word again, such as who has it, a shop or a category. A new one needs no form of its own: what they type is there the next time. Each text is in the list once, also if somebody wrote it with a capital, in the order of the alphabet. If there are more than 500, it has the newest. One with more than 100 letters or a second line isn't in it. Who gets the form can read them all, so where each person sees only their own rows, suggest only those too, as in `suggest votes(who: me()).dish`. Use `from` if the word is a row of its own, with more columns or a new name later.
+
+After somebody sends a form, its fields start with their defaults again. If there is something to fill in, the cursor waits in the first field for the next entry. Whoever is faster than a slow connection can send that one too. It waits for its turn, and if the one before it is refused or somebody else changed the page, it asks first. A `details` around it folds again, unless what they just added stands in it, as in a list of remarks with a form below.
 
 What somebody sends can have 60 KiB, all fields together, or 640 KiB in an app that [takes a file](#the-text-of-a-file). How many letters that is depends on the text: a quote, a new line or an é counts for two, and a Chinese letter for three. If it is more, the page says how many of their letters fit.
 
@@ -833,29 +976,151 @@ The text stays in the history for good, also after somebody deletes the rows tha
 
 ## Drills
 
-A drill is a test that runs with `frag test`, with `check`, before an app is packaged, and once on somebody's computer when they open a new package. `frag test` takes files and folders. `frag check app.shr` takes one program, and also lists what is in it and how many steps its page takes. Each one starts from the seed, and its steps must be on the page at that moment.
+A drill is a test that runs with `frag test`, with `check`, before an app is packaged, and once on somebody's computer when they open a new package. `frag test` takes files and folders. Each one starts from the seed, and its steps must be on the page at that moment.
 
 | Step | What it does |
 | --- | --- |
 | `human lend("Dune", Kind.Book, 1, 0, none)` | Somebody uses the button or the form. Fields can be named: `human remove(loan: 1)`. |
 | `agent publish(1)` | An agent does. A draft then waits. |
+| `me "Maya"` | From here on, `human` steps are by Maya, and what is expected is on her page. Before it, that is `Human`. An `agent` step is by `Agent`. |
+| `call start("acme", none)` | A terminal or a device [calls](#called-by-its-name) an action or a function that is `pub(cli)` or `pub(http)`. It needs no button. |
 | `human undo`, `human redo` | Somebody presses [Undo or Redo](sessions.md#undo-and-redo). What they decided before that counts, if it changed a row. |
+| `expect undo`, `expect not undo` | There is something that this person can undo, or there isn't. The same goes for `redo`. |
 | `today 2026-07-31` | It is 9:00 on that day from here on. |
-| `now 2026-07-31T14:05` | It is that moment from here on. |
+| `now 2026-07-31T14:05` | It is that moment from here on. Add seconds as in `2026-07-31T14:05:30`. An action sees them, and on a page `now()` goes by the minute. |
+| `for hour in 0 to 23:` | The steps below it, once for each number. [More about loops](#a-loop-in-a-drill). |
 | `expect "Late" == 1` | The metric with that name, or the length of that `bar`. Write cents as they are stored, so `1250` for 12.50. |
 | `expect "Since" == "1 March 2026"` | A fact or a column with that name says this, or a row of a table that begins with it. If there are more of them, one is enough. |
 | `expect "Dune with Maya"` | The page says this somewhere: in a text, a heading, a badge, a fact, a table, a button, its question or the name of a field. Capitals count. |
-| `expect not "Dune"` | It says this nowhere. This doesn't go with `==`. |
+| `expect not "Dune"` | It says this nowhere. This doesn't go with `==`. Here, a number without decimals or a unit has no comma, so write `1500` for 1,500. Of `88 / 304` at a bar, only the 88 counts, unless you write both. |
 | `expect says "2 of your things"` | The [`say`](#say-what-came-of-it) of the last decision has these words. `expect not says` for the opposite. |
-| `expect saves "loans-2026.csv"` | The page has [a file](#a-file-for-a-spreadsheet) with this name, and it can be made. Add `with "2026-03-01,Dune,Maya,12.50"` for a whole line of it, as it is in the file. `expect not saves` for the opposite. |
+| `expect saves "loans-2026.csv"` | The page has [a file](#a-file-for-a-spreadsheet) with this name, and it can be made. Add `with "2026-03-01,Dune,Maya,12.50"` for a whole line of it, as it is in the file. A `DateTime` is `2026-03-01 09:00` there. `expect not saves` for the opposite. |
 | `expect give_back(1)` | The page offers this to a person, with these values. A form needs one for every field, also after `expect not`. |
 | `expect not give_back(1)` | It doesn't, for instance because the button is gone. A value that a field refuses, such as an empty text, also makes this true, so give it good ones. |
-| `human lend(…) expect blocked "That day has passed."` | A `require` stops it, with this whole sentence. A part of it isn't enough, as it is for `says`. |
+| `human lend(…) expect blocked "That day has passed."` | A `require` stops it, with this whole sentence. A part of it isn't enough, as it is for `says`. A mistake in the app, such as reading a row that isn't there, is no rule and can't be expected. `human undo expect blocked "…"` works too, but `expect not undo` needs no words. |
+| `call check("4711") expect gives true` | What was called gives this back. |
+| `expect has(1) == ["Dune"]` | A function gives this for the rows of now, also one without a `pub`. |
 | `approve`, `reject "…"`, `expect pending`, `expect stale`, `expect clear` | For [drafts](sessions.md#test-a-conversation). |
 
-Without `today` or `now`, it is 9:00 on 1 January 2026. `random` gives the same numbers each time a drill runs, and a step can't choose them. Expect something that is right for any number. A step can't ask which row was drawn either, so let the drill begin with so few rows that only one can come.
+`frag check app.shr` runs them too, for one program. If it is fine, it says so in two or three lines: how many drills passed, how many of the 1,000,000 [steps](#what-it-doesnt-have) its page and the heaviest action of its drills take, and what to look at. With [`me()`](#who-does-it), that is the largest page it finds, and it says whose. If not, it names every mistake that it can find in one go, each with its line and column, or every drill that fails. So repair them all before you run it again. `--json` gives the same for a program to read, and lists what is in the app. In a folder with one program, or with an `app.shr`, all commands take that one if you name none.
+
+### A loop in a drill
+
+```shrapnel
+drill "A book for each day":
+    for day in 1 to 7:
+        today 2026-07-10 + day
+        human lend("Book {day}", Kind.Book, 1, 100 * day, 2026-07-10 + day)
+        expect "Late" == day - 1
+        expect "Book {day} with Maya"
+    for title in ["Dune", "Emma"]:
+        human lend(title, Kind.Book, 2, 0, none)
+```
+
+It goes over numbers, days or a list, and both ends are part of it. In the loop you can calculate with the name in the arguments, after `today` and `now` and after `==`, and put it between braces in what you expect. If a step fails, the message says in which round, as in `step 12 with day = 3`.
+
+For values that belong together, go over a list of a `struct`, as in `for one in [Pick { who: "Ana", what: "Dune" }, …]:` with `one.who`. A loop in another one can have nothing to do in some of its rounds, as in `for away in home + 1 to 4:` for all pairs of four teams.
+
+A drill does up to 1,000 steps this way, and each of them draws the page. An app runs its drills when somebody opens a new package, so keep loops as short as the test allows.
+
+`repeat("2026-12-01;12.50\n", 2500)` is a long text without a loop. One step takes up to 60 KB, or up to 500 KB if the program has a field for a [file](#the-text-of-a-file).
+
+### What a drill starts from
+
+Without `today` or `now`, it is 9:00 on 1 January 2026. `random` gives the same numbers each time a drill runs, and a step can't choose them. Expect something that is right for any number. A step can't ask which row was drawn either. Expect what holds for each of them, such as what follows on an answer that is always wrong, or begin with so few rows that only one can come.
+
+An action has to be on the page of whoever does it, as in [the drill with a boss](#who-does-it). If somebody shouldn't have the button, write `expect not agree(1)`. `expect blocked` is for one that is offered and then stopped by a rule.
 
 A drill can't see what a field begins with, what `copy` copies, or how the page looks. It can't begin with rows from an earlier version either. For those, use [`hunt`](hunt.md#start-from-a-real-session) with somebody's data.
+
+### A drill for a fuse
+
+A drill can also start a [`fuse`](#an-agent-that-waits-for-you) and play everybody that it waits for. Nothing is sent, no model is asked, and the app needs no page.
+
+```shrapnel
+app Desk
+
+table tickets { id: Int, title: Text, owner: Text }
+struct Pick { name: Text }
+enum Problem { NoTitle }
+
+signal Model.suggest(title: Text) -> Pick
+signal Review.approve(name: Text) -> Bool
+signal Mail.tell(owner: Text, title: Text)
+
+wire Model.suggest = model "Pick a teammate."
+wire Review.approve = approval
+wire Mail.tell = preview
+
+pub(cli) fn open(name: Text) -> Int:
+    return tickets.count(owner: name)
+
+pub(cli) fuse assign(title: Text):
+    needs tickets.write, Model.suggest, Review.approve, Mail.tell
+    fails { Problem }
+
+    if trim(title) == "":
+        fail Problem.NoTitle
+
+    pick <- Model.suggest(title)
+    ok <- Review.approve(pick.name)
+
+    if ok:
+        tickets.insert(title: title, owner: pick.name)
+        emit Mail.tell(owner: pick.name, title: title)
+
+drill "Maya gets it once somebody agrees":
+    start assign("Fix login")
+    expect waiting Model.suggest(title: "Fix login")
+    crash
+    reply Pick { name: "Maya" }
+    expect waiting Review.approve(name: "Maya")
+    approve
+    expect emits Mail.tell(owner: "Maya", title: "Fix login")
+    expect done
+    expect open("Maya") == 1
+
+drill "Nothing happens when somebody says no":
+    start assign("Fix login")
+    reply Pick { name: "Maya" }
+    reject
+    expect denied
+    expect open("Maya") == 0
+
+drill "It needs a title":
+    start assign("  ")
+    expect failed Problem.NoTitle
+```
+
+| Step | What it does |
+| --- | --- |
+| `start assign("Fix login")` | Starts the fuse. It runs until it needs an answer or is done. |
+| `expect waiting Model.suggest(title: "Fix login")` | It waits for this answer, and asked with these values. |
+| `reply Pick { name: "Maya" }` | The answer, of the type after the `->` of the signal. `reply Model.suggest Pick { … }` also checks who is asked. |
+| `approve`, `reject` | What a person says to a signal with `= approval`. |
+| `crash` | The computer stops here. The fuse starts over from its journal and has to come to the same question. |
+| `expect emits Mail.tell(owner: "Maya", title: "Fix login")` | It sent this. |
+| `expect done` | It is finished. |
+| `expect failed Problem.NoTitle`, `expect denied` | It stopped with a `fail`, or because a person said no. |
+
+`for`, `me`, `today`, `now` and `expect open("Maya") == 1` work here too. Whatever starts later finds the rows that the fuse before it left.
+
+## A rule that always holds
+
+A `require` guards one action. An `always` guards the rows, whatever changed them.
+
+```shrapnel
+always "Nothing is worth less than nothing":
+    loans.count(cents < 0) == 0
+
+always "Nobody has more than five things":
+    for friend in friends:
+        expect loans.count(friend: friend.id, returned: none) <= 5
+```
+
+Write one condition, or lines with `for`, `let` and `if` that `expect` something of each row. It only reads. Each drill checks it after every step that changes something, [`hunt`](hunt.md) looks for a way to break it, and [`upgrade`](upgrades.md) checks it on the rows that people have.
+
+It is a test, so it doesn't stop anybody in the app itself. Where a person can get it wrong, write a `require` as well, with words that say why.
 
 ## Common mistakes
 
@@ -867,12 +1132,16 @@ A drill can't see what a field begins with, what `copy` copies, or how the page 
 | `f"Hi {name}"`, `'Hi'` | `"Hi {name}"`, `"Hi"` |
 | `enum Kind { DvdBox = "DVD box" }`, or a function with an `if` for each value | `enum Kind { DvdBox "DVD box" }` |
 | `name: String`, `names: Text[]` | `name: Text`, `names: Vec<Text>` |
-| `late(loans.get(id))` | `let loan = loans.get(id)`, then `late(loan)` |
 | `spark pay(loan: loans)`, `friend: friends` in a table | `spark pay(id: Int)`, `friend: Int` |
 | `fn pay(id: Int) -> Void:` | `fn pay(id: Int):` |
 | `if add("Dune") > 0:`, where `add` changes a table | `let id = add("Dune")`, then `if id > 0:` |
-| `loans.get(id).item` | `let loan = loans.get(id)`, then `loan.item` |
 | `loans.where(…)`, `.filter(…)`, `.sort(…)` | `for loan in loans where … by …:` |
+| `names.sort()`, `sort(names)` | `sorted(names)` |
+| `Counter(words).most_common(10)` | `slice(tally(words), 0, 10)` |
+| `"=" * 20` | `repeat("=", 20)` |
+| `loans.find(1)`, `loans.first(item: "Dune")` | `loans.get(1)`, `loans.find(item: "Dune")` |
+| `actor()`, `current_user`, `whoami()` | `me()` |
+| `friends.find(name: me()) ?? friends.insert(name: me())` | [A function](#who-does-it) that looks for the row and adds it if there is none |
 | `for loan in loans if not loan.paid order by due:` | `for loan in loans where not loan.paid by due:` |
 | `loans.count(paid == false and cents > 10)` | `loans.count(paid: false, cents > 10)` |
 | `loans.count(month(since) == 3)` | `loans.count(since >= 2026-03-01, since < 2026-04-01)` |
@@ -880,7 +1149,10 @@ A drill can't see what a field begins with, what `copy` copies, or how the page 
 | `due or today()`, `due.unwrap_or(…)` | `due ?? today()` |
 | `null`, `nil`, `Some(x)` | `none`, `x` |
 | `fail "Too many."`, `throw` | `require count < 4 else "Too many."` |
-| `alert("Saved.")`, `return "Saved."` | `say "Saved."` |
+| `alert("Saved.")`, `print("Saved.")`, `return "Saved."` | `say "Saved."` |
+| `command start(…):`, `sys.argv[1]` | `pub(cli) spark start(project: Text):` |
+| `sys.stdin.read()` | `pub(cli) fn count(text: Text) -> Int:`, which gets what is piped in |
+| `route POST "/check":` | `pub(http) spark check(code: Text) -> Bool:` |
 | `tone late ? danger : normal` | `tone danger if late > 0` |
 | `if loan.due:` | `if loan.due != none:` |
 | `&&`, `\|\|`, `!paid` | `and`, `or`, `not paid` |
@@ -922,19 +1194,17 @@ Know these before you choose it for an app.
 - **A chart or a calendar.** There are tables with columns, panels, metrics and bars.
 - **A table that somebody can sort or type in.** The program gives the order with `by`. A `details` at the end of a row can hold a form for it.
 - **Pictures and attached files.** A part of a page can go on paper or into a PDF with `print`, a text to the clipboard with `copy`, and a table into a file with `save`.
-- **Grouping.** Go through the groups yourself, as in the example below.
+- **Grouping rows.** Go through the groups yourself, as in the example below. `tally` counts the items of a list.
 - **`while` and functions that call themselves.** A `for` goes through a list, the rows of a table, or from one number or day to another, and `break` ends it early.
 - **Numbers with decimals.** Store the smallest unit in an `Int`.
-- **Sorting a list, or patterns in text.** Only rows have an order. Text can be split, cut, replaced and searched for a part.
+- **Patterns in text.** Text can be split, cut, replaced and searched for a part.
 - **Dates with names of months.** `read_date` reads `31-07-2026` with a pattern, and not `31 July 2026`. A field of type `Date` shows a day the way the person's computer does.
 - **Time zones.** When the clocks change, `now() - started` is off by that hour.
-- **Who is acting.** A rule can ask for a second person, but not for a manager.
-- **The network and files.** A page or a spark can't reach them, but a form can take [the text of a file](#the-text-of-a-file) and a `link` opens a site in the browser. A [fuse](workflows.md) can ask its host for something.
-- **Much work at once.** An action or a page stops after 1,000,000 small steps, which is about 100,000 rows once. It also stops at a list of more than 8 MB, or when it saves or shows more than 16 MB of text, some 160,000 new rows or 60,000 buttons.
+- **The network and files.** A page or a spark can't reach them. Others can [call the app](calls.md), a form or a terminal can give it [the text of a file](#the-text-of-a-file), and a `link` opens a site in the browser. A [fuse](workflows.md) can ask its host for something.
+- **Much work at once.** An action or a page stops after 1,000,000 small steps, which is about 100,000 rows once. In a drill, and with `frag play` and `frag call`, the message names the line that takes most of them. Whoever uses the app only hears that it was too much. `frag check` warns when the page or an action of a drill takes more than a tenth, because people have more rows than a drill. It also stops at a list of more than 8 MB, or when it saves or shows more than 16 MB of text, some 160,000 new rows or 60,000 buttons. A call [from a terminal](calls.md#what-is-piped-in) has more room.
 
 ```shrapnel
 page "Lent each month":
-    needs loans.read
     let first = date(year(today()), month(today()), 1)
     for back in 0 to 5:
         let month = add_months(first, -back)

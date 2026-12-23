@@ -2,6 +2,11 @@
 //! no is the app working. Anything else is a mistake in the app.
 #[cfg(feature = "native")]
 use super::Entry;
+#[cfg(feature = "native")]
+use super::{
+    Answer, Call, State,
+    machine::{BUDGET, FAR_BUDGET},
+};
 use super::{Failure, Row, Trace};
 use crate::language::Step;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +59,41 @@ pub struct Halt {
     pub(crate) values: Row,
     /// What an action or the page had read by then.
     pub(crate) reads: Seen,
+    /// How to do the same again, if it took too many steps.
+    #[cfg(feature = "native")]
+    pub(crate) again: Option<Box<Again>>,
+}
+
+/// What somebody did or looked at.
+#[cfg(feature = "native")]
+#[derive(Clone, Debug)]
+pub(crate) struct Again {
+    pub state: State,
+    pub channel: String,
+    /// Whether it was a call from a terminal in a session, which has more room.
+    pub far: bool,
+    /// Nothing for the page.
+    pub act: Option<Act>,
+}
+
+#[cfg(feature = "native")]
+/// An action, or a function that somebody asked by its name.
+#[derive(Clone, Debug)]
+pub(crate) struct Act {
+    pub version: i64,
+    pub call: Call,
+    pub answers: Vec<Answer>,
+}
+
+#[cfg(feature = "native")]
+impl Again {
+    /// How many steps it could take.
+    pub fn room(&self) -> usize {
+        match self.far {
+            true => FAR_BUDGET,
+            false => BUDGET,
+        }
+    }
 }
 
 impl std::fmt::Display for Halt {
@@ -132,13 +172,33 @@ impl Halt {
         }
     }
 
-    pub(super) fn inside(error: &mut anyhow::Error) -> Option<&mut Self> {
+    pub(crate) fn inside(error: &mut anyhow::Error) -> Option<&mut Self> {
         if error.is::<Failure>() {
             return error
                 .downcast_mut::<Failure>()
                 .map(|failure| &mut *failure.1);
         }
         error.downcast_mut()
+    }
+
+    /// Keep what it takes to see where so many steps went.
+    #[cfg(feature = "native")]
+    pub(crate) fn repeats(
+        mut error: anyhow::Error,
+        again: impl FnOnce() -> Again,
+    ) -> anyhow::Error {
+        if let Some(halt) = Self::inside(&mut error)
+            && halt.plain.ends_with(EXHAUSTED)
+        {
+            halt.again = Some(again().into());
+        }
+        error
+    }
+
+    /// Name the line that took most of the steps, right before what is wrong.
+    #[cfg(feature = "native")]
+    pub(crate) fn blame(&mut self, line: &str) {
+        self.within += &format!("Most steps go to {line}: ");
     }
 
     /// A page that stops on what an action left behind. Both read rows.

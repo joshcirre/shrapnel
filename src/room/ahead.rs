@@ -149,6 +149,8 @@ pub(super) struct Drafted {
     role: Role,
     decision: Decision,
     clock: Option<Clock>,
+    /// Who wrote it.
+    by: String,
 }
 
 impl Drafted {
@@ -158,6 +160,7 @@ impl Drafted {
             role: pending.author.role,
             decision: pending.decision(),
             clock: pending.entry.clock.clone(),
+            by: pending.author.id.clone(),
         }
     }
 }
@@ -192,8 +195,7 @@ impl Course for Journal {
             true => Part::Choices,
             false => Part::Nothing,
         };
-        let all = [Role::Reviewer, Role::Agent, Role::Observer];
-        all.map(|role| (role, part(role))).into()
+        EVERYONE.map(|role| (role, part(role))).into()
     }
 
     fn limited(&self) -> bool {
@@ -209,8 +211,8 @@ struct Scout<'a, C> {
     steps: HashMap<(&'a str, usize), State>,
     drafts: HashMap<(&'a str, usize), Drafted>,
     pages: Vec<Wanted>,
-    /// The latest of those for a room and a role.
-    latest: HashMap<(&'a str, &'static str), usize>,
+    /// The latest of those for a room, a role and whoever looks.
+    latest: HashMap<(&'a str, &'static str, Option<Me>), usize>,
 }
 
 impl<'a, C: Course> Scout<'a, C> {
@@ -220,7 +222,8 @@ impl<'a, C: Course> Scout<'a, C> {
     }
 
     fn want(&mut self, room: &'a str, state: &State, role: Role, part: Part, like: Option<usize>) {
-        self.latest.insert((room, role.channel()), self.pages.len());
+        let who = (room, role.channel(), state.me.clone());
+        self.latest.insert(who, self.pages.len());
         self.pages.push(Wanted {
             state: state.clone(),
             role,
@@ -232,14 +235,17 @@ impl<'a, C: Course> Scout<'a, C> {
     /// The page that somebody decided on. Often it is the one after the last
     /// decision, unless another day began.
     fn before(&mut self, room: &'a str, state: &State, role: Role) {
-        let like = self.latest.get(&(room, role.channel())).copied();
+        let who = (room, role.channel(), state.me.clone());
+        let like = self.latest.get(&who).copied();
         self.want(room, state, role, Part::Choices, like);
     }
 
     /// The pages of a step that nobody was on before.
     fn after(&mut self, room: &'a str, state: &State, here: Role) {
         let mut agent = None;
+        let others = self.app.seen_by(state, SOMEBODY);
         for (role, part) in self.course.after(here) {
+            let state = if role == here { state } else { &others };
             // Most pages are the same for an agent and an observer.
             let like = agent.filter(|_| role == Role::Observer);
             self.want(room, state, role, part, like);
@@ -249,9 +255,9 @@ impl<'a, C: Course> Scout<'a, C> {
         }
     }
 
-    fn make(&self, state: &State, version: usize, role: Role, what: &Decision) -> Option<State> {
+    fn make(&self, state: &State, version: usize, from: &str, what: &Decision) -> Option<State> {
         let call = Call {
-            channel: role.channel().into(),
+            channel: from.into(),
             action: what.action.clone(),
             args: what.args.clone(),
         };
@@ -263,11 +269,14 @@ impl<'a, C: Course> Scout<'a, C> {
     fn go(&mut self, event: &'a Event) -> Option<()> {
         let (input, role) = (&event.request, event.actor.role);
         let (room, at) = (input.room.as_str(), input.at);
-        let then = |state: &State, clock: &Option<Clock>| match clock {
-            Some(_) => state.at(clock.clone()),
-            None => state.clone(),
+        let then = |state: &State, clock: &Option<Clock>, who: &str| {
+            let state = match clock {
+                Some(_) => state.at(clock.clone()),
+                None => state.clone(),
+            };
+            self.app.seen_by(&state, who).into_owned()
         };
-        let mut base = then(&self.rows(room, at)?, &event.clock);
+        let mut base = then(&self.rows(room, at)?, &event.clock, &event.actor.id);
         base.limited = self.course.limited();
         let made = match &input.action {
             Operation::Choose { .. } => {
@@ -279,19 +288,24 @@ impl<'a, C: Course> Scout<'a, C> {
                         role,
                         decision: decision.clone(),
                         clock: event.clock.clone(),
+                        by: event.actor.id.clone(),
                     };
                     self.drafts.insert((room, at + 1), draft);
                     None
                 } else {
-                    self.make(&base, at + 2, role, decision)
+                    self.make(&base, at + 2, role.channel(), decision)
                 }
+            }
+            // It takes no page.
+            Operation::Call { through, .. } => {
+                self.make(&base, at + 2, through.channel(), &*event.decided()?)
             }
             Operation::Approve { proposal } => {
                 let draft = self.drafts.remove(&(room, *proposal));
                 let draft = draft.or_else(|| self.course.draft(room, at, *proposal))?;
-                let base = then(&base, &draft.clock);
+                let base = then(&base, &draft.clock, &draft.by);
                 self.before(room, &base, draft.role);
-                self.make(&base, draft.id + 1, draft.role, &draft.decision)
+                self.make(&base, draft.id + 1, draft.role.channel(), &draft.decision)
             }
             Operation::Undo { to } => Some(self.rows(room, *to)?.again(&base)),
             Operation::Reject { .. } => None,
@@ -300,6 +314,7 @@ impl<'a, C: Course> Scout<'a, C> {
         let next = match made {
             Some(mut next) => {
                 next.clock.clone_from(&base.clock);
+                next.me.clone_from(&base.me);
                 self.after(room, &next, role);
                 next
             }
@@ -322,6 +337,8 @@ impl App {
             trace: self.trace.as_ref().map(Trace::another),
             moment: self.moment.clone(),
             pages: self.pages.clone(),
+            effort: Default::default(),
+            signed: self.signed.clone(),
         }
     }
 

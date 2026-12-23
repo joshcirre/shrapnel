@@ -471,7 +471,10 @@ fn a_customer_chooses_the_words_where_the_app_has_some() {
     let theirs = |body: &str| {
         let source = format!("tenant Nord of talk\n\nfn hello(name: Text):\n{body}");
         let app = write(dir.path(), "nord", &source);
-        (app.clone(), frag(&["--app", text(&app), "check"]).1)
+        (
+            app.clone(),
+            frag(&["--app", text(&app), "check", "--json"]).1,
+        )
     };
     let (app, _) = theirs("    say \"Moin {name}!\"\n");
     let mut desk = Desk::new(&dir.path().join("nord.sqlite"), &app, NOW);
@@ -482,7 +485,8 @@ fn a_customer_chooses_the_words_where_the_app_has_some() {
     let reply = desk.does("Add", json!({"name":"Ana"}));
     assert_eq!(reply["said"], json!(["Ana"]));
     let (_, error) = theirs("    needs names.write\n    names.insert(name: name)\n");
-    let reason = "hello can use only what the base app allows there. Remove names.write";
+    let reason =
+        "hello can use only what the base app allows there. Leave out what needs names.write";
     assert!(error["error"].as_str().unwrap().contains(reason), "{error}");
     // A function that only gives an answer stays one.
     let open = TALK
@@ -498,7 +502,7 @@ fn a_customer_chooses_the_words_where_the_app_has_some() {
     let source =
         "tenant Nord of talk\n\nfn big(name: Text) -> Bool:\n    say \"Long\"\n    return true\n";
     let app = write(dir.path(), "nord", source);
-    let (_, error) = frag(&["--app", text(&app), "check"]);
+    let (_, error) = frag(&["--app", text(&app), "check", "--json"]);
     let reason = "big says something, and in the base app it only gives an answer.";
     assert!(error["error"].as_str().unwrap().contains(reason), "{error}");
 }

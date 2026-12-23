@@ -1,0 +1,44 @@
+// Codes for the keypad at a door, which asks `/call/check`.
+app Door
+
+table codes { id: Int, name: Text, code: Text }
+table tries { id: Int, name: Text }
+struct Use { name: Text, tries: Int }
+
+// Whether this code opens the door
+pub(http) spark check(code: Text) -> Bool:
+    needs tries.write
+    require len(code) < 9 else "A code has up to 8 digits."
+    for known in codes where known.code == code:
+        tries.insert(name: known.name)
+        return true
+    tries.insert(name: "")
+    return false
+
+// Who used the door at least this often
+pub(http) fn used(least: Int?) -> Vec<Use>:
+    var all: Vec<Use> = []
+    for known in codes:
+        let count = tries.count(name: known.name)
+        if count >= (least ?? 1):
+            all += [Use { name: known.name, tries: count }]
+    return all
+
+pub(http) fn tagged(tags: Vec<Text>) -> Text:
+    return join(tags, " ")
+
+pub(web) spark add(name: Text, code: Text):
+    needs codes.write
+    codes.insert(name: name, code: code)
+
+page "Door":
+    metric "Tries" tries.count()
+    form "Add" -> add:
+        field name "Who"
+        field code "Code"
+
+drill "Only a known code opens it":
+    call check("4711") expect gives false
+    human add("Jo", "4711")
+    call check("4711") expect gives true
+    expect used(none) == [Use { name: "Jo", tries: 1 }]

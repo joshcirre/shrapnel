@@ -66,6 +66,7 @@ impl Sheet {
             && (self.state.limited || !state.limited)
             && (!page.daily || same(|clock| clock.day().to_owned()))
             && (!page.ticking || same(|clock| clock.minute().now))
+            && (!page.personal || self.state.me == state.me)
             && trace.is_none_or(|trace| self.trace.as_ref().is_some_and(|own| own.notes(trace)))
             // Only the elements say which of them are new.
             && (self.part < Part::Everything || self.state.added == state.added)

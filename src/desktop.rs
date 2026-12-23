@@ -1,7 +1,7 @@
 //! One file that is the app: this executable with a program inside. It keeps
 //! one person's rows and history on their own computer. A newer copy opens the
 //! same rows, and reports go to the app's maker.
-use crate::{change, live, reading, sentry, transfer, window};
+use crate::{change, command, live, reading, sentry, transfer, window};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD, write::EncoderStringWriter};
 use clap::Args;
@@ -14,17 +14,20 @@ use serde_json::{Value, json};
 use shrapnel::{
     language::{Names, compile, compile_file},
     room::{
-        Access, App, Image,
+        Access, App, Image, Through,
         storage::{Database, Moved},
         upgrade::{Fill, Fills, Plan, Release},
     },
+    runtime::YOU,
 };
 use std::{
     collections::BTreeMap,
     env::consts::EXE_SUFFIX,
+    ffi::OsString,
     fs,
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
@@ -40,9 +43,14 @@ const OPENING: Duration = Duration::from_secs(120);
 
 #[derive(Args)]
 pub struct Options {
+    /// The program, if it isn't in --app
+    pub file: Option<PathBuf>,
     /// The app to create. A name ending in .app makes a macOS app
     #[arg(long)]
     out: PathBuf,
+    /// Write over an app at --out that is an earlier try of this one
+    #[arg(long)]
+    replace: bool,
     /// Send mistakes in the app to this Sentry project, without people's text
     #[arg(long, value_name = "DSN")]
     sentry: Option<String>,
@@ -59,7 +67,8 @@ pub struct Options {
     /// .sqlite. Can be given more than once. Nothing of it goes into the app
     #[arg(long = "try", value_name = "DATA", requires = "after")]
     tries: Vec<PathBuf>,
-    /// Names the folder with people's data. Defaults to the one of --after, or the app's own name
+    /// Names the folder with people's data. Defaults to the one of --after or --replace, or the
+    /// app's own name
     #[arg(long, value_name = "NAME")]
     id: Option<String>,
     #[command(flatten)]
@@ -278,6 +287,10 @@ pub fn build(app: &Path, allow: Option<Vec<String>>, options: Options) -> Result
     }
     plan.fits(&image)?;
     let program = compile(&image.source)?;
+    ensure!(
+        program.screen.is_some() || !bundled(&options.out),
+        "This app has no page, so a window has nothing to show. Make a command of it, as in --out tt."
+    );
     let mut actions = program.actions.iter();
     if let Some((name, _)) =
         actions.find(|(_, action)| action.proposal && action.channels.contains("web"))
@@ -294,7 +307,14 @@ pub fn build(app: &Path, allow: Option<Vec<String>>, options: Options) -> Result
         .context("Give the app a name, such as --out Tab.app")?
         .to_owned();
     let own = if saved { &name } else { &program.workspace };
-    let own = before.as_ref().map_or(own, |before| &before.id);
+    let there = yields(
+        &options.out,
+        options.replace,
+        before.is_some(),
+        (&program.workspace, saved),
+    )?;
+    let earlier = before.as_ref().or(there.as_ref());
+    let own = earlier.map_or(own, |earlier| &earlier.id);
     // Whoever has an earlier release keeps their own rows.
     let copy = (saved && before.is_none()).then(mark).transpose()?;
     let id = options.id.unwrap_or_else(|| own.clone());
@@ -353,11 +373,18 @@ pub fn build(app: &Path, allow: Option<Vec<String>>, options: Options) -> Result
         "version":package.number(),"release":release(&package.image)?,"build":package.released,
         "data_folder":shown(&home(&package.id)?),
         "program_bytes":size,"data":saved,"reports":package.sentry.is_some()});
+    let commands = program.commands(Through::Cli);
+    if !commands.is_empty() {
+        made["commands"] = json!(commands);
+    }
     if let Some(left) = left {
         made["left_behind"] = left;
     }
     if !options.tries.is_empty() {
         made["opens"] = json!(options.tries);
+    }
+    if there.is_some() {
+        made["replaced"] = json!(true);
     }
     Ok(made)
 }
@@ -377,11 +404,47 @@ fn free(out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The app that the new one goes in the place of, if there is one. Only an
+/// earlier try of it makes way, and nothing that can't be made again from the
+/// program. That has this name, and can bring rows of its own.
+fn yields(
+    out: &Path,
+    replace: bool,
+    after: bool,
+    (workspace, rows): (&str, bool),
+) -> Result<Option<Package>> {
+    if !out.exists() {
+        return Ok(None);
+    }
+    let name = out.display();
+    let Ok(there) = Package::open(out) else {
+        anyhow::bail!("{name} already exists, and frag didn't make it. Move it away first.");
+    };
+    ensure!(
+        replace,
+        "{name} already exists. Add `--replace` to write over it, or move it away first."
+    );
+    let was = compile(&there.image.source)?.workspace;
+    ensure!(
+        was == workspace,
+        "{name} is {was}, another app, so it stays. Choose another --out."
+    );
+    ensure!(
+        there.data.is_none() || rows,
+        "{name} has rows of its own, so it stays. Choose another --out."
+    );
+    ensure!(
+        there.number() == 1 || after,
+        "{name} is version {} of this app. Add `--after {name}`, so that people keep what they have in it.",
+        there.number()
+    );
+    Ok(Some(there))
+}
+
 /// Make the app itself, and say how many bytes the package inside takes.
 fn write(package: &Package, out: &Path, icon: Option<&Path>) -> Result<usize> {
     let data = serde_json::to_vec(package)?;
     ensure!(data.len() as u64 <= MAX_PACKAGE, TOO_BIG);
-    free(out)?;
     let parent = out.parent().filter(|path| !path.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
@@ -401,7 +464,17 @@ fn write(package: &Package, out: &Path, icon: Option<&Path>) -> Result<usize> {
         file.write_all(MARK)?;
         file.sync_all()?;
     }
-    fs::rename(&made, out)?;
+    // The earlier one leaves with the workshop, once the new one is there.
+    let earlier = workshop.path().join("earlier");
+    if out.exists() {
+        fs::rename(out, &earlier)?;
+    }
+    if let Err(error) = fs::rename(&made, out) {
+        if earlier.exists() {
+            fs::rename(&earlier, out)?;
+        }
+        return Err(error.into());
+    }
     Ok(data.len())
 }
 
@@ -605,15 +678,15 @@ fn shown(folder: &Path) -> String {
 }
 
 /// Put the first session in its place, all of it or nothing.
-fn begin(package: &Package, file: &Path) -> Result<()> {
+pub fn begin(
+    file: &Path,
+    fill: impl FnOnce(&mut tempfile::NamedTempFile) -> Result<()>,
+) -> Result<()> {
     let folder = file
         .parent()
         .context("Cannot find a folder for this app's data.")?;
     let mut first = tempfile::NamedTempFile::new_in(folder)?;
-    match &package.data {
-        Some(data) => first.write_all(&unpack(data)?)?,
-        None => drop(Database::open(first.path(), package.image.clone())?),
-    }
+    fill(&mut first)?;
     first.as_file().sync_all()?;
     match first.persist_noclobber(file) {
         // Somebody opened the app twice, and the other one was faster.
@@ -794,7 +867,8 @@ fn show(file: &Path) -> Result<()> {
     Ok(())
 }
 
-fn random() -> Result<String> {
+/// A key that nobody can guess.
+pub fn random() -> Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("OS randomness unavailable."))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -837,17 +911,35 @@ fn newer(file: &Path, error: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// Bring the rows up to this release and serve them.
-fn start(package: Package, folder: &Path) -> Result<Running> {
-    let package = &Arc::new(package);
+/// Somebody's rows, open in the version that fits them.
+struct Opened {
+    session: Database,
+    file: PathBuf,
+    /// This release doesn't fit, so it runs the one before.
+    held: bool,
+    news: Option<sentry::News>,
+}
+
+/// Bring the rows up to this release.
+fn ready(package: &Package, folder: &Path) -> Result<Opened> {
     let mut private = fs::DirBuilder::new();
     private.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
-    private.create(folder)?;
+    let made = private.create(folder);
+    made.with_context(|| format!("Cannot keep rows in {}", folder.display()))?;
     let file = folder.join("app.sqlite");
     if !file.exists() {
-        begin(package, &file)?;
+        begin(&file, |first| {
+            match &package.data {
+                Some(data) => first.write_all(&unpack(data)?)?,
+                None => {
+                    let image = package.image.clone();
+                    drop(Database::begin(first.path(), image, package.released)?);
+                }
+            }
+            Ok(())
+        })?;
     }
     let mut news = None;
     let moved = Database::bring_up(
@@ -872,15 +964,32 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
             report,
         )?);
     }
+    let session = Database::reopen_in(&file, package.released)?;
+    session.wait_for_disk()?;
+    Ok(Opened {
+        session,
+        file,
+        held,
+        news,
+    })
+}
+
+/// Serve somebody's rows to their own window.
+fn start(package: Package, folder: &Path) -> Result<Running> {
+    let package = &Arc::new(package);
+    let Opened {
+        session,
+        file,
+        held,
+        news,
+    } = ready(package, folder)?;
     let (key, token) = (random()?, random()?);
-    let access = Access::keyed(&json!([{"id":"You","role":"reviewer","key":key}]).to_string())?;
+    let access = Access::keyed(&json!([{"id":YOU,"role":"reviewer","key":key}]).to_string())?;
     let opening = live::Opening {
         token: token.clone(),
         key: key.clone(),
         until: Instant::now() + OPENING,
     };
-    let session = Database::reopen_in(&file, package.released)?;
-    session.wait_for_disk()?;
     // It writes to the same file, so it never comes between a person and
     // their app opening.
     let reporter = match &package.sentry {
@@ -918,27 +1027,85 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
     })
 }
 
-/// Run as the packaged app.
-pub fn run(data: Vec<u8>) -> Result<()> {
+/// The package, with the folder that somebody named for its data.
+struct Own<'a>(&'a Package, Option<PathBuf>);
+
+impl command::Rows for Own<'_> {
+    fn open(&self, place: Option<PathBuf>) -> Result<(PathBuf, Database)> {
+        let Self(package, named) = self;
+        let folder = place.or_else(|| named.clone());
+        let folder = folder.map_or_else(|| package.folder(), Ok)?;
+        let opened = ready(package, &folder);
+        let opened = opened.map_err(|error| newer(&folder.join("app.sqlite"), error))?;
+        Ok((opened.file, opened.session))
+    }
+
+    /// The same as the page says.
+    fn mistaken(&self, session: Option<&Path>, reply: &Value) -> String {
+        let mut text = "This didn't work because of a mistake in the app.".to_owned();
+        if let Some(session) = session {
+            text += " Nothing was changed.";
+            if let Some(Ok(dsn)) = self.0.sentry.as_ref().map(|dsn| dsn.parse()) {
+                sentry::send(session, dsn, self.0.file.clone(), self.0.released);
+                text += " The app's maker gets a report with the numbers and dates in it, but no other text.";
+            }
+        }
+        format!("{text} ({})", reply["error"].as_str().unwrap_or_default())
+    }
+}
+
+/// Run as the packaged app. It opens a window, unless the words after its name
+/// say what else to do.
+pub fn run(data: Vec<u8>) -> Result<ExitCode> {
     let package = Package::read(&data)?;
-    let mut args = std::env::args().skip(1);
+    let program = package.image.program()?;
+    let commands = program.calls(Through::Cli.channel()).next().is_some();
+    let paged = program.screen.is_some();
+    let mut args = std::env::args_os();
+    let own = args.next().map(PathBuf::from);
+    let own = own.as_deref().and_then(Path::file_name);
+    let own = own.map_or(package.name.clone(), |name| name.to_string_lossy().into());
+    let place = shown(&package.folder().or_else(|_| home(&package.id))?);
+    let place = format!("Keep the data in another folder than {place}");
+    let mut options = vec![
+        ("--data DIR", &*place),
+        (
+            "--copy FILE",
+            "Make a new app with everything that is in this one",
+        ),
+        ("--version", "Print the release"),
+    ];
+    if paged {
+        let text = "Print the address instead of opening a window";
+        options.insert(2, ("--no-window", text));
+    }
+    let tool = command::Tool {
+        name: &own,
+        image: &package.image,
+        program: &program,
+        options: &options,
+        shared: false,
+    };
     let (mut folder, mut windowed, mut out) = (None, true, None);
+    let mut words: Vec<OsString> = vec![];
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        match arg.to_str().unwrap_or_default() {
             "--data" => folder = Some(PathBuf::from(args.next().context("Use --data DIR")?)),
             "--copy" => out = Some(PathBuf::from(args.next().context("Use --copy FILE")?)),
             "--no-window" => windowed = false,
             "--version" => {
                 println!("{} ({})", release(&package.image)?, package.released);
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
-            "--help" => {
-                println!(
-                    "{}\n\n  --data DIR   Keep the data in another folder than {}\n  --copy FILE  Make a new app with everything that is in this one\n  --no-window  Print the address instead of opening a window\n  --version    Print the release",
-                    package.name,
-                    shown(&package.folder().or_else(|_| home(&package.id))?)
-                );
-                return Ok(());
+            "--help" | "-h" => {
+                println!("{}", tool.help());
+                return Ok(ExitCode::SUCCESS);
+            }
+            // macOS can add its own.
+            psn if psn.starts_with("-psn") => {}
+            _ if commands => {
+                words.push(arg);
+                words.extend(args.by_ref());
             }
             other if other.starts_with("--") => {
                 anyhow::bail!(
@@ -946,9 +1113,11 @@ pub fn run(data: Vec<u8>) -> Result<()> {
                     package.name
                 )
             }
-            // macOS can add its own, with one dash.
             _ => {}
         }
+    }
+    if out.is_none() && windowed && (!paged || !words.is_empty()) {
+        return tool.run(words, &Own(&package, folder));
     }
     let (folder, file) = match folder.map_or_else(|| package.folder(), Ok) {
         Ok(folder) => (Ok(folder.clone()), folder.join("app.sqlite")),
@@ -962,7 +1131,7 @@ pub fn run(data: Vec<u8>) -> Result<()> {
             out.display(),
             package.name
         );
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let name = package.name.clone();
     let started = folder.and_then(|folder| start(package, &folder));
@@ -978,12 +1147,13 @@ pub fn run(data: Vec<u8>) -> Result<()> {
     };
     // The key stays out of requests and logs after the number sign.
     if windowed {
-        window::show(&name, &Page::Ready(&running))
+        window::show(&name, &Page::Ready(&running))?;
     } else {
         // An app that nobody has the address of shouldn't go on.
         writeln!(std::io::stdout(), "{}#key={}", running.address, running.key)?;
-        running.wait()
+        running.wait()?;
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// What a window shows.

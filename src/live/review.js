@@ -4,7 +4,12 @@ const verbs = {
   undone:'Change undone', redone:'Change redone'
 };
 function verb(event) { return verbs[event.kind]; }
+// Where a page is for one person, the steps of others have no name and no words.
+const whose = item => item.actor?.id ?? 'Somebody else';
+const asked = {proposed:'Asked: ', revised:'Asked again: ', approved:'Approved: ', rejected:'Sent back: '};
 function actionText(stamp) {
+  if (!stamp.actor) return personal && asked[stamp.kind]?.slice(0,-2) || verb(stamp);
+  if (personal && asked[stamp.kind]) return asked[stamp.kind] + stamp.label;
   if (['applied','forked','upgraded'].includes(stamp.kind)) return stamp.label;
   if (stamp.kind === 'undone') return 'Undid: ' + stamp.label;
   if (stamp.kind === 'redone') return 'Redid: ' + stamp.label;
@@ -52,6 +57,12 @@ function promptFor({title,description,label,value,submit,perform,options}) {
   if (value !== undefined) { field.focus(); field.select(); }
 }
 function reject(review) {
+  if (personal) return promptFor({
+    title:'Send it back to ' + review.author.id,
+    description:'Nothing changes. What you write here is in the history, so that they can ask again.',
+    label:'What should be different?', submit:'Send back',
+    perform:reason => change({kind:'reject',proposal:review.id,reason})
+  });
   promptFor({
     title:'Return draft #' + review.id,
     description:'Your feedback goes into the room history. The proposed changes will be discarded.',
@@ -80,16 +91,16 @@ async function fork(start = frame.at) {
 
 function showImpact(card, review, expanded = false) {
   if (review.changes.length) {
-    const box = el('div','changes',el('span','label','If approved'));
+    const box = el('div','changes',el('span','label',personal ? 'What changes then' : 'If approved'));
     for (const {metric,from,to,decimals,unit} of review.changes) {
-      const number = value => value === null || value === undefined ? '—' : decimals || unit ? measured(value,decimals,unit) : String(value);
+      const number = value => value === null || value === undefined ? '—' : measured(value,decimals,unit);
       box.append(el('div','delta',el('span','',metric),el('span','before',number(from)),
         icon('arrow'),el('span','sr-only',' changes to '),el('strong','',number(to))));
     }
     card.append(box);
   }
   if (review.previews.length) {
-    const details = el('details','preview',el('summary','','Preview only · No external delivery'));
+    const details = el('details','preview',el('summary','',personal ? 'What it would send' : 'Preview only · No external delivery'));
     details.open = expanded;
     for (const event of review.previews) {
       details.append(el('pre','code',event.effect + '\n' + JSON.stringify(event.args,null,2)));
@@ -101,7 +112,10 @@ function showImpact(card, review, expanded = false) {
 function impactDialog(result) {
   const body = el('div','impact');
   showImpact(body, result, true);
-  if (!body.childElementCount) body.append(el('p','text','No visible metrics change and no effects are marked for preview.'));
+  if (!body.childElementCount) body.append(el('p','text',personal ? 'It changes none of the numbers on this page.' :
+    'No visible metrics change and no effects are marked for preview.'));
+  if (personal) return modal('What it changes',el('p','text','Nothing was sent. Somebody else has to approve it' +
+    (result.replaces ? ', and it takes the place of what you sent before.' : '.')),body);
   const note = result.replaces ? 'Submitting this version would replace draft #' + result.replaces + '.' :
     'A reviewer will need to approve your draft.';
   modal('Preview impact · Step ' + result.at, el('p','text','Nothing was submitted. ' + note), body);
@@ -109,17 +123,21 @@ function impactDialog(result) {
 
 function reviewPanel(review) {
   const stale = review.status === 'stale';
-  const status = stale ? (localSession ? 'Out of date' : 'Stale') : 'Ready for review';
+  const status = stale ? (localSession || personal ? 'Out of date' : 'Stale') :
+    !personal ? 'Ready for review' : review.can_reject ? 'Waits for you' : 'Waits';
   const card = el('section','panel review' + (stale ? ' stale' : ''),
-    el('div','row',el('span','label','Draft #' + review.id + ' · ' + review.author.id),
+    el('div','row',el('span','label',personal ? review.author.id + ' asks' : 'Draft #' + review.id + ' · ' + review.author.id),
       el('span','badge ' + (stale ? 'danger' : 'good'),status)),
-    el('h2','',localSession ? review.label : review.previews.map(e => e.effect).join(' · ') || review.label));
+    el('h2','',localSession || personal ? review.label : review.previews.map(e => e.effect).join(' · ') || review.label));
   card.dataset.about = review.id;
   const comparison = stale && localSession?.comparison(review,frame.sample);
   if (comparison) card.append(...comparison);
   else {
     if (review.detail) card.append(el('p','text',review.detail));
-    if (stale) card.append(el('div','notice danger',el('strong','','Approval blocked'),el('p','text',review.reason)));
+    // The reason is about rows and tables.
+    const then = review.can_reject ? 'Send it back, and ' + review.author.id + ' can ask again.' : 'Look at the page of now, and ask again.';
+    if (stale) card.append(el('div','notice danger',
+      el('strong','',personal ? 'Something changed, so this can’t be approved any more' : 'Approval blocked'),el('p','text',personal ? then : review.reason)));
   }
   const fields = el('dl','fields');
   for (const field of review.fields) {
@@ -131,17 +149,49 @@ function reviewPanel(review) {
   if (review.can_reject) {
     const approve = button('solid', () => change({kind:'approve',proposal:review.id}), icon('check'), 'Approve');
     approve.disabled = !review.can_approve;
-    card.append(el('div','actions',button('line', () => reject(review),'Return draft'),approve));
+    card.append(el('div','actions',button('line', () => reject(review),personal ? 'Send back' : 'Return draft'),approve));
     if (stale && frame.sample && review.author.id === 'Demo-agent') {
       card.append(button('solid fresh',runSample,icon('back'),'Request fresh draft'));
     }
   } else if (frame.current && review.author.id === frame.actor.id) {
-    card.append(el('p','caption',stale ? 'Revise your draft using the latest evidence.' : 'Waiting for another participant to review.'));
+    if (!personal || !stale) card.append(el('p','caption',personal ? 'It isn’t done until somebody else approves it.' :
+      stale ? 'Revise your draft using the latest evidence.' : 'Waiting for another participant to review.'));
   }
   return card;
 }
 
+// What they asked for came back, and they did nothing since. Only who may read it
+// gets what was filled in.
+function sentBack({history,actor}) {
+  const own = history.findLastIndex(stamp => stamp.actor?.id === actor.id);
+  const isFor = (back, {kind,label,detail,filled}) => ['proposed','revised'].includes(kind) &&
+    label === back.label && detail === back.detail && (!filled || !back.filled || filled === back.filled);
+  return history.find((back, i) => i > own && back.kind === 'rejected' &&
+    history.slice(0,i).findLast(stamp => isFor(back,stamp))?.actor?.id === actor.id);
+}
+// For whoever can approve something, or waits for that. Nobody else has to know.
+function asking() {
+  const {current,actor,reviews} = frame;
+  const back = current && sentBack(frame);
+  byId('reviews').replaceChildren(...reviews.filter(review => review.can_reject || review.author.id === actor.id).map(reviewPanel),
+    ...back ? [el('section','panel review back',el('span','label',back.actor.id + ' sent this back'),el('h2','',back.label),el('p','text',back.reason))] : []);
+}
+// Somebody asks for something, or answered, and it can be out of sight. What is
+// approved has no card anymore.
+function newlyAsked(before) {
+  const own = before.reviews.filter(({author}) => author.id === frame.actor.id).map(({id}) => id);
+  const done = frame.history.find(({kind,at,proposal}) => kind === 'approved' && at > before.at && own.includes(proposal));
+  if (done) return tell([done.actor.id + ' approved this: ' + cutTo(60,done.label)]);
+  const known = new Set(before.reviews.map(({id}) => id));
+  const [first,...more] = frame.reviews.filter(({id,can_reject}) => can_reject && !known.has(id));
+  const back = sentBack(frame), isNew = back && back.at > before.at;
+  const card = () => byId('reviews').querySelector(first ? '[data-about="' + first.id + '"]' : '.back');
+  const text = first ? first.author.id + ' asks: ' + cutTo(60,first.label) + (more.length ? ' and ' + more.length + ' more' : '') :
+    isNew && back.actor.id + ' sent this back: ' + cutTo(60,back.label);
+  if (text && card() && !inView(card())) tell([{text,seen:() => !card() || inView(card()),show:() => card() && reveal(card())}]);
+}
 function inbox() {
+  if (personal) return asking();
   const {current,actor,reviews,history,sample} = frame;
   const target = byId('reviews');
   target.replaceChildren(...reviews.map(reviewPanel));
@@ -151,8 +201,8 @@ function inbox() {
     return;
   }
   const last = history.at(-1);
-  const final = last?.kind === 'approved' && !frame.choices.length && !sample;
-  const returned = last?.kind === 'rejected';
+  const final = last?.actor && last.kind === 'approved' && !frame.choices.length && !sample;
+  const returned = last?.actor && last.kind === 'rejected';
   const lead = actor.role === 'reviewer';
   const card = el('section','panel inbox');
   if (final) {
@@ -265,8 +315,8 @@ function dated({kind,when}) {
 }
 // Ten lines that all say “Paid” are told apart by what stood with the button.
 function aside(item, label) {
-  const who = personal && (item.actor.id === frame.actor.id || item.kind === 'upgraded') ? '' :
-    item.actor.id + (personal ? '' : ' · ' + item.actor.role);
+  const who = item.kind === 'upgraded' && personal || packaged && whose(item) === frame.actor.id ? '' :
+    whose(item) + (personal || !item.actor ? '' : ' · ' + item.actor.role);
   const words = [label,item.detail,item.filled,who].filter(Boolean).join(' · ');
   return el('span','caption',words && item.when ? words + ' · ' : words,item.when && dated(item));
 }
@@ -298,7 +348,7 @@ function historyPanel() {
   for (const stamp of [...frame.history].reverse()) {
     tried(stamp.at);
     const title = actionText(stamp);
-    step(stamp.at,title,aside(stamp,stamp.proposal && stamp.label),stamp.reason ?? stamp.said);
+    step(stamp.at,title,aside(stamp,!personal && stamp.proposal && stamp.label),stamp.reason ?? stamp.said);
   }
   const previous = (frame.history[0]?.at || 1) - 1;
   tried(previous);

@@ -269,8 +269,23 @@ fn minutes_stay_within_a_day_and_moments_do_not() {
         9999-12-31T23:59 + 1 => no: from the year 1 to the year 9999
         2026-07-31T14:05 + 9007199254740991 => no: from the year 1 to the year 9999
         2026-07-31T24:00 => no: There is no 2026-07-31T24:00
+        2026-07-31T14:05:09 => 2026-07-31 14:05
+        2026-07-31T14:05:00 == 2026-07-31T14:05 => true
+        2026-07-31T14:05:09 > 2026-07-31T14:05 => true
+        format(2026-07-31T14:05:59 + 1, "H:mm:ss") => 14:06:59
+        2026-07-31T14:05:60 => no: There is no 2026-07-31T14:05:60
         now() => 2026-12-24 09:00
         now() - 2026-12-23T09:00 => 1440
+        seconds(2026-07-31T14:05:09, 2026-07-31T14:07) => 111
+        seconds(2026-07-31T14:07, 2026-07-31T14:05:09) => -111
+        seconds(0001-01-01T00:00, 9999-12-31T23:59:59) => 315537897599
+        seconds(now(), now() + 1) => 60
+        seconds(14:05, 14:07) => no: seconds(from, to) for how many there are from one DateTime to another
+        seconds(now() - 2026-07-31T14:05) => no: seconds(from, to)
+        second(now()) => no: Write `seconds(started, now())` for how many went by
+        add_seconds(now(), 30) => no: check `seconds(started, now()) < 30`
+        read_datetime("2026-07-31T14:05") => no: Write `datetime(read_date(day) ?? today(), read_time(hour) ?? 00:00)`
+        read_time("14:05:09") ?? 00:00 => 00:00
         "#,
         value,
     );
@@ -450,6 +465,71 @@ fn a_list_gives_the_items_it_has() {
 }
 
 #[test]
+fn lists_that_are_sorted_and_counted() {
+    cases(
+        r#"
+        sorted([3, -1, 2]) => [-1,2,3]
+        sorted([3, -1, 2], desc) => [3,2,-1]
+        sorted(split("b B a É e Z", " ")) => ["a","B","b","e","É","Z"]
+        sorted(split("b B a É e Z", " "), desc) => ["Z","É","e","b","B","a"]
+        sorted([2026-03-01, 2026-01-01]) => ["2026-01-01","2026-03-01"]
+        sorted([true, false, true]) => [false,true,true]
+        sorted([Kind.Mid, Kind.Zed, Kind.Apple]) => ["Zed","Apple","Mid"]
+        sorted([Kind.Mid, Kind.Zed, Kind.Apple], desc) => ["Mid","Apple","Zed"]
+        first(sorted([3, 1])) ?? 0 => 1
+        slice(sorted([3, 1, 2]), 0, 2) => [1,2]
+        sorted("abc") => no: Use sorted(list) for a list of numbers, texts, dates or values of an enum.
+        sorted([[1]]) => no: This gives it Vec<Vec<Int>>
+        sorted(tally([1])) => no: This gives it Vec<Tally<Int>>
+        sorted([Trip { on: none, note: none }]) => no: has no order
+        sorted([3], asc) => no: sorted(list, desc) begins with the highest
+        sorted([3] desc) => no: sorted(list, desc) begins with the highest
+        sorted([3], reverse: true) => no: sorted(list, desc) begins with the highest
+        sorted([1], 2) => no: sorted(list, desc) begins with the highest
+        len(tally(split("a b a c b a", " "))) => 3
+        tally(split("a b a c b a", " "))[0].item => a
+        tally(split("a b a c b a", " "))[0].count => 3
+        tally(split("c b a", " "))[0].item => c
+        tally([2, 1, 2])[1].item + 1 => 2
+        tally([Kind.Mid, Kind.Mid])[0].item => Mid
+        len(slice(tally([1, 2, 3]), 0, 2)) => 2
+        tally([1])[0].name => no: Tally<Int> has no `name`. It has item, count.
+        tally("a") => no: as in `for one in tally(words):` with `one.item` and `one.count`. This gives it Text
+        repeat("ab", 3) => ababab
+        "[{repeat("-", 0)}{repeat("-", -5)}]" => []
+        repeat("ab", 1000000) => no: Text limit exceeded
+        repeat("ab", 9007199254740991) => no: Text limit exceeded
+        repeat(3, "a") => no: Use repeat(text, count). This gives it Int, Text
+        "=" * 10 => no: Cannot combine Text and Int. Write `repeat(text, 3)` for the same text three times.
+        "[{pad_left("é7", 4)}]" => [  é7]
+        "[{pad_left(7, 4)}]" => [   7]
+        "[{pad_right("7", 4)}]" => [7   ]
+        "[{pad_right("12345", 4)}]" => [12345]
+        "[{pad_left("7", -4)}]" => [7]
+        pad_left("a", 1048577) => no: Text limit exceeded
+        pad_left("a", 9007199254740991) => no: Text limit exceeded
+        ljust("a", 3) => no: Write `pad_left(text, 10)` or `pad_right(text, 10)` for spaces, and `pad(number, 2)` for 07.
+        most_common([1]) => no: Write `for one in tally(names):`.
+        set([1]) => no: Write `for one in tally(names):`.
+        sort([1]) => no: Write `sorted(names)` or `sorted(names, desc)` for a list.
+        [1].sorted() => no: sorted is a function. Write sorted([1])
+        "#,
+        value,
+    );
+    let shown = |body: &str| page(body).map(|lines| lines.join(" "));
+    cases(
+        r#"
+        for one in tally(split(lower("a B b"), " ")): | ~text "{one.item} {one.count}" => b 2 a 1
+        var all = "" | for r in t: | ~all += "{r.n} " | for one in slice(tally(split(trim(all), " ")), 0, 2): | ~text "{one.item} x{one.count}" => 5 x2 3 x2
+        let one = first(tally([1, 1])) | if one != none: | ~text "{one.item} {one.count}" => 1 2
+        for name in sorted(split("b a", " ")): | ~text name => a b
+        for name in split("b a", " ") by name: | ~text name => no: Sort a list first, as in `for name in sorted(names)`
+        "#,
+        |text: &str| shown(&text.replace(" | ", "\n").replace('~', "    ")),
+    );
+}
+
+#[test]
 fn rows_come_in_the_order_that_was_asked_for() {
     let read = |loop_: &str| {
         page(&format!("for r in t {loop_}:\n    text \"{{r.id}}\"")).map(|lines| lines.join(" "))
@@ -485,9 +565,33 @@ fn rows_come_in_the_order_that_was_asked_for() {
         by missing => no: t has no column `missing`. It has id, n, s, d, k, o.
         by n asc => no: Write `desc` for the other way round
         order by n => no: where … by …
-        by n > 3 desc => no: After `by` come only columns, as in `by due desc, name`.
-        by d ?? today(), n => no: To sort by something else, keep it in a column.
-        by len(r.s) => no: After `by` come only columns
+        by n > 3 desc => no: Write `r.n` in what is worked out for each row, as in `by r.n > …`
+        by d ?? today(), n => no: as in `by r.d ?? …`
+        by r.n > 3 desc => 3 1 5 4 2
+        by 0 - r.n => 1 3 2 5 4
+        by -r.n => 1 3 2 5 4
+        by (r.n % 2), r.n desc => 4 3 1 5 2
+        by r.n % 2, s => 4 3 2 1 5
+        by len(r.s) desc, n => 4 2 5 1 3
+        by upper(r.s) => 3 1 2 4 5
+        by wrap(r.s) desc => 5 4 1 2 3
+        by r.d ?? today() => 3 1 5 2 4
+        by may(r.d) => 3 1 5 2 4
+        by may(r.d) desc => 5 1 3 4 2
+        where r.d != none by plain(r.d) desc => 5 3 1
+        where r.d != none by plain(r.d) limit 2 => 1 3
+        by r.k == Kind.Zed desc, k => 2 5 3 4 1
+        by u.count(n: r.n) desc, s => 3 2 1 4 5
+        by today() - (r.d ?? today()) => 2 4 1 5 3
+        by not (r.d == none), r.id desc => 4 2 5 3 1
+        by r => no: t has no column `r`. It has id, n, s, d, k, o.
+        by len(r) => no: r is a row. Name one of its columns, as in `r.id`.
+        by plain(r.d) => no: r.d can be none
+        by split(r.s, "") => no: Vec<Text> has no order
+        by later(r.s) => no: Unknown value later
+        by r.missing => no: t has no column `missing`. It has id, n, s, d, k, o.
+        by desc r.n => no: Write `desc` after it, as in `by due desc`
+        by r.n descending => no: Write `desc` for the other way round
         where r.d > 2026-02-01 => no: r.d can be none
         "#,
         read,
@@ -520,10 +624,16 @@ fn counting_and_adding_take_conditions() {
         t.count(s < "b") => no: `<` compares two numbers, dates or times, and this is Text
         t.count(k < Kind.Mid) => no: `<` compares two numbers
         t.count(d < none) => no: Expected Date, got none
+        t.count(n > id) => no: id is a column of t, and this looks at one value. Go through them, as in `for one in t where one.n > one.id:`.
+        t.sum(n, s: s) => no: as in `for one in t where one.s == one.s:`
+        t.count(id: n + 1) => no: n is a column of t
         t.count(missing: 1) => no: In T: t has no column `missing`. It has id, n, s, d, k, o.
         "#,
         value,
     );
+    // A row can have the name of a column.
+    let rows = page("for n in t where n.n > 3:\n    text \"{t.count(n: n.n, id < n.id)}\"");
+    assert_eq!(rows.unwrap(), ["0", "1"]);
 }
 
 #[test]
@@ -803,12 +913,12 @@ fn another_value_stands_in_for_none() {
     );
     cases(
         r#"
-        text "{5 ?? 6}" => no: The left side is always there, so leave out `??` and what comes after it.
+        text "{5 ?? 6} {1 + (2 ?? 1 / 0)}" => 5 3
         text "{none ?? 6}" => no: This is always none. Write only what comes after `??`.
         let d = may(none) ?? none | text "a" => no: `?? none` changes nothing
         let d = may(none) ?? "2026-01-01" | text "a" => no: Both sides of `??` have one type. Expected Date, got Text. Write a date as 2026-07-31, without quotes.
         text "{may(none) ?? "never"}" => no: Both sides of `??` have one type, not Date and Text. To show other words for none, write `if … != none:` with an `else:`.
-        let d = may(none) | if d != none: | ~text "{d ?? today()}" => no: The left side is always there
+        let d = may(2026-01-05) | if d != none: | ~text "{d ?? today()}" => 2026-01-05
         let n = number("x") | text "{1 + n ?? 0}" => no: `??` takes everything on its left. Put brackets around the part it is for, as in `total + (cents ?? 0)`.
         let n = number("x") | text "{-n ?? 0}" => no: Put brackets around the part it is for
         let b: Bool? = none | if not b ?? true: | ~text "a" => no: Put brackets around the part it is for
@@ -876,7 +986,26 @@ fn a_table_knows_its_lowest_and_highest_value() {
         text "{t.min(n: 5)}" => no: Name a column, as in `t.min(cents)`
         text "{t.sum(n == 5)}" => no: Name a column, as in `t.sum(cents)`
         text "{t.min(n, 5)}" => no: Begin a condition with a column
-        text "{t.avg(n)}" => no: `get`, `count`, `sum`, `min` and `max`
+        text "{t.avg(n)}" => no: `get`, `find`, `count`, `sum`, `min` and `max`
+        "#,
+        lines,
+    );
+}
+
+#[test]
+fn a_table_finds_the_first_row_that_fits() {
+    cases(
+        r#"
+        text "{t.find(n: 5) ?? 0} {t.find(n: 3) ?? 0} {t.find(n > 3, id > 1) ?? 0}" => 1 2 3
+        text "{t.find(n: 100) == none} {t.find(d: none) ?? 0} {t.find(k: Kind.Zed) ?? 0}" => true 2 2
+        let id = t.find(n: 5) | if id != none: | ~let r = t.get(id) | ~text r.s => b
+        for r in t where r.id == (t.find(n: 5) ?? 0): | ~text "{r.id}" => 1
+        text "{t.find(n: 5)}" => no: This can be none. Say what to use then with `??`
+        let r = t.get(t.find(n: 5)) => no: can be none
+        text "{t.find() ?? 0}" => no: Say which row, as in `t.find(n: …)`. The first one of all is `t.min(id)`.
+        text "{t.find(1) ?? 0}" => no: `find` looks for a row by what is in its columns, as in `t.find(n: …)`. The row with an ID is `t.get(id)`.
+        let r = t.findOne(1) => no: `t.get(id)` is the row with this ID. `t.find(name: …)` gives the ID of the first row that fits, or none.
+        let r = t.by_id(1) => no: Write `let found = t.get(id)`.
         "#,
         lines,
     );
@@ -1139,7 +1268,7 @@ drill "Names":
 
 #[test]
 fn the_words_of_the_language_are_names_too() {
-    let words = "plain mod in is to limit min max first last slice split by where desc sum count read_csv read_decimal read_date";
+    let words = "plain mod in is to limit min max first last slice split by where desc sum count read_csv read_decimal read_date tally seconds";
     for word in words.split(' ') {
         for body in NAMES {
             let source = format!("app Names\n\n{}", body.replace('@', word));

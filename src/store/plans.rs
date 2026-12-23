@@ -111,7 +111,8 @@ impl Store {
         let state = today(&self.program, &state)?;
         let preview = self
             .program
-            .execute(&state, next_id(&tx)?, call, &self.grants, &[])?;
+            .execute(&state, next_id(&tx)?, call, &self.grants, &[])
+            .map_err(|error| self.program.blamed(error, &self.grants))?;
         let action = &self.program.actions[&preview.entry.call.action];
         let providers: BTreeMap<_, _> = action
             .needs

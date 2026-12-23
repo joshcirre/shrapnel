@@ -58,6 +58,10 @@ fn uneven(columns: &[String], count: usize) -> String {
         many => format!("{many} columns"),
     };
     match columns.get(count..) {
+        Some(missing) if missing.iter().all(|name| name == "`\"\"`") => format!(
+            "{}, and the table has {has}. Buttons and `details` of a row need no column, so leave the `\"\"` out of the names.",
+            counted(count),
+        ),
         Some(missing) => format!(
             "{}, and the table has {has}. Missing: {}. They go in this order: {names}. Write `\"\"` for an empty place.",
             counted(count),
@@ -119,6 +123,9 @@ impl Parser<'_> {
             (Within::Tabs, _) | (_, Makes::Nothing) => {}
             (Within::File, _) if kind == "row" => bail!(
                 "Name the columns first, as in `table \"What\", \"Price\":`, and put each `row` in that."
+            ),
+            (Within::File, _) if component.is_some() => bail!(
+                "A `save` has the `table` itself. Write `table \"What\", \"Price\":` here. In it, {kind} can give the rows, if it has only the `for` and each `row`."
             ),
             (Within::File, _) => ensure!(
                 kind == "table",

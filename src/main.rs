@@ -3,13 +3,17 @@
 mod terminal;
 mod assets;
 mod change;
+mod command;
 mod demo;
 mod desktop;
 mod distribution;
+mod docs;
 mod drive;
 mod flak;
-mod guide;
+mod help;
+mod keys;
 mod live;
+mod look;
 mod pack;
 mod page;
 mod project;
@@ -26,11 +30,12 @@ mod web;
 mod window;
 mod worker;
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{Value, json};
 use shrapnel::{
-    language::{Names, compile, compile_file},
+    language::{Bundle, Names, Several, compile, compile_file},
     play::{MAX_RUN_BYTES, Player, Request, Run, TOO_LARGE},
+    room::App,
     runtime::{Call, Decision, Row},
     store::Store,
 };
@@ -41,7 +46,6 @@ use std::{fs, path::PathBuf};
     name = terminal::binary(),
     version = env!("SHRAPNEL_BUILD_LABEL"),
     about = "Frag · The Shrapnel CLI. Run an agent, recover its work and try another decision.",
-    after_help = "Start here\n  frag boom                        Recover a saved run with one missing shard\n  frag test --flak                 Stress-test recovery offline\n  frag new inbox --template agent  Write your first fuse\n  frag blast issues                Find every writer of the issues table\n  frag doctor                      Check your installation"
 )]
 struct Cli {
     /// Show emoji even when human-readable output is redirected
@@ -50,7 +54,7 @@ struct Cli {
     /// Hide emoji (also available through NO_EMOJI)
     #[arg(long, global = true)]
     no_emoji: bool,
-    /// A .shr file, a saved .sqlite, an app's data folder or @embedded. Defaults to app.shr in a new project.
+    /// A .shr file, a saved .sqlite, an app's data folder or @embedded. Defaults to app.shr, or to the only program in this folder.
     #[arg(long, global = true)]
     app: Option<PathBuf>,
     /// SQLite history file. Defaults to .shrapnel/<workspace>.sqlite
@@ -71,10 +75,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The page that most apps need, or the part of the docs about a word
+    #[command(visible_alias = "guide")]
+    Docs(docs::Options),
     /// Find every possible writer of a table, with source locations
     Blast {
         table: String,
-        /// Workspaces or directories. Defaults to app.shr or apps/.
+        /// Workspaces or directories. Defaults to app.shr, the programs in this folder, or apps/.
         paths: Vec<PathBuf>,
         /// Return the full query report with references
         #[arg(long)]
@@ -92,14 +99,6 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Read offline Shrapnel language and CLI guides matching this binary
-    Guide {
-        /// Topic name (overview, syntax, fuses, drills, hunt, upgrades, or list)
-        topic: Option<String>,
-        /// Return the topic and topic list as JSON
-        #[arg(long)]
-        json: bool,
-    },
     /// Create a runnable project with typed forms, an agent trial and tests
     New {
         directory: PathBuf,
@@ -111,7 +110,7 @@ enum Command {
     },
     /// Test examples, drills and saved replies without a database
     Test {
-        /// Program files or directories. Defaults to app.shr or apps/
+        /// Program files or directories. Defaults to app.shr, the programs in this folder, or apps/
         paths: Vec<PathBuf>,
         /// Rerun new, changed and previously failing workspaces. Saves local fingerprints.
         #[arg(long)]
@@ -141,10 +140,19 @@ enum Command {
     Search(search::Options),
     /// Substitute a real agent for the scripted decisions in a scenario over JSON Lines
     Trial(trial::Options),
-    /// Host a shared room with WebSocket updates, human approvals and replay
+    /// Show the page of an app as text or as a picture, after some steps
+    Look(look::Options),
+    /// Let several people use an app together, or try it alone with --demo
     Serve(live::Options),
-    /// Package a program as a desktop app that keeps one person's data
+    /// Package a program as an app or a command that keeps one person's data
     Desktop(desktop::Options),
+    /// Do what has `pub(cli)` in a program, as its packaged app does in a terminal
+    ///
+    /// `frag run app.shr start acme` gives `acme` to `pub(cli) spark start(project: Text)`.
+    /// `frag run app.shr --help` lists what the program has. It uses the rows of `frag serve`,
+    /// unless --data names a folder.
+    #[command(disable_help_flag = true)]
+    Run(command::Options),
     /// Build a Cloudflare Worker with WebSockets and a SQLite-backed Durable Object
     Worker(worker::Options),
     /// Publish a small screen and its finite button paths as static HTML
@@ -194,14 +202,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["through", "answer"])]
         compare: Option<PathBuf>,
     },
-    /// Generate independent reviewer, agent and observer credentials locally
-    Keys {
-        #[arg(long, default_value = ".shrapnel/members.json")]
-        out: PathBuf,
-        /// Let the Lead reviewer download the submitted inputs for all rooms
-        #[arg(long)]
-        with_export: bool,
-    },
+    /// Make a key or a personal link for each person who uses a shared app
+    Keys(keys::Options),
     /// Recheck every event in a saved shared .sqlite session
     VerifySession {
         /// The session, if it isn't in --app
@@ -333,7 +335,7 @@ enum Command {
         #[arg(long)]
         at: Option<i64>,
     },
-    /// Call a CLI action with a JSON object of arguments
+    /// Call an action of a workspace with a JSON object of arguments. For an app, see `run`
     Call {
         action: String,
         #[arg(default_value = "{}")]
@@ -366,7 +368,7 @@ enum Command {
         args: Option<String>,
     },
     /// Explain a proposal, its prerequisites and any blockers
-    #[command(visible_alias = "explain")]
+    #[command(visible_alias = "explain", after_help = "`frag explain` is the same.")]
     Why { id: i64 },
     /// List workflow journals or inspect a single run
     Runs { id: Option<i64> },
@@ -419,12 +421,18 @@ fn call_args(channel: &str, action: String, input: String) -> Result<Call> {
 }
 
 fn run(mut cli: Cli) -> Result<Value> {
-    if let Command::Check { file, .. } = &mut cli.command
-        && let Some(file) = file.take().map(reading::inside)
-    {
+    let (file, usage) = match &mut cli.command {
+        Command::Check { file, .. } => (
+            file.take(),
+            "frag check app.shr`. `frag test FOLDER` goes through all of them.",
+        ),
+        Command::Desktop(options) => (options.file.take(), "frag desktop app.shr --out Tab.app`."),
+        _ => (None, ""),
+    };
+    if let Some(file) = file.map(reading::inside) {
         ensure!(
             cli.app.is_none() && !file.is_dir(),
-            "Name one program, as in `frag check app.shr`. `frag test FOLDER` goes through all of them."
+            "Name one program, as in `{usage}"
         );
         cli.app = Some(file);
     }
@@ -464,8 +472,8 @@ fn run(mut cli: Cli) -> Result<Value> {
         );
         return shrapnel::room::postgres::Postgres::snapshot(&out);
     }
-    if let Command::Keys { out, with_export } = cli.command {
-        return live::keys(&out, with_export);
+    if let Command::Keys(options) = cli.command {
+        return keys::run(options);
     }
     if let Command::Report(options) = cli.command {
         ensure!(
@@ -480,7 +488,7 @@ fn run(mut cli: Cli) -> Result<Value> {
         && app_path == std::path::Path::new("apps/desk.shr")
         && !app_path.try_exists()?
     {
-        anyhow::bail!("{}", project::NO_PROJECT);
+        anyhow::bail!(project::missing());
     }
     if !implicit {
         reading::found(&app_path)?;
@@ -586,8 +594,11 @@ fn run(mut cli: Cli) -> Result<Value> {
         !embedded || cli.db.is_none(),
         "A .sqlite workspace already contains its database. Omit --db."
     );
+    let checks = matches!(cli.command, Command::Check { .. });
     let p = if embedded {
         compile(&Store::source(&app_path)?)
+    } else if checks {
+        Bundle::read(&app_path).and_then(|bundle| bundle.check())
     } else {
         compile_file(&app_path)
     }
@@ -667,39 +678,47 @@ fn run(mut cli: Cli) -> Result<Value> {
         {
             summary["browser"] = site::check(&app_path, &p, spec)?;
         }
-        if p.screen.is_some() && !embedded {
+        let drilled = !p.scenarios.is_empty();
+        if (p.screen.is_some() || drilled) && !embedded {
+            let paged = p.screen.is_some();
             let shared = p.actions.values().any(|a| a.proposal);
             let own = shrapnel::language::read_drill_seed(&app_path)?;
             let today = || shrapnel::runtime::Clock::local(None);
             let now = p.uses_clock.then(today).transpose()?;
-            let (app, drills) =
-                shrapnel::room::App::checked(p, grants, &rows, own.as_deref(), None)
-                    .map_err(|error| noting(error, &warnings))?;
-            let mut page = app.page_size(others.as_deref(), now)?;
-            warnings.extend(reading::crowded(&page));
-            let empty = app.opens_empty();
-            warnings.extend(empty.unwrap_or_else(|error| Some(format!("{error:#}"))));
-            if let Some(rows) = seed {
-                page["rows"] = json!(rows);
+            let begin = own.as_deref().unwrap_or(&rows);
+            let failing = || App::failing(compile_file(&app_path)?, grants.clone(), begin);
+            let (app, drills) = App::tested(p, grants.clone(), &rows, own.as_deref(), None)
+                .map_err(|error| match failing() {
+                    Ok(all) if all.len() > 1 => Several(all).into(),
+                    _ => error,
+                })
+                .map_err(|error| noting(error, &warnings))?;
+            let action = app.heaviest();
+            warnings.extend(action.iter().flat_map(reading::strained));
+            if paged {
+                let mut page = app.page_size(others.as_deref(), now)?;
+                warnings.extend(reading::crowded(&page));
+                // Next to the page, because it is about the same limit.
+                if let Some(action) = action {
+                    page["action"] = action;
+                }
+                let empty = app.opens_empty();
+                warnings.extend(empty.unwrap_or_else(|error| Some(format!("{error:#}"))));
+                if let Some(rows) = seed {
+                    page["rows"] = json!(rows);
+                }
+                summary["page"] = page;
+            } else if let Some(action) = action {
+                summary["action"] = action;
             }
-            summary["page"] = page;
             summary["verified_scenarios"] = json!(drills);
             summary["requires_session"] = json!(shared);
-            if !shared && own.is_none() {
+            if paged && !shared && own.is_none() {
                 let player = app.into_player()?;
                 player.play(Request::default(), "web")?;
                 summary["verified_examples"] =
                     json!(player.examples()?.into_keys().collect::<Vec<_>>());
             }
-        } else if !p.scenarios.is_empty() && !embedded {
-            let mut verified = vec![];
-            let initial = p.seed(&rows)?;
-            for title in p.scenarios.keys() {
-                p.run_fuse_drill(title, &initial, &grants)
-                    .map_err(|error| noting(error, &warnings))?;
-                verified.push(title.clone());
-            }
-            summary["verified_scenarios"] = json!(verified);
         }
         if !warnings.is_empty() {
             summary["warnings"] = json!(warnings);
@@ -803,12 +822,13 @@ fn run(mut cli: Cli) -> Result<Value> {
         | Command::Demo(_)
         | Command::Version { .. }
         | Command::Doctor { .. }
-        | Command::Guide { .. }
         | Command::New { .. }
         | Command::Test { .. }
         | Command::Query(_)
         | Command::Search(_)
-        | Command::Trial(_) => unreachable!(),
+        | Command::Run(_)
+        | Command::Trial(_)
+        | Command::Docs(_) => unreachable!(),
         #[cfg(feature = "cloud")]
         Command::Snapshot { .. } => unreachable!(),
         Command::Serve(_)
@@ -817,8 +837,9 @@ fn run(mut cli: Cli) -> Result<Value> {
         | Command::Page(_)
         | Command::Site(_)
         | Command::Playback { .. }
-        | Command::Keys { .. }
+        | Command::Keys(_)
         | Command::Worker(_)
+        | Command::Look(_)
         | Command::Desktop(_)
         | Command::VerifySession { .. }
         | Command::Upgrade(_)
@@ -927,6 +948,14 @@ fn noting(error: anyhow::Error, notes: &[String]) -> anyhow::Error {
     if notes.is_empty() {
         return error;
     }
+    let error = match error.downcast::<Several>() {
+        Ok(Several(mut all)) => {
+            let last = all.pop().map(|last| noting(last, notes));
+            all.extend(last);
+            return Several(all).into();
+        }
+        Err(error) => error,
+    };
     let place = error
         .downcast_ref::<shrapnel::language::Location>()
         .cloned();
@@ -940,8 +969,35 @@ fn noting(error: anyhow::Error, notes: &[String]) -> anyhow::Error {
     }
 }
 
+/// Each mistake that an error is about.
+fn mistakes(e: &anyhow::Error) -> &[anyhow::Error] {
+    e.downcast_ref::<Several>()
+        .map_or(std::slice::from_ref(e), |all| &all.0)
+}
+
+/// The words of an error. `app.shr: app.shr:8:16` would say the same thing twice.
+fn said(e: &anyhow::Error) -> String {
+    let said = format!("{e:#}");
+    let place = e.downcast_ref::<shrapnel::language::Location>();
+    let file = place.and_then(|place| said.strip_prefix(place.file.as_deref()?));
+    match (place, file.and_then(|rest| rest.strip_prefix(": "))) {
+        (Some(place), Some(rest)) if rest.starts_with(&place.to_string()) => rest.into(),
+        _ => said,
+    }
+}
+
+/// The first mistake, and then all of them if there are more.
 fn diagnostic(e: &anyhow::Error) -> Value {
-    let mut error = json!({"error":format!("{e:#}")});
+    let all = mistakes(e);
+    let mut first = one(&all[0]);
+    if all.len() > 1 {
+        first["errors"] = all.iter().map(one).collect();
+    }
+    first
+}
+
+fn one(e: &anyhow::Error) -> Value {
+    let mut error = json!({"error":said(e)});
     let mut code_override: Option<&'static str> = None;
     if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
         error["field"] = json!(invalid.field);
@@ -949,17 +1005,6 @@ fn diagnostic(e: &anyhow::Error) -> Value {
     }
     if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
         error["location"] = json!(location);
-        // `app.shr: app.shr:8:16` says the same thing twice.
-        let said = format!("{e:#}");
-        let file = location
-            .file
-            .iter()
-            .find_map(|file| said.strip_prefix(file.as_str()));
-        if let Some(rest) = file.and_then(|rest| rest.strip_prefix(": "))
-            && rest.starts_with(&location.to_string())
-        {
-            error["error"] = json!(rest);
-        }
     }
     if let Some(failure) = e.downcast_ref::<shrapnel::runtime::Failure>() {
         error["failure"] = json!(failure.0);
@@ -971,21 +1016,37 @@ fn diagnostic(e: &anyhow::Error) -> Value {
     if let Some(suggestion) = suggestion {
         error["suggestion"] = json!(suggestion);
     }
+    let said = error["error"].as_str().unwrap_or_default();
+    if let Some(more) = docs::more(said) {
+        error["error"] = json!(said.to_owned() + &more);
+    }
     error
 }
 
 fn main() -> std::process::ExitCode {
     if let Some(app) = desktop::packaged() {
         return match app.and_then(desktop::run) {
-            Ok(()) => std::process::ExitCode::SUCCESS,
+            Ok(code) => code,
             Err(error) => {
                 eprintln!("{error:#}");
                 std::process::ExitCode::FAILURE
             }
         };
     }
-    let mut cli = Cli::parse();
+    let frag = Cli::command();
+    let help = help::template(&frag);
+    let given = frag.help_template(help).get_matches();
+    let mut cli = Cli::from_arg_matches(&given).unwrap_or_else(|error| error.exit());
     terminal::configure(cli.emoji, cli.no_emoji);
+    if let Command::Run(options) = cli.command {
+        return match command::start(options, cli.app, cli.db, cli.allow) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("{error:#}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     cli.app = cli.app.map(reading::inside);
     let comparing = matches!(cli.command, Command::Compare { .. });
     let output = terminal::Output::for_command(&cli.command);
@@ -994,10 +1055,10 @@ fn main() -> std::process::ExitCode {
         Command::Boom { .. }
             | Command::Test { flak: true, .. }
             | Command::Demo(_)
+            | Command::Docs(_)
             | Command::Search(_)
             | Command::Version { .. }
             | Command::Doctor { .. }
-            | Command::Guide { .. }
     ) {
         if cli.app.is_some() || cli.db.is_some() || cli.allow.is_some() {
             Err(anyhow::anyhow!(
@@ -1008,10 +1069,10 @@ fn main() -> std::process::ExitCode {
                 Command::Boom { json } => flak::boom(json),
                 Command::Test { json, .. } => flak::run(json),
                 Command::Demo(options) => demo::run(options),
+                Command::Docs(options) => docs::run(&options, &Cli::command()),
                 Command::Search(options) => search::run(options),
                 Command::Version { json } => distribution::version(json),
                 Command::Doctor { json } => distribution::doctor(json),
-                Command::Guide { topic, json } => guide::run(topic, json),
                 _ => unreachable!(),
             }
         }
@@ -1044,6 +1105,8 @@ fn main() -> std::process::ExitCode {
         query::blast(table, paths, json, cli.app, cli.db, cli.allow)
     } else if let Command::Query(options) = cli.command {
         query::run(options, cli.app, cli.db, cli.allow)
+    } else if let Command::Look(options) = cli.command {
+        look::run(options, cli.app, cli.db, cli.allow)
     } else if let Command::Upgrade(options) = cli.command {
         change::upgrade(
             options,
@@ -1100,7 +1163,12 @@ fn main() -> std::process::ExitCode {
         Ok(false) => std::process::ExitCode::FAILURE,
         Err(e) => {
             if output.is_summary() {
-                eprintln!("{}{e:#}", terminal::mark("💣"));
+                let all = mistakes(&e);
+                eprint!("{}", terminal::mark("💣"));
+                all.iter().for_each(|error| eprintln!("{}", said(error)));
+                if all.len() > 1 {
+                    eprintln!("{} mistakes.", all.len());
+                }
             } else {
                 eprintln!("{}", diagnostic(&e));
             }

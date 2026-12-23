@@ -4,7 +4,11 @@ const query = new URL(location.href).searchParams;
 const dialog = byId('dialog');
 const roles = {lead:'Lead · Reviewer',teammate:'Maya · Reviewer',agent:'Demo agent',observer:'Observer'};
 let demo = false;
+// The page as somebody uses the app, without what is for its maker. A packaged
+// app has it, and a host where everybody has a key. There is one person in a
+// packaged app, and it can do what a page can't, such as save a file.
 let personal = false;
+let packaged = false;
 let credential = '';
 let frame;
 let busy = false;
@@ -14,6 +18,7 @@ let pauseUntil = 0;
 let subscription;
 let offeredCursor;
 let behind = false;
+let put = false;
 let expires = Infinity;
 let opened, zone;
 let touched = 0;
@@ -25,6 +30,12 @@ function status(text) {
   byId('connection').textContent = localSession && text === 'Live' ? 'In this tab' : text;
   byId('connection').className = text === 'Live' ? 'connected' : '';
   document.body.classList.toggle('saving',text === 'Saving');
+  if (frame) showSaved(text === 'Reconnecting' || text === 'Disconnected');
+}
+function showSaved(away) {
+  byId('storage').replaceChildren(icon(away ? 'close' : 'save'),localSession ? 'Practice room · Refresh to reset' :
+    demo ? 'Local demo · Saved on this computer' : packaged ? 'Saved on this computer' :
+    !personal ? 'Shared room · Saved on the host' : away ? 'No connection' : 'Saved');
 }
 const toast = text => tell([text]);
 function showError({message,code,transient}) {
@@ -35,9 +46,9 @@ function showError({message,code,transient}) {
   }
   const stale = code?.startsWith('stale');
   // This hides the offer to see what is new.
-  const again = credential && code !== 'app_fault' && (!personal || transient || stale && behind);
+  const again = credential && code !== 'app_fault' && (!packaged || transient || stale && behind);
   fill(node,[message],again && button('line',lookAgain,stale ? 'Review changes' : 'Refresh'),
-    frame && !(personal && code === 'session_upgraded') && closeButton(() => node.replaceChildren()));
+    frame && !(packaged && code === 'session_upgraded') && closeButton(() => node.replaceChildren()));
 }
 // `key` is the choice of a button on the page, or the way that they go through
 // what they did. Those can wait for their turn.
@@ -64,7 +75,12 @@ const choiceOf = key => frame.choices[choiceKeys(frame.choices).indexOf(key)];
 // The same button on this page, in the same words. Its key is another one if a
 // button that does the same came or went.
 const keyNow = item => choiceKeys(frame.choices)[frame.choices.findIndex(one => one.form_id === item.form_id && textOf(one) === textOf(item))];
+// Exactly that, as whoever runs the app sees it: what it does and says, and what
+// its fields begin with.
+const stillOn = item => choiceKeys(frame.choices)[frame.choices.findIndex(one => one.offer === item.offer)];
 const textOf = ({label,detail}) => '“' + [label,detail].filter(Boolean).join(' · ') + '”';
+// The last press is the second of two quick ones.
+const isTwice = () => !!last?.twice && performance.now() - last.at < 100;
 const named = list => [...new Set(list.map(textOf))].join(', ');
 function wait(key) {
   if (!saving) return;
@@ -72,11 +88,11 @@ function wait(key) {
   // These are about what was there before, so they only follow each other.
   if (way && (waiting.length && !halted || ![doing,...presses].every(one => isWay(one?.key)))) return tooSoon();
   const on = signs.get(key), item = way ? {label:key === 'undo' ? 'Undo' : 'Redo'} : choiceOf(key);
-  presses.push({key,on,item,seen:frame,again:way || isSame(on,(presses.at(-1) ?? doing)?.on),turn:++turns});
+  presses.push({key,on,item,seen:frame,again:way || isSame(on,(presses.at(-1) ?? doing)?.on),twice:isTwice(),turn:++turns});
 }
 // What they did first goes first. `at` is their own last step. A page with
-// somebody else's next one on it is new to them, and so is another day, or a
-// button that says something else by now.
+// somebody else's next one on it is new to them, and so is another day. Then
+// only what is still exactly the same goes.
 function goOn(at) {
   pressNext(at,halted ? undefined : waiting[0]?.turn);
   sendNext(at);
@@ -85,13 +101,14 @@ function goOn(at) {
 function pressNext(at, before = Infinity) {
   const gone = [];
   while (presses[0]?.turn < before && !busy && frame?.current) {
-    const {key,on,item,seen,again} = presses.shift();
-    const same = frame.at === at && sameDay(seen,frame);
-    const next = isWay(key) ? frame[key] && key : again ? signAgain(on)?.key : keyNow(item);
+    const {key,on,item,seen,again,twice} = presses.shift();
+    const own = frame.at === at && sameDay(seen,frame), exact = !own && !isWay(key);
+    const next = isWay(key) ? own && frame[key] && key : exact ? stillOn(item) : again ? signAgain(on)?.key : keyNow(item);
     const now = isWay(key) ? item : choiceOf(next);
     resending = true;
-    if (!same || !again && (!now || now.confirm !== item.confirm)) gone.push(item);
-    else if (!next) isWay(key) || mention(moved);
+    if (!own && (isWay(key) || !next) || !again && (!now || now.confirm !== item.confirm)) gone.push(item);
+    // Of two quick presses, the first was all that they wanted.
+    else if (!next) isWay(key) || twice || mention(moved);
     else if (isWay(key)) attempt(() => goBack(key),key);
     // It can ask something now that it didn't before.
     else if (now.confirm !== item.confirm) nodeOf(on)?.click();
@@ -129,7 +146,8 @@ const tooFull = error => tooMuch(error) && error.startsWith('Rendering ');
 function reason(body, data) {
   const {op} = data;
   if (body.code === 'app_fault') return broken(body,data);
-  if (personal && body.code === 'session_upgraded') return 'This app was updated. Close this window and open the app again.';
+  if (personal && body.code === 'session_upgraded') return packaged ? 'This app was updated. Close this window and open the app again.' :
+    'This app was updated, and has to be started again. Tell whoever runs it.';
   if (body.code === 'stale_checkpoint' && op !== 'file') return 'This page changed in the meantime, so this wasn’t saved. Look at what is new, then try again.';
   if (body.code === 'too_large') return 'This text is too long to save at once. Save it in parts.';
   return body.error || 'This didn’t work. Try again in a moment.';
@@ -164,14 +182,14 @@ async function api(data, auth = credential) {
   let res, body;
   try {
     // A packaged app writes a file itself, because its window has no downloads.
-    res = await fetch(personal && data.op === 'file' ? '/save' : '/api', {
+    res = await fetch(packaged && data.op === 'file' ? '/save' : '/api', {
       method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.timeout(data.op === 'verify' ? 300000 : size > usual || data.op === 'entered' ? 60000 : 10000),
       headers:{'Content-Type':'application/json', Authorization:auth, 'X-Shrapnel-Offset':String(ahead())},
       body:JSON.stringify(data)
     });
     body = await res.json();
   } catch {
-    throw Object.assign(new Error(personal ? noAnswer : 'There is no answer. Check your connection.'), {transient:true});
+    throw Object.assign(new Error(packaged ? noAnswer : 'There is no answer. Check your connection.'), {transient:true});
   }
   if (!res.ok) {
     throw Object.assign(new Error(reason(body,data)), {
@@ -303,9 +321,35 @@ async function reload(room = frame?.room || 'main', at, discard = false, sent, s
   const keep = !discard && data.room === frame?.room && data.current;
   return paint(data, keep ? edits() : new Map(), sent, saved, keyed);
 }
+const checkFirst = 'Check what you typed before you send it.';
 async function lookAgain() {
   const page = await reload();
-  if (page) tell([page.kept && page.news && 'Check what you typed before you send it.',stillThere(page.seen)].filter(Boolean));
+  if (page) tell([page.kept && page.news && checkFirst,stillThere(page.seen)].filter(Boolean));
+}
+
+// Somebody else did something while they are in the middle of a form. The rest of
+// the page can show that, if every form that they began is still the same. A list
+// to pick from that hangs open, or half a date, can't go to another page. They get
+// it when they are done.
+let picking = false;
+const picks = 'select,input[type^=date],input[type=time]';
+function markPicking({type,target,key}) {
+  touched = Date.now();
+  if (type !== 'input') picking = !!target.matches?.(picks) && !['Escape','Tab'].includes(key);
+}
+const isPicking = () => composing || !!document.querySelector('.ask') ||
+  picking && document.activeElement.matches(picks) && Date.now() - touched < 30000 || [...onPage('[data-key]')].some(input => input.validity.badInput);
+const begunForms = () => [...new Set([...onPage('[data-initial]')].filter(isEdited).map(formOf))];
+function isStillHere(view) {
+  const {key} = document.activeElement.dataset, active = key ? [formOf(document.activeElement)] : [];
+  const asked = document.querySelector('.ask')?.dataset.about;
+  const keys = choiceKeys(view.choices);
+  return [...begunForms(),...active,...asked ? [asked] : []].every(key => view.choices[keys.indexOf(key)]?.offer === choiceOf(key).offer);
+}
+function putOff(view) {
+  put = true;
+  offeredCursor = view.cursor;
+  startClock(view);
 }
 
 function stopWatching() {
@@ -316,9 +360,9 @@ function watchRoom() {
   if (!credential || localSession || subscription) return;
   try {
     subscription = watchSession({
-      url:location.origin,authorization:credential,
+      url:location.origin,authorization:credential,lan:true,
       onCursor:() => poll(),
-      onUnauthorized:() => signOut('Your key is no longer valid.')
+      onUnauthorized:() => signOut(noKey)
     });
   } catch {
     // An HTTP-only development host can keep using conditional views.
@@ -333,7 +377,7 @@ async function poll() {
   // The timer retries a deferred update and covers HTTP-only connections.
   // A healthy, idle subscription makes no periodic view requests.
   const known = offeredCursor ?? frame.cursor;
-  const late = outdated() || behind && !editing();
+  const late = outdated() || behind && !editing() || put && !isPicking();
   if (!late && (localSession || subscription?.cursor !== undefined && subscription.cursor <= known)) return;
   const ticket = version;
   polling = true;
@@ -347,21 +391,28 @@ async function poll() {
       const {cursor,rooms,now,lasts} = view;
       Object.assign(frame,{cursor,rooms,now,lasts});
       offeredCursor = undefined;
-      behind = false;
+      behind = put = false;
       byId('refresh').replaceChildren();
       startClock(view);
       showRooms(view);
+    } else if (editing() && isStillHere(view)) {
+      if (isPicking()) return putOff(view);
+      const before = frame;
+      goAlong(view);
+      if (personal) newlyAsked(before);
     } else if (editing()) {
+      put = false;
       offerUpdate(view);
       if (subscription?.cursor === undefined) pauseUntil = Date.now() + 4000;
     } else {
-      const moved = view.at !== frame.at;
-      paint(view,new Map());
+      const before = frame, moved = view.at !== before.at;
+      paint(view,new Map(),undefined,false,false,true);
+      if (personal) newlyAsked(before);
       if (moved) announce(personal ? 'This page has changed.' : 'Room updated to step ' + view.at);
     }
   } catch (error) {
     if (ticket !== version) return;
-    if (error.code === 'unauthorized') return signOut('Your key is no longer valid.');
+    if (error.code === 'unauthorized') return signOut(noKey);
     pauseUntil = Date.now() + 3000;
     status('Reconnecting');
   } finally {
@@ -398,9 +449,16 @@ async function commit(request, auth, sent, held = sent ? fieldsOf(sent).map(inpu
     const back = request.action.kind === 'undo';
     // Whoever goes back with the keyboard presses the same button again.
     const own = back ? !document.activeElement.matches('.undo') : request.action.kind === 'choose' && auth === credential;
+    const begun = begunForms().map(key => [key,choiceOf(key).offer]);
     const page = await reload(receipt.room, undefined, false, sent, own, keyed);
+    // Somebody else changed what they were typing in, just before this.
+    const other = receipt.revision > request.at + 1 && begun.some(([key,offer]) => ![undefined,offer].includes(choiceOf(key)?.offer));
     if (page?.next && frame.at === receipt.revision) passOn(sent,page.next);
     const words = [...receipt.said ?? []];
+    const drafted = ['proposed','revised'].includes(receipt.event.kind);
+    if (other) words.push(checkFirst);
+    if (drafted && personal) words.push('Sent. It ' + (receipt.event.kind === 'revised' ? 'takes the place of what you asked before, and ' : '') +
+      'isn’t done until somebody else approves it.');
     if (back) {
       const last = frame.history.at(-1);
       words.push([actionText(last),last.detail,last.filled].filter(Boolean).join(' · '));
@@ -408,13 +466,13 @@ async function commit(request, auth, sent, held = sent ? fieldsOf(sent).map(inpu
     setDown(since,'What you sent first is saved now. What you typed after that isn’t: ','.',true,'close');
     if ((own || back) && titled === pageTitle()) words.push(arrival(back ? 'Back' : receipt.said?.length ? '' : 'New'));
     tell([...words,page && stillThere(page.seen)].filter(Boolean),
-      {first:personal ? 'Saved.' : receipt.event.actor.id + ' · ' + verb(receipt.event) + ' · Step ' + receipt.revision});
+      {first:personal ? drafted ? '' : 'Saved.' : receipt.event.actor.id + ' · ' + verb(receipt.event) + ' · Step ' + receipt.revision});
     if (localSession && frame.reviews.some(review => review.status === 'stale')) {
       byId('reviews').focus({preventScroll:true});
       byId('reviews').scrollIntoView({block:'nearest'});
     } else if (matchMedia('(max-width: 800px)').matches && !page?.stays) {
-      const drafted = ['proposed','revised'].includes(receipt.event.kind);
-      if (drafted || titled !== pageTitle()) byId(drafted ? 'reviews' : 'intro').scrollIntoView({block:'start'});
+      const away = drafted && !personal;
+      if (away || titled !== pageTitle()) byId(away ? 'reviews' : 'intro').scrollIntoView({block:'start'});
     }
     stir();
   } catch (error) {
@@ -437,7 +495,7 @@ async function commit(request, auth, sent, held = sent ? fieldsOf(sent).map(inpu
         // They can have pressed more until the page was here.
         letGo();
       }
-      if (error.code === 'unauthorized') signOut('Your key is no longer valid.');
+      if (error.code === 'unauthorized') signOut(noKey);
       halt();
       throw error;
     }
@@ -452,9 +510,9 @@ async function commit(request, auth, sent, held = sent ? fieldsOf(sent).map(inpu
   }
   goOn(receipt.revision);
 }
-// The page shows the time, and it says which of its buttons they pressed. The
-// same number can be something else a day later.
-const offerOf = (view, {kind,choice}) => view.now && kind === 'choose' ? view.choices[choice - 1]?.offer : undefined;
+// Somebody else can have done something since they looked, or a day went by. This
+// says what they saw. If the page of now has the same, it counts.
+const offerOf = (view, {kind,choice}) => kind === 'choose' ? view.choices[choice - 1]?.offer : undefined;
 const timeMoved = (error, request) => error.code === 'stale_checkpoint' && error.current === request.at;
 async function change(action, auth = credential, at = frame.at, sent) {
   let offer = auth === credential ? offerOf(frame,action) : undefined;
@@ -539,13 +597,13 @@ async function previewImpact(item, fields) {
   const inputs = JSON.stringify([...edits()]);
   busy = true;
   try {
-    const result = await api({op:'preview',room:frame.room,at:frame.at,choice:item.number,fields});
+    const result = await api({op:'preview',room:frame.room,at:frame.at,choice:item.number,offer:item.offer,fields});
     if (version !== ticket || dialog.open) return;
     if (JSON.stringify([...edits()]) !== inputs) throw new Error('What you typed has changed. Preview it again.');
     impactDialog(result);
   } catch (error) {
     if (ticket !== version) return;
-    if (error.code === 'unauthorized') return signOut('Your key is no longer valid.');
+    if (error.code === 'unauthorized') return signOut(noKey);
     if (error.code === 'stale_checkpoint') offerUpdate(await read(frame.room));
     throw error;
   } finally {

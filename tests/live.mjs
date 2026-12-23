@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
-import {readFile} from 'node:fs/promises';
-import {bin,drill,members,root,send,start} from './host.mjs';
-import {checkExpiry,checkWatch,draft,listen,ticket} from './watch-contract.mjs';
+import {request} from 'node:http';
+import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {bin,daysOff,drill,members,root,send,start} from './host.mjs';
+import {checkExpiry,checkWatch,draft,listen,ticket,upgrade} from './watch-contract.mjs';
 import {watchSession} from '../integrations/realtime/session.mjs';
 
 test('an agent reconnects after a process restart, catches up and stops when its key is revoked',
@@ -155,6 +158,32 @@ test('keyed clients share a durable room, rotated credentials resume it and retr
   assert.deepEqual(verification.body,JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})));
 });
 
+test('nobody can act as somebody else, or read what is for them',async t => {
+  const {app,keys} = await daysOff(t,['Maya','Jo','Zoë van der Berg']);
+  const {url} = await start(t,{app,keys});
+  const [maya,jo,zoe] = keys.map(m => 'Bearer '+m.key);
+  const ask = {kind:'choose',choice:'ask',fields:{day:'2027-08-03'}};
+  const forged = await send(url,jo,change(0,'forged-1',{...ask,fields:{...ask.fields,who:'Maya'}}));
+  assert.equal(forged.status,422,forged.body.error);
+  for (const actor of [{id:'Maya',role:'reviewer'},'Maya'])
+    assert.equal((await send(url,jo,{...change(0,'forged-2',ask),actor})).status,400);
+  assert.equal((await send(url,jo,change(0,'ask-1',ask))).status,200);
+  const agree = {kind:'choose',choice:'agree'};
+  for (const other of [jo,zoe])
+    assert.equal((await send(url,other,change(1,'agree-1',agree))).status,422);
+  assert.equal((await send(url,zoe,change(1,'undo-1',{kind:'undo',to:0}))).status,409);
+  assert.equal((await send(url,maya,change(1,'agree-2',agree))).status,200);
+  for (const more of [{},{brief:true},{at:1},{at:2}]) {
+    const {body} = await send(url,zoe,{op:'view',room:'main',...more});
+    assert.doesNotMatch(JSON.stringify(body),/Jo|Maya|August|2027|agreed/);
+    assert.deepEqual(Object.keys(body.history[0]),['at','kind']);
+  }
+  // The key says who did it, and a replay goes by the same names.
+  const verified = await send(url,zoe,{op:'verify'});
+  assert.equal(verified.body.events,2);
+  assert.match(JSON.stringify((await send(url,jo,view)).body.elements),/Maya agreed/);
+});
+
 test('people can go on while several of them check the history',
   {timeout:15000},async t => {
     const {url} = await start(t);
@@ -230,3 +259,307 @@ test('an independent responder recounts only a stale draft and leaves the decisi
     assert.equal(final.metrics['Accounts reported'],3);
     assert.equal(final.at,7);
   });
+
+// A browser sends the name in its address along, and fetch doesn't let a test
+// choose that.
+function knock(url, name, {origin, auth, body, path = '/api'} = {}) {
+  return new Promise((resolve,reject) => {
+    const text = body && JSON.stringify(body);
+    const ask = request(url + path,{method:body ? 'POST' : 'GET',headers:{host:name,
+      ...origin && {origin},...auth && {authorization:auth},...body && {'content-type':'application/json'}}},async answer => {
+      let told = '';
+      for await (const part of answer) told += part;
+      resolve({status:answer.statusCode,told});
+    });
+    ask.on('error',reject);
+    ask.end(text);
+  });
+}
+
+test('a host answers to its own names, and to no other site',async t => {
+  const keys = members(), auth = 'Bearer ' + keys[0].key;
+  const statuses = async (url, tries) => {
+    const port = new URL(url).port;
+    const fill = text => text?.replace('PORT',port);
+    for (const [name,origin,status] of tries) {
+      const reply = await knock(url,fill(name),{origin:fill(origin),auth,body:view});
+      assert.equal(reply.status,status,[name,origin,reply.told].join(' '));
+      if (status === 403) assert.match(reply.told,/--host NAME/);
+    }
+  };
+  const own = [
+    ['127.0.0.1:PORT','http://127.0.0.1:PORT',200],['localhost:PORT','http://localhost:PORT',200],
+    ['evil.example:PORT','http://evil.example:PORT',403],['evil.example:PORT',undefined,403],
+    ['127.0.0.1:PORT','http://evil.example',403],['127.0.0.1:PORT','null',403],['127.0.0.1:1',undefined,403]
+  ];
+  const alone = await start(t,{keys});
+  await statuses(alone.url,[...own,['192.168.1.20:PORT',undefined,403],['desk.example.org',undefined,403]]);
+  assert.doesNotMatch(alone.log(),/Others/);
+
+  const lan = await start(t,{keys,extra:['--lan=192.168.1.20']});
+  await statuses(lan.url,[...own,
+    ['192.168.1.20:PORT','http://192.168.1.20:PORT',200],['192.168.1.20:PORT',undefined,200],
+    // Another computer on that network has a number as well.
+    ['192.168.1.20:PORT','http://192.168.1.66:PORT',403],['192.168.1.20:PORT','https://192.168.1.20:PORT',403],
+    ['192.168.1.20:1',undefined,403],['192.168.1.20',undefined,403],['kitchen.local:PORT',undefined,403]
+  ]);
+  const {port} = new URL(lan.url);
+  assert.match(lan.log(),new RegExp('Others on this network open http://192\\.168\\.1\\.20:' + port + '\n'));
+  assert.match(lan.log(),/Whoever is on the same network could listen in/);
+
+  // Most people would write it like this.
+  await start(t,{keys,extra:['--lan','192.168.1.20']});
+
+  // Whoever copies the command for the links gets one that works.
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel our app-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const list = join(dir,'members.json');
+  execFileSync(bin,['keys','--out',list,'Ana']);
+  const listed = await start(t,{list,extra:['--lan=192.168.1.20']});
+  const command = listed.log().match(/`frag (keys .*)` writes a link/)[1];
+  execFileSync('sh',['-c','"$0" ' + command,bin]);
+  assert.match(await readFile(join(dir,'members.links.txt'),'utf8'),/http:\/\/192\.168\.1\.20:\d+\/#key=/);
+
+  const proxied = await start(t,{keys,extra:['--host','https://Desk.example.org/']});
+  await statuses(proxied.url,[...own,
+    ['desk.example.org','https://desk.example.org',200],['Desk.Example.org',undefined,200],
+    // Some proxies put this computer's own name on it.
+    ['127.0.0.1:PORT','https://desk.example.org',200],
+    ['desk.example.org','http://desk.example.org',403],['desk.example.org','https://other.example.org',403],
+    ['desk.example.org.evil.example','https://desk.example.org.evil.example',403]
+  ]);
+  assert.match(proxied.log(),/Others open https:\/\/desk\.example\.org\n/);
+
+  const named = await start(t,{keys,extra:['--lan=192.168.1.20','--host','kitchen.local']});
+  await statuses(named.url,[...own,['kitchen.local:PORT','http://kitchen.local:PORT',200],['other.local:PORT',undefined,403]]);
+});
+
+test('whoever joins or leaves needs no restart',{timeout:15000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-members-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const list = join(dir,'members.json');
+  const keys = (...args) => execFileSync(bin,['keys','--out',list,...args],{cwd:root});
+  const read = async () => JSON.parse(await readFile(list,'utf8'));
+  const auth = async name => 'Bearer ' + (await read()).find(({id}) => id === name).key;
+  keys('Ana','Zoë van der Berg');
+  const {url,log} = await start(t,{list});
+  const [ana,zoe] = [await auth('Ana'),await auth('Zoë van der Berg')];
+  assert.equal((await send(url,zoe,view)).body.actor.id,'Zoë van der Berg');
+  const both = [ana,zoe].map(async key => {
+    const reader = listen(url,await ticket(url,key));
+    await reader.expect(0,0);
+    return reader;
+  });
+  const readers = await Promise.all(both);
+  const unused = await ticket(url,zoe);
+  keys('--remove','Zoë van der Berg','--add','Carla');
+  assert.equal((await send(url,zoe,view)).status,401);
+  assert.equal(await upgrade(url,unused),401);
+  assert.equal((await send(url,await auth('Carla'),view)).status,200);
+  assert.equal((await send(url,ana,view)).status,200);
+  // The open connections go, and Ana gets another one.
+  for (const {closed} of readers) await closed;
+  await upgrade(url,await ticket(url,ana)).then(status => assert.equal(status,101));
+
+  // A mistake in the file locks nobody out, and says so without a key.
+  const text = await readFile(list,'utf8');
+  await writeFile(join(dir,'next'),text.replace('"role"','"rol"'));
+  await rename(join(dir,'next'),list);
+  assert.equal((await send(url,ana,view)).status,200);
+  await rm(list);
+  assert.equal((await send(url,ana,view)).status,200);
+  await writeFile(list,text);
+  assert.equal((await send(url,ana,view)).status,200);
+  assert.match(log(),/members\.json can't be used/);
+  assert.match(log(),/There is no .*members\.json/);
+  for (const {key} of JSON.parse(text)) assert.ok(!log().includes(key));
+});
+
+test('a deadline goes by the clock of the host, and nobody can move it',async t => {
+  const app = 'tests/fixtures/pages/tick.shr', keys = members(), [{key}] = keys;
+  const now = async (url, auth, offset) => (await send(url,auth,view,{'x-shrapnel-offset':String(offset)})).body.now;
+  const minutes = (a, b) => Math.round((new Date(a + 'Z') - new Date(b + 'Z')) / 60000);
+  const [tokyo,la] = await Promise.all(['Asia/Tokyo','America/Los_Angeles'].map(TZ => start(t,{app,keys,more:{TZ}})));
+  const [there,moved] = [await now(tokyo.url,'Bearer ' + key,0),await now(tokyo.url,'Bearer ' + key,-840)];
+  assert.ok(Math.abs(minutes(there,moved)) < 2,there + ' ' + moved);
+  const west = await now(la.url,'Bearer ' + key,0);
+  assert.ok([16,17].some(hours => Math.abs(minutes(there,west) - hours * 60) < 2),there + ' ' + west);
+  assert.match(tokyo.log(),/this computer's clock, which says \d{4}-\d\d-\d\d \d\d:\d\d\./);
+  // Somebody who tries it alone has their own time.
+  const demo = await start(t,{app});
+  assert.ok(Math.abs(minutes(await now(demo.url,'Demo lead',540),await now(demo.url,'Demo lead',0)) - 540) < 2);
+  for (const TZ of ['Europe/Amstrdam','Amsterdam']) {
+    await assert.rejects(start(t,{app,keys,more:{TZ}}),new RegExp("doesn't know the time in " + TZ + ', so'));
+  }
+  const winter = await start(t,{app,keys,more:{TZ:'CET-1'}});
+  assert.ok(Math.abs(minutes(there,await now(winter.url,'Bearer ' + key,0)) - 480) < 2);
+});
+
+test('a host only listens elsewhere when it was asked to, and says why it can’t',async t => {
+  const keys = members();
+  // No computer has this address, so whoever tries to listen there fails.
+  const more = {SHRAPNEL_LISTEN:'192.0.2.1'};
+  for (const options of [{more},{more,keys}]) await start(t,options);
+  await assert.rejects(start(t,{more,keys,extra:['--lan=192.168.1.20']}),/192\.0\.2\.1 isn't an address of this computer\./);
+  await assert.rejects(start(t,{more:{SHRAPNEL_LISTEN:'kitchen'},keys,extra:['--lan=192.168.1.20']}),/one of this computer's own addresses, such as/);
+  const {url} = await start(t), {port} = new URL(url);
+  await assert.rejects(start(t,{port}),new RegExp('Port ' + port + ' is in use already'));
+});
+
+test('while an app is made, a call needs no list of keys',async t => {
+  const {url} = await start(t,{app:'tests/fixtures/door.shr'});
+  const used = authorization => fetch(url+'/call/used',{headers:{accept:'text/plain',...authorization && {authorization}}});
+  const refused = await used();
+  assert.equal(refused.status,401);
+  assert.match(await refused.text(),/`Authorization: Demo device`/);
+  assert.equal((await used('Demo device')).status,200);
+  assert.equal((await send(url,'Demo device',{op:'view',room:'main'})).status,403);
+});
+
+test('a device calls what is there for it, one after the other, and gets no page', {timeout:20000},async t => {
+  const app = 'tests/fixtures/door.shr';
+  const keys = [...members(),{id:'Keypad',role:'device',key:'k'.repeat(40)}];
+  const {url,db,close} = await start(t,{app,keys});
+  const [lead,,agent,viewer,device] = keys.map(member => 'Bearer '+member.key);
+  const call = async (path,{method = 'POST',authorization,type,body,...headers} = {}) => {
+    const response = await fetch(url+'/call/'+path,{method,body,headers:{...headers,
+      ...authorization && {authorization},...type && {'content-type':type}}});
+    const text = await response.text();
+    const json = response.headers.get('content-type').startsWith('application/json');
+    return [response.status,json ? JSON.parse(text) : text];
+  };
+  const json = (body,more = {}) => ({authorization:device,type:'application/json',body:JSON.stringify(body),...more});
+  const no = {ok:true,said:[],gives:false}, yes = {...no,gives:true};
+
+  // As JSON, as a form and in the address, with the key in either place.
+  assert.deepEqual(await call('check',json({code:'4711'})),[200,no]);
+  assert.equal((await call('add',json({name:'Jo B+',code:'4711'},{authorization:lead})))[0],404);
+  assert.equal((await send(url,lead,change(1,'add',{kind:'choose',choice:'add',
+    fields:{name:'Jo B+',code:'4711'}}))).status,200);
+  assert.deepEqual(await call('check',{authorization:device,type:'application/x-www-form-urlencoded',body:'code=4711'}),[200,yes]);
+  assert.deepEqual(await call('check?code=4711&key='+'k'.repeat(40)),[200,yes]);
+  assert.deepEqual(await call('check?code=4711',{authorization:device,accept:'text/plain'}),[200,'true']);
+
+  // To ask changes nothing, so an address can do it.
+  const asked = {ok:true,said:[],gives:[{name:'Jo B+',tries:3}]};
+  assert.deepEqual(await call('used?least=2',{method:'GET',authorization:device}),[200,asked]);
+  assert.deepEqual(await call('used',json({least:2})),[200,asked]);
+  assert.deepEqual(await call('used',{method:'GET',authorization:viewer,accept:'text/plain'}),[200,'Jo B+  3']);
+  const [status,wrong] = await call('check?code=4711',{method:'GET',authorization:device});
+  assert.deepEqual([status,wrong.code],[405,'send_post']);
+
+  for (const [path,options,status,error] of [
+    ['check',{body:'{}'},401,/key of a member/],
+    ['check?key=wrong',{},401,/key of a member/],
+    ['check',json({code:true}),400,/code is a text/],
+    ['check',json({}),400,/code is missing/],
+    ['check',json({code:'1',colour:'red'}),400,/check has no colour/],
+    ['check',{authorization:device,type:'application/json',body:'code=4711'},400,/JSON object/],
+    ['check',{authorization:device,type:'text/xml',body:'<code>'},415,/application\/json/],
+    ['used?least=many',{authorization:device},400,/least is a whole number/],
+    ['nothing',json({}),404,/There is no nothing to call/],
+    ['',json({}),404,/^Write the name of what to call\. It has check, tagged and used\.$/],
+    ['check',json({code:'1',id:'a b'}),400,/up to 48 letters/],
+    ['check',json({code:'1',colour:'red'}),400,/add `extra=ignore` to the address/],
+    ['check',json({code:'471147114711'}),422,/up to 8 digits/],
+    ['check',json({code:'1'},{authorization:viewer}),403,/./]
+  ]) {
+    const [found,body] = await call(path,options);
+    assert.equal(found,status,path+' '+JSON.stringify(body));
+    assert.equal(body.ok,false);
+    assert.match(body.error,error);
+  }
+  assert.deepEqual(await call('check',json({code:'471147114711'},{accept:'text/plain'})),
+    [422,'A code has up to 8 digits.']);
+
+  // Twice the same counts once, and many at the same time all count.
+  const at = async () => (await send(url,lead,view)).body.at;
+  const before = await at();
+  for (const more of [{},{}]) assert.deepEqual(await call('check',json({code:'4711',id:'one',...more})),[200,yes]);
+  assert.deepEqual(await call('check',json({code:'4711'},{'idempotency-key':'one'})),[200,yes]);
+  assert.equal(await at(),before + 1);
+  const all = await Promise.all(Array.from({length:20},() => call('check',json({code:'1'}))));
+  assert.ok(all.every(([status]) => status === 200));
+  assert.equal(await at(),before + 21);
+
+  // A number is as good a name for a request as a text.
+  for (const id of [77,'77']) assert.deepEqual(await call('check',json({code:'1',id})),[200,no]);
+  assert.equal(await at(),before + 22);
+
+  // A service sends what it wants to, and lists with one word for each.
+  assert.deepEqual(await call('check?extra=ignore',json({code:'1',colour:'red'})),[200,no]);
+  assert.deepEqual(await call('tagged?tags=a&extra=ignore&tags=b%2Cc',{method:'GET',authorization:device}),
+    [200,{...no,gives:'a b,c'}]);
+  assert.deepEqual(await call('tagged',json({tags:['a','b']})),[200,{...no,gives:'a b'}]);
+  assert.equal((await call('check?code=1&code=2',{authorization:device}))[0],400);
+
+  // An agent acts at once here. A device sees nothing else of the app.
+  assert.deepEqual(await call('check',json({code:'4711'},{authorization:agent})),[200,yes]);
+  for (const op of ['view','observe','verify','state'])
+    assert.ok((await send(url,device,{op})).status >= 400,op);
+  assert.equal((await fetch(url+'/watch',{method:'POST',headers:{authorization:device}})).status,403);
+  const same = await send(url,device,{op:'call',action:'check',args:{code:'4711'},id:'two'});
+  assert.deepEqual([same.status,same.body.gives],[200,true]);
+  await close();
+  const proof = JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root}));
+  assert.equal(proof.verified,true);
+});
+
+test('three people, a terminal and a device use one app at once',{timeout:30000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-pool-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const list = join(dir,'members.json'), db = join(dir,'pool.sqlite'), app = 'tests/fixtures/pool.shr';
+  const now = '2026-07-04T09:00:30';
+  execFileSync(bin,['keys','--out',list,'Ana','Ben','Cleo','--device','Lane 1','--links','http://127.0.0.1:7420'],{cwd:root});
+  const auth = Object.fromEntries(JSON.parse(await readFile(list,'utf8')).map(({id,key}) => [id,'Bearer ' + key]));
+  // What a device sends is in the list of links, as it is.
+  assert.match(await readFile(join(dir,'members.links.txt'),'utf8'),new RegExp('Lane 1, a device .*\nAuthorization: ' + auth['Lane 1'] + '\n'));
+  const {url,close} = await start(t,{app,db,list,now,extra:['--lan=127.0.0.1']});
+  const run = (...words) => {
+    const {status,stdout,stderr} = spawnSync(bin,['--app',app,'--db',db,'run',...words],
+      {cwd:root,encoding:'utf8',env:{...process.env,SHRAPNEL_NOW:now},stdio:['ignore','pipe','pipe']});
+    return [status,stdout || stderr];
+  };
+  const call = async (who,path,body) => {
+    const response = await fetch(url + '/call/' + path,{method:'POST',headers:{authorization:auth[who]},
+      body:body && new URLSearchParams(body)});
+    return [response.status,await response.json()];
+  };
+  const page = async who => (await send(url,auth[who],view)).body;
+  const press = async (who,action,fields = {}) => {
+    const {at,choices} = await page(who);
+    const choice = choices.find(choice => choice.action === action);
+    assert.ok(choice,who + ' ' + action);
+    return send(url,auth[who],{...change(at,`${who}-${action}-${at}`,{kind:'choose',choice:choice.number,fields}),offer:choice.offer});
+  };
+
+  const reader = listen(url,await ticket(url,auth.Ben));
+  await reader.expect(0,0);
+  assert.deepEqual((await press('Ana','lap')).body.said,['Ana has 1 laps today.']);
+  await reader.expect(1,1);
+  // A page hears of what a terminal did, too.
+  assert.deepEqual(run('add','2','back','--me','Ben'),[0,'Ben has 2 laps today.\n']);
+  await reader.expect(2,2);
+  reader.socket.close();
+  assert.deepEqual(await call('Lane 1','touch',{name:'ben'}),[200,{ok:true,said:['Lap 3 for Ben.'],gives:3}]);
+  assert.deepEqual((await call('Lane 1','touch',{name:'Zoe'}))[1].error,'Nobody here is called Zoe.');
+  for (const [who,laps] of [['Ana',1],['Ben',3],['Lane 1',0]])
+    assert.deepEqual(await call(who,'pace',{day:'today'}),[200,{ok:true,said:[],gives:laps}]);
+  assert.deepEqual(run('day'),[0,'Ben  3\nAna  1\n']);
+
+  await press('Ana','ask',{what:'A mile',on:'2026-08-01'});
+  assert.ok(!(await page('Ana')).choices.some(({action}) => action === 'agree'));
+  assert.ok(!(await page('Ben')).choices.some(({action}) => action === 'agree'));
+  assert.deepEqual((await press('Cleo','agree')).body.said,['Cleo agreed to A mile.']);
+  assert.equal((await page('Cleo')).undo,undefined);
+
+  const ben = await page('Ben'), words = JSON.stringify(ben.history);
+  assert.match(words,/Ben has 2 laps today/);
+  assert.doesNotMatch(words,/Ana|Cleo|Lane 1|mile/);
+  assert.match(JSON.stringify(ben.elements),/9:00:30.*Lane 1/);
+  // Whoever leaves can't call either.
+  execFileSync(bin,['keys','--out',list,'--remove','Lane 1'],{cwd:root});
+  assert.equal((await call('Lane 1','touch',{name:'Ben'}))[0],401);
+  await close();
+  assert.equal(JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})).verified,true);
+});

@@ -122,6 +122,9 @@ main { padding-block: 42px 24px }
   box-shadow: var(--shadow);
   gap: 16px;
 }
+/* The tone of a panel is for its edge and its heading. */
+.panel:is(.good,.danger,.warning,.accent,.muted) { border-color: var(--paint) }
+:where(.panel > :not(.heading,.row), .panel > .row:not(.good,.danger,.warning,.accent,.muted) > :not(.heading)) { --tone:initial; --wash:initial; --paint:initial }
 .panel > .row { justify-content: space-between }
 .panel > .row > .heading:first-child { margin-right: auto }
 .panel > .row:has(> .heading:first-child) { justify-content: flex-start }
@@ -136,6 +139,9 @@ main { padding-block: 42px 24px }
 .listed > .beside { flex: 0 1 auto; margin-left: auto }
 .listed > :is(.badge, .link) { flex: 0 1 auto }
 .listed > :has(+ .beside) { flex: 0 1 auto }
+/* One that doesn't fit begins where its heading does. */
+.listed > .heading:has(+ .caption.beside) { flex-grow: 1 }
+.listed > .heading + .caption.beside { margin-left: 0 }
 .listed > .row { justify-content: flex-start; gap: 4px 10px }
 .listed > .row:has(+ .beside):not(.with-buttons) { display: contents }
 .listed > .with-buttons:has(+ .beside) { flex: 1 1 260px }
@@ -146,7 +152,8 @@ main { padding-block: 42px 24px }
 .listed > .entry { margin-top: 4px }
 .listed > .entry + .entry { margin-top: 10px }
 .listed :is(.fact + .fact, .grid > .fact) { padding-top: 7px; margin-top: 0 }
-.panel.listed:not([hidden]) + .listed { margin-top: -8px }
+:not(.grid) > .panel.listed:not([hidden]) + .listed { margin-top: -8px }
+.grid > .panel.listed { align-content: flex-start }
 .facts, .tools { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 20px }
 .facts > .fact .name { flex: 0 1 auto }
 .listed > .facts > .fact { border: 0; padding: 0; margin: 0; justify-content: flex-start; gap: 8px }
@@ -159,9 +166,10 @@ main { padding-block: 42px 24px }
   :is(.tools, .row) > .details[open] > summary { margin-left: -7px }
   :is(:is(.tools, .row) > .details, .listed > .beside.details)::details-content { order: 1; flex: 1 1 100%; min-width: 0 }
 }
-.notice { padding: 14px 16px; border-radius: 9px; background: var(--wash, var(--canvas)); color: var(--tone, var(--ink)); gap: 6px }
-/* On the page itself it would be as light as what is around it. */
-:is(.tab, .search) > .notice { --canvas: #ecede7 }
+.notice { padding: 14px 16px; border-radius: 9px; background: var(--wash, #ecede7); color: var(--tone, var(--ink)); gap: 6px }
+.notice:not(.good,.danger,.warning,.accent,.muted) { --subtle: #d9dad3; box-shadow: inset 0 0 0 1px var(--edge) }
+/* In a panel it is light enough to be a box as it is. */
+.panel .notice:not(.good,.danger,.warning,.accent,.muted) { background: var(--canvas) }
 .notice .text { font-size: 14px; color: inherit }
 .title, .heading, h2, h3 { line-height: 1.15; text-wrap: balance; font-weight: 650; letter-spacing: -.036em }
 .title { margin-top: 3px; font-size: clamp(32px, 3.4vw, 46px); letter-spacing: -.054em }
@@ -209,18 +217,21 @@ h3 { font-size: 17px }
 .results td:has(.result-link) { padding: 0 }
 .result-link { min-width: 50px; color: var(--rust); border-radius: 6px }
 .result-link .icon { width: 13px; height: 13px }
-.bar { display: grid; grid-template-columns: minmax(0,145px) 1fr 72px; gap: 5px 10px; align-items: center; font-size: 12.5px; font-weight: 480; line-height: 1.5; letter-spacing: -.02em }
-.bar.money { grid-template-columns: minmax(0,145px) 1fr 84px }
+.bar { --end: 72px; display: grid; grid-template-columns: minmax(0,145px) 1fr max(var(--end),var(--ends,0px)); gap: 5px 10px; align-items: center; font-size: 12.5px; font-weight: 480; line-height: 1.5; letter-spacing: -.02em }
+.bar.money { --end: 84px }
+.bar.below { grid-template-columns: minmax(0,1fr) fit-content(70%); gap: 7px 12px }
+.bar.below > .track { grid-column: 1 / -1; order: 1 }
 .bar .duration { text-align: right; color: var(--panel-ink, var(--tone, var(--ink))); overflow-wrap: anywhere }
 .track { position: relative; background: #eeefeb; height: 9px; border-radius: 3px; overflow: hidden }
 .fill { position: absolute; top: 0; bottom: 0; left: min(var(--offset),100% - 3px); width: max(var(--width), 3px); border-radius: 3px; background: var(--paint, #62685f) }
 .bar + .bar { margin-top: -3px }
+.bar.below + .bar.below { margin-top: 3px }
 .grid > .bar { margin-top: 0; align-content: start }
 .grid:has(> .bar) { row-gap: 14px }
 /* Without room beside the name and the amount, the track goes below them. */
 :not(.row) > .bar { container-type: inline-size }
 @container (max-width: 279px) {
-  .bar > .name { grid-column: 1 / 3 }
+  .bar:not(.below) > .name { grid-column: 1 / 3 }
   .bar > .track { grid-column: 1 / -1; order: 1 }
 }
 @container (max-width: 159px) {
@@ -250,8 +261,22 @@ kbd:empty { visibility: hidden }
 .compact { min-height: 36px; max-width: 100%; border: 1px solid var(--control-edge, #cfd2ca); border-radius: 8px; background: var(--control, var(--paper)); color: var(--panel-ink, var(--tone, var(--ink))); box-shadow: var(--shadow); font-size: 14px; line-height: 1.3; font-weight: 560; letter-spacing: -.012em }
 .compact-label { padding: 7px 13px; overflow-wrap: anywhere }
 :is(.search, .stack) > .compact { align-self: flex-start }
-.panel.interactive .compact.danger { color: #ffb5a5 }
-.panel.interactive .compact.good { color: #a6e3c0 }
+/* The one that matters most looks like the button of a form. */
+.primary { --solid: var(--ink); --on: #fff }
+.primary.good { --solid: var(--green) }
+.primary.danger { --solid: var(--red) }
+.primary.warning { --solid: var(--amber) }
+.primary.accent { --solid: var(--rust) }
+.compact.primary { min-height: 44px; border-color: transparent; background: var(--solid); color: var(--on); font-size: 16px; font-weight: 590 }
+.compact.primary .compact-label { padding: 9px 18px }
+:is(.listed, .table) .compact.primary { min-height: 36px; font-size: 14px }
+:is(.listed, .table) .compact.primary .compact-label { padding: 7px 13px }
+.primary .detail { color: inherit }
+:is(.panel.interactive .primary, .choice.primary):not(.good,.danger) { --solid: #ff936b; --on: #20221f }
+.choice.primary { border-color: transparent; background: var(--solid); color: var(--on) }
+.choice.primary :is(strong, .detail, .icon) { color: inherit }
+.panel.interactive .compact.danger:not(.primary) { color: #ffb5a5 }
+.panel.interactive .compact.good:not(.primary) { color: #a6e3c0 }
 .compact:disabled { opacity: .55 }
 /* A question stands where its button was. */
 .ask { --panel-ink:initial; --panel-detail:initial; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 14px; border: 1px solid #c9ccc3; border-radius: 11px; background: var(--paper); color: var(--ink); box-shadow: 0 3px 12px -4px #0002 }
@@ -423,12 +448,13 @@ dialog > #notices { position: static; flex: none; margin: 0 16px 16px }
   .solid.good:enabled:hover { background: #105239 }
   .solid.warning:enabled:hover { background: #75430c }
   .solid.accent:enabled:hover { background: #942909 }
-  .compact:enabled:hover { background: color-mix(in srgb, var(--control, var(--paper)) 92%, var(--panel-ink, var(--ink))) }
+  .compact:not(.primary):enabled:hover { background: color-mix(in srgb, var(--control, var(--paper)) 92%, var(--panel-ink, var(--ink))) }
   .tab-name:not([aria-selected="true"]):hover { color: var(--ink); background: #ffffff8c }
   .details > summary:hover { color: var(--panel-ink, var(--ink)); background: color-mix(in srgb, transparent 93%, currentColor) }
   .accent-fill:enabled:hover { background: #942909 }
   #notices button:hover { color: white; background: #4d524b }
-  .choice:hover { border-color: #909687; background: #3d413b }
+  .primary:enabled:hover { background: color-mix(in srgb, var(--solid) 88%, var(--on)) }
+  .choice:not(.primary):hover { border-color: #909687; background: #3d413b }
   .choice:hover .icon { transform: translateX(2px); color: white }
 }
 @media (max-width: 1060px) {
@@ -436,7 +462,7 @@ dialog > #notices { position: static; flex: none; margin: 0 16px 16px }
   .split { gap: 18px; grid-template-columns: 1.08fr 1fr }
   .panel, .panel.interactive { padding: 20px }
   .choice { padding: 14px 13px; gap: 10px }
-  .bar { grid-template-columns: minmax(0,132px) 1fr 66px; font-size: 12px }
+  .bar { --end: 66px; grid-template-columns: minmax(0,132px) 1fr max(var(--end),var(--ends,0px)); font-size: 12px }
   .choice .icon { display: none }
 }
 @media (max-width: 800px) {
@@ -512,7 +538,7 @@ dialog > #notices { position: static; flex: none; margin: 0 16px 16px }
   .choice .detail { font-size: 13px }
   .grid { grid-template-columns: repeat(2, minmax(0,1fr)) }
   .metric { padding: 11px }
-  .bar { grid-template-columns: minmax(0,116px) minmax(18px,1fr) 59px; font-size: 11px; gap: 6px }
+  .bar { --end: 59px; grid-template-columns: minmax(0,116px) minmax(18px,1fr) max(var(--end),var(--ends,0px)); font-size: 11px; gap: 6px }
   .duration { font-size: 11px }
   .bar + .bar { margin-top: -1px }
   .split, .stack { gap: 14px }

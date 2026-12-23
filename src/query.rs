@@ -14,7 +14,7 @@ use std::{
 
 #[derive(Args, Default)]
 pub struct Options {
-    /// Workspaces or directories. Defaults to app.shr or apps/.
+    /// Workspaces or directories. Defaults to app.shr, the programs in this folder, or apps/.
     paths: Vec<PathBuf>,
     /// Only declarations of this kind
     #[arg(long, value_parser = ["fuse","spark","draft","page","drill","fn","component","view","example","workflow","action","proposal","screen","scenario"])]
@@ -103,7 +103,7 @@ fn inspect(path: &Path, options: &Options, results: &mut Vec<Finding>) -> Result
             use Operation::*;
             let target = &site.target;
             match site.op {
-                Get | Count | Sum | Min | Max | Scan => {
+                Get | Find | Count | Sum | Min | Max | Scan => {
                     row.reads.insert(target.clone());
                 }
                 Update | Insert | Delete => {

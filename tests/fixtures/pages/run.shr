@@ -1,0 +1,29 @@
+// People who run for a good cause, next to each other, with amounts too long
+// for one line.
+app Run
+
+table runners { id: Int, name: Text, team: Text, goal: Int, raised: Int }
+
+pub(web) spark give(runner: Int):
+    needs runners.write
+    let found = runners.get(runner)
+    runners.update(runner, raised: found.raised + 1000)
+
+component Runner(runner: runners):
+    panel tone good if runner.raised >= runner.goal:
+        heading runner.name
+        text runner.team
+        bar "Raised" from 0 to runner.raised of runner.goal decimals 2 unit "€"
+        if runner.raised < runner.goal:
+            button "Give € 10" detail runner.name -> give(runner.id)
+
+page "Run":
+    needs runners.read
+    grid:
+        for runner in runners by id:
+            Runner(runner)
+
+drill "Ana gets more":
+    human give(1)
+    expect "€ 35.00 / € 200.00"
+    expect not give(3)

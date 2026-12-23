@@ -44,7 +44,7 @@ Filters combine and match exact names. Omit the paths to use `app.shr` in a proj
 | Filter | What counts |
 | --- | --- |
 | `--kind`, `--name` | A fuse, spark, draft, fn, component, page, view, example or drill. The original workflow, action, proposal, screen and scenario names still work. Use the module prefix for imported names. |
-| `--capability` | A permission in the expanded `needs` declaration, even if the body never uses it. |
+| `--capability` | A permission in the expanded `needs` declaration, even if the body never uses it, or a table that it reads. |
 | `--effect`, `--binding` | A reply request (`<-` or `await`), an `emit`, or the host read key of a signal. |
 | `--reads` | A get, scan, count, sum, min or max, including reads inside called functions and rendered components. A write permission also permits reading. |
 | `--writes` | An insert, update or delete. A screen that offers an action does not itself perform the write. |

@@ -1,9 +1,11 @@
 //! A player is an isolated fork of a trusted seed. The only portable input
 //! is a list of decisions. Never accept saved rows, scores or rendered HTML.
+#[cfg(feature = "native")]
+use crate::runtime::{Act, Again, Call, Halt};
 use crate::{
     language::{Kind, Names, Program},
     runtime::{
-        Choice, Clock, Decision, Drawing, Field, Files, Listed, Projection, Row, State, saying,
+        Choice, Clock, Decision, Drawing, Field, Files, Listed, Projection, Row, State, YOU, saying,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -154,6 +156,34 @@ impl Projection {
     }
 }
 
+/// What the page says at the end of a bar that stands among these parts. From 0
+/// that is how much of how much. Bars next to each other with one whole are a
+/// chart, where only their own number says something. As `barText` in the page.
+pub fn bar_text(bar: &Value, among: &[Value]) -> String {
+    let number = |name: &str| bar[name].as_i64().unwrap_or_default();
+    let (from, to, of) = (number("from"), number("to"), number("of"));
+    let unit = bar["unit"].as_str().unwrap_or_default();
+    let digits = bar["decimals"].as_u64().map(|digits| digits as u32);
+    let said = |value: i64, unit: &str| crate::runtime::measured(value, digits, unit);
+    let bars = among.iter().filter(|part| part["kind"] == "bar");
+    let chart = bars.clone().count() > 1 && bars.clone().all(|other| other["of"] == bar["of"]);
+    // Its unit or its name can say of how much already.
+    let bare = |text: &str| text.trim_matches(['.', ',']).replace(',', "");
+    let name = bar["text"].as_str().unwrap_or_default();
+    let mut names = name.split(|c: char| !c.is_ascii_digit() && !",.".contains(c));
+    let worded = ["of ", "/ "].iter().any(|word| unit.starts_with(word))
+        || names.any(|name| bare(name) == bare(&said(of, "")));
+    if chart || from != 0 || of <= 0 || unit == "%" || worded {
+        return said(to.saturating_sub(from), unit);
+    }
+    let money = crate::runtime::before(unit);
+    format!(
+        "{} / {}",
+        said(to, if money { unit } else { "" }),
+        said(of, unit)
+    )
+}
+
 /// The names of the columns of a `table`, or the values of one of its rows.
 pub fn cells(part: &Value) -> Option<Vec<&str>> {
     let line = part["columns"].as_array().or(part["cells"].as_array())?;
@@ -242,13 +272,14 @@ impl Program {
 impl Player {
     pub fn new(app: Program, mut seed: State, grants: Names) -> Result<Self> {
         seed.clock = app.uses_clock.then(Clock::fixed);
+        seed.me = app.uses_me.then(|| YOU.into());
         ensure!(
             !app.actions.values().any(|a| a.proposal),
             "Proposals require a shared session. Use serve."
         );
         ensure!(
             app.screen.is_some(),
-            "Add a screen to play {}",
+            "{} has no page to play. Add one, or use `frag run` for what has `pub(cli)`.",
             app.workspace
         );
         // Pin semantics, including seeds and access, rather than formatting or file paths.
@@ -345,6 +376,41 @@ impl Player {
         let file = page.files.into_iter().find(|file| file.text.is_some());
         let file = file.with_context(|| format!("There is no file {number} on this page"))?;
         Ok(json!({"file":file.name,"text":file.text}))
+    }
+
+    /// The error of a step that takes too much, with the line that does.
+    #[cfg(feature = "native")]
+    fn blamed(
+        &self,
+        error: anyhow::Error,
+        before: State,
+        version: i64,
+        decision: &Decision,
+        channel: &str,
+    ) -> anyhow::Error {
+        let error = Halt::repeats(error, || Again {
+            state: before,
+            channel: channel.into(),
+            far: false,
+            act: Some(Act {
+                version,
+                call: Call {
+                    channel: channel.into(),
+                    action: decision.action.clone(),
+                    args: decision.args.clone(),
+                },
+                answers: vec![],
+            }),
+        });
+        self.app.blamed(error, &self.grants)
+    }
+
+    /// The page, which only gets a layout if somebody looks at it.
+    fn shown(&self, state: &State, channel: &str, last: bool) -> Result<Projection> {
+        let page = self.app.project_frame(state, &self.grants, channel, last);
+        #[cfg(feature = "native")]
+        let page = page.map_err(|error| self.app.blamed(error, &self.grants));
+        page
     }
 
     /// Why somebody who plays in a terminal misses what is on the page.
@@ -446,9 +512,7 @@ impl Player {
         run.steps.reserve(request.picks.len());
         let mut inputs = BTreeMap::new();
         let mut said = vec![];
-        let mut projection = self
-            .app
-            .project_frame(&state, &self.grants, channel, count == 0)?;
+        let mut projection = self.shown(&state, channel, count == 0)?;
         let prefix = run.steps.len();
         for i in 0..count {
             *step = Some(i);
@@ -509,13 +573,19 @@ impl Player {
                 clock.seed = clock.seed.wrapping_add(1);
             }
             // Seed rows have version 1. Steps are numbered from 1 in the UI.
-            (state, said) = self
-                .app
-                .play_step(state, i as i64 + 2, decision, channel, &self.grants)
-                .with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
-            projection = self
-                .app
-                .project_frame(&state, &self.grants, channel, i + 1 == count)?;
+            let version = i as i64 + 2;
+            // Only the last one can take too much, or this had stopped before.
+            #[cfg(feature = "native")]
+            let before = (i + 1 == count).then(|| state.clone());
+            let done = (self.app).play_step(state, version, decision, channel, &self.grants);
+            #[cfg(feature = "native")]
+            let done = done.map_err(|error| match before {
+                Some(before) => self.blamed(error, before, version, decision, channel),
+                None => error,
+            });
+            (state, said) =
+                done.with_context(|| format!("Performing {} at checkpoint {i}", decision.action))?;
+            projection = self.shown(&state, channel, i + 1 == count)?;
         }
         if !request.picks.is_empty() || run.steps.is_empty() {
             ensure!(serde_json::to_vec(&run)?.len() <= MAX_RUN_BYTES, TOO_LARGE);

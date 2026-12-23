@@ -306,11 +306,6 @@ fn screens_share_expressions_but_cannot_write_await_or_invent_bindings() {
         ("bump(row.id)", "bump(revision(row))", "Expected Int"),
         ("Count(9)", "badge \"X\" tone purple", "Unknown tone"),
         ("Count(9)", "let r = revision(unknown)", "revision expects"),
-        (
-            "screen \"Example\" needs counters.read",
-            "screen \"Example\"",
-            "Must declare counters.read",
-        ),
         ("bump(row.id)", "bump(true)", "Expected Int"),
         ("bump(row.id)", "wrong(9)", "Unknown action"),
         (

@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     extract::{Request, State},
     http::{HeaderMap, Method},
     response::Response,
@@ -17,17 +17,23 @@ use serde_json::{Value, json};
 use shrapnel::{
     language::{Bundle, Names},
     room::{
-        Access, Image, Reply, Role,
+        Access, Actor, Image, Reply, Role,
         storage::{Database, MOVED},
     },
+    runtime::Clock,
 };
 use std::{
     fs,
+    io::ErrorKind,
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::Duration,
 };
+mod calls;
+mod members;
 mod watch;
+use members::Members;
 
 pub const HTML: &str = include_str!("live/index.html");
 pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
@@ -41,6 +47,8 @@ static ROOM: &str = concat!(
     include_str!("live/copy.js"),
     "\n",
     include_str!("live/waiting.js"),
+    "\n",
+    include_str!("live/signin.js"),
     "\n",
     include_str!("live/room.js")
 );
@@ -56,10 +64,25 @@ pub static STYLE: LazyLock<String> =
 
 #[derive(Args)]
 pub struct Options {
-    /// Local development can switch among simulated participants.
+    /// Try it alone on this computer, as any of a few made-up people
     #[arg(long, conflicts_with = "container")]
     demo: bool,
-    /// Listen on all container interfaces. Requires SHRAPNEL_MEMBERS.
+    /// The people who can use it, from `frag keys`. It notices when the file
+    /// changes
+    #[arg(long, value_name = "FILE")]
+    members: Option<PathBuf>,
+    /// Let others on this network open it, without HTTPS. It finds the address,
+    /// or takes yours
+    #[arg(long, value_name = "ADDRESS", num_args = 0..=1,
+        conflicts_with_all = ["container", "cloud"])]
+    lan: Option<Option<Ipv4Addr>>,
+    /// What others call this host, behind a proxy with HTTPS
+    #[arg(long, value_name = "NAME")]
+    host: Option<String>,
+    /// Show rooms, forks, step numbers and Verify replay to everybody
+    #[arg(long)]
+    rooms: bool,
+    /// Listen on all container interfaces. Requires keys.
     #[arg(long)]
     container: bool,
     /// Use Postgres at DATABASE_URL and listen on [::]:PORT.
@@ -134,6 +157,22 @@ fn response(status: u16, kind: &str, body: impl Into<Body>) -> Response {
         .unwrap()
 }
 
+fn unknown() -> Reply {
+    Reply::error(
+        401,
+        "unauthorized",
+        "A valid session credential is required.",
+    )
+}
+
+fn gone() -> Reply {
+    Reply::error(
+        503,
+        "unavailable",
+        "Session storage is unavailable. Retry with the same request ID.",
+    )
+}
+
 fn json_response(reply: Reply) -> Response {
     response(reply.status, "application/json", reply.body.to_string())
 }
@@ -160,6 +199,22 @@ impl Backend {
             Self::Postgres(db) => db.max_request(),
         }
     }
+
+    fn uses_clock(&self) -> bool {
+        match self {
+            Self::Local(db) => db.uses_clock(),
+            #[cfg(feature = "cloud")]
+            Self::Postgres(db) => db.uses_clock(),
+        }
+    }
+
+    fn program(&self) -> &shrapnel::language::Program {
+        match self {
+            Self::Local(db) => db.program(),
+            #[cfg(feature = "cloud")]
+            Self::Postgres(db) => db.program(),
+        }
+    }
 }
 
 /// A packaged app that opens in a browser gives it this first. Others on the
@@ -183,14 +238,28 @@ pub struct Copy {
     pub named: fn(&Path) -> String,
 }
 
+/// The names that this goes by. Another site can give itself a name that leads
+/// here, so only its own ones count.
+#[derive(Default)]
+struct Doors {
+    /// Whatever is in front of it checks the name.
+    any: bool,
+    /// Its number on a network. No other site can be called that.
+    lan: bool,
+    /// The one that others use, behind a proxy with HTTPS.
+    name: Option<String>,
+}
+
 struct Host {
     moved: std::sync::Once,
-    access: Access,
+    members: Members,
     demo_source: Option<String>,
     session: Mutex<Backend>,
     updates: watch::Updates,
     reporter: Option<Reporter>,
-    container: bool,
+    doors: Doors,
+    /// The page has the rooms on it, for whoever makes the app.
+    rooms: bool,
     /// A packaged app has one person, so it hides everything about sharing.
     personal: bool,
     /// An update did not fit this person's data.
@@ -203,6 +272,8 @@ struct Host {
     checking: Arc<tokio::sync::Semaphore>,
     /// What the program that this runs takes at once.
     max_request: usize,
+    /// The moment to show, if it isn't the one on the clock.
+    now: Option<String>,
     port: u16,
 }
 
@@ -211,19 +282,38 @@ impl Host {
         let Some(host) = header(headers, "host") else {
             return false;
         };
-        if !self.container
-            && host != format!("127.0.0.1:{}", self.port)
-            && host != format!("localhost:{}", self.port)
-        {
+        let host = host.to_ascii_lowercase();
+        let Doors { any, lan, name } = &self.doors;
+        let own = ["127.0.0.1", "localhost"]
+            .iter()
+            .any(|name| host == format!("{name}:{}", self.port));
+        let number = host.parse::<SocketAddrV4>();
+        let number = *lan && number.is_ok_and(|address| address.port() == self.port);
+        let name = name.as_deref();
+        let secure = name.is_some_and(|name| host == name);
+        let named = name.is_some_and(|name| *lan && host == format!("{name}:{}", self.port));
+        let all = *any && name.is_none();
+        if !(own || number || secure || named || all) {
             return false;
         }
         if !headers.contains_key("origin") {
             return true;
         }
         header(headers, "origin").is_some_and(|origin| {
-            origin == format!("http://{host}")
-                || (self.container && origin == format!("https://{host}"))
+            !secure && origin == format!("http://{host}")
+                || all && origin == format!("https://{host}")
+                // A proxy can use a name of its own for this computer.
+                || name.is_some_and(|name| origin == format!("https://{name}"))
         })
+    }
+
+    /// Whoever was taken out can't do anything from here on.
+    fn access(&self) -> Arc<Access> {
+        let (access, changed) = self.members.look();
+        if changed {
+            self.updates.renew();
+        }
+        access
     }
 
     fn refresh(&self) -> Result<()> {
@@ -259,7 +349,7 @@ impl Host {
 
     async fn copy(self: Arc<Self>, headers: &HeaderMap) -> Reply {
         let key = header(headers, "authorization").unwrap_or_default();
-        if self.access.authenticate(key).is_none() {
+        if self.access().authenticate(key).is_none() {
             return Reply::error(401, "unauthorized", "Open this app again.");
         }
         // Two at once would choose the same name.
@@ -314,7 +404,7 @@ impl Host {
     /// Only the file that was made last, so the request names none.
     async fn show(&self, headers: &HeaderMap) -> Reply {
         let key = header(headers, "authorization").unwrap_or_default();
-        if self.access.authenticate(key).is_none() {
+        if self.access().authenticate(key).is_none() {
             return Reply::error(401, "unauthorized", "Open this app again.");
         }
         let made = self.made.lock().ok().and_then(|made| made.clone());
@@ -338,16 +428,67 @@ impl Host {
         }
     }
 
+    fn locked(&self) -> Result<MutexGuard<'_, Backend>> {
+        let session = self.session.lock();
+        session.map_err(|_| anyhow::anyhow!("Session unavailable"))
+    }
+
+    fn clock(&self, offset: Option<i64>) -> Result<Clock> {
+        match self.now.clone() {
+            Some(now) => Ok(Clock { now, seed: 0 }),
+            None => Clock::local(offset),
+        }
+    }
+
+    /// Answer one request, and tell everybody who has to know of it.
+    fn dispatch(
+        &self,
+        session: &mut Backend,
+        (access, actor): (&Access, &Actor),
+        input: shrapnel::room::Request,
+        clock: Clock,
+    ) -> Result<Reply> {
+        let mut reply = match session {
+            Backend::Local(db) => db.at(clock).dispatch(actor, input),
+            #[cfg(feature = "cloud")]
+            Backend::Postgres(db) => db.at(clock).dispatch(actor, input),
+        }?;
+        self.note_move(reply.body["error"].as_str().unwrap_or_default());
+        if let Some(reporter) = &self.reporter
+            && let Backend::Local(db) = &*session
+            && reply.body["code"] == "app_fault"
+            && db.kept()
+        {
+            reply.body["reported"] = json!(true);
+            reporter.wake();
+        }
+        self.updates.publish(session.cursor());
+        Ok(access.present(actor, reply))
+    }
+
+    /// All that somebody sent, or why not.
+    async fn body(&self, req: Request) -> std::result::Result<Bytes, Reply> {
+        let most = self.max_request;
+        // A file takes longer over a slow connection.
+        let seconds = if most > 64 * 1024 { 60 } else { 15 };
+        let body = to_bytes(req.into_body(), most);
+        match tokio::time::timeout(Duration::from_secs(seconds), body).await {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(_)) => Err(shrapnel::room::too_long(most)),
+            Err(_) => Err(Reply::error(
+                408,
+                "timeout",
+                "Timed out reading the session request.",
+            )),
+        }
+    }
+
     async fn api(self: Arc<Self>, req: Request) -> Result<Reply> {
-        let Some(actor) = self
-            .access
-            .authenticate(header(req.headers(), "authorization").unwrap_or_default())
+        let access = self.access();
+        let Some(actor) =
+            access.authenticate(header(req.headers(), "authorization").unwrap_or_default())
         else {
-            return Ok(Reply::error(
-                401,
-                "unauthorized",
-                "A valid session credential is required.",
-            ));
+            return Ok(unknown());
         };
         if !header(req.headers(), "content-type").is_some_and(|v| {
             v.split(';')
@@ -358,28 +499,17 @@ impl Host {
         }) {
             return Ok(Reply::error(415, "content_type", "Send JSON."));
         }
-        let offset = header(req.headers(), "x-shrapnel-offset").and_then(|text| text.parse().ok());
-        let most = self.max_request;
-        // A file takes longer over a slow connection.
-        let seconds = if most > 64 * 1024 { 60 } else { 15 };
-        let body = match tokio::time::timeout(
-            Duration::from_secs(seconds),
-            to_bytes(req.into_body(), most),
-        )
-        .await
-        {
-            Ok(Ok(bytes)) => bytes,
-            Ok(Err(_)) => return Ok(shrapnel::room::too_long(most)),
-            Err(_) => {
-                return Ok(Reply::error(
-                    408,
-                    "timeout",
-                    "Timed out reading the session request.",
-                ));
-            }
+        // A deadline is the same for everybody, and nobody can move it. Alone, a
+        // person has the time of their own computer.
+        let offset = header(req.headers(), "x-shrapnel-offset")
+            .filter(|_| self.personal || access.demo())
+            .and_then(|text| text.parse().ok());
+        let body = match self.body(req).await {
+            Ok(body) => body,
+            Err(reply) => return Ok(reply),
         };
-        let clock = shrapnel::runtime::Clock::local(offset)?;
-        let input = match self.access.request(&actor, &body, most) {
+        let clock = self.clock(offset)?;
+        let input = match access.request(&actor, &body, self.max_request) {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
@@ -394,10 +524,7 @@ impl Host {
         // SQLite and the synchronous Postgres client may block. Neither
         // client network I/O nor a socket send holds the transaction lock.
         tokio::task::spawn_blocking(move || {
-            let mut session = host
-                .session
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Session unavailable"))?;
+            let mut session = host.locked()?;
             if one.is_some()
                 && let Backend::Local(db) = &*session
                 && let Some(check) = db.check()
@@ -406,29 +533,18 @@ impl Host {
                 drop(session);
                 return check.run();
             }
-            let mut reply = match &mut *session {
-                Backend::Local(db) => db.at(clock).dispatch(&actor, input),
-                #[cfg(feature = "cloud")]
-                Backend::Postgres(db) => db.at(clock).dispatch(&actor, input),
-            }?;
-            host.note_move(reply.body["error"].as_str().unwrap_or_default());
-            if let Some(reporter) = &host.reporter
-                && let Backend::Local(db) = &*session
-                && reply.body["code"] == "app_fault"
-                && db.kept()
-            {
-                reply.body["reported"] = json!(true);
-                reporter.wake();
-            }
-            host.updates.publish(session.cursor());
-            Ok(host.access.present(&actor, reply))
+            host.dispatch(&mut session, (&access, &actor), input, clock)
         })
         .await?
     }
 
     async fn respond(State(host): State<Arc<Self>>, request: Request) -> Response {
         if !host.allowed(request.headers()) {
-            return response(403, "text/plain", "Invalid origin");
+            return response(
+                403,
+                "text/plain",
+                "Invalid origin. This app has another address. Whoever runs it can add this one with --host NAME, or with --lan for the network it is on.",
+            );
         }
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/") => response(200, "text/html", HTML),
@@ -440,7 +556,11 @@ impl Host {
                 if host.personal {
                     json!({"demo":false,"personal":true,"held":host.held})
                 } else {
-                    json!({"demo":host.access.demo()})
+                    let mut config = json!({"demo":host.access().demo()});
+                    if host.rooms {
+                        config["rooms"] = json!(true);
+                    }
+                    config
                 }
                 .to_string(),
             ),
@@ -451,13 +571,7 @@ impl Host {
             ),
             (&Method::GET, "/health") => response(200, "application/json", r#"{"ok":true}"#),
             (&Method::POST, "/api") => {
-                json_response(host.api(request).await.unwrap_or_else(|_| {
-                    Reply::error(
-                        503,
-                        "unavailable",
-                        "Session storage is unavailable. Retry with the same request ID.",
-                    )
-                }))
+                json_response(host.api(request).await.unwrap_or_else(|_| gone()))
             }
             (&Method::POST, "/open") if host.personal => host.open(request).await,
             (&Method::POST, "/save") if host.copy.is_some() => {
@@ -475,23 +589,37 @@ impl Host {
                 response(400, "text/plain", "Unexpected query")
             }
             (&Method::POST, "/watch") => {
-                if host
-                    .access
-                    .authenticate(header(request.headers(), "authorization").unwrap_or_default())
-                    .is_none()
-                {
-                    return json_response(Reply::error(
-                        401,
-                        "unauthorized",
-                        "A valid session credential is required.",
-                    ));
+                let key = header(request.headers(), "authorization").unwrap_or_default();
+                match host.access().authenticate(key) {
+                    None => json_response(unknown()),
+                    // It has no page that could change.
+                    Some(actor) if actor.role == Role::Device => {
+                        json_response(Reply::problem(shrapnel::room::only_calls()))
+                    }
+                    Some(_) => host.updates.issue(),
                 }
-                host.updates.issue()
             }
             (&Method::GET, "/watch") => host.upgrade(request.into_parts().0).await,
+            (&Method::GET | &Method::POST, path) if path.starts_with("/call/") => {
+                let name = path["/call/".len()..].to_owned();
+                host.answer(&name, request).await
+            }
             _ => response(404, "text/plain", "Not found"),
         }
     }
+}
+
+/// Where a program keeps its rows while somebody makes it. Each customer's
+/// version gets its own.
+pub fn usual(definition: &Image, suffix: &str) -> Result<PathBuf> {
+    let mut workspace = shrapnel::language::compile(&definition.source)?.workspace;
+    if let Some(tenant) = &definition.tenant {
+        workspace.push('-');
+        workspace.push_str(&tenant.name);
+    }
+    Ok(PathBuf::from(format!(
+        ".shrapnel/{workspace}.{suffix}.sqlite"
+    )))
 }
 
 fn open_local(
@@ -517,14 +645,7 @@ fn open_local(
     } else if let Some(path) = db {
         path
     } else {
-        // Each customer's version gets its own session.
-        let mut workspace = shrapnel::language::compile(&definition.source)?.workspace;
-        if let Some(tenant) = &definition.tenant {
-            workspace.push('-');
-            workspace.push_str(&tenant.name);
-        }
-        let suffix = if demo { "demo" } else { "session" };
-        PathBuf::from(format!(".shrapnel/{workspace}.{suffix}.sqlite"))
+        usual(&definition, if demo { "demo" } else { "session" })?
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -541,6 +662,10 @@ fn open_local(
 pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
     let options = Options {
         demo: true,
+        members: None,
+        lan: None,
+        host: None,
+        rooms: false,
         container: false,
         cloud: false,
         postgres: false,
@@ -556,23 +681,100 @@ pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
     )
 }
 
+const KEYS: &str = "`frag keys --out members.json Ana Ben` makes a key for each person, and `frag serve --members members.json` lets them in.";
+/// Tests, and hosts with several networks, can choose where it listens.
+const LISTEN: &str = "SHRAPNEL_LISTEN";
+
+/// This computer's own address, as others on its network see it. Nothing is
+/// sent to find that out.
+fn on_network() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // An address that no computer has.
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()? {
+        SocketAddr::V4(own) if !own.ip().is_loopback() && !own.ip().is_unspecified() => {
+            Some(*own.ip())
+        }
+        _ => None,
+    }
+}
+
+/// A name without the rest of the address, as browsers send it.
+fn host_name(text: &str) -> Result<String> {
+    let name = text.strip_prefix("https://").unwrap_or(text);
+    let name = name.trim_end_matches('/').to_ascii_lowercase();
+    let known = name
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c));
+    ensure!(
+        known && !name.is_empty() && !name.starts_with("http:"),
+        "Write --host as the name that others type, such as desk.example.org. It needs HTTPS in front of it."
+    );
+    Ok(name)
+}
+
+/// A place that this computer doesn't know would silently be UTC, and every
+/// deadline off by hours.
+pub fn known_zone(zone: &str) -> Result<()> {
+    let own = std::env::var("TZDIR").ok();
+    let folders = [
+        "/usr/share/zoneinfo",
+        "/usr/lib/zoneinfo",
+        "/usr/share/lib/zoneinfo",
+        "/etc/zoneinfo",
+    ];
+    let mut folders = own.iter().map(String::as_str).chain(folders);
+    // `CET-1CEST` says it all by itself. A word alone, such as Amsterdam, doesn't.
+    let rule = !zone.contains('/') && zone.contains(|c: char| c.is_ascii_digit());
+    ensure!(
+        rule || ["", "UTC"].contains(&zone)
+            || zone.starts_with([':', '/'])
+            || folders.any(|folder| Path::new(folder).join(zone).is_file()),
+        "This computer doesn't know the time in {zone}, so it would use UTC. Write a place as in Europe/Amsterdam. If that is what you wrote, install the list of time zones, tzdata."
+    );
+    Ok(())
+}
+
 pub fn serve(
     file: PathBuf,
     db: Option<PathBuf>,
     allow: Option<Vec<String>>,
     options: Options,
 ) -> Result<Value> {
-    let access = if options.demo {
+    let given = std::env::var("SHRAPNEL_MEMBERS").ok();
+    let members = if options.demo {
         ensure!(
-            !options.container && std::env::var_os("SHRAPNEL_MEMBERS").is_none(),
-            "Demo participants are limited to local practice. Omit --demo when using credentials."
+            options.lan.is_none() && options.host.is_none(),
+            "With --demo anybody can be anybody, so it stays on this computer. {KEYS}"
         );
-        Access::local_demo()
+        ensure!(
+            options.members.is_none() && given.is_none(),
+            "With --demo anybody can be anybody, so it takes no members. Leave out --demo, or --members and SHRAPNEL_MEMBERS."
+        );
+        Members::fixed(Access::local_demo())
+    } else if let Some(file) = options.members.clone() {
+        ensure!(
+            given.is_none(),
+            "SHRAPNEL_MEMBERS is set as well. Use that or --members."
+        );
+        Members::from(file)?
     } else {
-        let config = std::env::var("SHRAPNEL_MEMBERS")
-            .ok()
-            .context("Set SHRAPNEL_MEMBERS or use --demo on loopback.")?;
-        Access::keyed(&config)?
+        let config = given.with_context(|| {
+            format!("Nobody can use this yet. {KEYS} To try it alone, use `frag serve --demo`.")
+        })?;
+        Members::fixed(Access::keyed(&config)?)
+    };
+    if let Ok(zone) = std::env::var("TZ")
+        && !options.demo
+    {
+        known_zone(&zone)?;
+    }
+    let name = options.host.as_deref().map(host_name).transpose()?;
+    let lan = match options.lan {
+        Some(address) => Some(address.or_else(on_network).context(
+            "This computer isn't on a network now. If it is, write its address, such as --lan=192.168.1.20.",
+        )?),
+        None => None,
     };
     let program = program(&file);
     let (backend, location, demo_source) = if options.cloud || options.postgres {
@@ -609,33 +811,112 @@ pub fn serve(
     };
     let bind = if options.cloud {
         "::"
-    } else if options.container {
+    } else if options.container || lan.is_some() {
         "0.0.0.0"
     } else {
         "127.0.0.1"
     };
+    // Without keys, or without being asked, nobody else gets in.
+    let bind = match std::env::var(LISTEN) {
+        Ok(own) if bind != "127.0.0.1" => {
+            ensure!(
+                own.parse::<IpAddr>().is_ok(),
+                "Write {LISTEN} as one of this computer's own addresses, such as 192.168.1.20."
+            );
+            own
+        }
+        _ => bind.into(),
+    };
+    let here = match &*bind {
+        "0.0.0.0" | "::" => "127.0.0.1",
+        own => own,
+    };
+    let time = (!options.demo && backend.uses_clock())
+        .then(|| Clock::local(None))
+        .transpose()?;
+    let others = match (lan, &name) {
+        (Some(address), name) => {
+            let address = name.clone().unwrap_or(address.to_string());
+            Some((format!("http://{address}"), "on this network "))
+        }
+        (None, Some(name)) => Some((format!("https://{name}"), "")),
+        _ => None,
+    };
+    let list = options.members;
+    let list = list.map(|file| crate::keys::typed(&file.display().to_string()));
     let host = Host {
         moved: std::sync::Once::new(),
-        access,
+        members,
         demo_source,
         updates: watch::Updates::new(backend.cursor()),
         max_request: backend.max_request(),
         session: Mutex::new(backend),
         reporter,
-        container: options.container || options.cloud,
+        doors: Doors {
+            any: options.container || options.cloud,
+            lan: options.lan.is_some(),
+            name,
+        },
+        rooms: options.rooms,
         personal: false,
         held: false,
         opening: Mutex::new(None),
         copy: None,
         made: Mutex::new(None),
         checking: Arc::new(tokio::sync::Semaphore::new(1)),
+        now: None,
         port,
     };
-    listen(host, bind, |port| {
+    listen(host, &bind, |port| {
         eprintln!("Shared session saved at {location}");
-        eprintln!("Shrapnel is ready at http://127.0.0.1:{port}");
+        if let Some(clock) = time {
+            let now = clock.now[..16].replace('T', " ");
+            eprintln!(
+                "Everybody goes by this computer's clock, which says {now}. Put TZ=Europe/Amsterdam in front for another place."
+            );
+        }
+        if let Some((mut address, place)) = others {
+            if lan.is_some() {
+                address = format!("{address}:{port}");
+            }
+            eprintln!("Others {place}open {address}");
+            if let Some(list) = list {
+                eprintln!(
+                    "`frag keys --out {list} --links {address}` writes a link for each of them, which signs them in."
+                );
+            }
+        }
+        if lan.is_some() {
+            eprintln!(
+                "Whoever is on the same network could listen in, so use this only on one that you trust. Elsewhere it needs HTTPS, with --host."
+            );
+        }
+        eprintln!("Shrapnel is ready at http://{here}:{port}");
     })?;
     Ok(Value::Null)
+}
+
+/// The page of a packaged app. It has one person, and nothing to share.
+fn own(session: Database, access: Access) -> Host {
+    Host {
+        moved: std::sync::Once::new(),
+        members: Members::fixed(access),
+        demo_source: None,
+        updates: watch::Updates::new(session.cursor()),
+        max_request: session.max_request(),
+        session: Mutex::new(Backend::Local(Box::new(session))),
+        reporter: None,
+        doors: Doors::default(),
+        rooms: false,
+        personal: true,
+        held: false,
+        opening: Mutex::new(None),
+        copy: None,
+        made: Mutex::new(None),
+        checking: Arc::new(tokio::sync::Semaphore::new(1)),
+        now: None,
+        port: 0,
+    }
 }
 
 /// One person's own app, on a port that only this computer can reach.
@@ -649,21 +930,27 @@ pub fn personal(
     ready: std::sync::mpsc::Sender<u16>,
 ) -> Result<()> {
     let host = Host {
-        moved: std::sync::Once::new(),
-        access,
-        demo_source: None,
-        updates: watch::Updates::new(session.cursor()),
-        max_request: session.max_request(),
-        session: Mutex::new(Backend::Local(Box::new(session))),
         reporter,
-        container: false,
-        personal: true,
         held,
         opening: Mutex::new(Some(opening)),
         copy: Some(copy),
-        made: Mutex::new(None),
-        checking: Arc::new(tokio::sync::Semaphore::new(1)),
-        port: 0,
+        ..own(session, access)
+    };
+    listen(host, "127.0.0.1", move |port| {
+        let _ = ready.send(port);
+    })
+}
+
+/// The same page at one moment, for a picture of it.
+pub fn still(
+    session: Database,
+    access: Access,
+    now: String,
+    ready: std::sync::mpsc::Sender<u16>,
+) -> Result<()> {
+    let host = Host {
+        now: Some(now),
+        ..own(session, access)
     };
     listen(host, "127.0.0.1", move |port| {
         let _ = ready.send(port);
@@ -672,13 +959,21 @@ pub fn personal(
 
 fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
     // Say now that the time can't be read, not to each person who asks.
-    shrapnel::runtime::Clock::local(None)?;
+    Clock::local(None)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(4)
         .build()?;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind((bind, host.port)).await?;
+        let listener = tokio::net::TcpListener::bind((bind, host.port)).await;
+        let listener = listener.map_err(|error| match error.kind() {
+            ErrorKind::AddrInUse => anyhow::anyhow!(
+                "Port {} is in use already, maybe by this app. Stop that one, or choose another with --port.",
+                host.port
+            ),
+            ErrorKind::AddrNotAvailable => anyhow::anyhow!("{bind} isn't an address of this computer."),
+            _ => error.into(),
+        })?;
         host.port = listener.local_addr()?.port();
         let port = host.port;
         let host = Arc::new(host);
@@ -687,47 +982,9 @@ fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
             .with_state(host.clone());
         tokio::spawn(watch::follow(host));
         ready(port);
-        axum::serve(listener, router).await
-    })?;
-    Ok(())
-}
-
-pub fn keys(out: &Path, with_export: bool) -> Result<Value> {
-    use std::io::Write;
-    let mut config = Vec::new();
-    for (id, role) in [
-        ("Lead", "reviewer"),
-        ("Junior", "agent"),
-        ("Viewer", "observer"),
-    ] {
-        let mut key = [0u8; 32];
-        getrandom::fill(&mut key).map_err(|_| anyhow::anyhow!("OS randomness unavailable."))?;
-        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
-        let mut member = json!({"id":id,"role":role,"key":key});
-        if with_export && id == "Lead" {
-            member["can_export"] = json!(true);
-        }
-        config.push(member);
-    }
-    let serialized = serde_json::to_string(&config)?;
-    Access::keyed(&serialized)?;
-    if let Some(parent) = out.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(out)
-        .context("Choose a new file for the private membership list.")?;
-    writeln!(file, "{serialized}")?;
-    file.sync_all()?;
-    Ok(json!({"file":out,"participants":["Lead","Junior","Viewer"],
-        "warning":"Keep this file private. Supply its contents as SHRAPNEL_MEMBERS."}))
+        axum::serve(listener, router).await?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -738,21 +995,8 @@ mod tests {
         let definition = image(Path::new("examples/tab/tab.shr"), None).unwrap();
         let session = Database::open(&dir.join("app.sqlite"), definition).unwrap();
         Host {
-            moved: std::sync::Once::new(),
-            access: Access::local_demo(),
-            demo_source: None,
-            updates: watch::Updates::new(0),
-            max_request: session.max_request(),
-            session: Mutex::new(Backend::Local(Box::new(session))),
-            reporter: None,
-            container: false,
-            personal: true,
-            held: false,
-            opening: Mutex::new(None),
-            copy: None,
-            made: Mutex::new(None),
-            checking: Arc::new(tokio::sync::Semaphore::new(1)),
             port: 1,
+            ..own(session, Access::local_demo())
         }
     }
 

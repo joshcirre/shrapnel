@@ -46,13 +46,15 @@ The view builds a list, a detail panel and typed forms. Each row action receives
 ### Write another application
 
 1. Copy `apps/desk.shr` and give its workspace a unique name. Tables come first. Each needs an immutable `id: Int`. Fields can also hold `Text`, `Bool`, `Date`, `Time`, `DateTime`, structs, enumerations and `Vec<T>` collections. Add `?` for one that can be none. Integers must fit the JavaScript safe range. An optional matching `.seed.json` maps table names to arrays of complete rows, with `null` for none. A missing seed starts empty.
-2. Declare typed external effects, then actions. `expose` chooses the allowed callers. `needs` accepts a table’s `.read` or `.write` capability and named effects. Write access includes reads. The compiler checks use of each capability. At invocation the host also checks its grants.
+2. Declare typed external effects, then actions. `expose` chooses the allowed callers. `needs` takes a table’s `.write` and named effects. What only reads a table needs nothing, and can still say `.read`. The compiler finds what is read, also through functions, and checks the rest. At invocation the host also checks its grants.
 3. Use `table.get(id)` in a `let`, `table.insert(field: value, ...)` for a new row, `table.update(id, field: value, ...)` for partial changes and `table.delete(id)`. Leave out the `id` of a new row and the table picks one that was never used. Use any condition in `require`. A text takes any value between braces. A double slash starts a comment.
-4. Add a list `view` for the SQLite host or a [screen](screens.md) for the portable player. Run `./frag --app apps/mine.shr check` to compile and validate fixtures. Use `dev` for a view or `pack --serve` for a screen.
+4. Add a list `view` for the SQLite host or a [screen](screens.md) for the portable player. Run `./frag check apps/mine.shr` to compile and validate fixtures. Use `dev` for a view or `pack --serve` for a screen.
 
 Functions support typed returns, conditions and loops. Workflows can wait for typed answers and approvals. The built-in host has no ambient network access from Shrapnel code or custom page components. Changes to the program require a new database, for example `./frag --app apps/mine.shr --db .shrapnel/experiment.sqlite dev`. Edits that preserve the compiled program, such as adding a comment, can reuse the database.
 
 ## Reproduce the handoff from the CLI
+
+This is for a workspace with a `view`, and for a [fuse](workflows.md). An app with a page, or with only commands, has [its own command](calls.md) instead of `frag call`.
 
 Start with a fresh file. Each invocation opens the file, so these commands also exercise persistence across process exits.
 

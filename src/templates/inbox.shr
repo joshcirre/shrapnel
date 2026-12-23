@@ -42,8 +42,6 @@ drill "A teammate takes the same ticket":
     expect "Assigned" == 1
 
 page "Triage":
-    needs inbox.read
-
     header:
         label "Support inbox"
         if inbox.count(assigned: false) == 0:

@@ -24,7 +24,10 @@ const STEPS: usize = 2_000_000;
 impl App {
     /// The statement a page stopped at.
     pub(super) fn stopped(&self, error: &anyhow::Error) -> Option<Location> {
-        let stops = self.stops(&error.downcast_ref::<Halt>()?.steps).ok()?;
+        let stops = self
+            .program
+            .stops(&error.downcast_ref::<Halt>()?.steps)
+            .ok()?;
         let at = stops.first()?.1.checked_sub(1)?;
         let code = self.program.source.lines().nth(at)?;
         let column = code.len() - code.trim_start().len() + 1;
@@ -81,15 +84,27 @@ impl App {
             .or_else(|error| self.welcomes(&none, when).map_err(|_| error));
         let Err(error) = opens else { return Ok(None) };
         let warning = format!("{error:#}. `frag hunt` looks for a way to get there.");
-        Ok((!self.keeps_some(&gone)?).then_some(warning))
+        let clock = self.program.uses_clock.then(Clock::fixed);
+        let mut kept = false;
+        for rows in self.everybody(self.seed.at(clock)) {
+            kept |= self.keeps_some(&gone, rows)?;
+        }
+        Ok((!kept).then_some(warning))
+    }
+
+    /// The same rows for somebody the app can't know, and for some that they
+    /// name.
+    fn everybody(&self, rows: State) -> Vec<State> {
+        let first = rows.by(self.who(SOMEBODY));
+        let mut all = self.others(&first);
+        all.insert(0, first);
+        all
     }
 
     /// Press whatever deletes rows, one after another, until nothing does.
     /// Whether a rule of the app stopped it. This fails if the page did.
-    fn keeps_some(&self, gone: &Names) -> Result<bool> {
-        let clock = self.program.uses_clock.then(Clock::fixed);
+    fn keeps_some(&self, gone: &Names, mut state: State) -> Result<bool> {
         let size = |state: &State| gone.iter().map(|table| state[table].size()).sum::<usize>();
-        let mut state = self.seed.at(clock);
         let page = self.weigh(&state)?;
         let steps = page["steps"].as_u64().unwrap_or_default() as usize;
         let mut tries = STEPS / steps.max(20_000);
@@ -149,30 +164,41 @@ impl App {
     }
 
     /// What it takes to open the page at this moment, on the starting rows or
-    /// on others.
+    /// on others. If it isn't the same for everybody, this is the largest one
+    /// it finds, and says whose.
     pub fn page_size(&self, rows: Option<&str>, now: Option<Clock>) -> Result<Value> {
         let mut state = match rows {
             Some(rows) => self.program.seed(rows)?,
             None => self.seed.clone(),
         };
         state.limited = self.seed.limited;
-        let state = state.at(now);
-        self.try_page(&state, Role::Reviewer).map_err(|error| {
-            let what = match rows {
-                Some(_) => "The page fails with these rows",
-                None => "The page fails with the seed today",
-            };
-            self.explained(error, what.into(), &state)
-        })?;
-        let mut page = self.weigh(&state)?;
-        let files = self.files(&state, Role::Reviewer, Files::All);
-        let files = files.map_err(|error| {
-            let what = match rows {
-                Some(_) => "A file on the page fails with these rows",
-                None => "A file on the page fails with the seed today",
-            };
-            self.explained(error, what.into(), &state)
-        })?;
+        let which = match rows {
+            Some(_) => "these rows",
+            None => "the seed today",
+        };
+        let mut largest = Value::Null;
+        for state in self.everybody(state.at(now)) {
+            let page = self.size_with(&state, which)?;
+            if page["steps"].as_u64() > largest["steps"].as_u64() {
+                largest = page;
+            }
+        }
+        Ok(largest)
+    }
+
+    fn size_with(&self, state: &State, which: &str) -> Result<Value> {
+        let fails = |error, what: &str| {
+            let what = format!("{what} fails with {which}");
+            self.explained(error, what, state)
+        };
+        self.try_page(state, Role::Reviewer)
+            .map_err(|error| fails(error, "The page"))?;
+        let mut page = self.weigh(state)?;
+        let files = self.files(state, Role::Reviewer, Files::All);
+        let files = files.map_err(|error| fails(error, "A file on the page"))?;
+        if let Some(who) = state.me.as_deref().filter(|who| *who != SOMEBODY) {
+            page["seen_by"] = json!(who);
+        }
         let limit = &page["limit"];
         let made = files.files.iter().filter_map(|file| {
             let bytes = file.text.as_ref()?.len();

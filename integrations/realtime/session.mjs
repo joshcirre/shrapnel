@@ -1,13 +1,14 @@
 // No app data or decisions travel over this channel. Fetch the authorized
 // view with the last cursor you actually applied, even after reconnecting.
-export function watchSession({url, authorization, onCursor, onUnauthorized}) {
+// `lan` also takes plain HTTP, on a network where you trust everybody.
+export function watchSession({url, authorization, lan = false, onCursor, onUnauthorized}) {
   const origin = new URL(url);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname);
   if (
     origin.href !== origin.origin + '/' ||
-    !(origin.protocol === 'https:' || (loopback && origin.protocol === 'http:'))
+    !(origin.protocol === 'https:' || ((loopback || lan) && origin.protocol === 'http:'))
   ) {
-    throw new Error('Use a trusted HTTPS origin or loopback HTTP.');
+    throw new Error('Use a trusted HTTPS origin or loopback HTTP. `lan: true` takes HTTP on your own network.');
   }
   if (
     typeof authorization !== 'string' ||

@@ -142,6 +142,19 @@ fn a_value_is_what_fits_between_the_braces_of_a_text() {
 }
 
 #[test]
+fn the_buttons_of_a_row_need_no_column() {
+    refused(
+        "table \"What\", \"Hours\", \"\": | ~row \"a\", 1",
+        "This `row` has 2 values, and the table has 3 columns. Buttons and `details` of a row need no column, so leave the `\"\"` out of the names.",
+    );
+    // This one lacks a value as well.
+    refused(
+        "table \"What\", \"Hours\", \"\": | ~row \"a\"",
+        "Missing: Hours, `\"\"`.",
+    );
+}
+
+#[test]
 fn each_row_has_a_value_for_every_column() {
     let table = "table \"What\", \"Hours\", \"Price\": | ~";
     for (row, why) in [
@@ -470,7 +483,7 @@ fn drills_agents_and_the_terminal_read_a_table() {
             "Together | 13 | "
         ])
     );
-    let (_, checked) = frag(&["--app", text(&file), "check"]);
+    let (_, checked) = frag(&["--app", text(&file), "check", "--json"]);
     let page = shows(PAGE).unwrap();
     let least = json!(page.elements).to_string().len() as u64;
     assert!(

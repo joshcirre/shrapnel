@@ -9,6 +9,8 @@ pub(super) struct Outcome {
     // executing the proposal twice. Never retained in a room or event.
     pub projected: Option<State>,
     pub said: Vec<String>,
+    /// What a call gives back to whoever made it.
+    pub gives: Option<Value>,
 }
 
 impl Proposal {
@@ -118,6 +120,8 @@ fn filled(form: &Choice, args: &Row) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" · "))
 }
 
+pub(super) const ENDED: &str =
+    "The last change can't be taken back, and neither can what was done before it.";
 pub(super) const NO_UNDO: &str = "There is nothing to undo here. You can take back your own latest changes, until somebody else decides something.";
 
 impl Projection {
@@ -136,7 +140,8 @@ impl App {
     // Both the original action reads and the control that offered it matter.
     // Recheck the actor's grants, fixed arguments, defaults and exact output.
     // That is at the moment of the draft. Somebody approves on Wednesday what
-    // was written on Monday, with Monday's date in it.
+    // was written on Monday, with Monday's date in it and the name of whoever
+    // wrote it.
     pub(super) fn recheck(&self, pending: &Proposal, live: &State) -> Result<Execution> {
         pending.check_reads(live)?;
         let then = pending.entry.clock.as_ref();
@@ -144,6 +149,7 @@ impl App {
             Some(clock) => Cow::Owned(live.at(Some(clock.clone()))),
             None => Cow::Borrowed(live),
         };
+        let state = &self.seen_by(state, &pending.author.id);
         let projection = self.screen(state, pending.author.role, false)?;
         let decision = pending.decision();
         let choices = projection.choices.iter();
@@ -162,7 +168,8 @@ impl App {
             trial.wait.is_none() && Proposal::retain(&trial.entry) == pending.entry,
             "This proposal would produce different changes. Request a fresh draft."
         );
-        trial.state.clock = live.clock.clone();
+        trial.state.clock.clone_from(&live.clock);
+        trial.state.me.clone_from(&live.me);
         Ok(trial)
     }
 
@@ -213,9 +220,12 @@ impl App {
     }
 
     /// Never advance into a checkpoint whose screen cannot be opened. Whoever
-    /// is `here` sees it next, or goes on from it.
+    /// is `here` sees it next, or goes on from it. The others stand for all who
+    /// could come, so they have no name that the rows know. Those that the rows
+    /// do name can have more on their page than whoever is `here`. What was
+    /// saved is there already, so they only count for what is new.
     fn every_page(&self, before: &State, state: &State, here: Role) -> Result<()> {
-        for role in [Role::Reviewer, Role::Agent, Role::Observer] {
+        for role in EVERYONE {
             match role == here {
                 // Somebody looks at it now, and at what is new on it.
                 true if state.limited => {
@@ -224,10 +234,13 @@ impl App {
                     self.screen(&now, role, true).map(|_| ())?;
                 }
                 true => self.screen(state, role, false).map(|_| ())?,
-                false => self.try_page(state, role)?,
+                false => self.try_page(&self.seen_by(state, SOMEBODY), role)?,
             }
         }
-        Ok(())
+        match state.limited {
+            true => self.spares(before, state),
+            false => Ok(()),
+        }
     }
 
     /// Take back a decision, or do it again. None of the program runs for
@@ -237,11 +250,11 @@ impl App {
         actor: &Actor,
         request: &Mutation,
         base: &Snapshot,
-        to: usize,
-        then: Result<&Snapshot>,
+        private: bool,
+        (to, then): (usize, Result<&Snapshot>),
     ) -> Result<Outcome> {
         let way = base.way.go(actor, to);
-        let (way, kind, mark) = way.ok_or_else(|| base.way.closed(actor))?;
+        let (way, kind, mark) = way.ok_or_else(|| base.way.closed(actor, private))?;
         let state = then?.state.again(&base.state);
         self.every_page(&base.state, &state, actor.role)?;
         Ok(Outcome {
@@ -256,8 +269,8 @@ impl App {
                     note: Note {
                         detail: mark.detail.clone(),
                         filled: mark.filled.clone(),
-                        said: None,
                         when: state.clock.as_ref().map(|clock| clock.now.clone()),
+                        ..Note::default()
                     },
                 }),
                 state,
@@ -269,6 +282,7 @@ impl App {
             evidence: None,
             projected: None,
             said: vec![],
+            gives: None,
         })
     }
 
@@ -298,6 +312,7 @@ impl App {
         let mut resolved = None;
         let mut projected = None;
         let mut said = vec![];
+        let mut gives = None;
         match &request.action {
             Operation::Choose { choice, fields } => {
                 let fresh;
@@ -348,7 +363,7 @@ impl App {
                     }
                     ensure!(
                         next.pending.len() < MAX_REVIEWS,
-                        "Review an existing draft before proposing another."
+                        "Too much waits for approval already. Somebody has to look at that first."
                     );
                     let fields = option.fields.iter().map(|field| {
                         let value = &decision.args[&field.name];
@@ -388,6 +403,24 @@ impl App {
                 resolved = Some(decision);
                 evidence = Some(trial.entry);
             }
+            Operation::Call {
+                through,
+                action,
+                args,
+            } => {
+                self.may_call(actor, *through, action)?;
+                let call = Call {
+                    channel: through.channel().into(),
+                    action: action.clone(),
+                    args: args.clone(),
+                };
+                let trial = self.simulate(&base.state, stamp.at as i64 + 1, call)?;
+                stamp.label.clone_from(action);
+                stamp.note.filled = self.given(action, args);
+                next.state = trial.state;
+                (said, gives) = (trial.said, trial.gives);
+                evidence = Some(trial.entry);
+            }
             Operation::Approve { proposal } | Operation::Reject { proposal, .. } => {
                 if actor.role != Role::Reviewer {
                     return Err(problem(
@@ -419,6 +452,7 @@ impl App {
                 stamp.label = pending.label.clone();
                 stamp.note.detail.clone_from(&pending.detail);
                 stamp.note.filled.clone_from(&pending.filled);
+                stamp.note.author = self.program.uses_me.then(|| pending.author.id.clone());
                 match &request.action {
                     Operation::Reject { reason, .. } => {
                         ensure!(
@@ -458,6 +492,9 @@ impl App {
             stamp.note.said = in_short(&said.join(" "));
         }
         next.way = match (&*stamp.kind, &evidence) {
+            ("applied", Some(entry)) if self.program.actions[&entry.call.action].last => {
+                Way::end(actor)
+            }
             ("applied", Some(entry)) => base.way.after(&stamp, entry),
             _ => Way::default(),
         };
@@ -468,6 +505,7 @@ impl App {
             evidence,
             projected,
             said,
+            gives,
         })
     }
 }

@@ -130,7 +130,7 @@ fn lines_after_one_keep_their_place() {
     let broken = TRIPS.replace("text \"after\"", "text \"{1 / (count - count)}\"");
     fs::write(&app, &broken).unwrap();
     fs::write(app.with_extension("seed.json"), seed().to_string()).unwrap();
-    let (ok, report) = frag(&["--app", text(&app), "check"]);
+    let (ok, report) = frag(&["--app", text(&app), "check", "--json"]);
     let line = broken
         .lines()
         .position(|line| line.contains("1 / ("))

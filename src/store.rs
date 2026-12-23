@@ -2,7 +2,7 @@ mod plans;
 mod workflows;
 use crate::{
     language::{Names, Program},
-    runtime::{Call, Clock, Entry, State, saying},
+    runtime::{Call, Clock, Entry, State, YOU, saying},
 };
 use anyhow::{Context, Result, bail, ensure};
 use plans::review;
@@ -57,7 +57,9 @@ fn head(db: &Connection, branch: &str, at: Option<i64>) -> Result<(i64, State)> 
         Some(at)=>format!("Unknown checkpoint {at} on {branch}"),
         None=>absent(branch),
     })?;
-    Ok((id, serde_json::from_str(&snapshot)?))
+    let mut state: State = serde_json::from_str(&snapshot)?;
+    state.me = Some(YOU.into());
+    Ok((id, state))
 }
 
 /// The same rows now, for somebody who decides on them. That may take only so
@@ -228,7 +230,8 @@ impl Store {
         let state = today(&self.program, &state)?;
         let preview = self
             .program
-            .execute(&state, next_id(&tx)?, call, &self.grants, &[])?;
+            .execute(&state, next_id(&tx)?, call, &self.grants, &[])
+            .map_err(|error| self.program.blamed(error, &self.grants))?;
         let mut result = json!(preview.entry);
         result["wait"] = json!(preview.wait);
         Ok(result)
@@ -265,7 +268,8 @@ impl Store {
         let state = today(&self.program, &state)?;
         let done = self
             .program
-            .execute(&state, version, call, &self.grants, &[])?;
+            .execute(&state, version, call, &self.grants, &[])
+            .map_err(|error| self.program.blamed(error, &self.grants))?;
         let id = append(&tx, branch, base, &done.state, Some(&done.entry), None)?;
         debug_assert_eq!(id, version);
         tx.commit()?;

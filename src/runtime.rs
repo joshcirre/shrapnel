@@ -12,8 +12,12 @@ pub use cells::Cells;
 use cells::{Column, Columns};
 pub(crate) use cells::{same, tag};
 pub use halt::Halt;
+#[cfg(feature = "native")]
+pub(crate) use halt::{Act, Again};
 #[cfg(feature = "sessions")]
 pub(crate) use halt::{HEAVY, lifted, too_much};
+#[cfg(feature = "sessions")]
+pub(crate) use machine::TERMINAL;
 pub(crate) use machine::screen::Drawing;
 #[cfg(feature = "native")]
 pub(crate) use machine::screen::length;
@@ -21,9 +25,9 @@ pub use machine::screen::{Choice, Decision, Field, Listed, Projection};
 #[cfg(feature = "sessions")]
 pub(crate) use machine::screen::{both_ends, in_short};
 #[cfg(feature = "native")]
-pub(crate) use machine::weight;
+pub(crate) use machine::{BUDGET, room_on};
 pub use machine::{File, before, decimal, measured};
-pub(crate) use machine::{Files, fits_a_name};
+pub(crate) use machine::{Files, NO_CLOCK, NOBODY, fits_a_name, weight};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use state::{Clock, State, Table};
@@ -33,6 +37,9 @@ pub(crate) use trace::{Meter, Trace};
 pub(crate) use trace::{Spent, Tally};
 
 pub type Row = BTreeMap<String, Value>;
+
+/// What `me()` is where only one person uses an app.
+pub const YOU: &str = "You";
 
 /// A value the way somebody would type it in a program.
 pub fn written(value: &Value) -> String {
@@ -198,6 +205,11 @@ pub struct Execution {
     pub wait: Option<Wait>,
     /// For the person who did this, right away. No journal has it.
     pub said: Vec<String>,
+    /// How many steps it took.
+    pub steps: usize,
+    /// What it gives back to whoever called it by its name. The same goes for
+    /// that.
+    pub gives: Option<Value>,
 }
 
 /// An answer to a decision, with what the program says about it.
@@ -241,6 +253,10 @@ impl Kind {
                 let mut columns = p.tables[table].iter();
                 columns.all(|(name, kind)| row.get(name).is_some_and(|it| kind.accepts(p, it)))
             }),
+            Self::Tally(fields) => v.as_object().is_some_and(|one| {
+                let mut fields = fields.iter();
+                fields.all(|(name, kind)| one.get(name).is_some_and(|it| kind.accepts(p, it)))
+            }),
             Self::Named(name) => match &p.types[name] {
                 Definition::Enum(names) => v.as_str().is_some_and(|n| names.contains(n)),
                 Definition::Struct(fields) => v.as_object().is_some_and(|o| {
@@ -274,6 +290,7 @@ impl Kind {
             Self::Nothing => json!({"type":"null"}),
             Self::Vector(t) => json!({"type":"array","items":t.schema(p)}),
             Self::Row(table) => p.schema(&p.tables[table]),
+            Self::Tally(fields) => p.schema(fields),
             Self::Named(n) => match &p.types[n] {
                 Definition::Enum(names) => json!({"type":"string","enum":names}),
                 Definition::Struct(fields) => p.schema(fields),
@@ -368,6 +385,9 @@ impl Program {
                 for (column, value) in defaults.into_iter().flatten() {
                     row.entry(column.clone()).or_insert_with(|| value.clone());
                 }
+                for (column, _) in fields.iter().filter(|(_, kind)| kind.optional()) {
+                    row.entry(column.clone()).or_insert(Value::Null);
+                }
                 self.validate(fields, &row)
                     .with_context(|| format!("Invalid {table} seed"))?;
                 let id = row["id"].as_i64().unwrap();
@@ -388,14 +408,17 @@ impl Program {
             "Unexpected tables in seed {:?}",
             rows.keys()
         );
+        state.me = self.uses_me.then(|| YOU.into());
         Ok(state)
     }
 
     pub fn grants(&self) -> Names {
+        let questions = self.questions.keys();
         self.actions
             .values()
             .flat_map(|a| a.needs.iter().cloned())
             .chain(self.screen.iter().flat_map(|s| s.needs.iter().cloned()))
+            .chain(questions.flat_map(|name| self.functions[name].needs.iter().cloned()))
             .collect()
     }
 }

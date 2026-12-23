@@ -20,6 +20,10 @@ const TYPES: &[(&str, &str)] = &[
     ("Datetime Timestamp Instant", "Write `DateTime`."),
     ("List Array Set", "Write a list as `Vec<Text>`."),
     (
+        "Tally",
+        "Give a function the item and the count apart, as in `line(one.item, one.count)`.",
+    ),
+    (
         "Option Optional Maybe",
         "Write `Text?` for a Text that can be none.",
     ),
@@ -82,11 +86,19 @@ const WORDS: &[(&str, &str)] = &[
     ),
     (
         "print println console log",
-        "Show it on the page with `text` or `fact`, or write `say \"Saved.\"` in a spark. On a page, `print \"Print it\":` puts a part on paper.",
+        "Show it on the page with `text` or `fact`, or write `say \"Saved.\"` in a spark. In a terminal, a `pub(cli) fn` prints what it returns. On a page, `print \"Print it\":` puts a part on paper.",
     ),
     (
         "alert toast notify flash",
         "Write `say \"Saved.\"` in a spark.",
+    ),
+    (
+        "emit",
+        "Only a spark or a fuse can `emit`. Put a button for that spark here.",
+    ),
+    (
+        "primary",
+        "Put it after the label of a button, as in `button \"I took it\" primary -> take(id)`.",
     ),
     (
         "copy clipboard copy_to_clipboard",
@@ -130,7 +142,7 @@ const WORDS: &[(&str, &str)] = &[
     ("startsWith", "Write `starts_with(text, part)`."),
     ("endsWith", "Write `ends_with(text, part)`."),
     (
-        "substring substr subList drop dropFirst dropLast prefix suffix",
+        "substring substr subList drop dropFirst dropLast",
         "Write `slice(text, 0, 3)` for the first three. It works on a list too.",
     ),
     (
@@ -139,14 +151,30 @@ const WORDS: &[(&str, &str)] = &[
     ),
     ("push append", "Write `names += [name]`."),
     (
-        "sort sorted",
-        "Only the rows of a table have an order, as in `for task in tasks by due`.",
+        "sort order_by orderBy sort_by sortBy sorted_by toSorted reverse reversed",
+        "Write `sorted(names)` or `sorted(names, desc)` for a list. Rows get their order in the loop, as in `for task in tasks by due desc`.",
+    ),
+    (
+        "Counter counter frequencies value_counts most_common count_by countBy group_by groupBy distinct unique uniq dedup set",
+        "Write `for one in tally(names):`. It gives each different item once, most first, as `one.item` with `one.count`.",
+    ),
+    (
+        "rjust padStart lpad ljust padEnd rpad center zfill",
+        "Write `pad_left(text, 10)` or `pad_right(text, 10)` for spaces, and `pad(number, 2)` for 07.",
     ),
     (
         "map filter reduce sum avg average",
         "Go through it with `for`, and add up in a `var`. A table has `tasks.sum(cents)`.",
     ),
     ("add_days days hours minutes", COUNTS),
+    (
+        "add_seconds addSeconds plusSeconds timedelta",
+        "Keep the moment it began, and check `seconds(started, now()) < 30`. `now() + 5` counts minutes.",
+    ),
+    (
+        "second total_seconds",
+        "Write `seconds(started, now())` for how many went by, or `format(moment, \"ss\")` for those on the clock.",
+    ),
     ("start_of_month", "Write `date(year(due), month(due), 1)`."),
     ("start_of_week", "Write `due - (weekday(due) - 1)`."),
     ("same_month", "Compare `year` and `month`."),
@@ -188,10 +216,6 @@ const WORDS: &[(&str, &str)] = &[
         "decimals unit",
         "Place `decimals` and `unit` before `tone`. Only a `metric` and a `bar` have a `unit`.",
     ),
-    (
-        "at set",
-        "Write `now 2026-07-31T14:05` or `today 2026-07-31`.",
-    ),
 ];
 
 /// More words, and names with a dot in them.
@@ -203,6 +227,10 @@ const HABITS: &[(&str, &str)] = &[
     (
         "datetime.now DateTime.now Date.now date.now time.time time.now Instant.now",
         "Write `now()`, or `today()` for the day alone.",
+    ),
+    (
+        "actor user whoami current_user currentUser username get_user getUser current_actor actor.id actor.name user.id user.name current_user.id current_user.name request.user session.user ctx.user context.user auth.user Auth.user auth.id Auth.id",
+        "Write `me()`. It is the name of whoever acts, or looks at the page.",
     ),
     ("True TRUE yes", "Write `true`."),
     ("False FALSE no", "Write `false`."),
@@ -240,6 +268,10 @@ const HABITS: &[(&str, &str)] = &[
         "Write `read_time(text)`, which is none if the text is no time such as 09:30.",
     ),
     (
+        "read_moment read_datetime parse_datetime parseDateTime to_datetime datetime.fromisoformat LocalDateTime.parse",
+        "Write `datetime(read_date(day) ?? today(), read_time(hour) ?? 00:00)` with the two parts of the text. A text with seconds, as in 09:30:15, is no time.",
+    ),
+    (
         "String Text",
         "Put the value between braces in a text, as in `\"{count}\"`.",
     ),
@@ -270,7 +302,23 @@ const HABITS: &[(&str, &str)] = &[
         "alert toast notify flash show_message",
         "Write `say \"Saved.\"` in the action.",
     ),
+    (
+        "argv args sys.argv process.argv stdin sys.stdin sys.stdin.read read_stdin readline raw_input",
+        "What somebody types after a command or pipes into it is a parameter, as in `pub(cli) fn count(text: Text) -> Int:`.",
+    ),
     ("^", "There are no powers. Multiply, as in `side * side`."),
+];
+
+/// What people begin with for something that is used without a page.
+const CALLS: &[(&str, &str)] = &[
+    (
+        "command cmd cli main script tool",
+        "Write `pub(cli) spark start(project: Text):` for what somebody does in a terminal, and `pub(cli) fn` for what they ask there.",
+    ),
+    (
+        "endpoint route api http webhook hook post get put server handler listen device",
+        "Write `pub(http) spark check(code: Text) -> Bool:` for what a device or a script does, and `pub(http) fn` for what it asks.",
+    ),
 ];
 
 /// Words that belong where a table or a field is declared. Elsewhere they are
@@ -302,15 +350,17 @@ const DECLARED: &[(&str, &str)] = &[
 const FIRST: &str = "const final auto local mut int Int Integer integer str Str String string Text bool Bool Boolean boolean float Float double Double Decimal Money Date DateTime Time";
 
 /// Values that another language has a word for.
-const VALUES: &str = "null nil None undefined True TRUE yes False FALSE no Monday Tuesday Wednesday Thursday Friday Saturday Sunday";
+const VALUES: &str = "actor current_user currentUser whoami null nil None undefined True TRUE yes False FALSE no argv args stdin Monday Tuesday Wednesday Thursday Friday Saturday Sunday";
+
+pub(super) const ONLY_A_NAME: &str = "`me()` is only the name, a Text. What else you know about people is in a table of yours, so look there with `people.find(name: me())`.";
 
 /// What can come after a value on the same line.
 const FOLLOWS: &[&str] = &[
     "and", "or", "else", "tone", "at", "decimals", "unit", "of", "to", "detail", "confirm", "show",
-    "by", "limit", "desc",
+    "by", "limit", "desc", "primary", "suggest",
 ];
 
-pub(super) const NEEDS: &str = "There is one `needs`, before `fails`, with a comma between what is in it, as in `needs loans.write, friends.read`.";
+pub(super) const NEEDS: &str = "There is one `needs`, before `fails`, with a comma between what is in it, as in `needs loans.write, friends.write`.";
 
 const LISTS: &str = "append push add map filter reduce forEach each";
 
@@ -320,8 +370,21 @@ const BELOW: &str = "Declare a function above the first place that uses it. It c
 
 const ALONE: &str = "A text can't stand on its own. On a page, begin the line with `text`, `heading` or `fact`. A remark goes after `//`.";
 
+/// Whether this word goes on with a value instead of beginning the next one.
+pub(super) fn follows(word: &str) -> bool {
+    FOLLOWS.contains(&word) || matches!(word, "in" | "is" | "mod" | "where" | "if" | "for")
+}
+
 fn advice(word: &str) -> Option<&'static str> {
     find(WORDS, word).or_else(|| find(HABITS, word))
+}
+
+/// What to write here for a word of another language, for `frag docs`.
+#[cfg(feature = "native")]
+pub fn habit(word: &str) -> Option<&'static str> {
+    advice(word)
+        .or_else(|| find(DECLARED, word))
+        .or_else(|| find(TYPES, word))
 }
 
 fn find(words: &'static [(&str, &str)], word: &str) -> Option<&'static str> {
@@ -384,6 +447,9 @@ pub(super) fn undeclared(word: &str) -> Option<String> {
     let known: Vec<_> = known.split(' ').collect();
     if known.contains(&word) {
         return None;
+    }
+    if let Some(advice) = find(CALLS, word) {
+        return Some(format!(" {advice}"));
     }
     Some(match instead(word) {
         _ if word == "export" => {
@@ -460,6 +526,20 @@ pub(super) fn left_out(
     format!("{said} {advice}")
 }
 
+/// Where to say that something is changed here.
+pub(super) fn undeclared_need(p: &Program, needs: &Names, need: &str) -> String {
+    let known = needs.iter().map(String::as_str);
+    let all: Vec<_> = known.chain([need]).collect();
+    format!(
+        "{} `needs {}`.",
+        p.wording(
+            "Put what it can change before its `{`:",
+            "The first line under its name says what it can change:"
+        ),
+        all.join(", ")
+    )
+}
+
 /// Why this can't go after `needs`.
 pub(super) fn unknown_need(p: &Program, name: &str) -> String {
     let (root, kind) = match name.split_once('.') {
@@ -467,7 +547,9 @@ pub(super) fn unknown_need(p: &Program, name: &str) -> String {
         None => (name, "layer"),
     };
     if p.tables.contains_key(root) {
-        return format!("Write `{root}.read`, or `{root}.write` to change rows");
+        return format!(
+            "Write `{root}.write` to change rows. What only reads them needs nothing here."
+        );
     }
     let tables = p.tables.keys().chain(p.layers.keys());
     let advice = match near(root, tables.map(String::as_str)) {
@@ -570,6 +652,9 @@ pub(super) fn apart(p: &Program, op: &str, left: Side<'_>, right: Side<'_>) -> S
             ". Put it between braces, as in `\"{count}\"`.".into()
         }
         (Kind::Date, Kind::Int) => subtracts(right.0).unwrap_or_default(),
+        (Kind::Text, Kind::Int) if op == "*" => {
+            ". Write `repeat(text, 3)` for the same text three times.".into()
+        }
         (kind, Kind::Text) if op != "+" => unquoted(p, kind, right.0),
         (Kind::Text, kind) if op != "+" => unquoted(p, kind, left.0),
         _ => String::new(),
@@ -624,6 +709,9 @@ impl ContextTypes<'_> {
                 ),
                 "get" => format!(" Name the row first, as in `let found = {root}.get(id)`."),
                 "count" => format!(" Write `{root}.count()`."),
+                "first" | "find_first" | "find_one" | "findOne" | "find_by" | "first_where" => {
+                    format!(" `{root}.find(…)` gives the ID of the first row that fits, or none.")
+                }
                 "insert" => format!(" Name the new ID first, as in `let id = {root}.insert(…)`."),
                 "add" | "create" | "push" | "append" => {
                     format!(" Write `let id = {root}.insert(…)`.")
@@ -634,9 +722,11 @@ impl ContextTypes<'_> {
                     )
                 }
                 _ => format!(
-                    " A table has `get`, `count`, `sum`, `min` and `max`. Go through some of its rows with `for found in {root} where … by … limit 5`."
+                    " A table has `get`, `find`, `count`, `sum`, `min` and `max`. Go through some of its rows with `for found in {root} where … by … limit 5`."
                 ),
             }
+        } else if root == "me" && !part.is_empty() && !is(root) && !row(root) {
+            format!(" {ONLY_A_NAME}")
         } else if row(key) {
             format!(" {key} is a row. Name one of its columns, as in `{key}.id`.")
         } else if part.is_empty()
@@ -693,10 +783,13 @@ impl ContextTypes<'_> {
         } else if row(root) {
             let columns = self.scope.keys().filter_map(|name| name.split_once('.'));
             let columns = columns.filter(|(of, column)| *of == root && !column.contains('$'));
-            let near = near(part, columns.map(|(_, column)| column));
-            format!(" {root} has no column {part}.{near}")
+            let mut columns: Vec<_> = columns.map(|(_, column)| column).collect();
+            columns.sort_unstable();
+            let columns = choose(part, columns.into_iter());
+            format!(" {root} has no column {part}.{columns}")
         } else {
-            near(root, around())
+            let fixed = ["true", "false", "none"].into_iter();
+            near(root, around().chain(fixed.filter(|_| !called)))
         };
         let stop = if advice.is_empty() { "" } else { "." };
         format!("Unknown value {key}{stop}{advice}")
@@ -933,8 +1026,13 @@ impl ContextTypes<'_> {
             }
             (None, _) if !self.program.tables.contains_key(root) => None,
             (None, "length" | "len" | "size") => Some(format!("Write `{root}.count()`.")),
-            (None, "find" | "find_by" | "by_id" | "fetch" | "find_one" | "findOne") => {
+            (None, "by_id" | "find_by_id" | "findById" | "fetch") => {
                 Some(format!("Write `let found = {root}.get(id)`."))
+            }
+            (None, "find" | "find_by" | "findBy" | "find_one" | "findOne" | "lookup") => {
+                Some(format!(
+                    "`{root}.get(id)` is the row with this ID. `{root}.find(name: …)` gives the ID of the first row that fits, or none."
+                ))
             }
             _ => None,
         }

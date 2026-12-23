@@ -103,7 +103,7 @@ fn a_session_shows_its_rows_like_a_seed_file() {
     // These tables are a seed file as they are.
     let seed = dir.path().join("borrowed.seed.json");
     fs::write(seed, report["tables"].to_string()).unwrap();
-    let (ok, checked) = frag(&["--app", text(&app), "check"]);
+    let (ok, checked) = frag(&["--app", text(&app), "check", "--json"]);
     assert!(ok, "{checked}");
 }
 
@@ -462,7 +462,7 @@ fn a_message_names_the_file_once() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("attic.shr");
     fs::write(&app, "app Attic\npage \"Attic\":\n    tittle \"Attic\"\n").unwrap();
-    let (ok, report) = frag(&["--app", text(&app), "check"]);
+    let (ok, report) = frag(&["--app", text(&app), "check", "--json"]);
     assert!(!ok);
     let said = report["error"].as_str().unwrap();
     assert!(said.starts_with(&format!("{}:3:", text(&app))), "{said}");
@@ -500,7 +500,7 @@ fn whatever_names_a_file_that_is_not_there_says_which_one() {
         &["--app", gone_app, "page", "--out", page][..],
         &["--app", gone_app, "customize", "Ana"],
         &["--app", gone_app, "site", "--out", page],
-        &["--app", gone_app, "check"],
+        &["--app", gone_app, "check", "--json"],
     ] {
         fails(args, &format!("Cannot find {gone_app}."));
     }
@@ -543,7 +543,7 @@ page "Attic":
             .collect();
         let seed = json!({"boxes":boxes}).to_string();
         fs::write(dir.path().join("attic.seed.json"), seed).unwrap();
-        let (ok, report) = frag(&["--app", text(&app), "check"]);
+        let (ok, report) = frag(&["--app", text(&app), "check", "--json"]);
         assert!(ok, "{report}");
         report
     };
@@ -593,7 +593,7 @@ page "Attic":
         json!({"boxes":boxes}).to_string(),
     )
     .unwrap();
-    let (ok, report) = frag(&["--app", text(&app), "check"]);
+    let (ok, report) = frag(&["--app", text(&app), "check", "--json"]);
     let error = report["error"].as_str().unwrap();
     assert!(
         !ok && error.contains("steps, and 1,000,000 is the limit:"),
@@ -631,7 +631,7 @@ page "Bins":
     let bins: Vec<_> = (1..=3000).map(|id| json!({"id":id,"size":id})).collect();
     let seed = json!({"bins":bins}).to_string();
     fs::write(dir.path().join("bins.seed.json"), seed).unwrap();
-    let (ok, report) = frag(&["check", text(&app)]);
+    let (ok, report) = frag(&["check", text(&app), "--json"]);
     assert!(ok, "{report}");
     let page = &report["page"];
     let steps = |item: &Value| item["steps"].as_u64().unwrap();
@@ -707,12 +707,18 @@ fn check_measures_a_page_with_the_rows_of_somebody_else() {
     fs::write(at("year.json"), &rows).unwrap();
 
     // The app starts empty, and its drill counts on that.
-    let (ok, own) = frag(&["check", text(&at("desk.shr"))]);
+    let (ok, own) = frag(&["check", text(&at("desk.shr")), "--json"]);
     assert!(ok, "{own}");
     assert!(own["page"]["steps"].as_u64().unwrap() < 100, "{own}");
     assert_eq!(own["page"].get("parts"), None);
     let measure = |rows: &Path| {
-        let (ok, report) = frag(&["check", text(&at("desk.shr")), "--seed", text(rows)]);
+        let (ok, report) = frag(&[
+            "check",
+            text(&at("desk.shr")),
+            "--seed",
+            text(rows),
+            "--json",
+        ]);
         assert!(ok, "{report}");
         assert_eq!(report["verified_scenarios"], own["verified_scenarios"]);
         report["page"].clone()
@@ -762,7 +768,13 @@ fn check_measures_a_page_with_the_rows_of_somebody_else() {
         ),
         ("none.json", "Cannot find"),
     ] {
-        let (ok, report) = frag(&["check", text(&at("desk.shr")), "--seed", text(&at(rows))]);
+        let (ok, report) = frag(&[
+            "check",
+            text(&at("desk.shr")),
+            "--seed",
+            text(&at(rows)),
+            "--json",
+        ]);
         let error = report["error"].as_str().unwrap();
         assert!(!ok && error.contains(said), "{error}");
     }
@@ -785,7 +797,13 @@ fn check_reads_the_rows_from_before_a_new_column_as_an_update_does() {
         fs::write(at("next.shr"), program).unwrap();
         fs::write(at("next.seed.json"), seed).unwrap();
         let next = at("next.shr");
-        frag(&["check", text(&next), "--seed", text(&at("My Desk"))])
+        frag(&[
+            "check",
+            text(&next),
+            "--seed",
+            text(&at("My Desk")),
+            "--json",
+        ])
     };
     let check = |from: &str, to: &str, seed: &str| {
         assert_eq!(DESK.matches(from).count(), 1);

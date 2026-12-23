@@ -15,12 +15,13 @@ pub(crate) use file::{Files, fits_a_name};
 mod limits;
 mod locals;
 pub(crate) use limits::weight;
-use limits::{Limits, ROW};
+use limits::{FAR_LARGEST, Limits, ROW};
 use locals::Local;
 mod lookup;
 pub(super) use locals::Locals;
 use lookup::{Found, Index};
 pub(super) mod screen;
+pub(crate) use builtins::{NO_CLOCK, NOBODY};
 pub use builtins::{before, decimal, measured};
 
 #[derive(Default)]
@@ -99,12 +100,33 @@ enum Capture {
 
 /// Enough for one loop over 100,000 rows. A page or an action that needs all
 /// of it takes a few hundredths of a second.
-const BUDGET: usize = 1_000_000;
+pub(crate) const BUDGET: usize = 1_000_000;
+/// The same for a call from a terminal, where a text of 20 MB can come from a
+/// file. It takes some seconds to use all of it.
+pub(super) const FAR_BUDGET: usize = 200_000_000;
+
+/// How many steps something can take on this channel in a session.
+pub(crate) fn room_on(channel: &str) -> usize {
+    match channel {
+        TERMINAL => FAR_BUDGET,
+        _ => BUDGET,
+    }
+}
+
+/// The channel of a terminal. A decision in a session has it on record, so a
+/// replay gets the same room.
+pub(crate) const TERMINAL: &str = "cli";
+
+/// The bytes of one text that a program puts together.
+const LONGEST: usize = 1_048_576;
 
 /// How many sentences somebody gets to see after a decision, and how many
 /// letters of each.
 const SENTENCES: usize = 10;
 const LETTERS: usize = 500;
+/// The same in a terminal, which has no page to look at.
+const FAR_SENTENCES: usize = 1_000;
+const FAR_LETTERS: usize = 10_000;
 
 struct Machine<'a> {
     app: &'a Program,
@@ -115,6 +137,8 @@ struct Machine<'a> {
     effects: Vec<Effect>,
     answers: &'a [Answer],
     cursor: usize,
+    /// Whether this is a call from a terminal, which has more room.
+    far: bool,
     /// How many random numbers this decision has used.
     draws: u64,
     budget: usize,
@@ -138,16 +162,18 @@ struct Machine<'a> {
     /// looking for its rows, once the first of them asked for it.
     once: Vec<(usize, Option<Value>)>,
     /// The rows that forms on this page offer, by where they come from.
-    lists: Vec<Offer<'a>>,
+    lists: Vec<Offer<'a, screen::Listed>>,
+    /// The same for the texts that they suggest.
+    texts: Vec<Offer<'a, String>>,
     said: Vec<String>,
     /// Which files somebody asked for, and the one that is being written.
     files: Files,
     sheet: Option<Sheet>,
 }
 
-/// Where a list of rows comes from, what its conditions compare with, and the
-/// rows themselves.
-type Offer<'a> = (&'a Source, Vec<Value>, Arc<Vec<screen::Listed>>);
+/// Where each list of rows comes from, what its conditions compare with, and
+/// what a form has of those rows.
+type Offer<'a, T> = (&'a Source, Vec<Value>, Arc<Vec<T>>);
 
 /// What somebody wants to know about the rows that fit.
 #[derive(Clone, Copy)]
@@ -200,7 +226,8 @@ impl<'a> Machine<'a> {
     ) -> Self {
         Self {
             app,
-            limits: state.limited.then(Limits::new),
+            limits: state.limited.then(|| Limits::new(false)),
+            far: false,
             state,
             version,
             capture: Capture::Decisions,
@@ -222,13 +249,32 @@ impl<'a> Machine<'a> {
             totals: HashMap::new(),
             once: vec![],
             lists: vec![],
+            texts: vec![],
             said: vec![],
             files: Files::None,
             sheet: None,
         }
     }
+
+    /// In a session, a call from a terminal has more room than a page. A
+    /// workspace and a run keep what they had.
+    fn roomy(&mut self) {
+        if self.channel == TERMINAL {
+            self.far = true;
+            self.budget = room_on(self.channel);
+            self.limits = self.limits.take().map(|_| Limits::new(true));
+        }
+    }
+
     fn tick(&mut self) -> Result<()> {
         self.spend(1)
+    }
+
+    fn longest(&self) -> usize {
+        match self.far {
+            true => FAR_LARGEST as usize,
+            false => LONGEST,
+        }
     }
 
     fn spend(&mut self, steps: usize) -> Result<()> {
@@ -290,6 +336,9 @@ impl<'a> Machine<'a> {
             let input = if let Some(row) = row {
                 self.tick()?;
                 Local::Record(row.clone())
+            } else if let Expr::Got(table, id, None) = expr {
+                self.tick()?;
+                Local::Record(self.got(table, id, vars)?)
             } else {
                 Local::Value(self.eval(expr, vars)?.into_owned())
             };
@@ -409,7 +458,7 @@ impl<'a> Machine<'a> {
                     bail!("Expected text")
                 };
                 let size = text.as_str().map_or(0, str::len);
-                ensure!(size <= 1_048_576, "Text limit exceeded");
+                ensure!(size <= self.longest(), "Text limit exceeded");
                 return Ok(Cow::Borrowed(text));
             }
             Expr::Invoke(name, args) => Cow::Owned(self.ask(name, args, vars)?),
@@ -421,6 +470,21 @@ impl<'a> Machine<'a> {
 
     /// What is there only once an expression is worked out.
     #[inline(never)]
+    fn got(&mut self, table: &str, id: &Expr, vars: &Locals<'_, '_>) -> Result<Record> {
+        let id = self.eval(id, vars)?.as_i64().context("Invalid row ID")?;
+        let record = self.state[table].get(&id);
+        if self.capture == Capture::Journal {
+            let reads = self.seen.entry(table.to_owned()).or_default();
+            match record {
+                Some(_) => reads.point(id),
+                // No single row explains why this one is missing.
+                None => reads.all = true,
+            }
+        }
+        let record = record.with_context(|| format!("Missing {table} #{id}"))?;
+        Ok(record.clone())
+    }
+
     fn make(&mut self, e: &Expr, vars: &Locals<'_, '_>) -> Result<Value> {
         Ok(match e {
             Expr::Compare(a, equal, b) => {
@@ -435,7 +499,7 @@ impl<'a> Machine<'a> {
                 let left = self.eval(a, vars)?;
                 let right = self.eval(b, vars)?;
                 if let (Some(a), Some(b)) = (left.as_str(), right.as_str()) {
-                    ensure!(a.len() + b.len() <= 1_048_576, "Text limit exceeded");
+                    ensure!(a.len() + b.len() <= self.longest(), "Text limit exceeded");
                     let mut text = String::with_capacity(a.len() + b.len());
                     text.push_str(a);
                     text.push_str(b);
@@ -475,18 +539,8 @@ impl<'a> Machine<'a> {
             Expr::Template(parts) => {
                 let mut text = String::with_capacity(32);
                 for part in parts {
-                    if let Expr::Value(Value::String(s)) = part {
-                        // Literal segments need no intermediate JSON string.
-                        self.tick()?;
-                        text.push_str(s);
-                    } else {
-                        match &*self.eval(part, vars)? {
-                            Value::String(s) => text.push_str(s),
-                            Value::Number(number) => builtins::digits(&mut text, number)?,
-                            v => write!(text, "{v}")?,
-                        }
-                    }
-                    ensure!(text.len() <= 1_048_576, "Text limit exceeded");
+                    self.fill(&mut text, part, vars)?;
+                    ensure!(text.len() <= self.longest(), "Text limit exceeded");
                 }
                 text.into()
             }
@@ -547,7 +601,7 @@ impl<'a> Machine<'a> {
                     "replace_once found multiple matches"
                 );
                 ensure!(
-                    text.len() - from.len() + to.len() <= 1_048_576,
+                    text.len() - from.len() + to.len() <= self.longest(),
                     "Text limit exceeded"
                 );
                 text.replacen(from, to, 1).into()
@@ -566,13 +620,17 @@ impl<'a> Machine<'a> {
                         result.push_str(separator.as_str().context("Expected text")?);
                     }
                     result.push_str(item.as_str().context("Expected text")?);
-                    ensure!(result.len() <= 1_048_576, "Text limit exceeded");
+                    ensure!(result.len() <= self.longest(), "Text limit exceeded");
                 }
                 result.into()
             }
-            Expr::Len(list) => match &*self.eval(list, vars)? {
+            // How long a list is doesn't depend on what is in it.
+            Expr::Len(list) => match &*self.holding(list, vars)? {
                 Value::Array(items) => items.len().into(),
                 text @ Value::String(_) => {
+                    if matches!(**list, Expr::Ref(_)) {
+                        self.weigh(text)?;
+                    }
                     self.took("length", text);
                     text.as_str().unwrap_or_default().chars().count().into()
                 }
@@ -606,6 +664,14 @@ impl<'a> Machine<'a> {
                 self.total(e, table, Total::Extreme(field, *highest), filters, vars)?
             }
             Expr::Insert(table, values) => self.insert(table, values, vars)?.into(),
+            Expr::Got(table, id, column) => {
+                let row = self.got(table, id, vars)?;
+                let column = column.as_ref().context("Expected a column")?;
+                let value = row.fields.get(column);
+                let value = value.with_context(|| format!("Missing {table}.{column}"))?;
+                self.weigh(value)?;
+                value.clone()
+            }
             Expr::Value(_)
             | Expr::Ref(_)
             | Expr::Logic(..)
@@ -615,6 +681,92 @@ impl<'a> Machine<'a> {
             | Expr::Named(..)
             | Expr::Invoke(..) => self.work_out(e, vars)?.into_owned(),
         })
+    }
+
+    /// Put one part of a text at the end of what is there.
+    #[inline]
+    fn fill(&mut self, text: &mut String, part: &Expr, vars: &Locals<'_, '_>) -> Result<()> {
+        if let Expr::Value(Value::String(s)) = part {
+            // Literal segments need no intermediate JSON string.
+            self.tick()?;
+            text.push_str(s);
+        } else {
+            match &*self.eval(part, vars)? {
+                Value::String(s) => text.push_str(s),
+                Value::Number(number) => builtins::digits(text, number)?,
+                v => write!(text, "{v}")?,
+            }
+        }
+        Ok(())
+    }
+
+    /// `all += more` and `all = "{all}{more}"` put it at the end of what is
+    /// there. A loop would otherwise copy everything again in each round.
+    /// Nothing is said about any other new value.
+    #[inline(never)]
+    fn grow(&mut self, name: &str, expr: &Expr, vars: &mut Locals<'_, '_>) -> Result<bool> {
+        let Some((value, _)) = vars.end(name) else {
+            return Ok(false);
+        };
+        let held = value.as_str().map(str::len);
+        let (mut first, mut parts) = (expr, vec![]);
+        if let Expr::Template(all) = expr
+            && let [Expr::Value(Value::String(before)), held, rest @ ..] = &all[..]
+            && before.is_empty()
+        {
+            first = held;
+            parts.extend(rest);
+        }
+        let text = !parts.is_empty();
+        while let Expr::Binary(left, op, right) = first
+            && op == "+"
+            && !text
+        {
+            first = left;
+            parts.push(right);
+        }
+        if parts.is_empty() || !matches!(first, Expr::Ref(held) if **held == *name) {
+            return Ok(false);
+        }
+        if !text {
+            parts.reverse();
+        }
+        // As many steps as the same expression takes anywhere else.
+        self.spend(if text { 3 } else { parts.len() + 1 })?;
+        let (mut words, mut items) = (String::new(), vec![]);
+        for part in parts {
+            if let Some(held) = held {
+                match text {
+                    true => self.fill(&mut words, part, vars)?,
+                    false => {
+                        words.push_str(self.eval(part, vars)?.as_str().context("Expected text")?)
+                    }
+                }
+                ensure!(held + words.len() <= self.longest(), "Text limit exceeded");
+            } else {
+                let Value::Array(mut more) = self.eval(part, vars)?.into_owned() else {
+                    bail!("Expected a Vec")
+                };
+                self.spend(more.len() / 4)?;
+                items.append(&mut more);
+            }
+        }
+        let Some((value, weighs)) = vars.end(name) else {
+            return Ok(false);
+        };
+        if let Some(limits) = &mut self.limits {
+            if *weighs == 0 {
+                *weighs = weight(value);
+            }
+            let size = items.iter().map(|item| 32 + weight(item)).sum::<u64>();
+            limits.grew(weighs, size + words.len() as u64)?;
+        }
+        match value {
+            Value::String(text) => text.push_str(&words),
+            Value::Array(all) => all.append(&mut items),
+            _ => {}
+        }
+        Ok(true)
     }
 
     fn total(
@@ -819,15 +971,54 @@ impl<'a> Machine<'a> {
         if !each.by.is_empty() {
             self.spend(chosen.len())?;
             self.handle(|| builtins::keys(&chosen, &each.by))?;
-            builtins::sort(&mut chosen, &each.by);
+            let worked = self.worked(each, &chosen, vars)?;
+            builtins::sort(&mut chosen, &each.by, worked);
             if chosen.len() > 1 {
-                for order in each.by.iter().filter(|order| order.among.is_empty()) {
+                let columns = each.by.iter().filter(|order| order.worked.is_none());
+                for order in columns.filter(|order| order.among.is_empty()) {
                     (chosen.iter()).for_each(|row| self.took("order", &row.fields[&order.column]));
                 }
             }
             chosen.truncate(most);
         }
         self.visit(each, chosen, vars)
+    }
+
+    /// The values that an order works out, for each of these rows.
+    fn worked(
+        &mut self,
+        each: &'a Each,
+        rows: &[&Record],
+        vars: &mut Locals<'a, '_>,
+    ) -> Result<Vec<Vec<Value>>> {
+        let by: Vec<_> = (each.by.iter())
+            .filter_map(|order| Some((order, order.worked.as_ref()?)))
+            .collect();
+        if by.is_empty() {
+            return Ok(vec![]);
+        }
+        let once = self.once.len();
+        for (_, value) in &by {
+            self.settle(&each.table, &each.name, value);
+        }
+        let mut found = Vec::with_capacity(rows.len());
+        for &record in rows {
+            let mark = vars.len();
+            vars.bind(&each.name, Local::Record(record.clone()));
+            let mut values = Vec::with_capacity(by.len());
+            for (order, value) in &by {
+                let value = self.eval(value, vars)?.into_owned();
+                if order.among.is_empty() {
+                    self.handle(|| builtins::LETTERS * weight(&value))?;
+                    self.took("order", &value);
+                }
+                values.push(value);
+            }
+            vars.truncate(mark);
+            found.push(values);
+        }
+        self.once.truncate(once);
+        Ok(found)
     }
 
     /// Run the body of a loop for these rows.
@@ -921,11 +1112,15 @@ impl<'a> Machine<'a> {
 
     /// What doesn't fit is left out. It is no reason to refuse a decision.
     fn say(&mut self, text: &str) {
+        let (sentences, letters) = match self.far {
+            true => (FAR_SENTENCES, FAR_LETTERS),
+            false => (SENTENCES, LETTERS),
+        };
         let text = text.trim();
-        if text.is_empty() || self.said.len() == SENTENCES {
+        if text.is_empty() || self.said.len() == sentences {
             return;
         }
-        let mut short: String = text.chars().take(LETTERS).collect();
+        let mut short: String = text.chars().take(letters).collect();
         if short.len() < text.len() {
             short.pop();
             short.push('…');
@@ -1006,8 +1201,10 @@ impl<'a> Machine<'a> {
                 vars.bind(name, Local::Value(value));
             }
             Step::Set(name, expr) => {
-                let value = self.eval(expr, vars)?.into_owned();
-                vars.set(name, value)?;
+                if !self.grow(name, expr, vars)? {
+                    let value = self.eval(expr, vars)?.into_owned();
+                    vars.set(name, value)?;
+                }
             }
             Step::Fail(name) => return Err(Failure::new(name).into()),
             Step::Return(expr) => return Ok(Flow::Return(self.eval(expr, vars)?.into_owned())),
@@ -1063,18 +1260,8 @@ impl<'a> Machine<'a> {
                 }
             }
             Step::Get(binding, table, key) => {
-                let id = self.eval(key, vars)?.as_i64().context("Invalid row ID")?;
-                let record = self.state[table].get(&id);
-                if self.capture == Capture::Journal {
-                    let reads = self.seen.entry(table.clone()).or_default();
-                    match record {
-                        Some(_) => reads.point(id),
-                        // No single row explains why this one is missing.
-                        None => reads.all = true,
-                    }
-                }
-                let record = record.with_context(|| format!("Missing {table} #{id}"))?;
-                vars.bind(binding, Local::Record(record.clone()));
+                let record = self.got(table, key, vars)?;
+                vars.bind(binding, Local::Record(record));
             }
             Step::Require(pred, message) => {
                 let met = *self.eval(pred, vars)? == true;
@@ -1216,7 +1403,8 @@ impl<'a> Machine<'a> {
         Ok(Flow::Next)
     }
 
-    fn action(&mut self, name: &str, args: &Row) -> Result<Option<Wait>> {
+    /// Whether it waits, or else what it gives back.
+    fn action(&mut self, name: &str, args: &Row) -> Result<(Option<Wait>, Option<Value>)> {
         let action = self
             .app
             .actions
@@ -1246,16 +1434,17 @@ impl<'a> Machine<'a> {
                 }
                 error
             })?;
-        let wait = match flow {
-            Flow::Wait(request) => Some(*request),
-            Flow::Next => None,
+        let ended = match flow {
+            Flow::Wait(request) => (Some(*request), None),
+            Flow::Next if action.output.is_none() => (None, None),
+            Flow::Return(value) if action.output.is_some() => (None, Some(value)),
             _ => bail!("Unexpected return"),
         };
         ensure!(
             self.answers.len() == self.cursor,
             "Unused replies in journal"
         );
-        Ok(wait)
+        Ok(ended)
     }
 }
 
@@ -1310,37 +1499,64 @@ impl Program {
             "{} requires review in a shared session. Use serve.",
             call.action
         );
-        self.simulate(state, version, call, grants, answers, None)
+        self.simulate(state, version, call, grants, Some(answers), None)
     }
 
-    /// Ask one function again, with the inputs of an earlier call. Next to its
-    /// answer are the rows it leaves behind and what it says.
-    #[cfg(feature = "native")]
+    /// Ask one function, as somebody on this channel. Next to its answer are
+    /// the rows it leaves behind and what it says.
+    #[cfg(feature = "sessions")]
     pub(crate) fn answer(
         &self,
         name: &str,
         args: &Row,
         state: &State,
-        grants: &Names,
+        (grants, channel): (&Names, &str),
+        trace: Option<&Trace>,
     ) -> Result<(Value, State, Vec<String>)> {
         let function = self.functions.get(name);
         let function = function.with_context(|| format!("Unknown function {name}"))?;
-        let mut machine = Machine::new(self, Cow::Borrowed(state), 0, &[], grants, "web");
-        let answer = machine.invoke((name, function), Locals::with_args(args))?;
+        for need in &function.needs {
+            ensure!(grants.contains(need), "Missing grant {need}");
+        }
+        let mut machine = Machine::new(self, Cow::Borrowed(state), 0, &[], grants, channel);
+        machine.trace = trace;
+        machine.roomy();
+        let answer = machine.invoke((name, function), Locals::with_args(args));
+        #[cfg(feature = "native")]
+        let answer = answer.map_err(|error| {
+            Halt::repeats(error, || Again {
+                state: state.clone(),
+                channel: channel.into(),
+                far: channel == TERMINAL,
+                act: Some(Act {
+                    version: 0,
+                    call: Call {
+                        channel: channel.into(),
+                        action: name.into(),
+                        args: args.clone(),
+                    },
+                    answers: vec![],
+                }),
+            })
+        });
+        let answer = answer?;
         Ok((answer, machine.state.into_owned(), machine.said))
     }
 
     // A proposal can only enter the interpreter through the session's
-    // simulation and approval paths. Other callers must use execute().
+    // simulation and approval paths, which have no answers. Other callers must
+    // use execute().
     pub(crate) fn simulate(
         &self,
         state: &State,
         version: i64,
         call: Call,
         grants: &Names,
-        answers: &[Answer],
+        answers: Option<&[Answer]>,
         trace: Option<&Trace>,
     ) -> Result<Execution> {
+        let in_session = answers.is_none();
+        let answers = answers.unwrap_or_default();
         let mut m = Machine::new(
             self,
             Cow::Borrowed(state),
@@ -1349,9 +1565,28 @@ impl Program {
             grants,
             &call.channel,
         );
+        if in_session {
+            m.roomy();
+        }
         m.capture = Capture::Journal;
         m.trace = trace;
-        let wait = m.action(&call.action, &call.args)?;
+        let room = m.budget;
+        let ended = m.action(&call.action, &call.args);
+        #[cfg(feature = "native")]
+        let ended = ended.map_err(|error| {
+            Halt::repeats(error, || Again {
+                state: state.clone(),
+                channel: call.channel.clone(),
+                far: in_session && call.channel == TERMINAL,
+                act: Some(Act {
+                    version,
+                    call: call.clone(),
+                    answers: answers.to_vec(),
+                }),
+            })
+        });
+        let (wait, gives) = ended?;
+        let steps = room - m.budget;
         let (records, table_sizes) = Reads::collect(m.seen, state, &m.state, version);
         let (effects, said) = (m.effects, m.said);
         Ok(Execution {
@@ -1366,7 +1601,53 @@ impl Program {
             },
             wait,
             said,
+            steps,
+            gives,
         })
+    }
+
+    /// Do something again and count the steps of each of its lines. It may take
+    /// more of them here, but not more memory.
+    #[cfg(feature = "native")]
+    pub(crate) fn metered(
+        &self,
+        again: &Again,
+        grants: &Names,
+        meter: Meter,
+        most: usize,
+    ) -> (usize, Meter) {
+        let mut state = again.state.clone();
+        state.limited |= most > again.room();
+        let (version, answers) = match &again.act {
+            Some(act) => (act.version, act.answers.as_slice()),
+            None => (0, &[][..]),
+        };
+        let state = Cow::Owned(state);
+        let mut m = Machine::new(self, state, version, answers, grants, &again.channel);
+        if again.far {
+            m.roomy();
+        }
+        m.budget = most;
+        m.meter = Some(meter);
+        // It can stop again, and that is no news.
+        let done = match (&again.act, &self.screen) {
+            (Some(Act { call, .. }), _) => {
+                m.capture = Capture::Journal;
+                match self.functions.get_key_value(&call.action) {
+                    Some((name, asked)) => m
+                        .invoke((name, asked), Locals::with_args(&call.args))
+                        .map(drop),
+                    None => m.action(&call.action, &call.args).map(drop),
+                }
+            }
+            (None, Some(screen)) => {
+                m.paint = false;
+                m.block(&screen.body, &mut Locals::default()).map(drop)
+            }
+            _ => Ok(()),
+        };
+        drop(done);
+        (most - m.budget, m.meter.unwrap_or_default())
     }
 
     /// A portable run owns its private state. Move it through the interpreter
@@ -1380,7 +1661,7 @@ impl Program {
         grants: &Names,
     ) -> Result<(State, Vec<String>)> {
         let mut m = Machine::new(self, Cow::Owned(state), version, &[], grants, channel);
-        let wait = m.action(&decision.action, &decision.args)?;
+        let (wait, _) = m.action(&decision.action, &decision.args)?;
         ensure!(wait.is_none(), "Use a workflow run to save this wait");
         Ok((m.state.into_owned(), m.said))
     }
@@ -1404,7 +1685,7 @@ impl Program {
             &call.channel,
         );
         m.capture = Capture::Preview;
-        let wait = m.action(&call.action, &call.args)?;
+        let (wait, _) = m.action(&call.action, &call.args)?;
         ensure!(
             m.effects.iter().all(|effect| effect.preview),
             "Playback permits preview effects only"

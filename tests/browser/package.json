@@ -3,11 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test player.mjs live.mjs pages.mjs parts.mjs tables.mjs files.mjs home.mjs hurry.mjs dev.mjs junior.mjs",
+    "test": "node --test player.mjs live.mjs pages.mjs parts.mjs tables.mjs files.mjs home.mjs hurry.mjs dev.mjs look.mjs junior.mjs",
     "test:junior": "node --test junior.mjs",
     "test:incident": "node --test incident.mjs",
     "test:live": "node --test live.mjs",
-    "test:pages": "node --test pages.mjs parts.mjs tables.mjs files.mjs home.mjs hurry.mjs dev.mjs",
+    "test:pages": "node --test pages.mjs parts.mjs tables.mjs files.mjs home.mjs hurry.mjs dev.mjs look.mjs",
     "test:worker": "node --test worker.mjs",
     "browsers": "playwright-core install chromium firefox webkit"
   },

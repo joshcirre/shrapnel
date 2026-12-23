@@ -154,12 +154,8 @@ fn render(
                     Value::Number(n) => {
                         let digits = node["decimals"].as_u64().map(|digits| digits as u32);
                         let unit = node["unit"].as_str();
-                        match n.as_i64() {
-                            Some(n) if digits.is_some() || unit.is_some() => {
-                                escape(&measured(n, digits, unit.unwrap_or_default()))
-                            }
-                            _ => n.to_string(),
-                        }
+                        let number = n.as_i64().context("A metric is a whole number")?;
+                        escape(&measured(number, digits, unit.unwrap_or_default()))
                     }
                     _ => bail!("Missing {kind} value"),
                 };
@@ -185,9 +181,10 @@ fn render(
                     )?;
                 }
                 let step = first_child + i;
+                let primary = if choice.primary { " primary" } else { "" };
                 write!(
                     out,
-                    r##"<a class="button"{tone} href="#step-{step}"><strong>{label}</strong>"##
+                    r##"<a class="button{primary}"{tone} href="#step-{step}"><strong>{label}</strong>"##
                 )?;
                 if let Some(detail) = &choice.detail {
                     write!(out, "<span>{}</span>", escape(detail))?;

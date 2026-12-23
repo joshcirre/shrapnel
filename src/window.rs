@@ -5,6 +5,9 @@ use anyhow::Result;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 use std::time::{Duration, Instant};
 
+/// How wide the window of an app is before somebody changes that.
+pub const WIDTH: u32 = 820;
+
 /// What somebody sees when their app cannot open. There is no terminal to
 /// read, and the file is all they need to ask for help.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -162,7 +165,7 @@ pub fn show(name: &str, page: &Page) -> Result<()> {
     let events = EventLoopBuilder::<Asked>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title(name)
-        .with_inner_size(LogicalSize::new(820.0, 760.0))
+        .with_inner_size(LogicalSize::new(f64::from(WIDTH), 760.0))
         .with_min_inner_size(LogicalSize::new(360.0, 420.0))
         .build(&events)?;
     // On macOS the menu is what makes copy, paste and quit work.

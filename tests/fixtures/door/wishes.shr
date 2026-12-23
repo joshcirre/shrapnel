@@ -1,0 +1,14 @@
+app Wishes
+
+table wishes { id: Int, who: Text, what: Text }
+
+pub(web) draft ask(what: Text):
+    needs wishes.write
+    wishes.insert(who: me(), what: what)
+
+page "Wishes":
+    text "You only see your own wishes here."
+    form "Ask for it" -> ask:
+        field what "What"
+    for wish in wishes where wish.who == me():
+        text wish.what

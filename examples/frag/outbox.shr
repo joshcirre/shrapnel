@@ -15,6 +15,5 @@ drill "A person gets the last word":
     expect "Ready" == 1
 
 page "Outbox":
-    needs notes.read
     metric "Ready" notes.count(ready: true)
     button "Publish" -> publish(1)

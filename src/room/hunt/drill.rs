@@ -1,6 +1,6 @@
 //! Turn a case into a drill, and prove that it tells the two versions apart.
 use super::*;
-use crate::language::Definition;
+use crate::{language::Definition, runtime::calendar};
 
 /// One value as it would be written in a drill, or nothing if it cannot be.
 fn literal(program: &Program, kind: &Kind, value: &Value) -> Option<String> {
@@ -12,14 +12,26 @@ fn literal(program: &Program, kind: &Kind, value: &Value) -> Option<String> {
         }),
         Kind::Named(name) => match program.types.get(name)? {
             Definition::Enum(_) => Some(format!("{name}.{}", value.as_str()?)),
-            Definition::Struct(_) => None,
+            Definition::Struct(fields) => {
+                let each = fields.iter().map(|(name, kind)| {
+                    let value = literal(program, kind, value.get(name)?)?;
+                    Some(format!("{name}: {value}"))
+                });
+                let each: Option<Vec<_>> = each.collect();
+                Some(format!("{name} {{ {} }}", each?.join(", ")))
+            }
         },
-        Kind::Date | Kind::Time => value.as_str().map(str::to_owned),
-        // A drill can't name a second, except the first of a minute.
-        Kind::DateTime => value.as_str()?.strip_suffix(":00").map(str::to_owned),
+        Kind::Date | Kind::Time | Kind::DateTime => {
+            value.as_str().and_then(calendar::typed).map(str::to_owned)
+        }
         Kind::Optional(_) if value.is_null() => Some("none".into()),
         Kind::Optional(kind) => literal(program, kind, value),
-        Kind::Revision | Kind::Vector(_) | Kind::Row(_) | Kind::Nothing => None,
+        Kind::Vector(kind) => {
+            let each = value.as_array()?.iter();
+            let each: Option<Vec<_>> = each.map(|value| literal(program, kind, value)).collect();
+            Some(format!("[{}]", each?.join(", ")))
+        }
+        Kind::Revision | Kind::Row(_) | Kind::Tally(_) | Kind::Nothing => None,
     }
 }
 
@@ -34,7 +46,7 @@ impl Hunt<'_> {
     /// A drill that the new program passes and the old one fails. Nothing is
     /// returned unless running it on both shows exactly that.
     pub(super) fn drill(&self, case: &Case) -> Option<Proof> {
-        let (_, _, _, new) = self.walk(&case.path, case.class)?;
+        let (_, _, old, new) = self.walk(&case.path, case.class)?;
         let program = &self.to.program;
         let call = |name: &str, fields: &crate::language::Fields, args: &Row| {
             let args: Option<Vec<_>> = fields
@@ -50,12 +62,16 @@ impl Hunt<'_> {
         if let Some(now) = moment.filter(|now| *now != Clock::fixed().now) {
             lines.push(match now.strip_suffix("T09:00:00") {
                 Some(day) => format!("today {day}"),
-                None => format!("now {}", now.strip_suffix(":00")?),
+                None => format!("now {}", calendar::typed(now)?),
             });
         }
         let mut title = String::new();
         let mut earlier: Vec<String> = vec![];
         let mut draft = None;
+        // Who the drill has as `me` so far, if it named somebody. Until then a
+        // device makes its own calls.
+        let mut me = &self.people.list[0];
+        let mut named = false;
         for (index, act) in case.path.iter().enumerate() {
             let last = index + 1 == case.path.len();
             if !title.is_empty() && !earlier.contains(&title) {
@@ -63,6 +79,18 @@ impl Hunt<'_> {
             }
             match act {
                 Move::Look { .. } => return None,
+                Move::Call { by, decision } => {
+                    let caller = self.people.caller(*by);
+                    if me != caller && (named || by.is_some()) {
+                        (me, named) = (caller, true);
+                        lines.push(format!("me {}", json!(me.id)));
+                    }
+                    let decision = self.to.fit_call(decision)?;
+                    let name = &decision.action;
+                    let params = program.takes(program.drilled_from(name), name)?;
+                    title = call(name, params, &decision.args)?;
+                    lines.push(format!("call {title}"));
+                }
                 Move::Approve => {
                     if last {
                         title = format!("approving {}", draft.take()?);
@@ -73,15 +101,18 @@ impl Hunt<'_> {
                         lines.push("approve".into());
                     }
                 }
-                Move::Choose {
-                    agent, decision, ..
-                } => {
-                    let role = if *agent { "agent" } else { "human" };
-                    let actor = if *agent { Role::Agent } else { Role::Reviewer };
-                    let (_, decision) = self.to.fit(&self.to.look(&here.new, actor), decision)?;
+                Move::Choose { by, decision, .. } => {
+                    let (agent, actor) = (self.people.agent(*by), &self.people.list[*by]);
+                    let role = if agent { "agent" } else { "human" };
+                    if !agent && me != actor {
+                        (me, named) = (actor, true);
+                        lines.push(format!("me {}", json!(me.id)));
+                    }
+                    let page = self.to.look(&here.new.state, actor);
+                    let (_, decision) = self.to.fit(&page, decision)?;
                     let action = program.actions.get(&decision.action)?;
                     title = call(&decision.action, &action.params, &decision.args)?;
-                    if *agent || action.proposal {
+                    if agent || action.proposal {
                         draft = Some(title.clone());
                     }
                     lines.push(format!("{role} {title}"));
@@ -94,7 +125,17 @@ impl Hunt<'_> {
         }
         let result = match &new {
             // A drill must not ask for a mistake.
-            Turn::Absent | Turn::Seen(_) | Turn::Refused { fault: Some(_), .. } => return None,
+            Turn::Absent | Turn::Refused { fault: Some(_), .. } => return None,
+            Turn::Seen(answer) => {
+                let Some(Move::Call { decision, .. }) = case.path.last() else {
+                    return None;
+                };
+                let gives = &program.functions[&decision.action].output;
+                let gives = literal(program, gives.as_ref()?, &answer.elements[0]["gives"])?;
+                lines.pop();
+                lines.push(format!("expect {title} == {gives}"));
+                "gives something else"
+            }
             Turn::Refused { reason, stale, .. } => {
                 if !stale {
                     lines
@@ -114,7 +155,19 @@ impl Hunt<'_> {
                     }
                     lines.push("approve".into());
                 }
-                let before = self.to.look(&here.new, Role::Reviewer).metrics.clone();
+                let gave = old.done().and_then(|old| old.gives.as_ref());
+                if let Some(gives) = &done.gives
+                    && gave != Some(gives)
+                    && let Some(Move::Call { decision, .. }) = case.path.last()
+                {
+                    let kind = program.actions[&decision.action].output.as_ref()?;
+                    lines.push(format!("expect gives {}", literal(program, kind, gives)?));
+                }
+                let looks = self.people.looks(&here.new, case.path.last()?);
+                if looks != me {
+                    lines.push(format!("me {}", json!(looks.id)));
+                }
+                let before = self.to.look(&here.new.state, looks).metrics.clone();
                 let mut checks = 0;
                 for (name, value) in &done.metrics {
                     let differs = case.detail["metrics"]
@@ -125,7 +178,7 @@ impl Hunt<'_> {
                         checks += 1;
                     }
                 }
-                if checks == 0 && !waits {
+                if checks == 0 && !waits && program.screen.is_some() {
                     lines.push("expect clear".into());
                 }
                 if waits {

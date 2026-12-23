@@ -114,7 +114,12 @@ impl Parser<'_> {
         let (open, close) = if record { ("{", "}") } else { ("(", ")") };
         self.expect(open)?;
         let mut out = Fields::new();
+        let depth = self.open.len();
         while !self.eat(close) {
+            if record && self.begins(depth) {
+                self.pos = mistakes::end(&self.words, self.pos, true);
+                continue;
+            }
             let name = self.name()?;
             ensure!(
                 !out.iter().any(|(n, _)| n == &name),
@@ -145,6 +150,7 @@ impl Parser<'_> {
                 bail!("Expected comma");
             }
         }
+        self.open.truncate(depth);
         Ok(out)
     }
 
@@ -198,7 +204,10 @@ impl Parser<'_> {
     }
 
     pub(super) fn contract(&mut self, p: &Program) -> Result<Contract> {
-        let mut c = Contract::default();
+        let mut c = Contract {
+            looks: true,
+            ..Default::default()
+        };
         if self.eat("needs") {
             c.needs = self.capabilities(p)?;
         }
@@ -284,7 +293,7 @@ impl Parser<'_> {
                     .block(p, &c, Cow::Owned(inside(p, &params)))
                     .with_context(|| format!("In function {name}"))?;
                 ensure!(
-                    output.is_none() || terminates(&body),
+                    output.is_none() || answers(&body),
                     "Function {name} must return on every path"
                 );
                 if output.is_none() && !self.writes && !acts(&body) {
@@ -299,7 +308,7 @@ impl Parser<'_> {
                     Function {
                         params,
                         output,
-                        needs: c.needs,
+                        needs: c.uses(),
                         fails: c.fails,
                         body,
                         writes: std::mem::take(&mut self.writes),
@@ -404,6 +413,75 @@ impl Parser<'_> {
         self.expect("}")
     }
 
+    /// `-> Bool`, after what an action takes.
+    fn gives(
+        &mut self,
+        p: &Program,
+        name: &str,
+        (workflow, proposal): (bool, bool),
+    ) -> Result<Option<Kind>> {
+        if self.peek() != "->" {
+            return Ok(None);
+        }
+        ensure!(
+            !workflow,
+            "A fuse gives nothing back, because it can wait for days. Use `say` for what people should read, or `pub(cli) spark {name}(…) -> Text:`."
+        );
+        ensure!(
+            !proposal,
+            "A draft gives nothing back, because nothing happens until somebody approves it."
+        );
+        self.take()?;
+        self.kind(p).map(Some)
+    }
+
+    /// `pub(cli) fn balance() -> Text:`, which somebody can ask by its name. It
+    /// only reads, so nobody keeps that they did.
+    fn question(&mut self, p: &mut Program, channels: Names) -> Result<()> {
+        let start = self.pos + 1;
+        if let Some(other) = channels.iter().find(|it| !CALLED.contains(&it.as_str())) {
+            bail!(
+                "A `fn` can have `pub(cli)`, `pub(http)` or both. {}",
+                match other.as_str() {
+                    "web" => "The page uses it without that.",
+                    _ => "An agent reads what the page says.",
+                }
+            );
+        }
+        self.library_item(p)?;
+        let name = self.words[start].1;
+        let function = &p.functions[name];
+        let wrong = if function.writes {
+            Some(format!(
+                "{name} {}, and a `fn` that somebody calls only reads. Write `pub(…) spark {name}` instead.",
+                function.does()
+            ))
+        } else if function.output.is_none() {
+            Some(format!(
+                "Say what {name} gives back, as in `fn {name}(…) -> Text:`. Nothing else comes of asking it."
+            ))
+        } else {
+            let row = function.params.iter().find(|(_, kind)| kind.has_row());
+            row.map(|(param, _)| {
+                format!(
+                    "Nobody can type a whole row for {param}. Take its ID, as in `{param}: Int`, and `get` the row."
+                )
+            })
+        };
+        if let Some(wrong) = wrong {
+            self.pos = start;
+            bail!(wrong);
+        }
+        if p.actions.contains_key(name) {
+            self.pos = start;
+            bail!(
+                "There is a `spark` {name} already. Whoever calls it by name can't tell them apart, so give one of them another name."
+            );
+        }
+        p.questions.insert(name.to_owned(), channels);
+        Ok(())
+    }
+
     pub(super) fn program(&mut self) -> Result<Program> {
         let uses_layout = self.eat("app");
         if !uses_layout {
@@ -418,6 +496,10 @@ impl Parser<'_> {
         self.expect("{")?;
         let mut modules = Names::new();
         while !self.eat("}") {
+            if self.begins(0) {
+                self.pos = mistakes::end(&self.words, self.pos, false);
+                continue;
+            }
             match self.peek() {
                 "module" => {
                     self.take()?;
@@ -426,7 +508,9 @@ impl Parser<'_> {
                     self.module = format!("{n}.");
                     self.expect("{")?;
                     while !self.eat("}") {
-                        if self.peek() == "component" {
+                        if self.begins(1) {
+                            self.pos = mistakes::end(&self.words, self.pos, false);
+                        } else if self.peek() == "component" {
                             self.screen_item(&mut p)?;
                         } else {
                             self.library_item(&mut p)?;
@@ -469,6 +553,10 @@ impl Parser<'_> {
                 }
                 "effect" => {
                     self.take()?;
+                    ensure!(
+                        !p.uses_layout || self.next_is("."),
+                        "A signal has a name of two words, as in `signal Mail.send(email: Text)`"
+                    );
                     let n = self.path()?;
                     ensure!(
                         !p.tables.contains_key(n.split_once('.').unwrap().0),
@@ -503,12 +591,31 @@ impl Parser<'_> {
                     let channels = self.list(false)?;
                     for c in &channels {
                         ensure!(
-                            matches!(c.as_str(), "web" | "cli" | "agent"),
-                            "Unknown channel {c}. Use `web` for a person on the page, `agent`, or `cli` for a terminal."
+                            matches!(c.as_str(), "web" | "cli" | "http" | "agent"),
+                            "Unknown channel {c}. Use `web` for a person on the page, `agent`, `cli` for a terminal, or `http` for a device or a script."
                         );
+                    }
+                    let last = self.eat("final");
+                    if self.peek() == "fn" {
+                        ensure!(
+                            !last,
+                            "Leave out `final`. A function only reads, so there is nothing to take back."
+                        );
+                        self.question(&mut p, channels.into_iter().collect())?;
+                        continue;
                     }
                     let workflow = self.eat("workflow");
                     let proposal = self.eat("proposal");
+                    if last && (workflow || proposal) {
+                        self.pos -= 1;
+                        bail!(
+                            "Leave out `final`. {}",
+                            match workflow {
+                                true => "Nothing takes back what a fuse did.",
+                                false => "Nobody can take back an approved draft.",
+                            }
+                        );
+                    }
                     if proposal {
                         ensure!(
                             !workflow && !channels.iter().any(|c| c == "cli"),
@@ -522,8 +629,14 @@ impl Parser<'_> {
                     }
                     let start = self.pos;
                     let name = self.name()?;
+                    ensure!(
+                        !p.questions.contains_key(&name),
+                        "There is a `pub` function {name} already. Whoever calls it by name can't tell them apart, so give one of them another name."
+                    );
                     let params = self.fields(&p, false)?;
+                    let output = self.gives(&p, &name, (workflow, proposal))?;
                     let mut c = self.contract(&p)?;
+                    c.returns.clone_from(&output);
                     c.workflow = workflow;
                     c.writes = true;
                     c.random = true;
@@ -531,6 +644,12 @@ impl Parser<'_> {
                         .block(&p, &c, Cow::Owned(params.iter().cloned().collect()))
                         .with_context(|| format!("In action {name}"))?;
                     ensure!(!body.is_empty(), "Empty action");
+                    if output.is_some() && !answers(&body) {
+                        self.pos = start;
+                        bail!(
+                            "{name} must give something back on every path. End with `return`, as in `return true`."
+                        );
+                    }
                     let kind = if workflow {
                         "workflow"
                     } else if proposal {
@@ -542,10 +661,12 @@ impl Parser<'_> {
                     let action = Action {
                         channels: channels.into_iter().collect(),
                         params,
-                        needs: c.needs,
+                        output,
+                        needs: c.uses(),
                         fails: c.fails,
                         workflow,
                         proposal,
+                        last,
                         body,
                     };
                     ensure!(
@@ -578,6 +699,7 @@ impl Parser<'_> {
                 }
             }
         }
+        self.open.clear();
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
         ensure!(
             p.browser.is_none() || p.screen.is_some(),
@@ -586,17 +708,34 @@ impl Parser<'_> {
                 "A browser declaration needs a page"
             )
         );
-        let needs_page = !p.examples.is_empty()
-            || p.scenarios
-                .values()
-                .any(|steps| steps.iter().any(|(_, step)| step.needs_screen()));
         ensure!(
-            !needs_page || p.screen.is_some(),
+            p.screen.is_some()
+                || p.examples.is_empty()
+                    && (p.callable() || p.scenarios.values().all(|steps| scenarios::about_a_fuse(steps))),
             p.wording(
                 "Examples and scenarios need a screen",
-                "Examples and drills need a page"
+                "Examples and drills need a page, or a `spark` or `fn` with `pub(cli)` or `pub(http)` to call"
             )
         );
+        if p.screen.is_none() {
+            // `approve` and `reject` answer a fuse there.
+            let looks = p.scenarios.values().find_map(|steps| {
+                let fuse = scenarios::about_a_fuse(steps);
+                let answers = |step: &ScenarioStep| {
+                    fuse && matches!(step, ScenarioStep::Approve | ScenarioStep::Reject(_))
+                };
+                let step = steps.iter().find(|it| it.1.looks() && !answers(&it.1));
+                step.map(|(at, step)| (at, step))
+            });
+            if let Some((at, _)) = looks {
+                let here = (at.line, at.column);
+                let found = self.words.iter().position(|word| (word.0, word.2) == here);
+                self.pos = found.unwrap_or(self.pos);
+                bail!(
+                    "This looks at a page, and the app has none. A drill can also `call` a `spark`, and `expect` what it `says` or what a function gives."
+                );
+            }
+        }
         if p.actions.values().any(|a| a.proposal) {
             ensure!(
                 p.screen.is_some(),
@@ -627,6 +766,7 @@ impl Parser<'_> {
                 .collect(),
             returns: Some(Kind::Bool),
             function: true,
+            looks: true,
             invariant: true,
             ..Contract::default()
         };
@@ -636,29 +776,28 @@ impl Parser<'_> {
             scope: Cow::Owned(Scope::new()),
         };
         let clock = self.clock;
-        let save = self.pos;
-        // Allow either a single boolean expression (`always "x": orders.count(...) == 0`)
-        // or a read-only statement block using `for`, `let`, `if`, `expect`, `return`.
-        let body = if self.eat("{") {
-            let single = self
-                .expr(&cx, &Kind::Bool)
-                .ok()
-                .filter(|_| self.peek() == "}");
-            if let Some(expr) = single {
-                self.expect("}")?;
-                vec![Step::Return(expr)]
-            } else {
-                self.pos = save;
-                let mut steps = self
-                    .block(p, &contract, Cow::Owned(Scope::new()))
-                    .with_context(|| format!("In invariant {title}"))?;
-                if !terminates(&steps) {
-                    steps.push(Step::Return(Expr::Value(Value::Bool(true))));
-                }
-                steps
+        // Either what has to be true, or lines that go through rows and
+        // `expect` something of each.
+        let lines = ["for", "let", "var", "if", "expect", "return"];
+        let body = if !self.eat("{") {
+            vec![Step::Return(self.expr(&cx, &Kind::Bool)?)]
+        } else if lines.contains(&self.peek()) {
+            self.pos -= 1;
+            let mut steps = self
+                .block(p, &contract, Cow::Owned(Scope::new()))
+                .with_context(|| format!("In always {title:?}"))?;
+            if !terminates(&steps) {
+                steps.push(Step::Return(Expr::Value(Value::Bool(true))));
             }
+            steps
         } else {
-            let expr = self.expr(&cx, &Kind::Bool)?;
+            let expr = self
+                .expr(&cx, &Kind::Bool)
+                .with_context(|| format!("In always {title:?}"))?;
+            ensure!(
+                self.eat("}"),
+                "An `always` has one condition, or lines with `for` and `expect`. Put `and` between two conditions."
+            );
             vec![Step::Return(expr)]
         };
         self.clock = clock;
@@ -716,5 +855,15 @@ pub(super) fn terminates(body: &[Step]) -> bool {
         Step::Return(_) | Step::Fail(_) | Step::Break | Step::Continue => true,
         Step::If(_, left, right) => terminates(left) && terminates(right),
         _ => false,
+    })
+}
+
+/// Whether every way through it gives something back, or stops at a
+/// `require false`.
+fn answers(body: &[Step]) -> bool {
+    body.iter().any(|step| match step {
+        Step::Require(Expr::Value(Value::Bool(false)), _) => true,
+        Step::If(_, left, right) => answers(left) && answers(right),
+        step => terminates(std::slice::from_ref(step)),
     })
 }

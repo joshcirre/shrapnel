@@ -1095,3 +1095,130 @@ test('the first app in the docs goes from an empty folder to its second version'
     assert.match(JSON.stringify((await plants.view()).elements),/Fern.*Watered so far: 1/);
     await plants.close();
   });
+
+// An app with a page that is a command as well.
+const TODO = `// Things to do.
+app Todo
+
+table things { id: Int, what: Text, done: Bool = false }
+
+// Add something to do
+pub(web, cli) spark add(what: Text) -> Int:
+    needs things.write
+    let id = things.insert(what: what)
+    return id
+
+pub(cli) spark tick(id: Int):
+    needs things.write
+    things.update(id, done: true)
+
+// What is still open
+pub(cli) fn todo() -> Vec<Text>:
+    needs things.read
+    var all: Vec<Text> = []
+    for one in things where not one.done:
+        all += [one.what]
+    return all
+
+pub(cli) fn share(by: Int) -> Int:
+    needs things.read
+    return things.count() / by
+
+pub(cli) spark split(by: Int):
+    needs things.write
+    things.insert(what: "{things.count() / by}")
+
+page "Todo":
+    needs things.read
+    metric "Things" things.count()
+    form "Add" -> add:
+        field what "What"
+
+drill "It adds":
+    call add("milk") expect gives 1
+    expect "Things" == 1
+`;
+const COUNT = `app Count
+
+pub(cli) fn words(text: Text) -> Int:
+    var words = 0
+    for word in split(replace(text, "\\n", " "), " "):
+        if word != "":
+            words += 1
+    return words
+`;
+
+test('a packaged app is a command on the same rows as its window',{timeout:60000},async t => {
+  const dir = await folder(t), maker = await sentry(t), data = join(dir,'data');
+  const write = async (name,text) => { await writeFile(join(dir,name),text); return join(dir,name); };
+  const one = pack(join(dir,'one'),await write('one.shr',TODO),'--sentry',maker.dsn);
+  const run = (program,words,options = {}) => {
+    const {status,stdout,stderr} = spawnSync(program,words,{encoding:'utf8',stdio:['ignore','pipe','pipe'],...options});
+    return [status,stdout,stderr];
+  };
+  const todo = (...words) => run(one,[...words,'--data',data]);
+
+  // The first start makes the rows, without a window that waits for somebody.
+  assert.deepEqual(todo('add','buy','milk'),[0,'1\n','']);
+  const app = await open(t,one,data);
+  assert.equal((await app.view()).metrics.Things,1);
+  // It goes on while the app is open, and several at the same time all count.
+  const all = Array.from({length:8},(_,at) => spawn(one,['add','nr ' + at,'--data',data],{stdio:'ignore'}));
+  const codes = await Promise.all(all.map(child => once(child,'exit')));
+  assert.ok(codes.every(([code]) => code === 0),String(codes));
+  assert.equal((await app.view()).metrics.Things,9);
+  // The page and the command take back what the other did, as one person.
+  await app.choose('Add',{what:'eggs'});
+  assert.equal(todo('todo')[1].split('\n').at(-2),'eggs');
+  assert.deepEqual(todo('undo'),[0,'Took back: Add · What: eggs\n','']);
+  todo('tick','1');
+  const {at,undo} = await app.view();
+  assert.equal(undo.label,'tick');
+  assert.equal((await app.ask({op:'change',room:'main',at,id:'back',action:{kind:'undo',to:undo.to}})).status,200);
+  assert.equal(todo('todo')[1].split('\n')[0],'buy milk');
+
+  // Its person reads what anybody can act on, and its maker gets a report.
+  const [status,out,error] = todo('split','0');
+  assert.deepEqual([status,out],[1,'']);
+  assert.match(error,/^This didn't work because of a mistake in the app\. Nothing was changed\. .*maker gets a report.*\(Division by zero\)\n$/);
+  await until(() => maker.events.length === 1);
+  assert.deepEqual(todo('share','0'),[1,'',"This didn't work because of a mistake in the app. (Division by zero)\n"]);
+  await app.close();
+
+  const help = todo('--help')[1];
+  assert.match(help,/^Things to do\.\n\n {2}add WHAT… +Add something to do\n/);
+  assert.match(help,/--no-window/);
+  assert.match(todo('--version')[1],/^todo@/);
+  assert.equal(todo('nothing')[0],2);
+  assert.equal(run(one,['--data',data,'todo'])[0],0);
+
+  // An update takes the rows along, also when a command is what opens it.
+  const two = pack(join(dir,'two'),await write('two.shr',TODO.replace('-> Int:\n    needs things.write','-> Text:\n    needs things.write')
+    .replace('return id','return "{id} is new"').replace('expect gives 1','expect gives "1 is new"')),'--after',one);
+  assert.deepEqual(run(two,['add','bread','--data',data])[1],'11 is new\n');
+  assert.match(run(two,['history','--data',data])[1],/The app was updated to version 2/);
+  assert.equal(frag('--app',join(data,'app.sqlite'),'verify-session').status,0);
+});
+
+test('an app without a page only is a command, and one that keeps nothing leaves nothing behind',
+  {timeout:30000},async t => {
+    const dir = await folder(t), program = join(dir,'count.shr'), home = join(dir,'home');
+    await writeFile(program,COUNT);
+    const made = frag('--app',program,'desktop','--out',join(dir,'count'));
+    assert.equal(made.status,0,made.stderr);
+    assert.deepEqual(JSON.parse(made.stdout).commands,['words']);
+    const env = {...process.env,HOME:home,APPDATA:home,XDG_DATA_HOME:home};
+    const count = (input,...words) => spawnSync(join(dir,'count'),words,{input,encoding:'utf8',env,maxBuffer:1 << 26});
+    const long = 'one two\nthree '.repeat(500000);
+    assert.equal(count(long).stdout,'1500000\n');
+    assert.equal(count('','a b c').stdout,'3\n');
+    assert.equal(count(long,'--json').stdout,'{"gives":1500000,"ok":true,"said":[]}\n');
+    await assert.rejects(readdir(home));
+    const none = spawnSync(join(dir,'count'),[],{encoding:'utf8',env,stdio:['ignore','pipe','pipe']});
+    assert.equal(none.status,2);
+    assert.match(none.stderr,/^text is missing\.\nWrite it as count TEXT…\n$/);
+    if (process.platform !== 'darwin') return;
+    const window = frag('--app',program,'desktop','--out',join(dir,'Count.app'));
+    assert.notEqual(window.status,0);
+    assert.match(window.stderr,/page/);
+  });

@@ -26,6 +26,8 @@ Changed, but this history never tried it
   To look for a case, use `hunt live.sqlite` with the same --app.
 ```
 
+If the new program has an [`always`](syntax.md#a-rule-that-always-holds) that the current rows or the replayed ones break, that is listed too, as `broken_invariants` in the JSON.
+
 If that is what you meant to change, run the same command with the code it printed.
 
 ```sh
@@ -40,7 +42,7 @@ A terminal gets text. A pipe or `--json` gets the full report.
 
 | Key | What it tells you |
 | --- | --- |
-| `differences` | Decisions the new program would block, allow or finish differently, or that would now wait for a second person. Each one starts from the checkpoint where somebody made it. |
+| `differences` | Decisions the new program would block, allow or finish differently, or that would now wait for a second person. So is a [call](calls.md) that would give something else back. Each one starts from the checkpoint where somebody made it. |
 | `restored` | Decisions that go back to their recorded outcome. You see these when you return to an earlier version. |
 | `if_it_had_always_run` | Where each room would be if the same people had made the same decisions on the new program from the start. They might have decided differently. A decision that nobody approved stays undone. What the current version already gives is left out. Its `decisions` include the ones that only change because of an earlier one, which `differences` can't show. |
 | `numbers_today` | Numbers on the page that change or disappear as soon as the session moves. Look here after a `--fill` or `--drop`. |
@@ -50,6 +52,8 @@ A terminal gets text. A pipe or `--json` gets the full report.
 | `authority` | Changes to who may act, who reviews and who answers. A replay can miss these. |
 
 If an app uses the date, each decision is replayed at its own moment. The numbers on the page are the ones of today at noon, on both versions. So a preview in the morning still holds in the afternoon, and you need a new one the next day.
+
+If an app uses [`me()`](syntax.md#who-does-it), each decision is replayed as whoever made it. The numbers are those on the page of the last reviewer who did something in a room, and `seen_by` says who that is. Somebody else can see other ones, so let [a drill](syntax.md#drills) go there.
 
 A refused attempt changed nothing, so it isn't in the decision history. The session file keeps it beside the history and replays it too. That is how a looser rule can show who would now get through. The file keeps up to 10,000 of them. Nothing detects one that somebody deleted. After the upgrade, the person who made an attempt can be [offered it again](desktop.md#ship-it), if it works now and the button still says the same.
 

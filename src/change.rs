@@ -634,6 +634,8 @@ fn same_file(one: &Path, other: Option<&Path>) -> bool {
     other.is_some_and(|other| one.canonicalize().ok() == other.canonicalize().ok())
 }
 
+const FURTHER: &str = "There was no more to try from these rows. To begin with more of them, keep what a drill did, as in `frag look app.shr --after \"DRILL\" --keep rows.sqlite`, and then `frag hunt rows.sqlite`.";
+
 pub fn hunt(
     options: Hunt,
     app: Option<PathBuf>,
@@ -715,6 +717,12 @@ pub fn hunt(
     if let Some(tenant) = &image.tenant {
         report["tenant"] = json!(tenant.name);
     }
+    // Each path ended early, so most of the app was never there to try.
+    let short = report["longest_path"].as_u64() < Some(options.steps as u64);
+    let alone = report["alone"] == true && items(&report, "mistakes").is_empty();
+    if alone && short && report["start"] == "seed" && report["ran_out"] == false {
+        report["tip"] = json!(FURTHER);
+    }
     if terminal::readable(options.show.json, options.show.text) {
         print_hunt(&report);
     } else {
@@ -755,6 +763,15 @@ pub fn show(value: &Value) -> String {
         Value::String(text) if written.starts_with('"') => format!("{text:?}"),
         _ => clean(&written),
     }
+}
+
+/// The same, but only the beginning of something long.
+pub fn brief(value: &Value) -> String {
+    let mut text = show(value);
+    if let Some((end, _)) = text.char_indices().nth(60) {
+        text.replace_range(end.., "…");
+    }
+    text
 }
 
 /// A number in a report. Some are amounts that people read as 12.50.
@@ -919,9 +936,14 @@ fn print_ending(end: &Value) {
             plural(waiting, "decision")
         ));
     }
+    let who = end["seen_by"]
+        .as_str()
+        .filter(|_| !items(end, "metrics").is_empty());
+    let who = who.map(|who| format!(", for {}", clean(who)));
     println!(
-        "  {}: {}",
+        "  {}{}: {}",
         end["room"].as_str().unwrap_or_default(),
+        who.unwrap_or_default(),
         some(parts, 8)
     );
 }
@@ -983,6 +1005,10 @@ pub fn outcome(item: &Value) -> String {
     if parts.is_empty() {
         parts = left(items(item, "rows"));
     }
+    if let Some(gives) = item["gives"].as_object() {
+        let (now, was) = (brief(&gives["new"]), brief(&gives["recorded"]));
+        parts.insert(0, format!("gives {now} instead of {was}"));
+    }
     let was = effects(&item["effects"]["recorded"]);
     let now = effects(&item["effects"]["new"]);
     if was != now {
@@ -1019,6 +1045,10 @@ fn moves(room: &Value) -> String {
         Some("main") | None => String::new(),
         Some(name) => format!("{name}: "),
     };
+    let place = match room["seen_by"].as_str() {
+        Some(who) => format!("{place}for {}, ", clean(who)),
+        None => place,
+    };
     let parts = numbers(items(room, "metrics"));
     format!("{place}{}", some(parts, 6))
 }
@@ -1048,11 +1078,18 @@ fn decides(change: &Value) -> String {
     let name = change["name"].as_str().unwrap_or_default();
     let list = |value: &Value| {
         let names = value.as_array().into_iter().flatten();
-        let names: Vec<_> = names.filter_map(Value::as_str).collect();
-        names
-            .join(" and ")
-            .replace("web", "people")
-            .replace("agent", "agents")
+        let names = names.filter_map(Value::as_str).map(|name| match name {
+            "web" => "people",
+            "agent" => "agents",
+            "cli" => "a terminal",
+            "http" => "requests",
+            other => other,
+        });
+        let names: Vec<_> = names.collect();
+        match names.is_empty() {
+            true => "nobody".into(),
+            false => names.join(" and "),
+        }
     };
     match (change["change"].as_str(), change["now"].as_bool()) {
         (Some("offered"), _) => format!("{name} is gone"),
@@ -1493,8 +1530,11 @@ fn turn(side: &Value, item: &Value, key: &str) -> String {
     let mut parts = vec![match side["result"].as_str() {
         Some("not_offered") => "no such button".into(),
         Some("shows") => {
+            let last = items(item, "steps").last();
+            let asked = last.is_some_and(|step| !step["action"].is_null());
             return format!(
-                "shows {}{}",
+                "{} {}{}",
+                if asked { "gives" } else { "shows" },
                 part(item, &side["value"]),
                 item["in"]
                     .as_str()
@@ -1508,6 +1548,9 @@ fn turn(side: &Value, item: &Value, key: &str) -> String {
         Some("waits") => "waits for a second person".into(),
         _ => "goes through".to_owned(),
     }];
+    if item["old"]["gives"] != item["new"]["gives"] && !side["gives"].is_null() {
+        parts.push(format!("gives {}", show(&side["gives"])));
+    }
     let mut values: Vec<_> = items(item, "metrics")
         .iter()
         .map(|change| format!("{} {}", metric(change), number(change, &change[key])))
@@ -1578,6 +1621,12 @@ fn print_mistakes(report: &Value, from: &str) {
             println!("  {word} {}", crate::report::place(at));
             println!("    {}", clean(at["code"].as_str().unwrap_or_default()));
         }
+        // A fuse isn't on a page, so it has no steps there.
+        if let Some(drill) = mistake["drill"].as_str() {
+            println!("\nThis drill shows it\n");
+            drill.lines().for_each(|line| println!("  {}", clean(line)));
+            continue;
+        }
         let pressed = |step: &Value| !step["action"].is_null();
         let case = &report["case"];
         if mistake["steps"] == case["steps"] && case["supposing"].is_null() {
@@ -1614,8 +1663,12 @@ fn print_hunt(report: &Value) {
     if let Some(tenant) = report["tenant"].as_str() {
         println!("With {tenant}'s version of it.");
     }
+    let row = match steps {
+        0 => String::new(),
+        _ => format!(", up to {steps} in a row"),
+    };
     println!(
-        "Tried {tried} {} in {situations} {}, up to {steps} in a row.",
+        "Tried {tried} {} in {situations} {}{row}.",
         plural(tried, "decision"),
         plural(situations, "situation"),
     );
@@ -1641,6 +1694,7 @@ fn print_hunt(report: &Value) {
         println!("\nNo difference found {deep}. That is not proof that there is none.");
     } else {
         let gone = |side: &str| case[side]["result"] == "not_offered";
+        let called = |step: &Value| !step["action"].is_null();
         let first = match case["class"].as_str() {
             Some("outcome") => "They differ here",
             Some("repaired") => "A rule now stops what was a mistake",
@@ -1648,6 +1702,13 @@ fn print_hunt(report: &Value) {
             Some("shown" | "page") if case["to_agent"] == true => {
                 "Only what the page offers an agent differs"
             }
+            Some("page") if items(case, "steps").last().is_some_and(called) => {
+                "Only what a function gives differs"
+            }
+            Some("shown" | "page") if case["to"].is_string() => &format!(
+                "Only what the page shows {} differs",
+                clean_name(&case["to"])
+            ),
             Some("shown" | "page") => "Only what the page shows differs",
             _ => "Only the words of a refusal differ",
         };
@@ -1688,7 +1749,11 @@ fn print_hunt(report: &Value) {
     print_mistakes(report, &from);
     let missed = items(report, "never_reached");
     if !missed.is_empty() {
-        println!("\nChanged, but no path here tried it");
+        let what = match alone {
+            true => "No path here tried these rules both ways",
+            false => "Changed, but no path here tried it",
+        };
+        println!("\n{what}");
         gaps(missed);
     }
     if case["class"] != "outcome" && report["out_of_time"] == true {
@@ -1703,6 +1768,9 @@ fn print_hunt(report: &Value) {
             "A mistake that takes more decisions shows sooner on rows that people have, as in `frag --app {} hunt live.sqlite`.",
             name("new")
         );
+    }
+    if let Some(tip) = report["tip"].as_str() {
+        println!("{tip}");
     }
     if case["class"] != "outcome" && report["out_of_room"] == true {
         println!("\nSome paths were left out, because they write too many rows to remember.");

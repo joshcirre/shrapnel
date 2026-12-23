@@ -191,6 +191,15 @@ impl Postgres {
         self.app.max_request()
     }
 
+    /// Whether the program ever asks what time it is.
+    pub fn uses_clock(&self) -> bool {
+        self.app.program.uses_clock
+    }
+
+    pub fn program(&self) -> &Program {
+        &self.app.program
+    }
+
     pub fn cursor(&self) -> usize {
         self.journal.len()
     }
@@ -225,7 +234,7 @@ impl Postgres {
             tx.commit()?;
             return Ok(Reply::ok(log.report(&self.app)));
         }
-        if !input.writes() {
+        if !input.writes(&self.app) {
             self.refresh()?;
             return Ok(self
                 .journal

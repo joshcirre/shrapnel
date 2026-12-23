@@ -6,8 +6,6 @@ use crate::runtime::csv;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 
-const TEXT_LIMIT: usize = 1_048_576;
-
 /// The digits of a number, and where they begin in these. Every number on a
 /// page comes by here, and `write!` takes several times as long.
 fn spelled(mut number: u64, room: &mut [u8; 20]) -> &str {
@@ -182,12 +180,6 @@ fn text(value: &Value) -> Result<&str> {
     value.as_str().context("Expected Text")
 }
 
-/// Other letters can take more bytes, so a text can grow here as well.
-fn limited(text: String) -> Result<Value> {
-    ensure!(text.len() <= TEXT_LIMIT, "Text limit exceeded");
-    Ok(text.into())
-}
-
 fn int(value: &Value) -> Result<i64> {
     value.as_i64().context("Expected an integer")
 }
@@ -309,7 +301,7 @@ fn plain(letter: char) -> [Option<char>; 2] {
 
 /// Accents only matter when the letters are the same, and capitals only when
 /// the accents are too.
-fn alphabetical(a: &str, b: &str) -> Ordering {
+pub(super) fn alphabetical(a: &str, b: &str) -> Ordering {
     fn letters(text: &str) -> impl Iterator<Item = char> {
         text.chars().flat_map(plain).flatten()
     }
@@ -325,26 +317,38 @@ fn alphabetical(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
+pub(crate) const NO_CLOCK: &str = "This program needs a clock, and there is none here";
+pub(crate) const NOBODY: &str = "This program asks who is there, and nobody said";
+
 /// To look at each letter, or for its other form, takes far longer than a copy.
-const LETTERS: u64 = 8;
+pub(super) const LETTERS: u64 = 8;
 
 /// What it takes to sort these.
 pub(super) fn keys(rows: &[&Record], by: &[Order]) -> u64 {
-    let columns = by.iter().filter(|order| order.among.is_empty());
+    let columns = by
+        .iter()
+        .filter(|order| order.among.is_empty() && order.worked.is_none());
     let sizes = columns.flat_map(|order| rows.iter().map(|row| weight(&row.fields[&order.column])));
     LETTERS * sizes.sum::<u64>()
 }
 
-/// Rows without a value come last either way.
-pub(super) fn sort(rows: &mut Vec<&Record>, by: &[Order]) {
+/// Rows without a value come last either way. What was worked out for a row is
+/// at the same place in `worked`, a value for each part of the order that is.
+pub(super) fn sort(rows: &mut Vec<&Record>, by: &[Order], mut worked: Vec<Vec<Value>>) {
     if by.last().is_some_and(|order| order.desc) {
         rows.reverse();
+        worked.reverse();
     }
     // Finding a column by its name takes longer than comparing what is in it.
     let mut columns: Vec<_> = by.iter().map(|order| Column::new(&order.column)).collect();
     let mut known = Vec::with_capacity(rows.len());
-    for row in rows.drain(..) {
-        let cells = columns.iter_mut().map(|column| column.of(&row.fields));
+    for (at, row) in rows.drain(..).enumerate() {
+        let mut worked = worked.get(at).into_iter().flatten();
+        let cells = by.iter().zip(&mut columns);
+        let cells = cells.map(|(order, column)| match order.worked {
+            Some(_) => worked.next().unwrap_or(&Value::Null),
+            None => column.of(&row.fields),
+        });
         known.push((cells.collect::<Vec<_>>(), row));
     }
     known.sort_by(|(a, _), (b, _)| {
@@ -368,10 +372,7 @@ pub(super) fn sort(rows: &mut Vec<&Record>, by: &[Order]) {
 
 impl Machine<'_> {
     pub(super) fn clock(&self) -> Result<&Clock> {
-        self.state
-            .clock
-            .as_ref()
-            .context("This program needs a clock, and there is none here")
+        self.state.clock.as_ref().context(NO_CLOCK)
     }
 
     /// The next number of the sequence that this decision was given. Each
@@ -401,6 +402,12 @@ impl Machine<'_> {
         }
     }
 
+    /// Other letters can take more bytes, so a text can grow here as well.
+    fn limited(&self, text: String) -> Result<Value> {
+        ensure!(text.len() <= self.longest(), "Text limit exceeded");
+        Ok(text.into())
+    }
+
     pub(super) fn dated(&mut self, op: &str, left: &Value, right: &Value) -> Result<Value> {
         let moment = text(left)?;
         Ok(match (op, right) {
@@ -418,7 +425,8 @@ impl Machine<'_> {
         {
             trace.compared(a, b);
         }
-        if let (Lower | Upper | ReadCsv | ReadDecimal, [a, ..]) = (function, args) {
+        if let (Lower | Upper | ReadCsv | ReadDecimal | Sorted | Tally, [a, ..]) = (function, args)
+        {
             self.handle(|| LETTERS * weight(a))?;
         }
         let number = |n: i64| {
@@ -427,8 +435,8 @@ impl Machine<'_> {
             Ok(n)
         };
         Ok(match (function, args) {
-            (Lower, [a]) => limited(text(a)?.to_lowercase())?,
-            (Upper, [a]) => limited(text(a)?.to_uppercase())?,
+            (Lower, [a]) => self.limited(text(a)?.to_lowercase())?,
+            (Upper, [a]) => self.limited(text(a)?.to_uppercase())?,
             (Trim, [a]) => text(a)?.trim().into(),
             (Contains, [Value::Array(items), item]) => items.contains(item).into(),
             (Contains, [a, b]) => text(a)?.contains(text(b)?).into(),
@@ -462,7 +470,7 @@ impl Machine<'_> {
                 let count = source.matches(old).count() as u64;
                 let rest = source.len() as u64 - count * old.len() as u64;
                 let length = rest + count * new.len() as u64;
-                ensure!(length <= TEXT_LIMIT as u64, "Text limit exceeded");
+                ensure!(length <= self.longest() as u64, "Text limit exceeded");
                 source.replace(old, new).into()
             }
             (Slice, [Value::Array(items), ends @ ..]) => {
@@ -476,6 +484,74 @@ impl Machine<'_> {
                 let found = part(letters.clone().count(), ends)?;
                 let letters = letters.skip(found.start).take(found.len());
                 letters.collect::<String>().into()
+            }
+            (Repeat, [a, b]) => {
+                self.took("length", b);
+                let (part, count) = (text(a)?, usize::try_from(int(b)?).unwrap_or(0));
+                let length = part.len().saturating_mul(count);
+                ensure!(length <= self.longest(), "Text limit exceeded");
+                part.repeat(count).into()
+            }
+            (PadLeft | PadRight, [a, b]) => {
+                let whole = match a {
+                    Value::String(text) => text.clone(),
+                    number => number.to_string(),
+                };
+                self.took("length", a);
+                let wanted = usize::try_from(int(b)?).unwrap_or(0);
+                let spaces = wanted.saturating_sub(whole.chars().count());
+                ensure!(
+                    whole.len().saturating_add(spaces) <= self.longest(),
+                    "Text limit exceeded"
+                );
+                let spaces = " ".repeat(spaces);
+                let whole = match function {
+                    PadLeft => spaces + &whole,
+                    _ => whole + &spaces,
+                };
+                whole.into()
+            }
+            (Sorted, [Value::Array(items), how @ ..]) => {
+                self.spend(items.len())?;
+                let desc = how.first().is_some_and(|desc| **desc == true);
+                let among = how.get(1).and_then(|among| among.as_array());
+                let among = among.into_iter().flatten();
+                let among = among.filter_map(|one| Some(one.as_str()?.to_owned()));
+                let order = Order::new(String::new(), desc, among.collect());
+                let mut sorted: Vec<_> = items.iter().collect();
+                sorted.sort_by(|a, b| {
+                    let found = match (a, b) {
+                        // What isn't there comes last either way.
+                        (Value::Null, _) | (_, Value::Null) => {
+                            return a.is_null().cmp(&b.is_null());
+                        }
+                        _ if !order.among.is_empty() => order.place(a).cmp(&order.place(b)),
+                        (Value::String(a), Value::String(b)) => alphabetical(a, b),
+                        _ => compare(a, b),
+                    };
+                    if desc { found.reverse() } else { found }
+                });
+                if sorted.len() > 1 && order.among.is_empty() {
+                    items.iter().for_each(|item| self.took("order", item));
+                }
+                Value::Array(sorted.into_iter().cloned().collect())
+            }
+            (Tally, [Value::Array(items)]) => {
+                self.spend(items.len())?;
+                let mut places = HashMap::new();
+                let mut found: Vec<(&Value, i64)> = vec![];
+                for item in items {
+                    let at = *places.entry(item).or_insert(found.len());
+                    match found.get_mut(at) {
+                        Some((_, count)) => *count += 1,
+                        None => found.push((item, 1)),
+                    }
+                }
+                // Those that are there as often stay in the order of the list.
+                found.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+                let found = found.into_iter();
+                let found = found.map(|(item, count)| json!({"item":item,"count":count}));
+                Value::Array(found.collect())
             }
             (First, [Value::Array(items)]) => items.first().cloned().unwrap_or_default(),
             (Last, [Value::Array(items)]) => items.last().cloned().unwrap_or_default(),
@@ -548,6 +624,12 @@ impl Machine<'_> {
                 self.projection.ticking = true;
                 self.clock()?.now.clone().into()
             }
+            (Me, []) => {
+                self.projection.personal = true;
+                let me = self.state.me.as_deref();
+                let me = me.context(NOBODY)?;
+                me.into()
+            }
             (Date, [a]) => calendar::show_date(day(a)?)?.into(),
             (Date, [a, b, c]) => {
                 let (year, month, day) = (int(a)?, int(b)?, int(c)?);
@@ -571,6 +653,10 @@ impl Machine<'_> {
             (Month, [a]) => calendar::date(day(a)?).1.into(),
             (Day, [a]) => calendar::date(day(a)?).2.into(),
             (Weekday, [a]) => calendar::weekday(day(a)?).into(),
+            (Seconds, [a, b]) => {
+                let at = |moment| calendar::read_moment(text(moment)?).context("Expected a moment");
+                (at(b)? - at(a)?).into()
+            }
             (Hour, [a]) => (minute(a)? / 60).into(),
             (Minute, [a]) => (minute(a)? % 60).into(),
             (AddMonths, [a, b]) => {
