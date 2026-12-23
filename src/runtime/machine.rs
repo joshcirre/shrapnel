@@ -1260,6 +1260,38 @@ impl<'a> Machine<'a> {
 }
 
 impl Program {
+    /// Evaluate all `always` invariants against `state` in read-only mode.
+    /// Returns a `Halt` (with `rule: false`) when any invariant is violated so
+    /// drills, `hunt`, and upgrade rehearsal all report it consistently.
+    pub fn check_invariants(&self, state: &State) -> Result<()> {
+        if self.invariants.is_empty() {
+            return Ok(());
+        }
+        let grants: Names = self
+            .tables
+            .keys()
+            .map(|table| format!("{table}.read"))
+            .collect();
+        for (title, body) in &self.invariants {
+            let mut machine = Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web");
+            let flow = machine
+                .block(body, &mut Locals::default())
+                .map_err(|error| {
+                    let detail = format!("{error:#}");
+                    anyhow::Error::new(Halt::invariant(title, Some(&detail)))
+                })?;
+            let ok = match flow {
+                Flow::Return(Value::Bool(ok)) => ok,
+                Flow::Next => true,
+                _ => false,
+            };
+            if !ok {
+                return Err(anyhow::Error::new(Halt::invariant(title, None)));
+            }
+        }
+        Ok(())
+    }
+
     // Reconstruct locals by interpreting pinned instructions over the original
     // snapshot. A reply is only consumed if its entire typed request matches.
     pub fn execute(

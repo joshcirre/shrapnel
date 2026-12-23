@@ -567,6 +567,7 @@ impl Parser<'_> {
                     p.browser = Some(self.browser(&p)?);
                 }
                 "scenario" => self.scenario(&mut p)?,
+                "always" => self.invariant(&mut p)?,
                 "example" => self.example(&mut p)?,
                 word => {
                     let expected = p.wording(
@@ -585,8 +586,12 @@ impl Parser<'_> {
                 "A browser declaration needs a page"
             )
         );
+        let needs_page = !p.examples.is_empty()
+            || p.scenarios
+                .values()
+                .any(|steps| steps.iter().any(|(_, step)| step.needs_screen()));
         ensure!(
-            (p.examples.is_empty() && p.scenarios.is_empty()) || p.screen.is_some(),
+            !needs_page || p.screen.is_some(),
             p.wording(
                 "Examples and scenarios need a screen",
                 "Examples and drills need a page"
@@ -606,6 +611,63 @@ impl Parser<'_> {
             );
         }
         Ok(p)
+    }
+
+    fn invariant(&mut self, p: &mut Program) -> Result<()> {
+        self.expect("always")?;
+        let start = self.pos;
+        let title: String = serde_json::from_str(self.plain()?)
+            .context("Give the `always` invariant a quoted name")?;
+        ensure!(!title.trim().is_empty(), "Empty invariant name");
+        let contract = Contract {
+            needs: p
+                .tables
+                .keys()
+                .map(|table| qualified(table, "read"))
+                .collect(),
+            returns: Some(Kind::Bool),
+            function: true,
+            invariant: true,
+            ..Contract::default()
+        };
+        let cx = ContextTypes {
+            program: p,
+            contract: &contract,
+            scope: Cow::Owned(Scope::new()),
+        };
+        let clock = self.clock;
+        let save = self.pos;
+        // Allow either a single boolean expression (`always "x": orders.count(...) == 0`)
+        // or a read-only statement block using `for`, `let`, `if`, `expect`, `return`.
+        let body = if self.eat("{") {
+            let single = self
+                .expr(&cx, &Kind::Bool)
+                .ok()
+                .filter(|_| self.peek() == "}");
+            if let Some(expr) = single {
+                self.expect("}")?;
+                vec![Step::Return(expr)]
+            } else {
+                self.pos = save;
+                let mut steps = self
+                    .block(p, &contract, Cow::Owned(Scope::new()))
+                    .with_context(|| format!("In invariant {title}"))?;
+                if !terminates(&steps) {
+                    steps.push(Step::Return(Expr::Value(Value::Bool(true))));
+                }
+                steps
+            }
+        } else {
+            let expr = self.expr(&cx, &Kind::Bool)?;
+            vec![Step::Return(expr)]
+        };
+        self.clock = clock;
+        self.declaration(start, "always", &title);
+        ensure!(
+            p.invariants.insert(title.clone(), body).is_none(),
+            "Duplicate invariant {title}"
+        );
+        Ok(())
     }
 }
 

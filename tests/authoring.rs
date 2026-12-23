@@ -647,7 +647,7 @@ fn lexer_and_module_loader_reject_invalid_names() {
 
 #[test]
 fn syntax_guide_renders_a_page_and_stops_for_review() {
-    let guide = include_str!("../docs/syntax.md");
+    let guide = include_str!("../docs/syntax.md").replace("\r\n", "\n");
     let mut programs = guide
         .split("```shrapnel\n")
         .skip(1)
@@ -655,8 +655,14 @@ fn syntax_guide_renders_a_page_and_stops_for_review() {
     let postcard = programs.next().unwrap();
     let assign = programs.next().unwrap();
     let outbox = programs.next().unwrap();
-    assert_eq!(assign, include_str!("../examples/frag/dispatch.shr"));
-    assert_eq!(outbox, include_str!("../examples/frag/outbox.shr"));
+    assert_eq!(
+        assign,
+        include_str!("../examples/frag/dispatch.shr").replace("\r\n", "\n")
+    );
+    assert_eq!(
+        outbox,
+        include_str!("../examples/frag/outbox.shr").replace("\r\n", "\n")
+    );
     let seed = guide
         .split_once("```json\n")
         .unwrap()
@@ -713,12 +719,25 @@ fn syntax_guide_renders_a_page_and_stops_for_review() {
 
 /// The blocks of a guide in one language, as they are written there.
 fn blocks<'a>(guide: &'a str, language: &str) -> Vec<&'a str> {
-    let fence = format!("```{language}\n");
-    guide
-        .split(&fence)
-        .skip(1)
-        .map(|block| block.split_once("```").unwrap().0)
-        .collect()
+    let lf = format!("```{language}\n");
+    let crlf = format!("```{language}\r\n");
+    let mut out = vec![];
+    let mut rest = guide;
+    loop {
+        let next_lf = rest.find(&lf).map(|i| (i, lf.len()));
+        let next_crlf = rest.find(&crlf).map(|i| (i, crlf.len()));
+        let Some((at, len)) = (match (next_lf, next_crlf) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (a, b) => a.or(b),
+        }) else {
+            break;
+        };
+        let after = &rest[at + len..];
+        let (block, tail) = after.split_once("```").unwrap();
+        out.push(block);
+        rest = tail;
+    }
+    out
 }
 
 fn test_app(source: &str, seed: &str) {
@@ -742,11 +761,11 @@ fn test_app(source: &str, seed: &str) {
 
 #[test]
 fn syntax_guide_reference_compiles_and_shows_true_results() {
-    let guide = include_str!("../docs/syntax.md");
-    let programs = blocks(guide, "shrapnel");
+    let guide = include_str!("../docs/syntax.md").replace("\r\n", "\n");
+    let programs = blocks(&guide, "shrapnel");
     let base = programs[3];
     assert!(base.starts_with("app Borrowed\n"));
-    test_app(base, blocks(guide, "json")[1]);
+    test_app(base, blocks(&guide, "json")[1]);
 
     // A fragment belongs to the app above it. One with a page replaces the page.
     let (program, page) = base.split_at(base.find("\npage \"").unwrap());
@@ -790,6 +809,11 @@ fn syntax_guide_reference_compiles_and_shows_true_results() {
 #[test]
 fn complete_programs_in_the_guides_compile() {
     let template = include_str!("../src/templates/agents.md");
+    for part in blocks(template, "shrapnel") {
+        if part.lines().any(|line| line.starts_with("app ")) {
+            test_app(part, "{}");
+        }
+    }
     let mut guides = vec![template.to_string()];
     for entry in fs::read_dir("docs").unwrap() {
         guides.push(fs::read_to_string(entry.unwrap().path()).unwrap());
@@ -804,7 +828,111 @@ fn complete_programs_in_the_guides_compile() {
             }
         }
     }
-    assert!(checked >= 5, "{checked}");
+    assert!(checked >= 6, "{checked}");
+}
+
+#[test]
+fn documented_frag_commands_and_guides_stay_in_sync_with_cli() {
+    let help = Command::new(BIN).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let help_text = String::from_utf8(help.stdout).unwrap();
+    let mut commands = std::collections::BTreeSet::new();
+    let mut in_commands = false;
+    for line in help_text.lines() {
+        if line.trim() == "Commands:" {
+            in_commands = true;
+            continue;
+        }
+        if in_commands {
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(cmd) = line.split_whitespace().next() {
+                commands.insert(cmd.to_owned());
+            }
+        }
+    }
+    assert!(commands.contains("guide"), "{commands:?}");
+
+    let skill = include_str!("../skills/shrapnel/SKILL.md");
+    assert!(
+        skill.len() <= 6 * 1024,
+        "Keep skills/shrapnel/SKILL.md thin (<= 6 KiB), got {} bytes",
+        skill.len()
+    );
+
+    let list_out = Command::new(BIN)
+        .args(["guide", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(list_out.status.success());
+    let list_json: Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    let mut guide_texts = vec![
+        include_str!("../README.md").to_owned(),
+        include_str!("../src/templates/agents.md").to_owned(),
+        skill.to_owned(),
+    ];
+    for entry in list_json["topics"].as_array().unwrap() {
+        let name = entry["name"].as_str().unwrap();
+        let out = Command::new(BIN)
+            .args(["guide", name, "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "frag guide {name} failed");
+        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        guide_texts.push(parsed["content"].as_str().unwrap().to_owned());
+    }
+
+    let check_invocation = |snippet: &str, context: &str| {
+        let Some(tail) = snippet.strip_prefix("frag ") else {
+            return;
+        };
+        let mut tokens = tail.split_whitespace();
+        let mut candidate = tokens.next();
+        while let Some(tok) = candidate {
+            if tok == "--app" || tok == "--db" || tok == "--allow" {
+                let _ = tokens.next();
+                candidate = tokens.next();
+            } else if tok.starts_with('-') {
+                candidate = tokens.next();
+            } else {
+                break;
+            }
+        }
+        if let Some(sub) = candidate {
+            let clean = sub.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+            if !clean.is_empty() && clean.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+                assert!(
+                    commands.contains(clean),
+                    "Documented `frag {clean}` not found in CLI commands: {context}"
+                );
+            }
+        }
+    };
+
+    for doc in &guide_texts {
+        let mut in_fence = false;
+        for line in doc.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("```") {
+                in_fence = !in_fence;
+                continue;
+            }
+            if in_fence || line.starts_with("  frag ") {
+                check_invocation(trimmed, line);
+            }
+            // Also check inline backtick spans like `` `frag guide fuses` ``.
+            let mut rest = line;
+            while let Some((_, after)) = rest.split_once('`') {
+                if let Some((span, tail)) = after.split_once('`') {
+                    check_invocation(span.trim(), line);
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 const SHELF: &str = r#"app Shelf

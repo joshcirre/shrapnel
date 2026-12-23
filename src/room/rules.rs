@@ -536,6 +536,25 @@ pub(super) fn untested(from: &App, to: &App) -> Result<Vec<Value>> {
     Ok(gaps)
 }
 
+/// Rules and branches in a single program that `hunt` never reached or only saw go one way.
+pub(super) fn untested_alone(app: &App) -> Result<Vec<Value>> {
+    let bodies = app.bodies()?;
+    let mut gaps = vec![];
+    for body in bodies.values() {
+        for rule in &body.rules {
+            if matches!(rule.step, Step::Require(..) | Step::Fail(_)) {
+                let tally = app.tally(rule.step);
+                if let Some(seen) = one_way(rule.step, tally) {
+                    let mut gap = app.cite(&body.title, rule.line);
+                    gap["seen"] = json!(seen);
+                    gaps.push(gap);
+                }
+            }
+        }
+    }
+    Ok(gaps)
+}
+
 /// Guards the new program no longer has, and how often each one refused.
 pub(super) fn removed(from: &App, to: &App) -> Result<Vec<Value>> {
     let (old, new) = (from.bodies()?, to.bodies()?);

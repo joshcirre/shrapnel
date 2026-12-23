@@ -1,6 +1,7 @@
 pub mod browser;
 mod builtins;
 mod bundle;
+pub mod codes;
 mod columns;
 pub use builtins::Builtin;
 use bundle::identifier_token;
@@ -247,6 +248,8 @@ struct Contract {
     writes: bool,
     /// Whether `random` can be used. Only where a result is written down.
     random: bool,
+    /// Inside an `always` invariant block (`expect <cond>` is allowed).
+    invariant: bool,
 }
 
 impl Contract {
@@ -330,6 +333,10 @@ pub struct Program {
     pub examples: BTreeMap<String, Example>,
     #[serde(skip)]
     pub scenarios: BTreeMap<String, Vec<(Location, ScenarioStep)>>,
+    // App-wide test/verification invariants (`always "..."`). Excluded from the
+    // program fingerprint so adding invariants never invalidates saved runs.
+    #[serde(skip)]
+    pub invariants: BTreeMap<String, Vec<Step>>,
     // What a customer's version may replace. A promise about future source,
     // not a difference in what this program does.
     #[serde(skip)]

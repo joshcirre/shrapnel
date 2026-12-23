@@ -1315,6 +1315,27 @@ impl Database {
         if !partial.is_empty() {
             report["filled_where_none"] = json!(partial);
         }
+        if !to.program.invariants.is_empty() {
+            let mut broken = vec![];
+            for (name, room) in &journal.rooms {
+                if let Some(last) = room.frames.last()
+                    && let Ok(migrated) = migrate(&from, &to, &plan, &last.state, None)
+                    && let Err(error) = to.program.check_invariants(&migrated)
+                {
+                    broken.push(json!({"room": name, "error": format!("{error:#}")}));
+                }
+            }
+            for (seq, made) in &found.new {
+                if let Ok(rerun) = &made.outcome
+                    && let Err(error) = to.program.check_invariants(&rerun.state)
+                {
+                    broken.push(json!({"event": seq, "error": format!("{error:#}")}));
+                }
+            }
+            if !broken.is_empty() {
+                report["broken_invariants"] = json!(broken);
+            }
+        }
         if let Some(tenant) = &image.tenant {
             report["tenant"] = tenant.summary();
             if let Some(was) = old.tenant.as_ref().filter(|was| was.name == tenant.name) {

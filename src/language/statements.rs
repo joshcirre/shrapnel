@@ -554,6 +554,13 @@ impl Parser<'_> {
                 Some((_, "=" | "+=" | "-=", _))
             ) {
                 self.assignment(&cx)?
+            } else if self.eat("expect") && c.invariant {
+                let cond = self.expr(&cx, &Kind::Bool)?;
+                Step::If(
+                    Expr::Not(Box::new(cond)),
+                    vec![Step::Return(Expr::Value(Value::Bool(false)))],
+                    vec![],
+                )
             } else if self.eat("if") {
                 let step = self.conditional(&cx)?;
                 // Whoever comes past it took the other branch.

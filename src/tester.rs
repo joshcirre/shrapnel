@@ -131,8 +131,24 @@ fn suite(path: &Path, allow: Option<&[String]>, inputs: Inputs) -> Result<Suite>
                 ));
             }
         }
+    } else if !program.scenarios.is_empty() {
+        let scenarios = program.scenarios.keys().cloned().collect::<Vec<_>>();
+        for name in scenarios {
+            let outcome = program.run_fuse_drill(&name, &state, &grants).map(|_| ());
+            result.tests.push(Case::run("scenario", &name, outcome));
+        }
     }
     Ok(result)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    pub as_json: bool,
+    pub affected: bool,
+    pub list: bool,
+    pub explain: bool,
+    pub failed_only: bool,
+    pub slowest: Option<usize>,
 }
 
 pub fn run(
@@ -140,13 +156,13 @@ pub fn run(
     app: Option<PathBuf>,
     db: Option<PathBuf>,
     allow: Option<Vec<String>>,
-    as_json: bool,
-    affected: bool,
+    options: Options,
 ) -> Result<bool> {
     ensure!(db.is_none(), "Tests always use fresh seeds. Omit --db.");
     let roots = crate::project::roots(paths, app)?;
     let files = crate::project::workspaces(&roots)?;
-    let mut cache = if affected {
+    let use_cache = options.affected || options.failed_only;
+    let mut cache = if use_cache {
         affected::Cache::open(&roots, allow.as_deref())
             .map_err(|error| {
                 eprintln!("Running all suites. Test cache unavailable ({error:#}).");
@@ -157,20 +173,64 @@ pub fn run(
     };
     let mut skipped = vec![];
     let mut suites = vec![];
+    let mut reasons = vec![];
+    let mut timings: Vec<(PathBuf, u64)> = vec![];
     let mut passed = 0;
     let mut failed = 0;
     for path in files {
         let inputs = Inputs::load(&path);
-        let key = cache
+        let path_key = affected::Cache::path_key(&path);
+        let entry = cache
             .as_ref()
-            .and_then(|c| c.key(&path, inputs.as_ref().ok()?));
-        if let (Some(cache), Some(key)) = (&mut cache, &key)
-            && cache.unchanged(key)
+            .and_then(|c| c.fingerprint(inputs.as_ref().ok()?));
+
+        if options.failed_only
+            && let Some(cache) = &mut cache
+            && cache.warm
+            && !cache.previously_failed(&path_key)
         {
-            cache.passed.insert(key.clone());
-            skipped.push(path);
+            cache.keep_previous(&path_key);
+            skipped.push(path.clone());
+            reasons.push(json!({
+                "path": path,
+                "action": "skip",
+                "reason": "passed previously",
+            }));
             continue;
         }
+
+        if let Some(cache) = &mut cache
+            && options.affected
+        {
+            let reason = cache.classify(&path_key, entry.as_ref());
+            if !reason.should_run() {
+                cache.keep_previous(&path_key);
+                skipped.push(path.clone());
+                reasons.push(json!({
+                    "path": path,
+                    "action": "skip",
+                    "reason": reason.label(),
+                }));
+                continue;
+            }
+            reasons.push(json!({
+                "path": path,
+                "action": "run",
+                "reason": reason.label(),
+            }));
+        } else {
+            reasons.push(json!({
+                "path": path,
+                "action": "run",
+                "reason": if options.failed_only { "previously failed" } else { "selected" },
+            }));
+        }
+
+        if options.list {
+            continue;
+        }
+
+        let started = std::time::Instant::now();
         let result = inputs
             .and_then(|inputs| suite(&path, allow.as_deref(), inputs))
             .unwrap_or_else(|error| Suite {
@@ -180,10 +240,12 @@ pub fn run(
                 tests: vec![Case::run("check", "Load workspace", Err(error))],
                 notes: vec![],
             });
-        if let (Some(cache), Some(key)) = (&mut cache, key)
-            && result.tests.iter().all(|test| test.passed)
-        {
-            cache.passed.insert(key);
+        let duration_ms = started.elapsed().as_millis() as u64;
+        timings.push((path.clone(), duration_ms));
+
+        let suite_passed = result.tests.iter().all(|test| test.passed);
+        if let (Some(cache), Some(entry)) = (&mut cache, entry) {
+            cache.record(path_key, entry, suite_passed, duration_ms);
         }
         for test in &result.tests {
             if test.passed {
@@ -194,22 +256,85 @@ pub fn run(
         }
         suites.push(result);
     }
+
     let mut status = "unavailable";
     if let Some(cache) = cache {
         status = if cache.warm { "warm" } else { "cold" };
-        if let Err(error) = cache.save() {
+        if !options.list
+            && let Err(error) = cache.save()
+        {
             eprintln!("Could not save the affected test cache ({error:#}).");
             status = "unsaved";
         }
     }
-    if as_json {
+
+    timings.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
+
+    if options.list {
+        if options.as_json {
+            let mut report = json!({
+                "list": true,
+                "planned": reasons,
+                "skipped": skipped,
+            });
+            if use_cache {
+                report["cache"] = json!(status);
+            }
+            crate::terminal::Output::Json.print(&report)?;
+        } else {
+            for item in &reasons {
+                let action = item["action"]
+                    .as_str()
+                    .unwrap_or("run")
+                    .to_ascii_uppercase();
+                let path = item["path"].as_str().unwrap_or_default();
+                let reason = item["reason"].as_str().unwrap_or_default();
+                if options.explain {
+                    println!("{action:<5} {path}  ({reason})");
+                } else {
+                    println!("{action:<5} {path}");
+                }
+            }
+        }
+        return Ok(true);
+    }
+
+    if options.as_json {
         let mut report =
             json!({"passed":passed,"failed":failed,"files":suites.len(),"suites":suites});
-        if affected {
-            report["affected"] = json!({"cache":status, "skipped":skipped});
+        if options.affected {
+            let mut aff = json!({"cache":status, "skipped":skipped});
+            if options.explain {
+                aff["reasons"] = json!(reasons);
+            }
+            report["affected"] = aff;
+        } else if options.explain {
+            report["reasons"] = json!(reasons);
+        }
+        if let Some(limit) = options.slowest {
+            let top: Vec<_> = timings
+                .iter()
+                .take(limit)
+                .map(|(path, ms)| json!({"path": path, "duration_ms": ms}))
+                .collect();
+            report["slowest"] = json!(top);
         }
         crate::terminal::Output::Json.print(&report)?;
     } else {
+        if options.explain {
+            for item in &reasons {
+                let action = item["action"]
+                    .as_str()
+                    .unwrap_or("run")
+                    .to_ascii_uppercase();
+                let path = item["path"].as_str().unwrap_or_default();
+                let reason = item["reason"].as_str().unwrap_or_default();
+                println!("{action:<5} {path}  ({reason})");
+            }
+            if !reasons.is_empty() && !suites.is_empty() {
+                println!();
+            }
+        }
         for suite in &suites {
             let name = suite.workspace.as_deref().unwrap_or("Load failed");
             println!("{}  {}", suite.path.display(), name);
@@ -235,7 +360,15 @@ pub fn run(
                 }
             }
         }
-        if affected {
+        if let Some(limit) = options.slowest
+            && !timings.is_empty()
+        {
+            println!("\nSlowest suites:");
+            for (path, ms) in timings.iter().take(limit) {
+                println!("  {:>5} ms  {}", ms, path.display());
+            }
+        }
+        if options.affected {
             println!(
                 "{} unchanged workspaces skipped (cache {status})",
                 skipped.len()

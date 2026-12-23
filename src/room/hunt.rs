@@ -5,6 +5,7 @@
 //! Mistakes in the app turn up on the way. With one program, they are all it
 //! looks for.
 mod drill;
+mod fuses;
 mod values;
 
 use super::{
@@ -425,6 +426,9 @@ impl App {
         let after = outcome
             .projected
             .unwrap_or_else(|| outcome.snapshot.state.clone());
+        if let Err(error) = self.program.check_invariants(&after) {
+            return Turn::refused(error, false);
+        }
         let metrics = match views {
             Some(_) => BTreeMap::new(),
             None => self
@@ -1317,6 +1321,10 @@ impl Database {
     /// Try the same decisions on both programs until they disagree. If both
     /// are the same program, look for mistakes in it instead.
     pub fn hunt(start: &Start<'_>, image: &Image, plan: &Plan, limits: Limits) -> Result<Value> {
+        let preview = crate::language::compile(&image.source)?;
+        if preview.screen.is_none() && preview.actions.values().any(|a| a.workflow) {
+            return fuses::hunt_standalone(start, image, limits);
+        }
         let saved = match start {
             Start::Seed(_) => false,
             Start::Session(path) => Self::read_image(path)? == *image,
@@ -1371,6 +1379,7 @@ impl Database {
         if alone {
             // Each page is the same for both, so nobody has to draw it twice.
             from.pages = to.pages.clone();
+            to.trace = Some(Trace::default());
         } else {
             to.trace = Some(Trace::watching(rules::changed_functions(&from, &to)?));
         }
@@ -1449,21 +1458,54 @@ impl Database {
         let ran_out = hunt.tally.ran_out;
         // A mistake on rows that it makes up may never happen.
         hunt.until = limits.time.mul_f64(f64::from(whole + 1 - parts) / clock);
-        let mistakes = hunt.mistakes()?;
+        let mut mistakes = hunt.mistakes()?;
         hunt.until = limits.time;
         if !hunt.settled() && !alone {
             hunt.suppose(plan)?;
         }
         let case = hunt.best.take().map(|case| hunt.shorten(case));
+        // Also hunt any resumable fuses declared alongside the page.
+        let mut fuse_tried = 0usize;
+        let mut fuse_case = None;
+        if to.program.actions.values().any(|a| a.workflow) {
+            let fuse_budget = Limits {
+                tries: limits.tries.saturating_sub(hunt.tally.tries).max(64),
+                steps: limits.steps,
+                time: limits
+                    .time
+                    .saturating_sub(hunt.began.elapsed())
+                    .max(Duration::from_secs(1)),
+                tell: limits.tell,
+            };
+            let fuse_report = fuses::explore(
+                if alone {
+                    None
+                } else {
+                    Some((&from.program, &hunt.start.old.state, &from.grants))
+                },
+                &to.program,
+                &hunt.start.new.state,
+                &to.grants,
+                fuse_budget,
+            );
+            fuse_tried = fuse_report.tried;
+            mistakes.extend(fuse_report.mistakes);
+            if case.is_none() {
+                fuse_case = fuse_report.case;
+            }
+        }
         let mut report = json!({
             "workspace":to.program.workspace, "from":from.fingerprint, "to":to.fingerprint,
             "start":match start { Start::Seed(_) => "seed", Start::Session(_) => "session" },
-            "tried":hunt.tally.tries, "situations":hunt.tally.situations,
+            "tried":hunt.tally.tries + fuse_tried, "situations":hunt.tally.situations,
             "longest_path":hunt.tally.deepest, "sampled":hunt.tally.sampled,
             "ran_out":ran_out, "out_of_time":hunt.tally.late, "out_of_room":hunt.tally.full,
-            "found":case.is_some() || !mistakes.is_empty(),
+            "found":case.is_some() || fuse_case.is_some() || !mistakes.is_empty(),
             "alone":alone, "mistakes":mistakes,
         });
+        if let Some(fc) = fuse_case {
+            report["case"] = fc;
+        }
         if from.program.uses_clock || to.program.uses_clock {
             report["now"] = json!(moment.now);
         }
@@ -1499,6 +1541,11 @@ impl Database {
         }
         if !alone && case.is_none_or(|case| case.class != Class::Outcome) {
             report["never_reached"] = json!(rules::untested(&from, &to)?);
+        } else if alone {
+            let unreached = rules::untested_alone(&to)?;
+            if !unreached.is_empty() {
+                report["never_reached"] = json!(unreached);
+            }
         }
         Ok(report)
     }

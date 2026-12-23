@@ -348,6 +348,13 @@ impl App {
             .scenarios
             .get(title)
             .with_context(|| format!("Unknown scenario {title}"))?;
+        if steps.iter().any(|(_, step)| step.is_fuse_step())
+            && !steps.iter().any(|(_, step)| step.needs_screen())
+        {
+            self.program
+                .run_fuse_drill(title, &self.seed, &self.grants)?;
+            return Ok(Journal::new(self));
+        }
         let mut journal = Journal::new(self);
         journal.limited = self.seed.limited;
         for (i, (location, step)) in steps.iter().enumerate() {
@@ -642,6 +649,17 @@ impl App {
                 clock.now.clone_from(now);
                 return Ok(());
             }
+            ScenarioStep::Start { .. }
+            | ScenarioStep::Reply { .. }
+            | ScenarioStep::Waiting { .. }
+            | ScenarioStep::Emits { .. }
+            | ScenarioStep::Failed(_)
+            | ScenarioStep::Done
+            | ScenarioStep::Crash => {
+                bail!(
+                    "Fuse drill steps cannot be mixed with screen steps in the same drill yet. Write a separate drill for the fuse."
+                );
+            }
         };
         let input = Mutation {
             room: main_room(),
@@ -675,6 +693,267 @@ impl App {
                 "{}",
                 result.body["error"].as_str().unwrap_or("This was refused.")
             );
+            let after = journal.room("main")?.revision();
+            let committed = &journal.room("main")?.snapshot(after)?.state;
+            self.program.check_invariants(committed)?;
+        }
+        Ok(())
+    }
+}
+
+struct ActiveFuse {
+    start_state: State,
+    call: Call,
+    answers: Vec<crate::runtime::Answer>,
+    wait: Option<crate::runtime::Wait>,
+    effects: Vec<crate::runtime::Effect>,
+    failed: Option<String>,
+}
+
+impl Program {
+    /// Run a fuse drill in memory against a fresh seed, verifying waits, typed
+    /// replies, approvals, failures, emitted effects, and crash/replay stability.
+    pub fn run_fuse_drill(&self, title: &str, seed: &State, grants: &Names) -> Result<State> {
+        let steps = self
+            .scenarios
+            .get(title)
+            .with_context(|| format!("Unknown scenario {title}"))?;
+        let mut state = seed.clone();
+        let mut clock = Clock::fixed();
+        let mut active: Option<ActiveFuse> = None;
+
+        for (i, (location, step)) in steps.iter().enumerate() {
+            clock.seed = i as u64 + 1;
+            self.run_fuse_step(&mut state, &mut clock, &mut active, step, grants)
+                .with_context(|| {
+                    let kind = self.wording("Scenario", "Drill");
+                    format!("{kind} {title}, step {}", i + 1)
+                })
+                .with_context(|| location.clone())?;
+        }
+        if let Some(ref run) = active
+            && let Some(ref code) = run.failed
+        {
+            bail!("Fuse failed with {code} (add `expect failed {code}` if expected)");
+        }
+        Ok(state)
+    }
+
+    fn run_fuse_step(
+        &self,
+        state: &mut State,
+        clock: &mut Clock,
+        active: &mut Option<ActiveFuse>,
+        step: &ScenarioStep,
+        grants: &Names,
+    ) -> Result<()> {
+        if !matches!(step, ScenarioStep::Failed(_))
+            && let Some(run) = active.as_ref()
+            && let Some(code) = run.failed.as_deref()
+        {
+            bail!("Fuse failed with {code} (add `expect failed {code}` before continuing)");
+        }
+
+        let eval_state = || {
+            let mut s = state.clone();
+            if self.uses_clock {
+                s.clock = Some(clock.clone());
+            }
+            s
+        };
+
+        let run_and_update = |run: &mut ActiveFuse, state: &mut State| -> Result<()> {
+            match self.execute(&run.start_state, 1, run.call.clone(), grants, &run.answers) {
+                Ok(exec) => {
+                    run.wait = exec.wait;
+                    run.effects = exec.entry.effects;
+                    run.failed = None;
+                    if run.wait.is_none() {
+                        self.check_invariants(&exec.state)?;
+                        *state = exec.state;
+                    }
+                    Ok(())
+                }
+                Err(error) => {
+                    if let Some(failure) = error.downcast_ref::<crate::runtime::Failure>() {
+                        run.wait = None;
+                        run.effects.clear();
+                        run.failed = Some(failure.0.clone());
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+                }
+            }
+        };
+
+        match step {
+            ScenarioStep::Clock(now) => {
+                clock.now.clone_from(now);
+            }
+            ScenarioStep::Start {
+                channel,
+                action,
+                args,
+            } => {
+                let current = eval_state();
+                let args = self.scenario_values(args, &current, &Row::new())?;
+                let call = Call {
+                    channel: channel.clone(),
+                    action: action.clone(),
+                    args,
+                };
+                let mut run = ActiveFuse {
+                    start_state: current,
+                    call,
+                    answers: vec![],
+                    wait: None,
+                    effects: vec![],
+                    failed: None,
+                };
+                run_and_update(&mut run, state)?;
+                *active = Some(run);
+            }
+            ScenarioStep::Reply { effect, value } => {
+                let run = active
+                    .as_mut()
+                    .context("No active fuse to reply to. Start one with `start` or `cli`.")?;
+                let wait = run
+                    .wait
+                    .clone()
+                    .context("The fuse is not waiting for a reply.")?;
+                if let Some(expected) = effect {
+                    ensure!(
+                        wait.effect == *expected,
+                        "Expected fuse to wait on {expected}, but it is waiting on {}",
+                        wait.effect
+                    );
+                }
+                let current = eval_state();
+                let val = self.scenario_value(value, &current)?;
+                let output = self
+                    .outputs
+                    .get(&wait.effect)
+                    .with_context(|| format!("{} has no reply type", wait.effect))?;
+                ensure!(
+                    output.accepts(self, &val),
+                    "Reply for {} does not match expected type {:?}",
+                    wait.effect,
+                    output
+                );
+                run.answers.push(crate::runtime::Answer {
+                    request: wait,
+                    value: val,
+                });
+                run_and_update(run, state)?;
+            }
+            ScenarioStep::Approve | ScenarioStep::Reject(_) => {
+                let run = active
+                    .as_mut()
+                    .context("No active fuse to review. Start one with `start` or `cli`.")?;
+                let wait = run
+                    .wait
+                    .clone()
+                    .context("The fuse is not waiting for approval.")?;
+                ensure!(
+                    wait.provider == "approval",
+                    "The fuse is waiting on {} ({}), not an approval signal.",
+                    wait.effect,
+                    wait.provider
+                );
+                run.answers.push(crate::runtime::Answer {
+                    request: wait,
+                    value: Value::Bool(matches!(step, ScenarioStep::Approve)),
+                });
+                run_and_update(run, state)?;
+            }
+            ScenarioStep::Crash => {
+                let run = active
+                    .as_ref()
+                    .context("No active fuse to crash. Start one with `start` or `cli`.")?;
+                let expected = run
+                    .wait
+                    .as_ref()
+                    .context("`crash` requires the fuse to be paused at a wait.")?;
+                let rebuilt =
+                    self.execute(&run.start_state, 1, run.call.clone(), grants, &run.answers)?;
+                ensure!(
+                    rebuilt.wait.as_ref() == Some(expected),
+                    "After crash and replay, fuse wait changed from {:?} to {:?}",
+                    expected,
+                    rebuilt.wait
+                );
+                ensure!(
+                    rebuilt.entry.effects == run.effects,
+                    "After crash and replay, emitted effects changed"
+                );
+            }
+            ScenarioStep::Waiting { effect, args } => {
+                let run = active
+                    .as_ref()
+                    .context("No active fuse. Start one with `start` or `cli`.")?;
+                let wait = run.wait.as_ref().with_context(|| {
+                    format!("Expected fuse to wait on {effect}, but it finished.")
+                })?;
+                ensure!(
+                    wait.effect == *effect,
+                    "Expected fuse to wait on {effect}, got {}",
+                    wait.effect
+                );
+                let current = eval_state();
+                let expected = self.scenario_values(args, &current, &Row::new())?;
+                for (key, value) in expected {
+                    ensure!(
+                        wait.args.get(&key) == Some(&value),
+                        "Signal {effect} differs at `{key}`: expected {}, got {}",
+                        written(&value),
+                        wait.args
+                            .get(&key)
+                            .map(written)
+                            .unwrap_or_else(|| "none".into())
+                    );
+                }
+            }
+            ScenarioStep::Emits { effect, args } => {
+                let run = active
+                    .as_ref()
+                    .context("No active fuse. Start one with `start` or `cli`.")?;
+                let current = eval_state();
+                let expected = self.scenario_values(args, &current, &Row::new())?;
+                let matched = run.effects.iter().any(|emitted| {
+                    emitted.effect == *effect
+                        && expected.iter().all(|(k, v)| emitted.args.get(k) == Some(v))
+                });
+                ensure!(
+                    matched,
+                    "Expected fuse to emit {effect} with {:?}, got {:?}",
+                    expected,
+                    run.effects
+                );
+            }
+            ScenarioStep::Failed(expected) => {
+                let run = active
+                    .as_mut()
+                    .context("No active fuse. Start one with `start` or `cli`.")?;
+                let actual = run.failed.take().with_context(|| {
+                    format!("Expected fuse to fail with {expected}, but it did not fail.")
+                })?;
+                ensure!(
+                    actual == *expected,
+                    "Expected fuse to fail with {expected}, got {actual}"
+                );
+            }
+            ScenarioStep::Done => {
+                let run = active
+                    .as_ref()
+                    .context("No active fuse. Start one with `start` or `cli`.")?;
+                ensure!(
+                    run.wait.is_none(),
+                    "Expected fuse to be done, but it is still waiting on {}",
+                    run.wait.as_ref().unwrap().effect
+                );
+            }
+            other => bail!("Step {other:?} requires a page"),
         }
         Ok(())
     }

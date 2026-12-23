@@ -94,6 +94,20 @@ impl Halt {
         }
     }
 
+    pub(crate) fn invariant(title: &str, detail: Option<&str>) -> Self {
+        let plain = format!("Invariant {title:?} broken");
+        let message = match detail {
+            Some(detail) => format!("{plain}: {detail}"),
+            None => plain.clone(),
+        };
+        Self {
+            message,
+            plain,
+            rule: false,
+            ..Self::default()
+        }
+    }
+
     /// A mistake whose message names something from a row.
     pub(super) fn quoting(plain: String, message: String) -> Self {
         Self {

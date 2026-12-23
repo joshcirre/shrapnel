@@ -24,6 +24,13 @@ fn main() -> anyhow::Result<()> {
         "cargo:rustc-env=SHRAPNEL_TARGET={}",
         std::env::var("TARGET")?
     );
+    // Match macOS/Linux 8 MiB default thread stack on Windows MSVC debug/test binaries.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        println!("cargo:rustc-link-arg-tests=/STACK:8388608");
+    }
     #[cfg(feature = "native")]
     {
         runtimes()?;

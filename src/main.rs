@@ -8,6 +8,7 @@ mod desktop;
 mod distribution;
 mod drive;
 mod flak;
+mod guide;
 mod live;
 mod pack;
 mod page;
@@ -91,6 +92,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Read offline Shrapnel language and CLI guides matching this binary
+    Guide {
+        /// Topic name (overview, syntax, fuses, drills, hunt, upgrades, or list)
+        topic: Option<String>,
+        /// Return the topic and topic list as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a runnable project with typed forms, an agent trial and tests
     New {
         directory: PathBuf,
@@ -107,8 +116,20 @@ enum Command {
         /// Rerun new, changed and previously failing workspaces. Saves local fingerprints.
         #[arg(long)]
         affected: bool,
+        /// List which workspaces would run or be skipped without executing them
+        #[arg(long)]
+        list: bool,
+        /// Explain why each workspace runs or is skipped
+        #[arg(long)]
+        explain: bool,
+        /// Rerun only workspaces that failed on the previous cached run
+        #[arg(long)]
+        failed: bool,
+        /// Show the N slowest workspaces after running
+        #[arg(long, value_name = "N")]
+        slowest: Option<usize>,
         /// Test shuffled, missing and damaged shards of a bundled run in memory
-        #[arg(long, conflicts_with_all = ["affected", "paths"])]
+        #[arg(long, conflicts_with_all = ["affected", "paths", "list", "explain", "failed", "slowest"])]
         flak: bool,
         /// Return structured results, including every failure
         #[arg(long)]
@@ -670,6 +691,15 @@ fn run(mut cli: Cli) -> Result<Value> {
                 summary["verified_examples"] =
                     json!(player.examples()?.into_keys().collect::<Vec<_>>());
             }
+        } else if !p.scenarios.is_empty() && !embedded {
+            let mut verified = vec![];
+            let initial = p.seed(&rows)?;
+            for title in p.scenarios.keys() {
+                p.run_fuse_drill(title, &initial, &grants)
+                    .map_err(|error| noting(error, &warnings))?;
+                verified.push(title.clone());
+            }
+            summary["verified_scenarios"] = json!(verified);
         }
         if !warnings.is_empty() {
             summary["warnings"] = json!(warnings);
@@ -773,6 +803,7 @@ fn run(mut cli: Cli) -> Result<Value> {
         | Command::Demo(_)
         | Command::Version { .. }
         | Command::Doctor { .. }
+        | Command::Guide { .. }
         | Command::New { .. }
         | Command::Test { .. }
         | Command::Query(_)
@@ -911,8 +942,10 @@ fn noting(error: anyhow::Error, notes: &[String]) -> anyhow::Error {
 
 fn diagnostic(e: &anyhow::Error) -> Value {
     let mut error = json!({"error":format!("{e:#}")});
+    let mut code_override: Option<&'static str> = None;
     if let Some(invalid) = e.downcast_ref::<shrapnel::play::FieldError>() {
         error["field"] = json!(invalid.field);
+        code_override = Some("field_error");
     }
     if let Some(location) = e.downcast_ref::<shrapnel::language::Location>() {
         error["location"] = json!(location);
@@ -928,8 +961,15 @@ fn diagnostic(e: &anyhow::Error) -> Value {
             error["error"] = json!(rest);
         }
     }
-    if let Some(code) = e.downcast_ref::<shrapnel::runtime::Failure>() {
-        error["failure"] = json!(code.0);
+    if let Some(failure) = e.downcast_ref::<shrapnel::runtime::Failure>() {
+        error["failure"] = json!(failure.0);
+        code_override = Some("workflow_failure");
+    }
+    let text = error["error"].as_str().unwrap_or_default().to_owned();
+    let (classified, suggestion) = shrapnel::language::codes::classify(&text);
+    error["code"] = json!(code_override.unwrap_or(classified));
+    if let Some(suggestion) = suggestion {
+        error["suggestion"] = json!(suggestion);
     }
     error
 }
@@ -957,6 +997,7 @@ fn main() -> std::process::ExitCode {
             | Command::Search(_)
             | Command::Version { .. }
             | Command::Doctor { .. }
+            | Command::Guide { .. }
     ) {
         if cli.app.is_some() || cli.db.is_some() || cli.allow.is_some() {
             Err(anyhow::anyhow!(
@@ -970,6 +1011,7 @@ fn main() -> std::process::ExitCode {
                 Command::Search(options) => search::run(options),
                 Command::Version { json } => distribution::version(json),
                 Command::Doctor { json } => distribution::doctor(json),
+                Command::Guide { topic, json } => guide::run(topic, json),
                 _ => unreachable!(),
             }
         }
@@ -977,10 +1019,27 @@ fn main() -> std::process::ExitCode {
         paths,
         json,
         affected,
+        list,
+        explain,
+        failed,
+        slowest,
         flak: false,
     } = cli.command
     {
-        tester::run(paths, cli.app, cli.db, cli.allow, json, affected)
+        tester::run(
+            paths,
+            cli.app,
+            cli.db,
+            cli.allow,
+            tester::Options {
+                as_json: json,
+                affected,
+                list,
+                explain,
+                failed_only: failed,
+                slowest,
+            },
+        )
     } else if let Command::Blast { table, paths, json } = cli.command {
         query::blast(table, paths, json, cli.app, cli.db, cli.allow)
     } else if let Command::Query(options) = cli.command {

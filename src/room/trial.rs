@@ -38,6 +38,11 @@ impl ScenarioStep {
                 | Self::Says { .. }
                 | Self::Said { .. }
                 | Self::Offers { .. }
+                | Self::Waiting { .. }
+                | Self::Emits { .. }
+                | Self::Failed(_)
+                | Self::Done
+                | Self::Crash
                 | Self::Choose {
                     blocked: Some(_),
                     ..

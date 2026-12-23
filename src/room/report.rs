@@ -786,7 +786,6 @@ impl Report {
             mask.files(&attempt.action, &attempt.args);
             shrink.file = !mask.names.is_empty();
         }
-        let mut rows = rows;
         // With fewer rows there is less to do, and then a fix that only helps
         // a little would do.
         let all = shrink.halt.exhausted().then_some(usize::MAX);

@@ -2,7 +2,8 @@
 
 Read `README.md` for this example. The expected CLI version is in `.shrapnel-version`.
 
-- Run `frag doctor --json` to check the install. Run `frag check --json` for the program's types, providers and grants. Run `frag test --json` after each edit.
+- Run `frag doctor --json` to check the install. Run `frag check --json` for the program's types, providers and grants. Run `frag test --json` after each edit (or `frag test --affected --explain` across multiple workspaces).
+- Run `frag guide [syntax|fuses|drills|hunt|upgrades]` for offline reference matching the installed `frag` binary.
 - Use `frag query --json` to inspect declared permissions and actual calls. Add `--effect NAME` or `--writes TABLE` to narrow the results.
 - Edit `app.shr` and the public seed in `app.seed.json`. A neighboring `app.test.json` is a recorded test. It compares each request and the final review. Explain a changed review before updating the fixture.
 - Use the indented `app` syntax. A `spark` runs immediately, a `draft` needs shared review and a `fuse` can pause at `<-`. Declare outside work with `signal` and choose a provider with `wire`. Return typed data from a named read. Keep model choices explicit. Use preview providers for draft writes. A provider binding is a name the host must authorize.
@@ -106,6 +107,54 @@ drill "A plant gets thirsty":
     human add_room("Kitchen") expect blocked "You have that room."
 ```
 
+## A resumable fuse on one page
+
+A `fuse` pauses at `<-` for a host-authorized provider and resumes from its journal. Test it offline with fuse drills and `always` invariants:
+
+```shrapnel
+app Triage
+
+table assignments { id: Int, title: Text, owner: Text }
+struct Pick { name: Text }
+enum Problem { EmptyTitle }
+
+signal Model.suggest(title: Text) -> Pick
+signal Review.approve(name: Text) -> Bool
+signal Notify.sent(owner: Text)
+
+wire Model.suggest = model "Pick a teammate."
+wire Review.approve = approval
+wire Notify.sent = preview
+
+pub(cli) fuse assign(title: Text):
+    needs assignments.write, Model.suggest, Review.approve, Notify.sent
+    fails { Problem }
+    if trim(title) == "":
+        fail Problem.EmptyTitle
+    pick <- Model.suggest(title)
+    ok <- Review.approve(pick.name)
+    if ok:
+        assignments.insert(title: title, owner: pick.name)
+        emit Notify.sent(owner: pick.name)
+
+always "Every assignment has an owner":
+    assignments.count(owner: "") == 0
+
+drill "Assigning a task survives a crash":
+    start assign("Fix login")
+    expect waiting Model.suggest(title: "Fix login")
+    crash
+    reply Model.suggest Pick { name: "Maya" }
+    expect waiting Review.approve(name: "Maya")
+    approve
+    expect emits Notify.sent(owner: "Maya")
+    expect done
+
+drill "An empty title fails cleanly":
+    start assign("  ")
+    expect failed Problem.EmptyTitle
+```
+
 - **Types:** `Int`, `Text`, `Bool`, `Date` (`2026-07-31`), `Time` (`09:05`), `DateTime` (`2026-07-31T14:05`), your `enum` (with the words that people read, as in `Garden "In the garden"`) and `struct`, `Vec<Text>`, and `Date?` for one that can be none. Check it with `if due != none:`, or write `due ?? today()`. Money is cents in an `Int`.
 - **Dates:** `due + 7` is days, `today() - due` gives days, `now() - started` gives minutes. Months go with `add_months(due, 1)`.
 - **Columns:** `done: Bool = false` in a table gives a column a fixed default, which an `insert` and the seed can leave out. Existing rows get it in an update.
@@ -117,6 +166,8 @@ drill "A plant gets thirsty":
 - **A file:** `field content "The file from your bank" file csv, txt` for a `Text` lets somebody choose one, and the action gets what is in it.
 - **Who can use an action:** `pub(web)` a person, `pub(agent)` an agent, `pub(cli)` a terminal. An agent sees only the buttons for agents.
 - **Steps in a drill:** `human water(1)`, with `expect blocked "Why."` after it if a rule stops it, `human undo`, `human redo`, `today 2026-07-04` and `now 2026-07-04T14:05`. What to check: `expect "Thirsty" == 1`, `expect "Fern"` for words anywhere on the page, `expect water(1)` for a button that is there, `expect says "Saved"` for a `say` and `expect saves "list.csv" with "Fern,12.50"` for a whole line in a file, or without the `with` for the file alone. With `expect not`, the last four are the opposite.
+- **Steps in a fuse drill:** `start assign("Fix login")` (or `cli assign(...)`), `expect waiting Model.suggest(title: "Fix login")` (or `expect asks ...`), `reply Model.suggest Pick { name: "Maya" }`, `approve` or `reject`, `crash` (replays from seed + answers and checks the wait), `expect emits Notify.sent(owner: "Maya")`, `expect failed Problem.EmptyTitle`, and `expect done`.
+- **Invariants:** `always "Never empty": assignments.count(owner: "") == 0` (or a read-only block with `for` and `expect`) runs after every committed drill step, every `hunt` state, and upgrade rehearsal.
 
 Guesses that don't work, and what to write:
 

@@ -1156,6 +1156,16 @@ impl Program {
         Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web")
             .values(expressions, &Locals::with_args(vars))
     }
+
+    #[cfg(feature = "sessions")]
+    pub(crate) fn scenario_value(&self, expression: &Expr, state: &State) -> Result<Value> {
+        let grants = Names::new();
+        Ok(
+            Machine::new(self, Cow::Borrowed(state), 0, &[], &grants, "web")
+                .eval(expression, &Locals::default())?
+                .into_owned(),
+        )
+    }
     // Example arguments have an empty capability set. Only pure expressions
     // can produce inputs and expected numbers.
     pub(crate) fn example_inputs(

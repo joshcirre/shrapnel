@@ -53,6 +53,7 @@ fn declares(line: Token, rest: &[Token]) -> bool {
         "pub",
         "component",
         "drill",
+        "always",
         "signal",
         "wire",
         "layer",
