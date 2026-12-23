@@ -1,10 +1,10 @@
-# Shrapnel 0.1.0-alpha.4
+# Shrapnel 0.1.0-alpha.5
 
 Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior check](checks.md) offline, change the proposed next step and reopen the result elsewhere.
 
 ## Install Frag
 
-The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.4) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
+The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.5) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
 
 ~~~sh
 curl -fsSL https://shrapnel-lang.org/download | sh
@@ -16,10 +16,10 @@ Run `frag boom` from any directory. If the installer added `~/.local/bin` to PAT
 
 ## Install a pinned release
 
-For `v0.1.0-alpha.4`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.4/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Compare the result with the installer SHA-256 in the [release notes](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.4).
+For `v0.1.0-alpha.5`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.5/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Compare the result with the installer SHA-256 in the [release notes](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.5).
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.4
+sh ./install.sh --version 0.1.0-alpha.5
 ~~~
 
 If you have an existing `frag` or `shrapnel` from another tool, use a separate `--prefix` as described below.
@@ -36,14 +36,14 @@ For an offline install, transfer the [pinned installer](#install-a-pinned-releas
 
 | Archive | Where to use it |
 | --- | --- |
-| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.4/shrapnel-v0.1.0-alpha.4-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
-| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.4/shrapnel-v0.1.0-alpha.4-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
-| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.4/shrapnel-v0.1.0-alpha.4-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
+| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.5/shrapnel-v0.1.0-alpha.5-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
+| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.5/shrapnel-v0.1.0-alpha.5-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
+| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.5/shrapnel-v0.1.0-alpha.5-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
 
-For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.4) or use `gh release download v0.1.0-alpha.4 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
+For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.5) or use `gh release download v0.1.0-alpha.5 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.4
+sh ./install.sh --version 0.1.0-alpha.5
 ~~~
 
 Open a new shell if the installer added Frag to PATH, then try the offline checks.
@@ -84,19 +84,29 @@ Open the loopback address. Switch to the demo agent, propose a ticket assignment
 Keep a trusted copy of each recording and the matching CLI. Use `install.sh` from your kit or [download and verify the pinned installer](#install-a-pinned-release). Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
 
 ~~~sh
-sh ./install.sh --use 0.1.0-alpha.4
+sh ./install.sh --use 0.1.0-alpha.5
 sh ./install.sh --rollback
 sh ./install.sh --uninstall
 ~~~
 
-Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.4/shrapnel`.
+Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.5/shrapnel`.
+
+## What changed in alpha.5
+
+- **[A fuse on a page](syntax.md#a-fuse-on-a-page).** A button starts it, the page shows what is waiting, and a person answers there. A yes only counts for exactly what was asked. With [`frag serve --answer`](hosting.md#a-model-that-answers), a command answers for a model.
+- **`frag docs`** prints one page with what most apps need, and `frag docs WORD` the part about a word, also by what other languages call it. `frag guide` is the same command now, so its topics are words, such as `frag guide drills`.
+- **[`frag look`](look.md)** shows a page in the terminal and presses its buttons, so an agent can see an app without a browser.
+- **[`frag run`](calls.md)** calls an app from a terminal, and `pub(http)` lets a device or a script call it. A JSON number for a `Text` becomes its digits.
+- **[Keys and links](hosting.md)** for each person. `me()` is whoever acts, and everybody has a page of their own.
+- **Shorter code.** Only what an action writes goes in `needs`. `clients.get(id).name` needs no `let`, and `find` looks up a row by its columns. `final` marks what can't be undone.
+- **An `always` can read tables and call functions**, and a drill for a fuse can use loops, days and `expect fn(…) == value`.
 
 ## What changed in alpha.4
 
 - **Fuse drills** test resumable `fuse` workflows in memory with `start`/`cli`, `reply`, `approve`/`reject`, `crash` (replay equivalence), `expect waiting`/`emits`/`failed`/`denied`/`done` — even without a `page`.
 - **App-wide `always` invariants** check cross-action safety properties after every committed drill step, every `frag hunt` state, and `frag upgrade` rehearsal (`broken_invariants`) without changing program fingerprints.
 - **`frag hunt` explores fuses** (typed signal reply branches, approvals, crash/replay checks, `always` invariants, and pasteable fuse drills) and reports single-version `never_reached` rules.
-- **`frag docs [word]`** has all the docs inside the binary, also as `frag guide`. `AGENTS.md` and `skills/shrapnel/SKILL.md` point to it.
+- **`frag guide [topic]`** has the docs for the syntax, fuses, drills, `hunt` and upgrades inside the binary.
 - **Machine-actionable CLI DX:** stable diagnostic `code` + structured `suggestion` fields and explainable `frag test --affected --list`, `--explain`, `--failed`, and `--slowest N`.
 
 ## What changed in alpha.3
