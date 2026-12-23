@@ -33,6 +33,19 @@ def notices(target):
             # The crate omits the workspace license. MIT from bytecodealliance/wasm-tools
             # at 76927bf4bdbddf4b15f835c5eddfffbdfe3bdbd5 (the crate's .cargo_vcs_info.json).
             files = [Path(__file__).parent / "licenses/wasmparser-0.245.1-MIT.txt"]
+        if (name, version) in {
+            ("block2", "0.6.2"),
+            ("dispatch2", "0.3.1"),
+            ("objc2", "0.6.5"),
+            ("objc2-app-kit", "0.3.2"),
+            ("objc2-core-foundation", "0.3.2"),
+            ("objc2-encode", "4.1.0"),
+            ("objc2-exception-helper", "0.1.1"),
+            ("objc2-foundation", "0.3.2"),
+            ("objc2-web-kit", "0.3.2"),
+        } and not files:
+            # Workspace crates from github.com/madsmtm/objc2 omit the workspace license file.
+            files = [Path(__file__).parent / "licenses/objc2-MIT.txt"]
         if not files or not pkg["license"]:
             raise ValueError(f"Review third-party notices for {name} {version}")
         texts.append(f"\n{'=' * 72}\n{name} {version}  ({pkg['license']})")
