@@ -563,3 +563,79 @@ test('three people, a terminal and a device use one app at once',{timeout:30000}
   await close();
   assert.equal(JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})).verified,true);
 });
+
+const asks = `app Desk
+
+table tickets { id: Int, title: Text, owner: Text = "" }
+struct Pick { name: Text }
+
+signal Ask.suggest(title: Text) -> Pick
+signal Ask.approve(title: Text, name: Text) -> Bool
+
+wire Ask.suggest = model "Pick a teammate."
+wire Ask.approve = approval
+
+pub(web) spark add(title: Text) needs tickets.write:
+    tickets.insert(title: title)
+
+pub(web) fuse assign(ticket: Int) needs tickets.write, Ask.suggest, Ask.approve:
+    let title = tickets.get(ticket).title
+    pick <- Ask.suggest(title)
+    require pick.name != "" else "Name somebody."
+    ok <- Ask.approve(title, pick.name)
+    tickets.update(ticket, owner: pick.name)
+
+page "Desk":
+    for one in assign.approve:
+        text "Give {one.title} to {one.name}?"
+        button "Yes" -> assign.approve(one.id, true)
+    for ticket in tickets:
+        text "{ticket.title}: {ticket.owner}"
+        button "Find" -> assign(ticket.id)
+    form "Add" -> add:
+        field title "Title"
+`;
+
+test('a command answers for a model, hears what was wrong, and never for a person',{timeout:20000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-asks-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'desk.shr'), log = join(dir,'asked'), answer = join(dir,'answer.mjs');
+  await writeFile(app,asks);
+  // The first reply has another field, and the next question says so.
+  await writeFile(answer,`import {appendFileSync,readFileSync} from 'node:fs';
+const asked = JSON.parse(readFileSync(0,'utf8'));
+appendFileSync(${JSON.stringify(log)},JSON.stringify(asked)+'\\n');
+console.log(JSON.stringify(!asked.problem ? {person:'Maya'} : {name:'Maya'}));`);
+  const {url,db,close} = await start(t,{app,extra:['--answer',`"${process.execPath}" "${answer}"`]});
+  const page = async () => (await send(url,'Demo lead',{op:'view'})).body;
+  const press = async (action,fields = {}) => {
+    const {at,choices} = await page();
+    const choice = choices.find(choice => choice.action === action);
+    assert.ok(choice,action);
+    const reply = await send(url,'Demo lead',{...change(at,`${action}-${at}`,{kind:'choose',choice:choice.number,fields}),offer:choice.offer});
+    assert.equal(reply.status,200,JSON.stringify(reply.body));
+  };
+  await press('add',{title:'Fix login'});
+  await press('assign');
+  let shown;
+  for (let tries = 0; tries < 100; tries++) {
+    shown = JSON.stringify((await page()).elements);
+    if (shown.includes('to Maya?')) break;
+    await new Promise(done => setTimeout(done,100));
+  }
+  assert.match(shown,/Give Fix login to Maya\?/);
+  const asked = (await readFile(log,'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(asked.length,2);
+  assert.deepEqual(asked[0].args,{title:'Fix login'});
+  assert.equal(asked[0].instruction,'Pick a teammate.');
+  assert.deepEqual(asked[0].schema.required,['name']);
+  assert.match(asked[1].problem,/has no person/);
+  // It waits for a person now, and nobody asked the command about that.
+  assert.match(shown,/Fix login: "/);
+  await press('assign.approve');
+  assert.match(JSON.stringify((await page()).elements),/Fix login: Maya/);
+  assert.equal((await readFile(log,'utf8')).trim().split('\n').length,2);
+  assert.deepEqual((await page()).history.map(({actor}) => actor.id),['Lead','Lead','Model','Lead']);
+  await close();
+  assert.equal(JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})).verified,true);
+});

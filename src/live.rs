@@ -30,6 +30,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::Duration,
 };
+mod answer;
 mod calls;
 mod members;
 mod watch;
@@ -99,6 +100,10 @@ pub struct Options {
     /// Send mistakes in the app to this Sentry project, without people's text
     #[arg(long, value_name = "DSN", conflicts_with_all = ["cloud","postgres"])]
     sentry: Option<Dsn>,
+    /// Run this for each question to a model or a service. It reads the question
+    /// as JSON and prints the reply as JSON
+    #[arg(long, value_name = "COMMAND")]
+    answer: Option<String>,
 }
 
 pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
@@ -200,6 +205,14 @@ impl Backend {
         }
     }
 
+    fn asked(&self) -> Vec<shrapnel::room::Asked> {
+        match self {
+            Self::Local(db) => db.asked(),
+            #[cfg(feature = "cloud")]
+            Self::Postgres(db) => db.asked(),
+        }
+    }
+
     fn uses_clock(&self) -> bool {
         match self {
             Self::Local(db) => db.uses_clock(),
@@ -256,6 +269,8 @@ struct Host {
     demo_source: Option<String>,
     session: Mutex<Backend>,
     updates: watch::Updates,
+    /// What answers for a model or a service.
+    answerer: Option<String>,
     reporter: Option<Reporter>,
     doors: Doors,
     /// The page has the rooms on it, for whoever makes the app.
@@ -661,6 +676,7 @@ fn open_local(
 
 pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
     let options = Options {
+        answer: None,
         demo: true,
         members: None,
         lan: None,
@@ -851,6 +867,7 @@ pub fn serve(
         updates: watch::Updates::new(backend.cursor()),
         max_request: backend.max_request(),
         session: Mutex::new(backend),
+        answerer: options.answer,
         reporter,
         doors: Doors {
             any: options.container || options.cloud,
@@ -905,6 +922,7 @@ fn own(session: Database, access: Access) -> Host {
         updates: watch::Updates::new(session.cursor()),
         max_request: session.max_request(),
         session: Mutex::new(Backend::Local(Box::new(session))),
+        answerer: None,
         reporter: None,
         doors: Doors::default(),
         rooms: false,
@@ -980,7 +998,10 @@ fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
         let router = Router::new()
             .fallback(Host::respond)
             .with_state(host.clone());
-        tokio::spawn(watch::follow(host));
+        tokio::spawn(watch::follow(host.clone()));
+        if let Some(command) = host.answerer.clone() {
+            tokio::spawn(answer::follow(host, command));
+        }
         ready(port);
         axum::serve(listener, router).await?;
         Ok(())

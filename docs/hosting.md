@@ -103,6 +103,29 @@ Each native process or Durable Object supports 128 open subscriptions and 128 ou
 
 To measure the complete round trip, run `./frag dist` and `node bench/watch.mjs`. The benchmark starts a fresh local SQLite room, connects eight subscribers and times each proposal until the agent has its receipt and all eight readers have fetched and checked the new draft. It discards ten warmup samples and reports median and p95 over 100 revisions. This measures local server and client work before any screen rendering.
 
+## A model that answers
+
+A [fuse on a page](syntax.md#a-fuse-on-a-page) can ask a model, and an app itself can't reach one. Give the server a command that can.
+
+```sh
+frag serve --members members.json --answer './answer.sh'
+```
+
+It runs once for each open question to a signal with `= model` or `= read`, up to four at a time. It reads one line of JSON, and prints the reply as JSON and nothing else. The page never waits for it.
+
+```json
+{"room":"main","name":"assign.suggest","id":1,"instruction":"Pick a teammate for this ticket.","args":{"title":"Fix login"},"schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}
+```
+
+```json
+{"name":"Maya"}
+```
+
+- `instruction` and `schema` come from the program, and `args` can have anything that people typed. Most providers take the schema as it is.
+- **A reply that doesn't fit** changes nothing. The command runs again after 1, 10, 60 and 600 seconds, with the reason in `problem`, such as `Name somebody.` from a `require`. The same goes if it fails or takes more than five minutes. After that the question stays open until somebody answers it on the page or the server starts again.
+- The history has `Model` as who did it. It can't answer a signal with `= approval` or `= manual`. Only a person does that.
+- The command has the rights and the environment of the server, so keep the key of your provider there. No page and no program can see it.
+
 ## Docker
 
 ```sh

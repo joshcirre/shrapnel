@@ -142,6 +142,9 @@ const OLDER: [(&str, bool); 4] = [
     ("replace_once", false),
 ];
 
+/// A question with a random number in it would never be the same again.
+pub(super) const AGAIN: &str = "A fuse on a page begins again after each reply, so it can't use random. Roll in a spark and store the result.";
+
 impl Builtin {
     pub fn named(name: &str) -> Option<Self> {
         ALL.iter()
@@ -360,7 +363,9 @@ impl Parser<'_> {
                 ensure!(
                     cx.contract.random,
                     "{}",
-                    if cx.contract.rendering {
+                    if cx.contract.again {
+                        AGAIN
+                    } else if cx.contract.rendering {
                         "A page can't use random. It would change every time somebody looks. Roll in a spark and store the result."
                     } else {
                         "random only works in a spark, a draft or a fuse, or in a function that those call"

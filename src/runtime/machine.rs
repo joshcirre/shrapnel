@@ -11,6 +11,7 @@ mod columns;
 mod file;
 pub use file::File;
 use file::Sheet;
+mod fuse;
 pub(crate) use file::{Files, fits_a_name};
 mod limits;
 mod locals;
@@ -169,6 +170,8 @@ struct Machine<'a> {
     /// Which files somebody asked for, and the one that is being written.
     files: Files,
     sheet: Option<Sheet>,
+    /// The replies of a fuse that begins again.
+    going: Option<fuse::Going>,
 }
 
 /// Where each list of rows comes from, what its conditions compare with, and
@@ -253,6 +256,7 @@ impl<'a> Machine<'a> {
             said: vec![],
             files: Files::None,
             sheet: None,
+            going: None,
         }
     }
 
@@ -1130,7 +1134,11 @@ impl<'a> Machine<'a> {
 
     /// Put a new row in, and return its ID.
     fn insert(&mut self, table: &str, values: &Assignments, vars: &Locals<'_, '_>) -> Result<i64> {
-        let mut fields = self.values(values, vars)?;
+        let fields = self.values(values, vars)?;
+        self.put(table, fields)
+    }
+
+    fn put(&mut self, table: &str, mut fields: Row) -> Result<i64> {
         let id = match fields.get("id") {
             Some(id) => id.as_i64().context("Invalid row ID")?,
             None => {
@@ -1278,6 +1286,7 @@ impl<'a> Machine<'a> {
                 self.render(display, vars, &mut flow)?;
                 return Ok(flow);
             }
+            Step::Fuse(name, op) => self.fuse(name, op.as_deref(), vars)?,
             Step::Do(call) => drop(self.eval(call, vars)?),
             Step::Say(text) => {
                 let text = self.eval(text, vars)?;
@@ -1294,8 +1303,9 @@ impl<'a> Machine<'a> {
                     || read.is_some()
                 {
                     let output = &self.app.outputs[name];
+                    let going = self.going.as_ref();
                     let request = Wait {
-                        step: self.cursor + 1,
+                        step: going.map_or(self.cursor + 1, fuse::Going::step),
                         provider: provider.into(),
                         effect: name.clone(),
                         instruction: instruction.cloned(),
@@ -1303,25 +1313,29 @@ impl<'a> Machine<'a> {
                         args,
                         schema: output.schema(self.app),
                     };
-                    let Some(answer) = self.answers.get(self.cursor) else {
+                    let value = match &mut self.going {
+                        Some(going) => going.reply(&request),
+                        None => {
+                            let answer = self.answers.get(self.cursor);
+                            ensure!(
+                                answer.is_none_or(|answer| request == answer.request),
+                                "Divergent replay at step {}",
+                                request.step
+                            );
+                            self.cursor += answer.is_some() as usize;
+                            answer.map(|answer| answer.value.clone())
+                        }
+                    };
+                    let Some(value) = value else {
                         return Ok(Flow::Wait(Box::new(request)));
                     };
-                    ensure!(
-                        request == answer.request,
-                        "Divergent replay at step {}",
-                        request.step
-                    );
-                    ensure!(
-                        output.accepts(self.app, &answer.value),
-                        "Invalid reply to {name}"
-                    );
-                    self.cursor += 1;
+                    ensure!(output.accepts(self.app, &value), "Invalid reply to {name}");
                     // The person who waited for this reply read the rest then.
                     self.said.clear();
-                    if provider == "approval" && answer.value != true {
+                    if provider == "approval" && value != true {
                         return Err(Failure::new("Approval.Denied").into());
                     }
-                    answer.value.clone()
+                    value
                 } else {
                     let function = &self.app.functions[provider];
                     self.invoke((provider, function), Locals::with_args(&args))?

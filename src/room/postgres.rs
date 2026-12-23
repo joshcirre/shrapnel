@@ -200,6 +200,11 @@ impl Postgres {
         &self.app.program
     }
 
+    /// What waits for a model or a service.
+    pub fn asked(&self) -> Vec<Asked> {
+        self.journal.asked(&self.app)
+    }
+
     pub fn cursor(&self) -> usize {
         self.journal.len()
     }

@@ -1,0 +1,46 @@
+app Assign
+
+table tasks:
+    id: Int
+    title: Text
+    person: Text = ""
+
+signal Ask.approve(title: Text, name: Text) -> Bool
+wire Ask.approve = approval
+
+pub(web) spark add(title: Text) needs tasks.write:
+    tasks.insert(title: title)
+
+pub(web) fuse assign(task_id: Int, name: Text) needs tasks.write, Ask.approve:
+    let task = tasks.get(task_id)
+    ok <- Ask.approve(task.title, name)
+    tasks.update(task_id, person: name)
+    say "{name} has it."
+
+page "Assign":
+    text "{assign.approve.count()} to approve"
+    for one in assign.approve:
+        panel:
+            text "Give {one.title} to {one.name}?"
+            button "Yes" -> assign.approve(one.id, true)
+            button "No" -> assign.approve(one.id, false)
+    for task in tasks:
+        if task.person == "":
+            text "{task.title}: nobody yet"
+        else:
+            text "{task.title}: {task.person}"
+        form "Assign {task.title}" -> assign:
+            bind task_id = task.id
+            field name "Who"
+    form "Add" -> add:
+        field title "Title"
+
+fn who(id: Int) -> Text:
+    return tasks.get(id).person
+
+drill "a person says yes":
+    human add("Fix login")
+    human assign(1, "Maya")
+    expect who(1) == ""
+    human assign.approve(1, true)
+    expect who(1) == "Maya"

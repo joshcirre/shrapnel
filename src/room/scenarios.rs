@@ -297,7 +297,7 @@ impl Cast {
     pub fn caller(&self, through: Through) -> &Actor {
         match through {
             Through::Cli => &self.human,
-            Through::Http => &self.device,
+            Through::Http | Through::Answer => &self.device,
         }
     }
 }

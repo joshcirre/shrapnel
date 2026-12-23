@@ -1722,6 +1722,11 @@ impl Database {
         &self.app.program
     }
 
+    /// What waits for a model or a service.
+    pub fn asked(&self) -> Vec<Asked> {
+        self.journal.asked(&self.app)
+    }
+
     /// The last verified commit. A failed or deduplicated change never advances it.
     pub fn cursor(&self) -> usize {
         self.journal.cursor()

@@ -640,6 +640,15 @@ impl Parser<'_> {
                     c.workflow = workflow;
                     c.writes = true;
                     c.random = true;
+                    let page = workflow && self.asks.contains_key(name.as_str());
+                    let questions = match page {
+                        true => {
+                            c.begins_again();
+                            self.asks_on_a_page(&mut p, &name, &params)
+                                .inspect_err(|_| self.pos = start)?
+                        }
+                        false => BTreeMap::new(),
+                    };
                     let body = self
                         .block(&p, &c, Cow::Owned(params.iter().cloned().collect()))
                         .with_context(|| format!("In action {name}"))?;
@@ -669,10 +678,17 @@ impl Parser<'_> {
                         last,
                         body,
                     };
+                    let action = match page {
+                        true => fuses::split(&mut p, &name, action, questions)?,
+                        false => action,
+                    };
                     ensure!(
                         p.actions.insert(name.clone(), action).is_none(),
                         "Duplicate action {name}"
                     );
+                    if page {
+                        fuses::who_answers(&mut p);
+                    }
                 }
                 "view" => {
                     self.take()?;
@@ -701,6 +717,7 @@ impl Parser<'_> {
         }
         self.open.clear();
         ensure!(self.peek() == "<end>", "Unexpected trailing input");
+        fuses::who_answers(&mut p);
         ensure!(
             p.browser.is_none() || p.screen.is_some(),
             p.wording(

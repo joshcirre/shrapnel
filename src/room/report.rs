@@ -542,9 +542,56 @@ impl<'a> Mask<'a> {
         }
     }
 
+    /// What a fuse has so far. The same text is the same everywhere in it, so
+    /// it can still go on.
+    fn run(&mut self, owner: &str, text: &mut Value) {
+        let app = self.app;
+        let saved = text
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok());
+        let Some(mut saved): Option<Value> = saved else {
+            return self.hide(&Kind::Text, text);
+        };
+        let hidden =
+            |mask: &mut Self, value: &mut Value, kinds: Option<&crate::language::Fields>| {
+                let row = serde_json::from_value::<Row>(value.take());
+                let mut row = row.unwrap_or_default();
+                match kinds {
+                    Some(kinds) => mask.fields(owner, kinds, &mut row),
+                    None => row.values_mut().for_each(|value| mask.any(value)),
+                }
+                *value = json!(row);
+            };
+        let fuse = owner.split('.').next().unwrap_or_default();
+        let action = app.program.actions.get(fuse);
+        hidden(self, &mut saved["args"], action.map(|it| &it.params));
+        let request = |mask: &mut Self, request: &mut Value| {
+            let signal = request["effect"].as_str().unwrap_or_default().to_owned();
+            hidden(mask, &mut request["args"], app.program.effects.get(&signal));
+            signal
+        };
+        request(self, &mut saved["asked"]);
+        for answer in saved["answers"].as_array_mut().into_iter().flatten() {
+            let signal = request(self, &mut answer["request"]);
+            match app.program.outputs.get(&signal) {
+                Some(kind) => self.hide(kind, &mut answer["value"]),
+                None => self.any(&mut answer["value"]),
+            }
+        }
+        if let Some(by) = saved.get_mut("by") {
+            *by = self.person(by.as_str().unwrap_or_default()).into();
+        }
+        *text = saved.to_string().into();
+    }
+
     fn fields(&mut self, owner: &str, kinds: &crate::language::Fields, row: &mut Row) {
         for (name, kind) in kinds {
-            if !self.real.contains(&format!("{owner}.{name}"))
+            if name == crate::language::RUN
+                && !self.real.contains(&format!("{owner}.{name}"))
+                && let Some(value) = row.get_mut(name)
+            {
+                self.run(owner, value);
+            } else if !self.real.contains(&format!("{owner}.{name}"))
                 && let Some(value) = row.get_mut(name)
             {
                 self.hide(kind, value);
@@ -901,7 +948,7 @@ impl Report {
             real = places(app, attempt.as_ref());
             // Who is there fits the names in the rows, so those go together.
             let named = |place: &str| {
-                let column = place.split_once('.');
+                let column = place.rsplit_once('.');
                 place == ME || column.is_some_and(|(table, name)| app.signed.has(table, name))
             };
             let mut fewer = real.clone();
