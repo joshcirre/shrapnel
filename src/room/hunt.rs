@@ -687,7 +687,7 @@ impl Hunt<'_> {
                 let kept = self.to.program.tables.get(table)?;
                 let names = fields
                     .iter()
-                    .filter(|f| kept.contains(f))
+                    .filter(|f| kept.contains(f) && f.0 != crate::language::RUN)
                     .map(|(name, _)| name);
                 Some((table, names.collect()))
             })
@@ -918,7 +918,7 @@ impl Hunt<'_> {
             // Without `me()` it is the same for whoever calls it.
             let first = match self.to.program.drilled_from(name) {
                 Through::Cli => Some(0),
-                Through::Http => None,
+                Through::Http | Through::Answer => None,
             };
             let others = 2..self.people.list.len();
             let others = others.filter(|_| self.personal.contains(name)).map(Some);
@@ -1321,7 +1321,8 @@ impl Hunt<'_> {
     fn ideas(&self) -> Vec<Idea> {
         let code = json!(self.changes.code).to_string();
         let mut ideas = vec![];
-        for (table, columns) in self.shared() {
+        // What a fuse waits for goes with what it asked.
+        for (table, columns) in self.shared().filter(|it| !super::upgrade::asks(it.0)) {
             let rows = &self.start.old.state[table];
             let stride = rows.size().div_ceil(8).max(1);
             for (name, kind) in &self.from.program.tables[table] {

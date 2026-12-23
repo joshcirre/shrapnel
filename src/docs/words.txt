@@ -82,6 +82,14 @@ An app can't fetch anything itself. A program outside of it sends each mail or o
 > sessions: Work that comes in all day
 > calls: With a request
 
+approvals, ask a person, two people, sign off, human in the loop, waiting for approval, open question, answer on a page
+Pass everything that somebody has to agree to in the signal. A yes counts only for exactly that.
+> syntax: A fuse on a page
+
+ask a model, call a model, claude, gpt, --answer, serve --answer
+> syntax: A fuse on a page
+> hosting: A model that answers
+
 network, http request, fetch, request, requests, ajax, axios, webhook, rest, third party, external api, internet, online, openai, stripe, payment provider
 A program can't reach the network. A `link` opens a site, a mail or a phone number for the person. Work that needs an answer from outside is a `fuse`, and the program that runs it asks for that.
 > syntax: Links out of the app
@@ -587,6 +595,7 @@ audience, evidence, facts, observe, what an agent sees
 
 fuse, workflow, signal, wire, emit, effect, async, await, promise, wait for an answer, provider, functions cannot emit, <-
 > syntax: An agent that waits for you
+> syntax: A fuse on a page
 > syntax: A drill for a fuse
 > workflows: A workflow you can interrupt
 > workflows: Language reference

@@ -852,6 +852,7 @@ impl<'source> Parser<'source> {
         } else {
             dates(&mut words, self.lines);
         }
+        fuses::join(&mut words, self.lines, &self.asks);
         ensure!(!words.is_empty(), "Put a value between the braces");
         words.push((line, "<end>", code.len() + 1));
         let outer = std::mem::replace(&mut self.words, words);
@@ -1013,7 +1014,7 @@ impl<'source> Parser<'source> {
         }
         let start = self.pos;
         let key = self.dotted()?;
-        if let Some((table, op @ ("count" | "sum" | "min" | "max" | "find"))) = key.split_once('.')
+        if let Some((table, op @ ("count" | "sum" | "min" | "max" | "find"))) = key.rsplit_once('.')
             && cx.program.tables.contains_key(table)
             // A row can have the name of its table, and a column this one.
             && (matches!(op, "count" | "sum") || !cx.scope.contains_key(&key) || self.adjacent())
@@ -1070,7 +1071,7 @@ impl<'source> Parser<'source> {
             };
             return Ok((expr, Kind::Int));
         }
-        if let Some((table, "get")) = key.split_once('.')
+        if let Some((table, "get")) = key.rsplit_once('.')
             && cx.program.tables.contains_key(table)
             && !cx.scope.contains_key(&key)
             && self.peek() == "("
@@ -1250,7 +1251,11 @@ impl<'source> Parser<'source> {
         if f.random {
             ensure!(
                 cx.contract.random,
-                "{name} uses random, so only a spark, a draft or a fuse can call it"
+                "{name} uses random{}",
+                match cx.contract.again {
+                    true => format!(". {}", builtins::AGAIN),
+                    false => ", so only a spark, a draft or a fuse can call it".into(),
+                }
             );
             self.random = true;
         }

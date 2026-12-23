@@ -89,6 +89,7 @@ impl<'a> Walk<'a> {
                 Step::Insert(_, args) | Step::Added(_, _, args) | Step::Emit(_, args) => {
                     self.args(args, next)?;
                 }
+                Step::Fuse(name, _) => self.block(&self.program.fuses[name].body, next)?,
                 Step::Fail(_) | Step::Break | Step::Continue | Step::Render(_) => {}
             }
         }

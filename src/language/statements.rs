@@ -324,6 +324,10 @@ impl Parser<'_> {
         self.expect(".")?;
         let (insert, delete) = (self.eat("insert"), self.eat("delete"));
         ensure!(
+            delete || !table.contains('.') || self.peek() == "remove",
+            "Only its fuse fills {table}. Answer a question with a button or a form, or take it back with `{table}.delete(id)`."
+        );
+        ensure!(
             self.peek() != "remove",
             "Use `{table}.delete(id)` to delete a row"
         );

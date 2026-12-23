@@ -55,7 +55,7 @@ use crate::{
 };
 pub use access::Access;
 use anyhow::{Context, Result, bail, ensure};
-pub use calls::{EXTRA, MAX_CALL, Through, instead, named};
+pub use calls::{Asked, EXTRA, MAX_CALL, Through, instead, named};
 #[cfg(feature = "native")]
 pub use journal::only_calls;
 #[cfg(feature = "native")]
@@ -125,6 +125,16 @@ impl Role {
 pub struct Actor {
     pub id: String,
     pub role: Role,
+}
+
+impl Actor {
+    /// Who the record names for a reply that the host got from a command.
+    pub fn model() -> Self {
+        Self {
+            id: "Model".into(),
+            role: Role::Device,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

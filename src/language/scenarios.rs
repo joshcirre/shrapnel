@@ -279,7 +279,7 @@ impl Parser<'_> {
         let p = cx.program;
         let start = self.pos;
         let name = self.name()?;
-        let callable = p.calls("cli").chain(p.calls("http")).any(|it| *it == name);
+        let callable = p.callables().contains(&name);
         let (args, output) = match (p.actions.get(&name), p.functions.get(&name)) {
             (Some(action), _) if callable => {
                 self.site(start, Operation::Choose, &name);
@@ -522,6 +522,10 @@ impl Parser<'_> {
                         self.pos -= 1;
                         bail!("{}", self.unknown_action(p, &action));
                     };
+                    ensure!(
+                        !p.fuses.contains_key(&action),
+                        "{action} is on the page, so a drill presses its button, as in `human {action}(…)`. What it waits for is answered there too, or with `call` if that is a model."
+                    );
                     ensure!(
                         def.workflow,
                         "{action} is not a {}. Use `human` or `agent` instead of `{word}`.",

@@ -490,7 +490,7 @@ impl Plan {
             drops: Names::new(),
             ..self.clone()
         };
-        for (table, old) in &from.tables {
+        for (table, old) in from.tables.iter().filter(|it| !asks(it.0)) {
             let Some(new) = to.tables.get(table) else {
                 plan.drops.insert(table.clone());
                 continue;
@@ -666,7 +666,7 @@ impl Plan {
     #[cfg(feature = "native")]
     fn typed(&self, from: &Program, to: &Program) -> Result<()> {
         let (mut problem, mut hints) = (vec![], vec![]);
-        for (table, fields) in &to.tables {
+        for (table, fields) in to.tables.iter().filter(|it| !asks(it.0)) {
             if self.drops.contains(&format!("{table}.*")) {
                 continue;
             }
@@ -707,7 +707,7 @@ impl Plan {
     #[cfg(feature = "native")]
     fn filled(&self, from: &Program, to: &Program) -> Result<()> {
         let (mut empty, mut hints) = (vec![], vec![]);
-        for (table, fields) in &to.tables {
+        for (table, fields) in to.tables.iter().filter(|it| !asks(it.0)) {
             if self.drops.contains(&format!("{table}.*")) {
                 continue;
             }
@@ -744,11 +744,12 @@ impl Plan {
         Ok(())
     }
 
+    /// What a fuse waits for moves on its own, so nobody has to say how.
     fn gap<'a>(&self, from: &Program, to: &'a Program) -> Gap<'a> {
         let mut lost = Names::new();
         let mut added = BTreeMap::new();
         let again = |table: &str| self.drops.contains(&format!("{table}.*"));
-        for (table, fields) in &from.tables {
+        for (table, fields) in from.tables.iter().filter(|it| !asks(it.0)) {
             if !to.tables.contains_key(table) {
                 lost.insert(table.clone());
                 continue;
@@ -774,7 +775,7 @@ impl Plan {
                 }
             }
         }
-        for (table, fields) in &to.tables {
+        for (table, fields) in to.tables.iter().filter(|it| !asks(it.0)) {
             if from.tables.contains_key(table) && !again(table) {
                 for (name, kind) in fields {
                     if column(from, table, name).is_none() {
@@ -888,6 +889,17 @@ pub(super) fn migrate(
             continue;
         };
         let mut rows = table.clone();
+        if asks(name) {
+            for (id, before) in table {
+                match go_on(to, name, before, version) {
+                    Some(record) if Arc::ptr_eq(&record.fields, &before.fields) => {}
+                    Some(record) => rows.insert_mut(*id, record),
+                    None => drop(rows.delete(*id)),
+                }
+            }
+            next.insert(name.clone(), rows);
+            continue;
+        }
         for (id, before) in table {
             let record = migrate_row(from, to, plan, (name, *id, before), version)?;
             // What stays as it is stays shared with all the steps before it.
@@ -900,6 +912,44 @@ pub(super) fn migrate(
     next.clock.clone_from(&state.clock);
     next.me.clone_from(&state.me);
     Ok(next)
+}
+
+/// Whether this has what a fuse waits for, such as `assign.approve`. No other
+/// table has a dot in its name.
+pub(super) fn asks(table: &str) -> bool {
+    table.contains('.')
+}
+
+/// The same question in another version. It is gone if its fuse can't go on.
+fn go_on(to: &App, table: &str, before: &Record, version: Option<i64>) -> Option<Record> {
+    let fields = to.program.moved_question(table, &before.fields)?;
+    let mut record = before.clone();
+    if fields != *before.fields {
+        record.fields = Arc::new(fields);
+        record.version = version.unwrap_or(record.version);
+    }
+    Some(record)
+}
+
+/// How many questions nobody can answer after this, by what they are.
+#[cfg(feature = "native")]
+pub(super) fn unanswered<'a>(
+    to: &App,
+    rooms: impl Iterator<Item = &'a State>,
+) -> BTreeMap<String, usize> {
+    let mut gone = BTreeMap::new();
+    for state in rooms {
+        for (table, rows) in state.iter().filter(|it| asks(it.0)) {
+            let lost = rows
+                .iter()
+                .filter(|(_, row)| go_on(to, table, row, None).is_none());
+            let lost = lost.count();
+            if lost > 0 {
+                *gone.entry(table.clone()).or_default() += lost;
+            }
+        }
+    }
+    gone
 }
 
 fn migrate_row(
@@ -993,9 +1043,12 @@ impl<'a> Mover<'a> {
                         continue;
                     };
                     for id in table.apart(&before[name]) {
-                        let row = table
-                            .get(&id)
-                            .map(|row| migrate_row(from, to, plan, (name, id, row), None));
+                        let row = table.get(&id);
+                        if asks(name) {
+                            rows.put(id, row.and_then(|row| go_on(to, name, row, None)));
+                            continue;
+                        }
+                        let row = row.map(|row| migrate_row(from, to, plan, (name, id, row), None));
                         rows.put(id, row.transpose()?);
                     }
                     rows.resume(table.last());

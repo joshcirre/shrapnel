@@ -8,7 +8,9 @@ use bundle::identifier_token;
 use columns::Within;
 mod declarations;
 mod expressions;
+mod fuses;
 mod hints;
+pub(crate) use fuses::RUN;
 #[cfg(feature = "native")]
 pub use hints::habit;
 pub mod index;
@@ -181,6 +183,18 @@ impl Kind {
         }
     }
 
+    /// What stands for no value of this kind, if there is something.
+    #[cfg(feature = "sessions")]
+    pub(crate) fn empty(&self) -> Option<Value> {
+        match self {
+            Kind::Optional(_) => Some(Value::Null),
+            Kind::Text => Some("".into()),
+            Kind::Int => Some(0.into()),
+            Kind::Bool => Some(false.into()),
+            _ => None,
+        }
+    }
+
     pub fn optional(&self) -> bool {
         matches!(self, Self::Optional(_))
     }
@@ -274,6 +288,8 @@ struct Contract {
     writes: bool,
     /// Whether `random` can be used. Only where a result is written down.
     random: bool,
+    /// Whether it begins again after each reply, as a fuse on a page does.
+    again: bool,
     /// Inside an `always` invariant block (`expect <cond>` is allowed).
     invariant: bool,
 }
@@ -353,6 +369,9 @@ pub struct Program {
     pub defaults: BTreeMap<String, Defaults>,
     pub effects: BTreeMap<String, Fields>,
     pub actions: BTreeMap<String, Action>,
+    /// The fuses that a page starts or answers. Their actions begin them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fuses: BTreeMap<String, Fuse>,
     pub view: Option<View>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub types: BTreeMap<String, Definition>,
@@ -444,7 +463,11 @@ pub struct Action {
 
 /// Where somebody can call an action or a function by its name: in a terminal,
 /// or with a request, as devices and scripts do.
-pub const CALLED: [&str; 2] = ["cli", "http"];
+pub const CALLED: [&str; 3] = ["cli", "http", ANSWER];
+
+/// How the host itself gives a fuse what a model or a service said. No program
+/// writes this, and no request can say that it comes from there.
+pub const ANSWER: &str = "answer";
 
 impl Program {
     /// Whether anything in it can be called by its name.
@@ -470,6 +493,23 @@ impl Program {
         let names = actions.map(|(name, _)| name);
         names.chain(questions.map(|(name, _)| name))
     }
+}
+
+/// A fuse in a session, and what it can wait for by the last word of its
+/// signal.
+#[derive(Debug, Serialize)]
+pub struct Fuse {
+    pub body: Vec<Step>,
+    pub questions: BTreeMap<String, Question>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Question {
+    pub signal: String,
+    /// Whether an answer has each field of the reply on its own.
+    pub parts: bool,
+    #[serde(skip)]
+    takes: Fields,
 }
 
 #[derive(Debug, Serialize)]
@@ -502,6 +542,8 @@ pub enum Step {
     Do(Expr),
     /// A sentence for the person who just did this. The record doesn't have it.
     Say(Expr),
+    /// Begin a fuse of a session, or go on with it after a reply.
+    Fuse(String, Option<String>),
 }
 
 pub type Assignments = Vec<(String, Expr)>;
@@ -624,6 +666,8 @@ struct Parser<'a> {
     strays: Option<&'static str>,
     /// Whether 2026-07-31 is a date here.
     dates: bool,
+    /// The fuses on the page, with what they wait for.
+    asks: fuses::Asks<'a>,
     /// Whether what was read so far needs a clock, asks who is there, or rolls
     /// dice.
     clock: bool,
@@ -932,6 +976,11 @@ fn parse_past<'a>(
         words = layout::expand(&words, end, &source_lines, &locate, past.on)
             .inspect_err(|_| past.stopped = Some(Stopped::Line(failed.get())))?;
     }
+    let asks = match uses_layout {
+        true => fuses::on_a_page(&words),
+        false => fuses::Asks::new(),
+    };
+    fuses::join(&mut words, &source_lines, &asks);
     words.push(end);
     let all = (past.on && uses_layout).then(|| words.clone());
     let mut parser = Parser {
@@ -946,6 +995,7 @@ fn parse_past<'a>(
         tall: 0,
         strays: None,
         dates,
+        asks,
         clock: false,
         me: false,
         random: false,
@@ -1072,6 +1122,7 @@ impl<'source> Parser<'source> {
             let from = column - 1 + end;
             lex(&mut words, line, code, from)
                 .map_err(|_| anyhow::anyhow!("Unterminated string"))?;
+            fuses::join(&mut words, self.lines, &self.asks);
             let last = words[words.len() - 1];
             let read = last.2 - 1 + last.1.len();
             let mut until = self.pos + 1;

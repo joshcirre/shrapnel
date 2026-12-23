@@ -440,6 +440,17 @@ fn bare(expr: &Expr) -> bool {
     }
 }
 
+impl<'a> Machine<'a> {
+    /// Go back to these rows, as if nothing had happened since.
+    pub(super) fn go_back(&mut self, rows: Cow<'a, State>) {
+        self.totals.clear();
+        for index in &mut self.indexes {
+            index.places = None;
+        }
+        self.state = rows;
+    }
+}
+
 /// Look at each expression that is directly in this one. If one of them ever
 /// changes a row, it can't be the same for every row of a loop.
 fn parts<'e>(expr: &'e Expr, look: &mut dyn FnMut(&'e Expr)) {
@@ -520,7 +531,8 @@ fn sets(steps: &[Step], name: &str) -> bool {
         | Step::Delete(..)
         | Step::Emit(..)
         | Step::Do(_)
-        | Step::Say(_) => false,
+        | Step::Say(_)
+        | Step::Fuse(..) => false,
     })
 }
 

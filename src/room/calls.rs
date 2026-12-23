@@ -17,6 +17,8 @@ pub enum Through {
     /// A device, a script or an agent, with a request.
     #[default]
     Http,
+    /// The host itself, with what a model or a service said.
+    Answer,
 }
 
 impl Through {
@@ -24,6 +26,7 @@ impl Through {
         match self {
             Self::Cli => TERMINAL,
             Self::Http => "http",
+            Self::Answer => crate::language::ANSWER,
         }
     }
 }
@@ -90,10 +93,9 @@ impl Program {
     /// Where a drill calls this from. In a terminal it is the person at the
     /// page, so they can take it back.
     pub(super) fn drilled_from(&self, name: &str) -> Through {
-        match self.takes(Through::Cli, name) {
-            Some(_) => Through::Cli,
-            None => Through::Http,
-        }
+        let mut from = [Through::Answer, Through::Cli].into_iter();
+        from.find(|from| self.takes(*from, name).is_some())
+            .unwrap_or(Through::Http)
     }
 
     /// What this takes, if somebody can call it from there.
@@ -259,7 +261,7 @@ impl App {
     pub(super) fn may_call(&self, actor: &Actor, through: Through, name: &str) -> Result<()> {
         self.program.callable_as(through, name)?;
         ensure!(
-            through == Through::Http || actor.role == Role::Reviewer,
+            through != Through::Cli || actor.role == Role::Reviewer,
             "Only the person at the terminal can call it like that."
         );
         Ok(())
@@ -339,7 +341,51 @@ impl App {
     }
 }
 
+/// Something that a fuse waits for, which a model or a service can answer.
+pub struct Asked {
+    pub room: String,
+    /// The table and the action for it, such as `assign.suggest`.
+    pub name: String,
+    pub id: i64,
+    /// Its arguments, what the program tells a model, and the shape of a reply.
+    pub request: Value,
+}
+
 impl Journal {
+    /// What waits for a model or a service in each room, the oldest first.
+    #[cfg(feature = "native")]
+    pub(super) fn asked(&self, app: &App) -> Vec<Asked> {
+        let program = &app.program;
+        let mut found = vec![];
+        for (room, frames) in &self.rooms {
+            let Some(last) = frames.frames.last() else {
+                continue;
+            };
+            for name in program.calls(crate::language::ANSWER) {
+                for (id, row) in last.state.get(name).into_iter().flatten() {
+                    let run = row.fields.get(crate::language::RUN);
+                    let run = run.and_then(|run| serde_json::from_str(run.as_str()?).ok());
+                    let Some(run): Option<Value> = run else {
+                        continue;
+                    };
+                    let mut request = json!({"room":room, "name":name, "id":id});
+                    for key in ["instruction", "binding", "args", "schema"] {
+                        if let Some(value) = run["asked"].get(key) {
+                            request[key] = value.clone();
+                        }
+                    }
+                    found.push(Asked {
+                        room: room.clone(),
+                        name: name.clone(),
+                        id: *id,
+                        request,
+                    });
+                }
+            }
+        }
+        found
+    }
+
     /// Do what somebody called, on the rows of now, or answer their question.
     pub(super) fn call(
         &mut self,

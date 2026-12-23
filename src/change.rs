@@ -465,6 +465,7 @@ fn concerns(report: &Value) -> Vec<String> {
         ("new_capabilities", "new capabilities"),
         ("dropped", "data left behind"),
         ("drafts_withdrawn", "waiting drafts"),
+        ("questions_gone", "questions that nobody can answer"),
     ]
     .into_iter()
     .filter(|(key, _)| filled(&report[*key]))
@@ -1281,6 +1282,13 @@ fn print_upgrade(report: &Value) {
         println!(
             "\nWithdraws {drafts} waiting {}. Nobody reviewed it on the new program.",
             plural(drafts, "draft")
+        );
+    }
+    for (name, rows) in report["questions_gone"].as_object().into_iter().flatten() {
+        let rows = rows.as_u64().unwrap_or(0);
+        println!(
+            "\nTakes back {rows} {} for {name}. The fuse behind it can't go on in the new program.",
+            plural(rows, "question")
         );
     }
     if drifts(report) && differences.is_empty() {

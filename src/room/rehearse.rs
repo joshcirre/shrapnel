@@ -401,7 +401,8 @@ pub(super) fn row_changes(
     let mut changes = vec![];
     for (table, fields) in &old.program.tables {
         // A value someone chose to replace is not an outcome of a decision.
-        let replaced = |name: &str| drops.contains(&format!("{table}.{name}"));
+        let replaced =
+            |name: &str| name == crate::language::RUN || drops.contains(&format!("{table}.{name}"));
         let Some(kept) = new.program.tables.get(table) else {
             continue;
         };
@@ -1407,6 +1408,11 @@ impl Database {
             "new_tables":added, "filled":plan.fills, "dropped":dropped,
             "drafts_withdrawn":drafts, "applied":false,
         });
+        let last = journal.rooms.values().filter_map(|room| room.frames.last());
+        let gone = super::upgrade::unanswered(&to, last.map(|last| &last.state));
+        if !gone.is_empty() {
+            report["questions_gone"] = json!(gone);
+        }
         let partial = plan.partial(&from.program, &to.program);
         if !partial.is_empty() {
             report["filled_where_none"] = json!(partial);

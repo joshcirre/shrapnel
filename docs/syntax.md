@@ -78,6 +78,77 @@ frag recover "$dir/inbox.shrun"
 
 The result should show one reused reply and `Review.approve` waiting for a decision about Maya. For a repeatable test, run `frag test examples/frag`. It replays the [saved reply](../examples/frag/dispatch.test.json) and checks that the same review request appears.
 
+### A fuse on a page
+
+A button or a form can start a fuse, and people can answer it there. Everything that it waits for is a row of a table with the name of the fuse and the last word of the signal, such as `assign.suggest`.
+
+```shrapnel
+app Desk
+
+table tickets { id: Int, title: Text, owner: Text = "" }
+struct Pick { name: Text }
+
+signal Ask.suggest(title: Text) -> Pick
+signal Ask.approve(title: Text, name: Text) -> Bool
+
+wire Ask.suggest = model "Pick a teammate for this ticket."
+wire Ask.approve = approval
+
+pub(web) spark add(title: Text) needs tickets.write:
+    tickets.insert(title: title)
+
+pub(web) fuse assign(ticket: Int) needs tickets.write, Ask.suggest, Ask.approve:
+    let title = tickets.get(ticket).title
+    pick <- Ask.suggest(title)
+    require pick.name != "" else "Name somebody."
+    ok <- Ask.approve(title, pick.name)
+    tickets.update(ticket, owner: pick.name)
+    say "{pick.name} has it."
+
+fn owner(id: Int) -> Text:
+    return tickets.get(id).owner
+
+page "Desk":
+    for one in assign.approve:
+        panel tone warning:
+            text "Give {one.title} to {one.name}?"
+            button "Yes" primary -> assign.approve(one.id, true)
+            button "No" -> assign.approve(one.id, false)
+    for one in assign.suggest:
+        text "Looking for somebody for {one.title}…" tone muted
+    for ticket in tickets where ticket.owner == "":
+        if assign.suggest.count(ticket: ticket.id) + assign.approve.count(ticket: ticket.id) == 0:
+            button "Find somebody" detail ticket.title -> assign(ticket.id)
+    form "Add" -> add:
+        field title "What is wrong?"
+
+drill "Maya gets it once somebody agrees":
+    human add("Fix login")
+    human assign(1)
+    call assign.suggest(1, "Maya")
+    expect "Give Fix login to Maya?"
+    human assign.approve(1, true)
+    expect owner(1) == "Maya"
+
+drill "Nothing happens after a no":
+    human add("Fix login")
+    human assign(1)
+    call assign.suggest(1, "Maya")
+    human assign.approve(1, false)
+    expect owner(1) == ""
+```
+
+- **A row has** an `id`, what the signal was asked with, and what the fuse was started with. A page can list, count and sort these rows like any other. Only the fuse fills them. `assign.approve.delete(one.id)` in a spark takes a question back.
+- **An answer is an action** of the same name. It takes the `id` of the question and then the reply: `true` or `false`, or each field of a struct, so a form can have a `field` for each.
+- **Nothing counts until the fuse is done.** What it changes or sends before a `<-` waits as well. A no to a signal with `= approval` ends it there. To do something after a no, write `= manual`, and look at the answer with an `if`.
+- **A yes is only for what was asked.** After each answer the fuse begins again at its first line, with the rows of now and the answers so far. If it asks for something else by then, such as another name, that is a new question. So pass on everything that somebody has to agree to, as in `Ask.approve(title, cents)`. A question to a model that changed is asked again too, so give it no more than it needs.
+- **A `require` that says no** after an answer leaves the question open for another one. A `fail` ends the fuse without a change.
+- `me()` is whoever started it, also after somebody else answered. For a second person, ask with it, as in `Ask.approve(title, me())` for a signal with `by: Text`, and put the buttons in an `if one.by != me():`. `random` can't be used in it.
+- With `pub(web, cli)` the terminal has the same: `frag run desk.shr assign 1`, then `frag run desk.shr assign.approve 1 --reply` for a yes. Without `--reply` it is a no.
+- In a drill, `human` answers with what is on the page, and `call assign.suggest(1, "Maya")` is the model. The steps `start` and `reply` below are for a fuse that no page has.
+
+A model answers if whoever runs the app gives it one, with [`frag serve --answer`](hosting.md#a-model-that-answers). Without that, put a form for it on the page.
+
 ## A draft you can test
 
 A `draft` proposes a change in a shared session. In the [Outbox drill](../examples/frag/outbox.shr) the agent proposes publishing a note. The count stays at zero until a reviewer approves.
@@ -1035,7 +1106,7 @@ A drill can't see what a field begins with, what `copy` copies, or how the page 
 
 ### A drill for a fuse
 
-A drill can also start a [`fuse`](#an-agent-that-waits-for-you) and play everybody that it waits for. Nothing is sent, no model is asked, and the app needs no page.
+A drill can also start a [`fuse`](#an-agent-that-waits-for-you) and play everybody that it waits for. Nothing is sent, no model is asked, and the app needs no page. If [the fuse is on a page](#a-fuse-on-a-page), a drill presses its buttons instead.
 
 ```shrapnel
 app Desk

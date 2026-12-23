@@ -49,6 +49,11 @@ impl Updates {
         self.members.send_modify(|times| *times += 1);
     }
 
+    /// Hear of each step that somebody makes.
+    pub(super) fn listen(&self) -> watch::Receiver<Option<usize>> {
+        self.head.subscribe()
+    }
+
     pub(super) fn publish(&self, cursor: usize) {
         // Slow clients need only the newest cursor, not an unbounded event queue.
         self.head.send_if_modified(|previous| {

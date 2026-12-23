@@ -75,7 +75,8 @@ pub(super) fn nested(step: &Step) -> Vec<(&'static str, &[Step])> {
         | Step::Delete(..)
         | Step::Emit(..)
         | Step::Do(_)
-        | Step::Say(_) => vec![],
+        | Step::Say(_)
+        | Step::Fuse(..) => vec![],
     }
 }
 
@@ -140,7 +141,13 @@ impl Program {
             let (class, layout, body) = match kind {
                 "fn" => ("fn", "fn", &self.functions[&name].body),
                 "component" => ("component", "component", &self.components[&name].body),
-                "workflow" => ("action", "fuse", &self.actions[&name].body),
+                "workflow" => {
+                    let body = match self.fuses.get(&name) {
+                        Some(fuse) => &fuse.body,
+                        None => &self.actions[&name].body,
+                    };
+                    ("action", "fuse", body)
+                }
                 "proposal" => ("action", "draft", &self.actions[&name].body),
                 "action" => ("action", "spark", &self.actions[&name].body),
                 "screen" => {
@@ -420,7 +427,7 @@ pub(super) fn changes(from: &App, to: &App) -> Result<Changes> {
 pub(super) fn changed_functions(from: &App, to: &App) -> Result<Names> {
     let (old, new) = (from.program.bodies()?, to.program.bodies()?);
     let reads = |need: &String| {
-        let table = need.split('.').next().unwrap_or_default();
+        let table = need.rsplit_once('.').map_or("", |(table, _)| table);
         let now = to.program.tables.get(table);
         let was = from.program.tables.get(table).into_iter().flatten();
         was.into_iter()

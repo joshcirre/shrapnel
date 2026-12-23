@@ -168,7 +168,7 @@ drill "A job gets late, and is paid":
 
 **Rules.** `always "Every job has a client":` with `jobs.count(client: 0) == 0` below it is tried after every step of a drill, and `frag hunt app.shr` looks for a way to break it. It stops nobody in the app.
 
-**A model, or a person who agrees first.** A `fuse` waits for an answer, even for days. `frag docs fuse` has one with drills.
+**A model, or a person who agrees first.** A button starts a `fuse`, which waits days for an answer. See `frag docs fuse`.
 
 **Much work.** An action or a page stops after 1,000,000 steps. A file of 10,000 lines fits if each asks for equal values, as in `jobs.find(what: what)`, and about 500 with a loop over all rows for each.
 

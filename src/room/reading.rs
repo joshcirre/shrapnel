@@ -42,6 +42,7 @@ fn changes(app: &App, was: &State, now: &State) -> Vec<Value> {
             for (key, row, other) in [("was", a, b), ("now", b, a)] {
                 let Some(row) = row else { continue };
                 let columns = fields.iter().map(|(name, _)| name);
+                let columns = columns.filter(|name| *name != crate::language::RUN);
                 let columns = columns
                     .filter(|name| other.is_none_or(|other| other.get(name) != row.get(name)));
                 item[key] = columns
@@ -117,6 +118,7 @@ impl App {
         let tables = tables.map(|(table, fields)| {
             let columns = fields
                 .iter()
+                .filter(|(name, _)| name != crate::language::RUN)
                 .map(|(name, kind)| format!("{name}: {kind:?}"));
             (table.clone(), columns.collect())
         });

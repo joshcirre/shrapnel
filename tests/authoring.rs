@@ -654,6 +654,8 @@ fn syntax_guide_renders_a_page_and_stops_for_review() {
         .map(|block| block.split_once("```").unwrap().0);
     let postcard = programs.next().unwrap();
     let assign = programs.next().unwrap();
+    let on_a_page = programs.next().unwrap();
+    assert!(on_a_page.contains("-> assign.approve("));
     let outbox = programs.next().unwrap();
     assert_eq!(
         assign,
@@ -763,7 +765,7 @@ fn test_app(source: &str, seed: &str) {
 fn syntax_guide_reference_compiles_and_shows_true_results() {
     let guide = include_str!("../docs/syntax.md").replace("\r\n", "\n");
     let programs = blocks(&guide, "shrapnel");
-    let base = programs[3];
+    let base = programs[4];
     assert!(base.starts_with("app Borrowed\n"));
     test_app(base, blocks(&guide, "json")[1]);
 
