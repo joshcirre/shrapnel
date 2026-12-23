@@ -593,7 +593,7 @@ audience, evidence, facts, observe, what an agent sees
 > screens: What makes the same screen useful to an agent
 > trials: Make another app testable
 
-fuse, workflow, signal, wire, emit, effect, async, await, promise, wait for an answer, provider, functions cannot emit, <-
+fuse, fuses, workflow, signal, wire, emit, effect, async, await, promise, wait for an answer, provider, functions cannot emit, <-
 > syntax: An agent that waits for you
 > syntax: A fuse on a page
 > syntax: A drill for a fuse

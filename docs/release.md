@@ -31,7 +31,7 @@ Use a fresh directory for every attempt. The assembler rejects missing platforms
 
 ~~~sh
 export SHRAPNEL_REVISION="$(git rev-parse HEAD)"
-kit=target/alpha/v0.1.0-alpha.4
+kit=target/alpha/v0.1.0-alpha.5
 python3 -B release/test_kit.py
 python3 -B release/kit.py assemble target/packages --out "$kit"
 python3 -B release/kit.py verify "$kit"
@@ -57,7 +57,7 @@ Build local images from verified kit contents with Docker Buildx. No registry pu
 ~~~sh
 python3 -B release/kit.py image "$kit" --platform linux-arm64
 python3 -B release/kit.py image "$kit" --platform linux-x86_64
-export SHRAPNEL_IMAGE=shrapnel:0.1.0-alpha.4-linux-arm64
+export SHRAPNEL_IMAGE=shrapnel:0.1.0-alpha.5-linux-arm64
 docker run --rm --read-only --network none "$SHRAPNEL_IMAGE" demo --json
 ./tests/portable.sh
 ./integrations/junior/verify-portable.sh
