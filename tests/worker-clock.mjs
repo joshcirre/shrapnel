@@ -118,10 +118,12 @@ test('a Worker with a zone gives everybody the same time',async t => {
   assert.deepEqual(await config.json(),{demo:false,rooms:true});
 });
 
-// Asks the Worker and the native server the same.
+// Asks the Worker and the native server the same. Only the native one keeps
+// what people tried and couldn't do, so only that one has numbers for it.
 const twins = (url,post,keys) => async (body,{key} = keys[0]) => {
   const native = await ask(url,'Bearer ' + key,body);
   delete native.body.refused;
+  delete native.body.attempt;
   assert.deepEqual(await post(body,key),{status:native.status,body:native.body});
   return native.body;
 };

@@ -24,7 +24,10 @@ export function transcript(keys) {
       async function same(token,data,status = 200,headers) {
         const [a,b] = await Promise.all([local,other].map(url=>send(url,token,data,headers)));
         assert.equal(a.status,status,JSON.stringify(a));
-        if (!attempts) delete a.body.refused;
+        if (!attempts) {
+          delete a.body.refused;
+          delete a.body.attempt;
+        }
         assert.deepEqual(b,a);
         return a.body;
       }
