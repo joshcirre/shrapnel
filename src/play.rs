@@ -209,6 +209,9 @@ impl Frame {
         if !self.projection.files.is_empty() {
             brief["files"] = self.projection.saves();
         }
+        if !self.projection.notices.is_empty() {
+            brief["notices"] = json!(self.projection.notices);
+        }
         if !self.projection.facts.is_empty() {
             brief["facts"] = json!(self.projection.facts);
         }

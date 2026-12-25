@@ -126,6 +126,38 @@ It runs once for each open question to a signal with `= model` or `= read`, up t
 - The history has `Model` as who did it. It can't answer a signal with `= approval` or `= manual`. Only a person does that.
 - The command has the rights and the environment of the server, so keep the key of your provider there. No page and no program can see it.
 
+## Tell people who aren't there
+
+A page can [`notify`](syntax.md#tell-somebody) somebody. With the page open their browser does that. For everybody else, give the server a command.
+
+```sh
+frag serve --members members.json --notify './notify.sh'
+```
+
+It runs once for each new text on somebody's page, up to four at a time, and reads one line of JSON. How it reaches them is up to you: a mail, a chat or a push service.
+
+```json
+{"app":"Plants","person":"Ada","text":"Water the fern."}
+```
+
+This one sends a mail. `people.txt` has a name, a tab and an address on each line.
+
+```sh
+#!/bin/sh
+read -r notice
+word() { printf '%s' "$notice" | jq -r "$1"; }
+to=$(awk -F '\t' -v who="$(word .person)" '$1 == who { print $2 }' people.txt)
+[ -z "$to" ] || word .text | mail -s "$(word .app)" "$to"
+```
+
+- **Who.** Everybody in the list of members has a page, except for a device. The server looks at each after every step, and once a day or a minute if the page depends on that. Only the main room counts.
+- **Once.** What people were told is in a file next to the session, such as `Plants.session.told.json`, so a restart repeats nothing. After a sudden stop one can come twice.
+- **If it fails** or takes more than five minutes, it runs again after 1, 10, 60 and 600 seconds. Then it gives up on that one and says so.
+- Somebody with the page open gets both. `person` is the name on their key.
+- A text can have what people typed, so treat it as text and never as a part of a command.
+
+It isn't there with Postgres or a Cloudflare Worker. With `--demo` it is for the two people, Lead and Maya.
+
 ## Docker
 
 ```sh

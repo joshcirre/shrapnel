@@ -33,8 +33,10 @@ use std::{
 mod answer;
 mod calls;
 mod members;
+mod notify;
 mod watch;
 use members::Members;
+pub use notify::Notifier;
 
 pub const HTML: &str = include_str!("live/index.html");
 pub const POLICY: &str = "default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
@@ -50,6 +52,8 @@ static ROOM: &str = concat!(
     include_str!("live/waiting.js"),
     "\n",
     include_str!("live/signin.js"),
+    "\n",
+    include_str!("live/notify.js"),
     "\n",
     include_str!("live/room.js")
 );
@@ -104,6 +108,10 @@ pub struct Options {
     /// as JSON and prints the reply as JSON
     #[arg(long, value_name = "COMMAND")]
     answer: Option<String>,
+    /// Run this for each `notify` that is new on somebody's page. It reads one
+    /// line of JSON with the person and the text, and sends it on
+    #[arg(long, value_name = "COMMAND", conflicts_with_all = ["cloud","postgres"])]
+    notify: Option<String>,
 }
 
 pub fn image(file: &Path, allow: Option<Vec<String>>) -> Result<Image> {
@@ -271,6 +279,8 @@ struct Host {
     updates: watch::Updates,
     /// What answers for a model or a service.
     answerer: Option<String>,
+    /// Who takes what the pages notify of, and where to write down what is told.
+    notifier: Option<(Notifier, PathBuf)>,
     reporter: Option<Reporter>,
     doors: Doors,
     /// The page has the rooms on it, for whoever makes the app.
@@ -569,7 +579,8 @@ impl Host {
                 200,
                 "application/json",
                 if host.personal {
-                    json!({"demo":false,"personal":true,"held":host.held})
+                    json!({"demo":false,"personal":true,"held":host.held,
+                        "notifies":host.notifier.is_some()})
                 } else {
                     let mut config = json!({"demo":host.access().demo()});
                     if host.rooms {
@@ -677,6 +688,7 @@ fn open_local(
 pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
     let options = Options {
         answer: None,
+        notify: None,
         demo: true,
         members: None,
         lan: None,
@@ -868,6 +880,9 @@ pub fn serve(
         max_request: backend.max_request(),
         session: Mutex::new(backend),
         answerer: options.answer,
+        notifier: options
+            .notify
+            .map(|command| (Notifier::Command(command), told(Path::new(&location)))),
         reporter,
         doors: Doors {
             any: options.container || options.cloud,
@@ -923,6 +938,7 @@ fn own(session: Database, access: Access) -> Host {
         max_request: session.max_request(),
         session: Mutex::new(Backend::Local(Box::new(session))),
         answerer: None,
+        notifier: None,
         reporter: None,
         doors: Doors::default(),
         rooms: false,
@@ -937,17 +953,23 @@ fn own(session: Database, access: Access) -> Host {
     }
 }
 
+/// What people know already is next to their session.
+pub fn told(session: &Path) -> PathBuf {
+    session.with_extension("told.json")
+}
+
 /// One person's own app, on a port that only this computer can reach.
 pub fn personal(
-    session: Database,
-    access: Access,
+    (session, access): (Database, Access),
     reporter: Option<Reporter>,
     opening: Opening,
     held: bool,
     copy: Copy,
+    notifier: Option<(Notifier, PathBuf)>,
     ready: std::sync::mpsc::Sender<u16>,
 ) -> Result<()> {
     let host = Host {
+        notifier,
         reporter,
         held,
         opening: Mutex::new(Some(opening)),
@@ -1000,7 +1022,10 @@ fn listen(mut host: Host, bind: &str, ready: impl FnOnce(u16)) -> Result<()> {
             .with_state(host.clone());
         tokio::spawn(watch::follow(host.clone()));
         if let Some(command) = host.answerer.clone() {
-            tokio::spawn(answer::follow(host, command));
+            tokio::spawn(answer::follow(host.clone(), command));
+        }
+        if let Some((to, file)) = host.notifier.clone() {
+            tokio::spawn(notify::follow(host, to, file));
         }
         ready(port);
         axum::serve(listener, router).await?;

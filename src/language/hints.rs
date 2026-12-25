@@ -88,10 +88,7 @@ const WORDS: &[(&str, &str)] = &[
         "print println console log",
         "Show it on the page with `text` or `fact`, or write `say \"Saved.\"` in a spark. In a terminal, a `pub(cli) fn` prints what it returns. On a page, `print \"Print it\":` puts a part on paper.",
     ),
-    (
-        "alert toast notify flash",
-        "Write `say \"Saved.\"` in a spark.",
-    ),
+    ("alert toast flash", "Write `say \"Saved.\"` in a spark."),
     (
         "emit",
         "Only a spark or a fuse can `emit`. Put a button for that spark here.",
@@ -299,8 +296,12 @@ const HABITS: &[(&str, &str)] = &[
     ),
     ("new", "Leave out `new`."),
     (
-        "alert toast notify flash show_message",
+        "alert toast flash show_message",
         "Write `say \"Saved.\"` in the action.",
+    ),
+    (
+        "notify notification remind",
+        "A `notify` stands on the page, in an `if` or a `for`. Let the action change a row that the page looks at. To tell whoever acts, write `say \"Saved.\"`.",
     ),
     (
         "argv args sys.argv process.argv stdin sys.stdin sys.stdin.read read_stdin readline raw_input",

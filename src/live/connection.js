@@ -293,6 +293,7 @@ function putBack(held, sent) {
 }
 const sameDay = (a, b) => a.now?.slice(0,10) === b.now?.slice(0,10);
 function offerUpdate(view) {
+  hear(view);
   behind = true;
   offeredCursor = view.cursor;
   startClock(view);
@@ -347,6 +348,7 @@ function isStillHere(view) {
   return [...begunForms(),...active,...asked ? [asked] : []].every(key => view.choices[keys.indexOf(key)]?.offer === choiceOf(key).offer);
 }
 function putOff(view) {
+  hear(view);
   put = true;
   offeredCursor = view.cursor;
   startClock(view);
@@ -372,7 +374,8 @@ function watchRoom() {
 const looks = ({cursor,rooms,now,lasts,choices,...view}, named = true) => JSON.stringify(
   [view,choices.map(({offer,form_id,...item}) => named ? [form_id,item] : item)]);
 async function poll() {
-  if (!credential || !frame?.current || busy || unconfirmed || polling || document.hidden ||
+  if (document.hidden) return listenBehind();
+  if (!credential || !frame?.current || busy || unconfirmed || polling ||
       dialog.open || Date.now() < pauseUntil) return;
   // The timer retries a deferred update and covers HTTP-only connections.
   // A healthy, idle subscription makes no periodic view requests.

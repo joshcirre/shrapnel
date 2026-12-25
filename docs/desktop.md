@@ -78,7 +78,7 @@ The bar at the bottom of the page has **Undo** and **Redo**, with the decision t
 
 - **Each decision keeps its moment.** If somebody lends a book on Friday evening, the row says Friday whenever you replay it. A report and an upgrade check use that moment too, so something that only goes wrong on the 31st goes wrong here as well.
 - **A page that shows the date goes out of date.** It is made again after midnight, and one that uses `now()` is made again every minute. On a page `now()` has no seconds. What was due today is late then, without anybody pressing anything. If they press a button that the new day has changed, nothing happens except that they see the new page.
-- **Nothing runs while the app is closed.** There are no reminders. It works out what is late when somebody opens it.
+- **Nothing runs while the app is closed.** While it is open, a page can [`notify`](syntax.md#tell-somebody) its person. After that it works out what is late when somebody opens it again.
 - **A wrong clock gives wrong dates.** The app believes the computer. If somebody sets it back, new rows get the earlier date. History stays in the order in which things happened.
 
 `frag look --now 2026-12-24` prints [the page on another day](look.md). To use your app on one, say which day it is. This works for a packaged app, and for `frag` with `look`, `serve`, `play`, `call`, `state` and `hunt`. Use a folder of its own, so that your real data doesn't get a date from the future.
@@ -277,7 +277,7 @@ The first command lists what people tried and couldn't do. `fault` marks a mista
 
 ## Limits
 
-- There are no reminders, no pictures and no charts. The page can't remember a choice unless a row keeps it, but it can have [a tab for each month](syntax.md#a-tab-for-each-month). Read [what it doesn't have](syntax.md#what-it-doesnt-have) before you choose it for an app.
+- There are no pictures and no charts, and it can only [`notify`](syntax.md#tell-somebody) somebody while it is open. The page can't remember a choice unless a row keeps it, but it can have [a tab for each month](syntax.md#a-tab-for-each-month). Read [what it doesn't have](syntax.md#what-it-doesnt-have) before you choose it for an app.
 - An action or a page stops after 1,000,000 small steps. That is enough to go through 100,000 rows once. Rows are found quickly by what a column is equal to, as in `checks.count(habit: h.id)` or `for c in checks where c.habit == h.id:`. From the third time on, that only takes steps for the rows that fit, so a page can do it hundreds of times. If there is more than one of these, it uses the one that the fewest rows have. A condition like `c.day >= start` looks at every row each time. A total of a column, `count`, `sum`, `min` or `max`, takes one step for each row it looks at. A `for` with the same conditions takes four to nine, so `payments.sum(cents, month: m)` costs far less than a loop that adds them up. The part that is the same for every row, such as a function without the row in it, is only worked out once. If a page has to do that often, keep a running total in a row instead.
 - The seed file is what each new person starts with. Leave example rows out of it, or they have to delete them. To show somebody a full app, use `frag serve --seed rows.json`.
 - Cmd+P prints the whole page, and a [`print`](syntax.md#on-paper-and-on-the-clipboard) has a button for its own part.

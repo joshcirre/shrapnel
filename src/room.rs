@@ -67,6 +67,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+#[cfg(feature = "native")]
+pub use views::Notices;
 
 /// A stored decision has the text twice, and no version reads one beyond
 /// `MAX_EVENT`. How many letters that is depends on the text, so only the page

@@ -47,6 +47,7 @@ fn bodies(display: &Display) -> Vec<(&'static str, &[Step])> {
         | Display::Amount { .. }
         | Display::Bar { .. }
         | Display::Clip(..)
+        | Display::Notify(_)
         | Display::Button { .. }
         | Display::Use(..) => vec![],
     }

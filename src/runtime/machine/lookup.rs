@@ -514,6 +514,7 @@ fn sets(steps: &[Step], name: &str) -> bool {
             | Display::Bar { .. }
             | Display::Amount { .. }
             | Display::Clip(..)
+            | Display::Notify(_)
             | Display::Button { .. }
             | Display::Use(..) => false,
         },
