@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod drill;
 mod file;
 
 const FORMAT: &str = "shrapnel.report/1";
@@ -792,7 +793,7 @@ pub fn brief(values: &Row, most: usize) -> Row {
     short.collect()
 }
 
-fn listed(rows: &State) -> BTreeMap<String, Vec<Row>> {
+pub(super) fn listed(rows: &State) -> BTreeMap<String, Vec<Row>> {
     let full = rows.iter().filter(|(_, table)| table.size() > 0);
     full.map(|(name, table)| {
         let rows = table.values().map(|row| Row::from(&*row.fields));

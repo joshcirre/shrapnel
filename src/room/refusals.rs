@@ -156,7 +156,7 @@ impl Journal {
         error: &anyhow::Error,
     ) {
         self.refused = None;
-        self.known = false;
+        self.known = None;
         let Some(code) = ruling(error) else { return };
         let refusal = Refusal {
             after: self.len(),
@@ -170,10 +170,12 @@ impl Journal {
             clock: clock.filter(|_| app.program.uses_clock).cloned(),
         };
         let head = self.room(&request.room).map(Room::revision).ok();
-        self.known = self.refusals.iter().any(|known| known.repeats(&refusal));
+        let known = self.refusals.iter();
+        let known = known.enumerate().find(|(_, known)| known.repeats(&refusal));
+        self.known = known.map(|(index, _)| index + 1);
         if self.refusals.len() < MAX_REFUSALS
             && head == Some(request.at)
-            && !self.known
+            && self.known.is_none()
             && self.confirm(app, &refusal).is_ok()
         {
             self.refused = Some(refusal);

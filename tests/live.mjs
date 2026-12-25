@@ -639,3 +639,42 @@ console.log(JSON.stringify(!asked.problem ? {person:'Maya'} : {name:'Maya'}));`)
   await close();
   assert.equal(JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})).verified,true);
 });
+
+test('what fails has a number, and whoever runs the app can look at it with that',{timeout:20000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel number '));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'share.shr'), db = join(dir,'share.sqlite'), made = join(dir,'report.json');
+  await writeFile(app,`app Share
+
+table parts { id: Int, size: Int }
+
+pub(http) spark share(all: Int, people: Int) -> Int:
+    needs parts.write
+    require all > 0 else "There is nothing to share."
+    parts.insert(size: all / people)
+    return all / people
+
+page "Share":
+    metric "Parts" parts.count()
+`);
+  const {url,close,log} = await start(t,{app,db});
+  const share = async (body,accept = 'application/json') => {
+    const response = await fetch(url + '/call/share',{method:'POST',body:JSON.stringify(body),
+      headers:{authorization:'Demo device','content-type':'application/json',accept}});
+    return [response.status,await response.text()];
+  };
+  const failed = async body => JSON.parse((await share(body))[1]);
+  assert.deepEqual(await failed({all:0,people:1}),{ok:false,error:'There is nothing to share.',code:'invalid_choice',attempt:1});
+  assert.deepEqual(await failed({all:9,people:0}),{ok:false,error:'Division by zero',code:'app_fault',attempt:2});
+  assert.equal((await failed({all:9,people:0})).attempt,2);
+  assert.equal((await failed({all:'x'})).attempt,undefined);
+  assert.deepEqual(await share({all:9,people:0},'text/plain'),[422,'Division by zero']);
+  assert.deepEqual(await failed({all:9,people:3}),{ok:true,said:[],gives:3});
+  await close();
+  // The line that it printed is a command that works. A rule needs none.
+  const [,command] = log().match(/^Attempt 2 didn't work because of a mistake in the app: Division by zero\n {2}(frag report '.*' 2)$/m);
+  assert.doesNotMatch(log(),/Attempt 1/);
+  execFileSync('/bin/sh',['-c',command.replace('frag',"'" + bin + "'") + " --out '" + made + "'"]);
+  const {reports} = JSON.parse(execFileSync(bin,['reproduce',made,'--json'],{encoding:'utf8'}));
+  assert.match(reports[0].drill,/call share\(9, 0\)/);
+});

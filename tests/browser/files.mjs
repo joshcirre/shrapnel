@@ -566,7 +566,7 @@ test('somebody hears what a report has of their file',async t => {
   });
   const says = async (label, words) => {
     await press(page,label);
-    await form(page,label).getByText('This didn’t work because of a mistake in the app. Nothing was changed. The app’s maker gets a report with ' + words + '. (Division by zero)').waitFor();
+    await form(page,label).getByText('This didn’t work because of a mistake in the app. Nothing was changed. The app’s maker gets a report with ' + words + '. (Division by zero, attempt ').waitFor();
   };
   await pick(page,made('a.csv',csv('2026-12-01;12,50','the end')));
   await says('Add the payments','the days and amounts in your file, but no names, account numbers or notes');
@@ -585,7 +585,7 @@ test('two files that failed are told apart after an update',async t => {
   for (const number of ['09','11']) {
     await pick(page,made(number + '.csv',csv(...month(number),'the end')));
     await press(page);
-    await form(page).getByText('This didn’t work because of a mistake in the app. Nothing was changed. (Division by zero)').waitFor();
+    await form(page).getByText('This didn’t work because of a mistake in the app. Nothing was changed. (Division by zero, attempt ').waitFor();
   }
   await pick(page,made('10.csv',csv(...month('10'))));
   await press(page);

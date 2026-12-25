@@ -649,3 +649,17 @@ revision
 
 older syntax, brace syntax, workspace, scenario, expose
 > syntax: Reading older programs
+
+given, given no, rows in a drill, drill with rows, test data, test fixture, setup in a drill, rows for a test, only a few rows
+`given loans(item: "Dune", friend: 1)` on top of a drill puts this row there, in place of what the seed has in that table. `given no loans` begins without any.
+> syntax: What a drill starts from
+
+attempt, attempt number, number of a failure, failure number, look at a failure, frag report
+What didn't work has a number: `attempt` in the answer, and next to the error on the page. `frag report SESSION.sqlite 3 --out report.json` makes a report of it, and `frag reproduce report.json` a drill.
+> desktop: From a session
+> desktop: Try a fix
+
+anybody with a key can call it, on everybody's, isn't yours, not yours, owner, whose row, somebody else's row, other people's rows, only the owner may, permission check
+A page that hides a button is no rule for a call. Write `require visits.get(id).by == me() else "This isn't yours."` in the action.
+> calls: Whose row it is
+> syntax: Who does it

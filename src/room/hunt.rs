@@ -8,6 +8,7 @@
 mod drill;
 mod fuses;
 mod values;
+pub(super) use drill::literal;
 
 use super::{
     compare::first_change,

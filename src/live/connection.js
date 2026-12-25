@@ -124,12 +124,14 @@ function letGo() {
 }
 // Nobody can act on "Division by zero". Say whose mistake it is, and that
 // nothing was lost.
-function broken({error,reported}, {op,action}) {
+function broken({error,reported,attempt}, {op,action}) {
   if (op === 'file') return 'There is no file, because of a mistake in the app. (' + error + ')';
   const report = reported ? ' The app’s maker gets a report with ' + inReport(action) + '.' : '';
   if (op !== 'view' && tooFull(error)) return 'There is no room for that on the page, so nothing was changed. Delete something that you don’t need any more, or add less.' + report;
   if (op !== 'view' && tooMuch(error)) return 'That was too much to do at once, so nothing was changed. Try it in smaller parts.' + report;
-  return 'This didn’t work because of a mistake in the app. Nothing was changed.' + report + ' (' + error + ')';
+  // Whoever makes the app finds it by this number, with `frag report`.
+  const number = attempt ? ', attempt ' + attempt : '';
+  return 'This didn’t work because of a mistake in the app. Nothing was changed.' + report + ' (' + error + number + ')';
 }
 // A list keeps its days and amounts there, from a file or pasted.
 const isList = text => typeof text === 'string' && text.split('\n').filter(line => /[\t;,]/.test(line)).length > 1;

@@ -1131,7 +1131,7 @@ fn a_drill_that_fails_says_what_is_there() {
         ),
         (
             "remove(1)",
-            "column 5: Near `remove`: A step in D begins with human, agent, call, approve, reject, me, today, now, for or expect. Say who does it, as in `human remove(…)`.",
+            "column 5: Near `remove`: A step in D begins with human, agent, call, approve, reject, me, today, now, given, for or expect. Say who does it, as in `human remove(…)`.",
         ),
     ] {
         let error = drill(step).unwrap_err();

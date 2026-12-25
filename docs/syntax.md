@@ -1107,6 +1107,8 @@ A drill is a test that runs with `frag test`, with `check`, before an app is pac
 | `expect undo`, `expect not undo` | There is something that this person can undo, or there isn't. The same goes for `redo`. |
 | `today 2026-07-31` | It is 9:00 on that day from here on. |
 | `now 2026-07-31T14:05` | It is that moment from here on. Add seconds as in `2026-07-31T14:05:30`. An action sees them, and on a page `now()` goes by the minute. |
+| `given loans(id: 1, item: "Dune", …)` | The drill begins with this row. What the seed has in that table isn't there. [More about rows](#what-a-drill-starts-from). |
+| `given no loans` | The drill begins without any row in that table. |
 | `for hour in 0 to 23:` | The steps below it, once for each number. [More about loops](#a-loop-in-a-drill). |
 | `expect "Late" == 1` | The metric with that name, or the length of that `bar`. Write cents as they are stored, so `1250` for 12.50. |
 | `expect "Since" == "1 March 2026"` | A fact or a column with that name says this, or a row of a table that begins with it. If there are more of them, one is enough. |
@@ -1146,6 +1148,18 @@ A drill does up to 1,000 steps this way, and each of them draws the page. An app
 `repeat("2026-12-01;12.50\n", 2500)` is a long text without a loop. One step takes up to 60 KB, or up to 500 KB if the program has a field for a [file](#the-text-of-a-file).
 
 ### What a drill starts from
+
+A drill starts with the rows of the seed. If a test takes other ones, name them on top, before anybody does something.
+
+```
+drill "Nobody can borrow a book that is out":
+    today 2026-03-01
+    given friends(name: "Maya")
+    given loans(item: "Dune", kind: Kind.Book, friend: 1, cents: 0, since: 2026-02-01)
+    expect "Dune with Maya"
+```
+
+The first `given` for a table takes away what the seed has there, and each one adds a row. The other tables keep the rows of the seed. Leave out what can be none and what has a default. Without an `id`, the first row gets 1 and the next one a number more. The values are fixed, so write a day and not `today()`. In a `for` they can use its number, as in `given friends(name: "Friend {n}")`. An [`always`](#a-rule-that-always-holds) has to hold for these rows too.
 
 Without `today` or `now`, it is 9:00 on 1 January 2026. `random` gives the same numbers each time a drill runs, and a step can't choose them. Expect something that is right for any number. A step can't ask which row was drawn either. Expect what holds for each of them, such as what follows on an answer that is always wrong, or begin with so few rows that only one can come.
 

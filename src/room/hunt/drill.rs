@@ -3,7 +3,7 @@ use super::*;
 use crate::{language::Definition, runtime::calendar};
 
 /// One value as it would be written in a drill, or nothing if it cannot be.
-fn literal(program: &Program, kind: &Kind, value: &Value) -> Option<String> {
+pub(in crate::room) fn literal(program: &Program, kind: &Kind, value: &Value) -> Option<String> {
     match kind {
         Kind::Int | Kind::Bool => Some(value.to_string()),
         Kind::Text => Some(match value.as_str()? {
@@ -198,14 +198,7 @@ impl Hunt<'_> {
         }
         let name = self.untaken(name);
         let title = json!(name).to_string();
-        let drill = if program.uses_layout {
-            format!("drill {title}:\n    {}\n", lines.join("\n    "))
-        } else {
-            format!(
-                "  scenario {title} {{\n    {}\n  }}\n",
-                lines.join("\n    ")
-            )
-        };
+        let drill = self.to.written(&name, &lines);
         (self.passes(self.to, &drill, &title) && !self.passes(self.from, &drill, &title))
             .then_some(Proof::New(drill))
     }
@@ -239,20 +232,9 @@ impl Hunt<'_> {
     }
 
     fn passes(&self, app: &App, drill: &str, title: &str) -> bool {
-        let source = app.program.source.trim_end();
-        let source = if app.program.uses_layout {
-            format!("{source}\n\n{drill}")
-        } else {
-            let Some(open) = source.strip_suffix('}') else {
-                return false;
-            };
-            format!("{open}\n{drill}}}\n")
-        };
         let Ok(title) = serde_json::from_str::<String>(title) else {
             return false;
         };
-        crate::language::compile(&source)
-            .and_then(|program| App::new(program, app.seed.clone(), app.grants.clone()))
-            .is_ok_and(|app| app.scenario(&title).is_ok())
+        (app.with_drill(drill)).is_ok_and(|app| app.scenario(&title).is_ok())
     }
 }

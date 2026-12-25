@@ -1880,11 +1880,17 @@ impl Database {
 
     /// Whether the session has the attempt that it just turned away.
     pub fn kept(&self) -> bool {
-        self.journal.known
+        self.journal.known.is_some()
+    }
+
+    /// Where the session is, unless it is only in memory.
+    pub fn file(&self) -> Option<&Path> {
+        let path = self.db.path().filter(|path| !path.is_empty());
+        path.map(Path::new)
     }
 
     fn answer(&mut self, actor: &Actor, input: Request) -> Result<Reply> {
-        self.journal.known = false;
+        self.journal.known = None;
         if let Request::Dismiss { number } = input {
             return self.dismiss(actor, number);
         }
@@ -2011,7 +2017,12 @@ impl Database {
         self.journal.page.clear();
         // The answer is the same whether or not the attempt could be kept.
         if let Some(refusal) = self.journal.refused.take() {
-            self.journal.known = self.refuse(refusal).is_ok();
+            let kept = self.refuse(refusal).is_ok();
+            self.journal.known = kept.then_some(self.journal.refusals.len());
+        }
+        // `frag report` takes this number, so whoever sees it can hand it on.
+        if let Some(number) = self.journal.known {
+            reply.body["attempt"] = json!(number);
         }
         if write {
             let _ = self.settle(archive::KEEP);

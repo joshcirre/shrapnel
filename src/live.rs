@@ -479,6 +479,20 @@ impl Host {
             Backend::Postgres(db) => db.at(clock).dispatch(actor, input),
         }?;
         self.note_move(reply.body["error"].as_str().unwrap_or_default());
+        // Whoever runs it from a terminal can look at it right away.
+        if let Some(number) = reply.body["attempt"].as_u64()
+            && reply.body["code"] == "app_fault"
+            && !self.personal
+            && let Backend::Local(db) = &*session
+            && let Some(file) = db.file()
+        {
+            let error = reply.body["error"].as_str().unwrap_or_default();
+            let error: String = error.chars().take(300).collect();
+            let file = crate::report::pasted(&file.display().to_string());
+            eprintln!(
+                "Attempt {number} didn't work because of a mistake in the app: {error}\n  frag report {file} {number}"
+            );
+        }
         if let Some(reporter) = &self.reporter
             && let Backend::Local(db) = &*session
             && reply.body["code"] == "app_fault"

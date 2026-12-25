@@ -116,7 +116,7 @@ fn a_loop_that_cannot_go_says_what_to_write() {
         ),
         (
             "for n in 0 to 3:\n~let more = n",
-            "begins with human, agent, call, approve, reject, me, today, now, for or expect.",
+            "begins with human, agent, call, approve, reject, me, today, now, given, for or expect.",
         ),
         (
             "for n in 0 to 3:\n~for n in 0 to 3:\n~~human undo",
@@ -334,4 +334,134 @@ fn a_step_that_is_too_large_says_how_much_there_can_be() {
         !ok && said.contains("step 1: ") && said.contains("So send up to 60 KB at once, or"),
         "{said}"
     );
+}
+
+const VISITS: &str = r#"app Door
+
+table visits { id: Int, badge: Text, by: Text, on: Date? }
+
+pub(web, http) spark enter(badge: Text):
+    needs visits.write
+    visits.insert(badge: badge, by: me())
+
+pub(web, http) spark remove(id: Int):
+    needs visits.write
+    visits.delete(id)
+
+page "Door":
+    metric "Visits" visits.count()
+    for visit in visits where visit.by == me():
+        button "Remove {visit.badge}" -> remove(visit.id)
+"#;
+
+fn door(source: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("door.shr");
+    std::fs::write(&app, source).unwrap();
+    let seed =
+        r#"{"visits":[{"id":1,"badge":"red","by":"Eva"},{"id":4,"badge":"blue","by":"Eva"}]}"#;
+    std::fs::write(app.with_extension("seed.json"), seed).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_frag"))
+        .args(["check", app.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    (output.status.success(), text.into_owned())
+}
+
+#[test]
+fn a_drill_can_begin_with_its_own_rows() {
+    let drill = |steps: &str| {
+        let lines: String = steps.lines().map(|line| format!("    {line}\n")).collect();
+        door(&format!("{VISITS}\ndrill \"Rows\":\n{lines}"))
+    };
+    for good in [
+        // The rows of the seed are gone, and IDs go on from the last one.
+        "given visits(id: 7, badge: \"a\", by: \"Ana\")\ngiven visits(badge: \"b\", by: \"Ana\")\nexpect \"Visits\" == 2\nme \"Ana\"\nhuman remove(8)\nexpect \"Visits\" == 1",
+        "given no visits\nexpect \"Visits\" == 0\ncall enter(\"a\")\nexpect \"Visits\" == 1",
+        "today 2026-03-01\nme \"Ana\"\nfor n in 1 to 30:\n    given visits(badge: \"{n}\", by: \"Ana\", on: 2026-03-01)\nexpect remove(30)\nexpect not remove(31)",
+        "expect \"Visits\" == 2",
+    ] {
+        let (ok, text) = drill(good);
+        assert!(ok, "{good}\n{text}");
+    }
+    for (bad, why) in [
+        (
+            "given visit(badge: \"a\", by: \"b\")\nexpect clear",
+            "There is no table `visit`. Did you mean `visits`?",
+        ),
+        (
+            "given visits(bagde: \"a\", by: \"b\")\nexpect clear",
+            "visits has no column `bagde`. Did you mean `badge`?",
+        ),
+        (
+            "given visits(badge: \"a\")\nexpect clear",
+            "This row of visits has no by",
+        ),
+        (
+            "given visits(\"a\", \"b\")\nexpect clear",
+            "Name each column, as in `given visits(badge: …)`",
+        ),
+        ("given visits(badge: 1, by: \"b\")\nexpect clear", "1"),
+        (
+            "given visits(badge: \"a\", badge: \"a\", by: \"b\")\nexpect clear",
+            "badge is there twice",
+        ),
+        (
+            "given visits(badge: \"a\", by: \"b\", on: today())\nexpect clear",
+            "it can't ask for the day",
+        ),
+        (
+            "given visits(id: 1, badge: \"a\", by: \"b\")\ngiven visits(id: 1, badge: \"a\", by: \"b\")\nexpect clear",
+            "Duplicate visits ID 1",
+        ),
+        (
+            "call enter(\"a\")\ngiven no visits\nexpect clear",
+            "A drill begins with its rows",
+        ),
+        (
+            "insert visits(badge: \"a\")\nexpect clear",
+            "write `given visits(badge: …)`",
+        ),
+        (
+            "visits(badge: \"a\")\nexpect clear",
+            "write `given visits(…)`",
+        ),
+    ] {
+        let (ok, text) = drill(bad);
+        assert!(!ok && text.contains(why), "{bad}\n{text}");
+    }
+    // A rule that always holds does here too.
+    let (ok, text) = door(&format!(
+        "{VISITS}\nalways \"A badge says something\":\n    visits.count(badge: \"\") == 0\n\ndrill \"Rows\":\n    given visits(badge: \"\", by: \"Ana\")\n    expect clear\n"
+    ));
+    assert!(!ok && text.contains("A badge says something"), "{text}");
+}
+
+#[test]
+fn a_button_for_one_person_is_no_rule_for_a_call() {
+    let said = "remove(1) is on Eva's page and not on everybody's";
+    let (ok, text) = door(VISITS);
+    assert!(ok && text.contains(said), "{text}");
+    let rule = "require visits.get(id).by == me() else \"This isn't yours.\"";
+    assert!(text.contains(rule), "{text}");
+
+    // What it says to write is enough.
+    let fixed = VISITS.replace(
+        "    visits.delete",
+        &format!("    {rule}\n    visits.delete"),
+    );
+    let shared = VISITS.replace(" where visit.by == me()", "");
+    let closed = VISITS.replace("pub(web, http) spark remove", "pub(web) spark remove");
+    let meant = format!(
+        "{VISITS}\ndrill \"A guard clears up\":\n    me \"Somebody else\"\n    call remove(1)\n    expect \"Visits\" == 1\n"
+    );
+    for quiet in [fixed, shared, closed, meant] {
+        let (ok, text) = door(&quiet);
+        assert!(ok && !text.contains("anybody with a key"), "{text}");
+    }
+    // A call of a device in a drill was maybe only convenient.
+    let device =
+        format!("{VISITS}\ndrill \"Gone\":\n    call remove(1)\n    expect \"Visits\" == 1\n");
+    assert!(door(&device).1.contains(said));
 }

@@ -256,7 +256,10 @@ impl Host {
             let error = error.as_str().unwrap_or_default().to_owned();
             return response(reply.status, "text/plain", error);
         }
-        let answer = json!({"ok":false,"error":error,"code":body["code"]});
+        let mut answer = json!({"ok":false,"error":error,"code":body["code"]});
+        if let Some(number) = body.get_mut("attempt") {
+            answer["attempt"] = number.take();
+        }
         response(reply.status, "application/json", answer.to_string())
     }
 }

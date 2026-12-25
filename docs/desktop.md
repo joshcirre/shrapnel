@@ -126,10 +126,31 @@ Tab · Division by zero
   bills has dollars 900, each 0, id 2, what "text 1"
   people has home false, id 1, name "text 2"
   It fails the same way here.
+
+This drill fails for as long as this does. Paste it into the app
+
+  drill "split(2) goes through":
+      given bills(id: 2, what: "text 1", dollars: 900, each: 0)
+      human split(2)
+      expect clear
+
 No program was tried. Use --app to try one.
 ```
 
 That is the program she had, on the rows the failing step read. It isn't a simulation. An action in Shrapnel can only see its rows and what somebody entered, so the same rows and the same entry always fail the same way.
+
+The [drill](syntax.md#drills) at the end does the same with as few rows as it takes. Paste it into the app, and `frag test` fails until the mistake is gone. Then it stays as the test for it, without the report. With [a fix to try](#try-a-fix) it ends with what that does, such as `expect blocked "Nobody is home."`. Add what else should come of it, such as `expect "Split so far" == 900` in this one. You get one if you give a single report. If there is none, the output says why, for example because it takes more than 40 rows to fail like this.
+
+### From a session
+
+An app that you serve yourself needs no Sentry. Each thing that didn't work has a number. The page says it, as in “(Division by zero, attempt 3)”, the answer to a [call](calls.md#with-a-request) has it as `attempt`, and `frag serve` prints it with the command to look at it.
+
+```sh
+frag report tab.sqlite
+frag report tab.sqlite 3 --out shrapnel-report.json
+```
+
+The first one lists all of them, also what a rule refused. The same person who tries the same thing again adds nothing.
 
 ## What is in a report
 
@@ -159,6 +180,13 @@ frag --app examples/tab/v2/tab.shr reproduce shrapnel-report.json
 With examples/tab/v2/tab.shr it works.
   The page was only tried without 1 of bills.
   bills #2 each goes to 900
+
+This drill fails without the fix and passes with it. Paste it into the app
+
+  drill "split(2) goes through":
+      given bills(id: 2, what: "text 1", dollars: 900, each: 0)
+      human split(2)
+      expect clear
 ```
 
 The report left out the bill that the failing step didn't read, and the page shows it. If the fix changes many rows, you see five of each table and how many more there are. `--json` has all of them.
@@ -199,7 +227,7 @@ If the app asks for the date, `reproduce` prints the second command with `SHRAPN
 ```text
 Download shrapnel-report.json from this Sentry event.
 Run `frag reproduce shrapnel-report.json` to see what failed.
-Fix app.shr so the person gets what they were trying to do. Add a drill for it.
+Fix app.shr so the person gets what they were trying to do. Paste the drill that it prints into app.shr.
 Then run `frag --app app.shr hunt`. If the same mistake happens some other way, fix that too.
 Stop when `frag --app app.shr reproduce shrapnel-report.json`, that hunt and `frag test` all pass.
 If it asks for --fill, add --after with our last release, and ask me what old rows should get.

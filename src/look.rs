@@ -291,9 +291,7 @@ impl Visit {
                 Some(after) => {
                     let (title, most) = drill(&image, after)?;
                     // It begins with the rows that it was written for.
-                    if let Some(rows) = image.drill_seed.take() {
-                        image.seed = rows;
-                    }
+                    image = image.begun(&title)?;
                     let played = image.rehearse(&title, most)?;
                     failed = played.failed.map(|error| format!("{error:#}"));
                     then = Some(played.now);
