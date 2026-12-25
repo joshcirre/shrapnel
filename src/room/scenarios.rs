@@ -613,6 +613,7 @@ impl App {
             .with_context(|| format!("Unknown scenario {title}"))
     }
 
+    #[cfg(feature = "native")]
     pub(super) fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
         self.on_its_rows(title, |app| app.play(title, most))
     }
