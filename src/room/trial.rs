@@ -37,6 +37,7 @@ impl ScenarioStep {
                 | Self::Fact(..)
                 | Self::Says { .. }
                 | Self::Said { .. }
+                | Self::Notifies { .. }
                 | Self::Offers { .. }
                 | Self::Waiting { .. }
                 | Self::Emits { .. }

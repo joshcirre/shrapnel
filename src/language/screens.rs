@@ -93,6 +93,9 @@ pub enum Display {
     Named(String, Expr, Vec<Step>),
     /// A button that puts a text on the clipboard, and that text.
     Clip(Expr, Expr),
+    /// Tell whoever this page is for, once it is there for them. It isn't on
+    /// the page itself.
+    Notify(Expr),
     /// A button that gives a file with one table, and the name of that file.
     /// Its body is only worked out for somebody who asks.
     Save {
@@ -688,6 +691,14 @@ impl Parser<'_> {
         })
     }
 
+    /// Whether the program has a component of that name. It was there first.
+    fn own_part(&self, cx: &ContextTypes, name: &str) -> bool {
+        let names = [self.qualify(name), name.to_owned()];
+        names
+            .iter()
+            .any(|name| cx.program.components.contains_key(name))
+    }
+
     pub(super) fn display(&mut self, cx: &ContextTypes) -> Result<Display> {
         let start = self.pos;
         let kind = self.dotted()?;
@@ -764,6 +775,10 @@ impl Parser<'_> {
                 Display::Clip(name, self.expr(cx, &Kind::Text)?)
             }
             "save" => self.save(cx)?,
+            "notify" if !self.own_part(cx, "notify") => {
+                self.notifies = true;
+                Display::Notify(self.expr(cx, &Kind::Text)?)
+            }
             "link" => {
                 let label = self.expr(cx, &Kind::Text)?;
                 let external = self.eat("external");

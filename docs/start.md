@@ -20,7 +20,7 @@ One `.shr` file holds a whole app: its tables, the actions that change them, one
 | One person | `frag desktop --out Jobs.app --id com.example.jobs` makes an app that keeps its own data, for this kind of computer. Leave out `.app` on Linux. Delete the old one first. `Jobs.app/Contents/MacOS/Jobs --data try --no-window` tries it without a window. It prints an address and runs until you stop it. |
 | Several people | `frag keys --out members.json Ana Ben`, and then `frag serve --members members.json --lan`. It prints the command that makes a link for each of them. `frag serve --demo` tries it as others. You write no users and no passwords. See `frag docs share`. |
 | A terminal | `pub(cli) spark start(what: Text, at: Time?):`, and `frag run start Hedge --at 09:00` tries it. `frag desktop --out hours` makes the command `./hours start Hedge`. |
-| A device or a script | `pub(http) spark check(code: Text) -> Bool:` with a `return` answers `POST /call/check` of `frag serve`. See `frag docs device`. |
+| A device or a script | `pub(http) spark check(code: Text) -> Bool:` with a `return` answers `POST /call/check` of `frag serve`. `frag docs device` |
 | Anybody with a browser, if nothing has to be kept | `frag pack --out jobs.html` makes one file. |
 
 ## A whole app
@@ -150,7 +150,7 @@ drill "A job gets late, and is paid":
 
 **Actions.** `needs` names the tables that an action changes, or that a function changes for it. Reading needs no such line. A `require` that fails undoes all of the action. `say` tells the person what came of it. One action can't call another. What two share goes in an `fn`. `random(1, 6)` is for an action. `pub(web) final spark` can't be undone, and neither can what came before.
 
-**Who it is.** `me()` is the name of whoever acts or looks, from the key they signed in with. Don't ask for a name in a field. Write `jobs.insert(who: me(), …)`, and `if people.count(name: me(), boss: true) > 0:` around what is only for a boss. Everybody has a page of their own then, and sees of others' steps only that something happened.
+**Who it is.** `me()` is the name of whoever acts or looks, from the key they signed in with. Don't ask for it in a field. Write `jobs.insert(who: me(), …)`, and `if people.count(name: me(), boss: true) > 0:` around what is only for a boss. Everybody has a page of their own then, and sees of others' steps only that something happened.
 
 **Without a button.** What has `pub(cli)` or `pub(http)` needs no page. `-> Int` and a `return` give something back, also from a `pub(cli, http) fn`, which only asks. Whoever calls can name a row that is gone, so begin with `require jobs.count(id: id) > 0 else "There is no job {id}."`.
 
@@ -158,25 +158,25 @@ drill "A job gets late, and is paid":
 
 **Lists.** `list += [item]`, `first(list)`, `last(list)`, `sorted(list)`, `sorted(list, desc)`, and `for one in tally(list):` for each different item, most first, with `one.item` and `one.count`.
 
-**The page.** `title heading text label caption badge` with a text, `fact "Name" text`, `metric "Name" number`, `bar "Used" from 0 to used of limit`. Groups are `header panel notice stack row grid`. `details "More":` is folded, and `search`, `tabs` and `print "Print it":` hold other parts. A `row` in a `table` can end in `:` with buttons, or with `details` for a form. `copy "Copy it" text`, `link "Mail" to "mailto:{email}"`. Undo, Redo and History are at the bottom, and you can't hide them. Colours are `tone good`, `warning`, `danger`, `accent` and `muted`, and there is no other styling.
+**The page.** `title heading text label caption badge` with a text, `fact "Name" text`, `metric "Name" number`, `bar "Used" from 0 to used of limit`. Groups are `header panel notice stack row grid`. `details "More":` is folded, and `search`, `tabs` and `print "Print it":` hold other parts. A `row` in a `table` can end in `:` with buttons, or with `details` for a form. `copy "Copy it" text`, `link "Mail" to "mailto:{email}"`. Undo, Redo and History are always there. Colours are `tone good`, `warning`, `danger`, `accent` and `muted`, and there is no other styling. `notify "{job.what} is due."` in an `if` or a `for` tells whoever the page is for, once.
 
 **Files.** What is in a `save` is only in the file. `as "order.csv" with ";":` is for a spreadsheet in Dutch, German or French, and writes 12,50.
 
-**Forms.** Each parameter of the action has a `field`, or a `bind` that nobody sees. A field is a box, a date, yes or no, a list of an enum, or `from clients show name`. After the label go `default`, `optional` for a Text that may stay empty, `suggest jobs.what` for the texts of a column to pick from, `lines 4`, `decimals 2`, or `file csv, txt` for the text of a file. `detail` says which row a button or form is about, on the page and in the history. `primary` is for the button that matters most. Two forms for one action, or a form and a button, need a `bind` with another value in each, or an action of their own.
+**Forms.** Each parameter of the action has a `field`, or a `bind` that nobody sees. A field is a box, a date, yes or no, a list of an enum, or `from clients show name`. After the label go `default`, `optional` for a Text that may stay empty, `suggest jobs.what` for the texts of a column to pick from, `lines 4`, `decimals 2`, or `file csv, txt` for the text of a file. `detail` says which row a button or form is about, on the page and in the history. `primary` is for the button that matters most. Two forms for one action, or a form and a button, need a `bind` with another value in each.
 
 **Drills.** A drill begins on 1 January 2026 with the rows of the seed. `human` presses what is on the page at that moment, with a value for each field. `expect blocked` has the whole sentence of a `require`. A metric is a number, such as `8050` for 80.50, and a fact or a row of a table a text, `"80.50"`. `expect "Hedge"` looks for words anywhere, and `expect not` for the opposite. `now 2026-07-04T14:05` sets the time, and `me "Maya"` says who does and sees what follows. `for day in 0 to 6:` repeats the steps below it. `call check("4711") expect gives true` is for what has no button. `expect on(none) == "No day yet"` asks a function, and `expect not undo` is for a `final`.
 
-**Rules.** `always "Every job has a client":` with `jobs.count(client: 0) == 0` below it is tried after every step of a drill, and `frag hunt app.shr` looks for a way to break it. It stops nobody in the app.
+**Rules.** `always "Every job has a client":` with `jobs.count(client: 0) == 0` below it is tried after every step of a drill, and `frag hunt app.shr` looks for a way to break it. It stops nobody.
 
 **A model, or a person who agrees first.** A button starts a `fuse`, which waits days for an answer. See `frag docs fuse`.
 
-**Much work.** An action or a page stops after 1,000,000 steps. A file of 10,000 lines fits if each asks for equal values, as in `jobs.find(what: what)`, and about 500 with a loop over all rows for each.
+**Much work.** An action or page stops after 1,000,000 steps. A file of 10,000 lines fits if each asks for equal values, as in `jobs.find(what: what)`, and about 500 with a loop over all rows for each.
 
 ## What it can't do
 
 Say so before you begin. `frag docs reminders` and the like say what to do instead.
 
-- **Reminders.** Nothing runs while the app is closed or starts by itself.
+- **Actions that start by themselves.** A page can `notify`.
 - **A page that remembers.** It can't see which tab is open. There is one page, with `tabs`.
 - **Charts, calendars, pictures, sounds and attached files.** There are tables, metrics and bars.
 - **The network.** No requests and no e-mail that sends itself. A `link` opens the person's own mail.

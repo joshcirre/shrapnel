@@ -592,6 +592,14 @@ impl Projection {
         if self.elements != other.elements {
             return Some(leaf(None, &json!(self.elements), &json!(other.elements)));
         }
+        if self.notices != other.notices {
+            let place = "notify".to_owned();
+            return Some(leaf(
+                Some(&place),
+                &json!(self.notices),
+                &json!(other.notices),
+            ));
+        }
         if let Some((a, b)) = (self.files.iter().zip(&other.files)).find(|(a, b)| a.text != b.text)
         {
             let lines = |file: &File| json!(file.lines().collect::<Vec<_>>());

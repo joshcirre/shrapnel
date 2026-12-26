@@ -437,11 +437,17 @@ pub struct Projection {
     /// What each `save` offers, in the order of the page.
     #[serde(skip)]
     pub files: Vec<File>,
+    /// What whoever this is for has to hear about, each once.
+    #[serde(skip)]
+    pub notices: Vec<String>,
     /// Which of the [`CHANNELS`] have a page that goes another way somewhere.
     /// Everybody else has this very one.
     #[serde(skip)]
     pub(crate) apart: [bool; CHANNELS.len()],
 }
+
+/// How many things one page can tell somebody at a time.
+const NOTICES: usize = 20;
 
 /// Those that a page can be for.
 const CHANNELS: [&str; 3] = ["web", "agent", "observer"];
@@ -928,6 +934,19 @@ impl<'a> Machine<'a> {
                     return Ok(());
                 }
                 json!({"kind":"copy", "text":name, "value":text})
+            }
+            Display::Notify(text) => {
+                let text = self.text(text, vars)?;
+                let text = text.trim();
+                let notices = &mut self.projection.notices;
+                // Nobody reads more than a few, and an empty one says nothing.
+                if !text.is_empty()
+                    && notices.len() < NOTICES
+                    && !notices.iter().any(|known| known == text)
+                {
+                    notices.push(text.to_owned());
+                }
+                return Ok(());
             }
             Display::Save {
                 label,

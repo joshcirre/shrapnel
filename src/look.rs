@@ -652,6 +652,9 @@ impl Visit {
                 seen[word] = json!(decision(&self.view[word]));
             }
         }
+        if !self.view["notices"].is_null() {
+            seen["notifies"] = self.view["notices"].clone();
+        }
         let drafts = self.view["reviews"].as_array().into_iter().flatten();
         let drafts: Vec<_> = drafts.map(draft).collect();
         if !drafts.is_empty() {
@@ -869,6 +872,8 @@ fn page_text(seen: &Value) -> Vec<String> {
     }
     lines.extend(page);
     let mut end = vec![];
+    let notices = seen["notifies"].as_array().into_iter().flatten();
+    end.extend(notices.filter_map(|text| Some(format!("Notifies: {}", text.as_str()?))));
     for draft in seen["waiting"].as_array().into_iter().flatten() {
         let word = |key: &str| draft[key].as_str().unwrap_or_default();
         let mut line = format!(

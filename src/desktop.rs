@@ -28,7 +28,10 @@ use std::{
     io::{ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, channel},
+    },
     thread::JoinHandle,
     time::{Duration, Instant, SystemTime},
 };
@@ -879,9 +882,18 @@ pub struct Running {
     pub address: String,
     key: String,
     token: String,
+    /// What the window has to notify its person of.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    notices: Mutex<Option<Receiver<String>>>,
 }
 
 impl Running {
+    /// For the one window that there is.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub fn notices(&self) -> Option<Receiver<String>> {
+        self.notices.lock().ok()?.take()
+    }
+
     /// Others on the computer can see the address a browser is started with.
     /// This one has a token that works once, not the key.
     pub fn link(&self) -> String {
@@ -975,7 +987,7 @@ fn ready(package: &Package, folder: &Path) -> Result<Opened> {
 }
 
 /// Serve somebody's rows to their own window.
-fn start(package: Package, folder: &Path) -> Result<Running> {
+fn start(package: Package, folder: &Path, windowed: bool) -> Result<Running> {
     let package = &Arc::new(package);
     let Opened {
         session,
@@ -1002,7 +1014,11 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
         )),
         None => None,
     };
-    let (ready, port) = std::sync::mpsc::channel();
+    // Where the page is in a browser, that notifies its person.
+    let (heard, notices) = channel();
+    let own_window = windowed && cfg!(any(target_os = "macos", target_os = "windows"));
+    let notifier = own_window.then(|| (live::Notifier::Window(heard), live::told(&file)));
+    let (ready, port) = channel();
     let own = package.clone();
     let copy = live::Copy {
         make: Box::new(move || hand_out(&own, &file)),
@@ -1011,7 +1027,15 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
         named: shown,
     };
     let server = std::thread::spawn(move || {
-        live::personal(session, access, reporter, opening, held, copy, ready)
+        live::personal(
+            (session, access),
+            reporter,
+            opening,
+            held,
+            copy,
+            notifier,
+            ready,
+        )
     });
     let Ok(port) = port.recv() else {
         server
@@ -1024,6 +1048,7 @@ fn start(package: Package, folder: &Path) -> Result<Running> {
         address: format!("http://127.0.0.1:{port}/"),
         key,
         token,
+        notices: Mutex::new(Some(notices)),
     })
 }
 
@@ -1134,7 +1159,7 @@ pub fn run(data: Vec<u8>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let name = package.name.clone();
-    let started = folder.and_then(|folder| start(package, &folder));
+    let started = folder.and_then(|folder| start(package, &folder, windowed));
     let running = match started.map_err(|error| newer(&file, error)) {
         Ok(running) => running,
         Err(error) => {

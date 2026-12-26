@@ -36,8 +36,8 @@ struct Tried {
 #[derive(Default)]
 struct Desk(Mutex<HashMap<Key, Tried>>);
 
-/// Run the command with the question, and take what it prints.
-fn ask(command: &str, question: &Value) -> Result<Value> {
+/// Run the command with one line, and take what it prints.
+pub(super) fn run(command: &str, option: &str, line: &Value) -> Result<Vec<u8>> {
     let (shell, flag) = match cfg!(windows) {
         true => ("cmd", "/C"),
         false => ("sh", "-c"),
@@ -47,13 +47,13 @@ fn ask(command: &str, question: &Value) -> Result<Value> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .context("The command of --answer did not start.")?;
+        .with_context(|| format!("The command of {option} did not start."))?;
     let (mut into, out) = (child.stdin.take(), child.stdout.take());
-    let question = format!("{question}\n");
-    // It can end without reading the question, and it can print a lot first.
+    let line = format!("{line}\n");
+    // It can end without reading that, and it can print a lot first.
     std::thread::spawn(move || {
         if let Some(mut into) = into.take() {
-            let _ = into.write_all(question.as_bytes());
+            let _ = into.write_all(line.as_bytes());
         }
     });
     let (sender, printed) = std::sync::mpsc::channel();
@@ -77,6 +77,11 @@ fn ask(command: &str, question: &Value) -> Result<Value> {
     };
     let status = child.wait()?;
     ensure!(status.success(), "It ended with {status}.");
+    Ok(text)
+}
+
+fn ask(command: &str, question: &Value) -> Result<Value> {
+    let text = run(command, "--answer", question)?;
     from_slice(&text).context("It has to print one JSON value and nothing else.")
 }
 

@@ -163,6 +163,8 @@ impl Compare<'_> {
                 mismatch("facts", &left.facts, &right.facts, self.values)
             } else if left.elements != right.elements && left.evidence() != right.evidence() {
                 mismatch("evidence", &left.evidence(), &right.evidence(), self.values)
+            } else if left.notices != right.notices {
+                mismatch("notice", &left.notices, &right.notices, self.values)
             } else {
                 continue;
             };

@@ -49,6 +49,11 @@ pub enum ScenarioStep {
         text: String,
         not: bool,
     },
+    /// Whether the page tells whoever it is for exactly this.
+    Notifies {
+        text: String,
+        not: bool,
+    },
     /// Whether the page offers a file with this name, which has this line.
     Saves {
         file: String,
@@ -399,6 +404,16 @@ impl Parser<'_> {
                 .context("Say which words, as in `expect says \"Saved.\"`")?;
             ensure!(!text.trim().is_empty(), "Give some text to look for");
             return Ok(Some(ScenarioStep::Said { text, not }));
+        }
+        if self.peek() == "notifies"
+            && (next.starts_with('"') || !cx.program.actions.contains_key("notifies"))
+        {
+            self.pos += 1;
+            let text = self.words(cx).context(
+                "Say what somebody hears, as in `expect notifies \"The tea is ready.\"`",
+            )?;
+            ensure!(!text.trim().is_empty(), "Give some text to look for");
+            return Ok(Some(ScenarioStep::Notifies { text, not }));
         }
         if self.peek() == "saves"
             && (next.starts_with('"') || !cx.program.actions.contains_key("saves"))
@@ -779,7 +794,7 @@ impl Parser<'_> {
                         _ => {
                             self.pos -= 1;
                             bail!(
-                                "After `expect` comes a text in quotes, an action such as `send(1)`, a function such as `total(1) == 5`, `says \"Saved.\"` for what the last decision said, `saves \"payments.csv\"` for a file, waiting, emits, failed, denied or done for a fuse, or pending, preview, stale or clear. On the line of a decision it can be `blocked \"Why not.\"`, and behind a call `gives true`"
+                                "After `expect` comes a text in quotes, an action such as `send(1)`, a function such as `total(1) == 5`, `says \"Saved.\"` for what the last decision said, `saves \"payments.csv\"` for a file, `notifies \"Water the fern.\"` for a `notify`, waiting, emits, failed, denied or done for a fuse, or pending, preview, stale or clear. On the line of a decision it can be `blocked \"Why not.\"`, and behind a call `gives true`"
                             )
                         }
                     }

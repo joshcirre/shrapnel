@@ -351,6 +351,9 @@ pub struct Program {
     /// Whether it asks who is acting. Then a page is only for one person.
     #[serde(skip)]
     pub uses_me: bool,
+    /// Whether a page of it has something to `notify` people of.
+    #[serde(skip)]
+    pub notifies: bool,
     /// Inputs that a form takes as 12.50, such as `pay.cents`, with their
     /// digits. Any other form for the same action can do that too.
     #[serde(skip)]
@@ -672,6 +675,7 @@ struct Parser<'a> {
     /// dice.
     clock: bool,
     me: bool,
+    notifies: bool,
     random: bool,
     /// Whether it changes rows or says something.
     writes: bool,
@@ -998,6 +1002,7 @@ fn parse_past<'a>(
         asks,
         clock: false,
         me: false,
+        notifies: false,
         random: false,
         writes: false,
         whole: None,
@@ -1047,6 +1052,7 @@ fn parse_past<'a>(
     program.lines = lines.to_vec();
     program.uses_clock = parser.clock;
     program.uses_me = parser.me;
+    program.notifies = parser.notifies;
     program.amounts = parser.amounts;
     program.files = parser.files;
     Ok(program)

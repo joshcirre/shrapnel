@@ -7,8 +7,16 @@
 
 // What it doesn't have
 
-reminder, notification, push notification, alarm, schedule, scheduler, cron, cronjob, timer, background, background job, worker job, every day, every morning, open by itself, setTimeout, setInterval, sleep, delay, interval, autostart, countdown
-There are no reminders or timers. Nothing runs while the app is closed, and nothing starts by itself at a time. Show what is due when somebody opens it, as in `metric "Late" jobs.count(due < today()) tone danger if late > 0`. A page that uses `now()` is made again every minute.
+notify, notification, reminder, push notification, alert somebody, tell somebody, let somebody know, due today, expect notifies, get notifications
+`notify "Water the {plant.name}."` on a page, in an `if` or a `for`, tells whoever the page is for as soon as it is there. `me()` picks the person. An action can't notify, so let it change a row that the page looks at.
+> syntax: Tell somebody
+> hosting: Tell people who aren't there
+
+--notify, serve --notify, notify command, told.json
+> hosting: Tell people who aren't there
+
+alarm, schedule, scheduler, cron, cronjob, timer, background, background job, worker job, every day, every morning, open by itself, setTimeout, setInterval, sleep, delay, interval, autostart, countdown
+There are no timers. No action starts by itself, and nothing runs while an app is closed. To remind somebody, see `frag docs notify`. Or show what is due when they open it, as in `metric "Late" jobs.count(due < today()) tone danger if late > 0`. A page that uses `now()` is made again every minute.
 > desktop: Dates and the clock
 
 me, who, whoami, actor, user, users, current user, currentUser, current_user, username, logged in, signed in, role, roles, permission, permissions, admin, access control, authorization, who is acting, unknown value me, whose, manager, boss, only for some, per person, per user
@@ -96,8 +104,9 @@ A program can't reach the network. A `link` opens a site, a mail or a phone numb
 > workflows: A workflow you can interrupt
 
 email, e-mail, mail, send email, smtp, sms, whatsapp, slack, text message
-Nothing sends a mail or a message by itself. `link "Mail" to "mailto:{email}?subject=…&body=…"` opens one in the person's own mail program, already filled in. To take in the mails that come, see `frag docs mailbox`.
+An app can't send a mail or a message. A page can `notify` somebody, and `frag serve --notify COMMAND` hands that to a command that sends it. `link "Mail" to "mailto:{email}?subject=…&body=…"` opens one in the person's own mail program, already filled in. To take in the mails that come, see `frag docs mailbox`.
 > syntax: Links out of the app
+> hosting: Tell people who aren't there
 
 json, parse json, to json
 Nothing reads or writes JSON in a program. Read a CSV file with `read_csv(text)`. The rows that an app starts with are in a JSON file next to it.

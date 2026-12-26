@@ -277,7 +277,8 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false, oth
   byId('workspace').hidden = false;
   byId('sign-in').hidden = true;
   byId('brand').textContent = frame.title;
-  document.title = personal ? frame.title : frame.title + ' · ' + frame.room;
+  showTitle();
+  showBell();
   showRooms(view);
   showIdentity();
   showRail();
@@ -346,6 +347,7 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false, oth
   settle();
   makeRoom();
   stir();
+  hear(view,!others);
   return {stays,kept,seen,next,news:previous?.at !== view.at};
 }
 // What somebody made can end up far below, or in another tab. Without a word they
@@ -478,6 +480,7 @@ function signOut(message = '') {
   byId('workspace').hidden = true;
   byId('brand').textContent = 'Shrapnel';
   document.title = 'Sign in';
+  forgetNotices();
   // The next one begins at the page of now.
   if (personal) history.replaceState(null,'',location.pathname);
   byId('key').value = '';
@@ -540,8 +543,10 @@ function shortcut(event) {
 }
 // Follows the room, and the clock on the wall.
 function follow() {
-  window.addEventListener('focus',poll);
-  document.addEventListener('visibilitychange',poll);
+  for (const back of [poll,backAgain]) {
+    window.addEventListener('focus',back);
+    document.addEventListener('visibilitychange',back);
+  }
   dialog.addEventListener('close',poll);
   setInterval(poll,1000);
 }
@@ -619,10 +624,12 @@ async function start() {
   const config = await response.json();
   demo = config.demo === true;
   packaged = config.personal === true;
+  informed = config.notifies === true;
   personal = packaged || !demo && config.rooms !== true;
   document.body.classList.toggle('personal',personal);
   byId('past').hidden = !personal;
   byId('hand-out').hidden = !packaged;
+  byId('notify-me').onclick = () => attempt(askToNotify);
   byId('hand-out').onclick = () => attempt(openCopy);
   if (config.held) {
     byId('held').replaceChildren(el('section','notice warning',el('strong','','This update can’t open your data'),

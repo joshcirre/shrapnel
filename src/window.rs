@@ -39,6 +39,9 @@ enum Asked {
     Copy(String),
     /// An address for the person's own browser, mail or phone.
     Open(String),
+    /// Something is new on the page that its person has to hear about. The app
+    /// says this, never the page.
+    Notify(String),
     /// Somebody closes the window, or quits the app.
     Leave,
     /// The page asks them something first.
@@ -69,6 +72,10 @@ const LEAVE: &str = include_str!("close.js");
 /// isn't saved. A page that says nothing for this long has hung.
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 const PATIENCE: Duration = Duration::from_secs(3);
+
+/// A page that just opened says what is new by itself.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const OPENING: Duration = Duration::from_secs(5);
 
 /// Until when the window waits for its page.
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -133,6 +140,32 @@ fn copy(text: &str) -> std::io::Result<()> {
     let written = child.stdin.take().unwrap().write_all(text.as_bytes());
     child.wait()?;
     written
+}
+
+/// The texts go in as arguments, so nothing in them is ever a script.
+#[cfg(target_os = "macos")]
+fn notification(show: &str) -> [String; 6] {
+    let script = format!("{show} (item 2 of argv) with title (item 1 of argv)");
+    ["-e", "on run argv", "-e", &script, "-e", "end run"].map(str::to_owned)
+}
+
+/// Windows has no such thing for a single file, so there the taskbar lights up.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn notify(window: &tao::window::Window, name: &str, text: &str) {
+    use tao::window::UserAttentionType;
+    window.request_user_attention(Some(UserAttentionType::Informational));
+    #[cfg(target_os = "macos")]
+    if let Ok(mut child) = std::process::Command::new("/usr/bin/osascript")
+        .args(notification("display notification"))
+        .args([name, text])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        std::thread::spawn(move || child.wait());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (name, text);
 }
 
 /// `to` is one that `Asked::read` let through, so it has no space or quote.
@@ -227,6 +260,17 @@ pub fn show(name: &str, page: &Page) -> Result<()> {
         Page::Stopped(error, file) => view.with_html(stopped(name, error, file)),
     };
     let view = view.build(&window)?;
+    if let Page::Ready(app) = page
+        && let Some(notices) = app.notices()
+    {
+        let asks = events.create_proxy();
+        std::thread::spawn(move || {
+            for text in notices {
+                let _ = asks.send_event(Asked::Notify(text));
+            }
+        });
+    }
+    let (name, opened) = (name.to_owned(), Instant::now());
     let mut closing = Closing::default();
     events.run(move |event, _, flow| {
         let _ = (&view, &menu);
@@ -236,6 +280,12 @@ pub fn show(name: &str, page: &Page) -> Result<()> {
             Event::UserEvent(Asked::Print) => _ = print(&view),
             #[cfg(target_os = "macos")]
             Event::UserEvent(Asked::Copy(text)) => _ = copy(&text),
+            // They have it in front of them, or are about to.
+            Event::UserEvent(Asked::Notify(text))
+                if !window.is_focused() && opened.elapsed() > OPENING =>
+            {
+                notify(&window, &name, &text);
+            }
             Event::UserEvent(Asked::Open(to)) => _ = open(&to),
             // What was printed before can still be in front of the page.
             Event::UserEvent(Asked::PrintPage) => {
@@ -306,6 +356,23 @@ mod tests {
         // After that it can still hang.
         closing.begin(after(600));
         assert!(closing.hung(after(603)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_notification_says_exactly_what_the_page_does() {
+        // The same script, without anything on somebody's screen.
+        let script =
+            notification("return").map(|line| line.replace(" with title ", " & linefeed & "));
+        let text = "Water \"it\" & 'é' $(date) \\ 水\n-e quit";
+        let ran = std::process::Command::new("/usr/bin/osascript")
+            .args(script)
+            .args(["My plants", text])
+            .output()
+            .unwrap();
+        assert!(ran.status.success());
+        let said = String::from_utf8(ran.stdout).unwrap();
+        assert_eq!(said.trim_end(), format!("{text}\nMy plants"));
     }
 
     #[test]

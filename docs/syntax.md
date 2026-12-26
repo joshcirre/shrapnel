@@ -839,6 +839,7 @@ An app has one `page`. Everything on it is worked out again after each change.
 | `copy "Copy the list" list` | A button that puts this text on the clipboard |
 | `save "For the accountant" as "loans.csv":` with a `table` inside | A button that gives [a file for a spreadsheet](#a-file-for-a-spreadsheet) |
 | `link "Write to them" to "mailto:{friend.email}"` | A link out of the app |
+| `notify "Water the {plant.name}."` | Nothing on the page. Whoever it is for [hears about it](#tell-somebody). |
 | `Loan(loan)` | Your own `component` |
 | `button "Delete" -> remove(loan.id)` | One decision |
 | `button "I took it" primary -> take(dose.id)` | The button that matters most. It is filled, like the one of a form. |
@@ -953,6 +954,53 @@ A browser downloads the file. A packaged app puts it in Downloads, next to one w
 
 A file has 1,000,000 [steps](#what-it-doesnt-have) for itself, and 8 MB. `frag check` makes each one with the seed and says how many it took, and `hunt` tries them as well.
 
+### Tell somebody
+
+Put a `notify` where the page knows that somebody has to hear about something. When it is there for them and wasn't a moment ago, they get a notification. That works for what is due and for what somebody else did.
+
+```shrapnel
+app Plants
+
+table plants { id: Int, name: Text, next: Date, by: Text }
+
+pub(web) spark add(name: Text, next: Date) needs plants.write:
+    plants.insert(name: name, next: next, by: me())
+
+pub(web) spark water(id: Int) needs plants.write:
+    plants.update(id, next: today() + 7)
+
+page "Plants":
+    for plant in plants where plant.next <= today() and plant.by == me():
+        notify "Water the {plant.name}."
+    for plant in plants:
+        text "{plant.name}, {plant.next}"
+        button "Watered" -> water(plant.id)
+    form "Add" -> add:
+        field name "Name"
+        field next "Next"
+
+drill "Only Ada hears of her fern, on the day itself":
+    today 2026-03-01
+    me "Ada"
+    human add("fern", 2026-03-03)
+    expect not notifies "Water the fern."
+    today 2026-03-03
+    expect notifies "Water the fern."
+    me "Bo"
+    expect not notifies "Water the fern."
+    me "Ada"
+    human water(1)
+    expect not notifies "Water the fern."
+```
+
+- **It is no action.** It stands on the page, and the `if` or `for` around it says when and for whom. Without [`me()`](#who-does-it) it is for everybody. An action can't notify, so let it change a row that the page looks at.
+- **Each text once.** The same text comes again only after it was gone from the page. So `notify "{late} late"` comes for every new number, and `notify "Something is late."` once. Up to 20 count at a time.
+- **With the page open,** somebody presses **Get notifications** at the bottom once. Then their browser shows one while they look at something else. Until then the name of the tab has a number, as in `(1) Plants`. With the page in front of them, it says it there. A browser only offers this at an address with HTTPS and on the computer itself, and phones hardly do.
+- **With the page closed,** `frag serve --notify` [runs a command of yours](hosting.md#tell-people-who-arent-there) that sends a mail or a message.
+- **A packaged app** shows one as long as it is open, also behind other windows. Nothing runs once it is closed.
+
+A drill sees them with `expect notifies` and the whole text, and `frag look` lists them. They are no decision, so nothing is stored.
+
 ### Links out of the app
 
 ```shrapnel
@@ -1066,6 +1114,7 @@ A drill is a test that runs with `frag test`, with `check`, before an app is pac
 | `expect not "Dune"` | It says this nowhere. This doesn't go with `==`. Here, a number without decimals or a unit has no comma, so write `1500` for 1,500. Of `88 / 304` at a bar, only the 88 counts, unless you write both. |
 | `expect says "2 of your things"` | The [`say`](#say-what-came-of-it) of the last decision has these words. `expect not says` for the opposite. |
 | `expect saves "loans-2026.csv"` | The page has [a file](#a-file-for-a-spreadsheet) with this name, and it can be made. Add `with "2026-03-01,Dune,Maya,12.50"` for a whole line of it, as it is in the file. A `DateTime` is `2026-03-01 09:00` there. `expect not saves` for the opposite. |
+| `expect notifies "Water the fern."` | The page [notifies](#tell-somebody) this person of exactly that. `expect not notifies` for the opposite. |
 | `expect give_back(1)` | The page offers this to a person, with these values. A form needs one for every field, also after `expect not`. |
 | `expect not give_back(1)` | It doesn't, for instance because the button is gone. A value that a field refuses, such as an empty text, also makes this true, so give it good ones. |
 | `human lend(…) expect blocked "That day has passed."` | A `require` stops it, with this whole sentence. A part of it isn't enough, as it is for `says`. A mistake in the app, such as reading a row that isn't there, is no rule and can't be expected. `human undo expect blocked "…"` works too, but `expect not undo` needs no words. |
@@ -1260,7 +1309,7 @@ It is a test, so it doesn't stop anybody in the app itself. Where a person can g
 
 Know these before you choose it for an app.
 
-- **Reminders.** Nothing runs while the app is closed, and nothing starts by itself at a time. Show what is due when somebody opens it.
+- **Actions that start by themselves.** Rows only change when somebody or something acts. A page can [`notify`](#tell-somebody) people of what is due, as long as the app is open or a host with `--notify` runs.
 - **A page that remembers.** There is no chosen day, filter or page number. Use [a tab for each](#a-tab-for-each-month), `details` and `search`, or keep the choice in a row of a table with one row.
 - **A chart or a calendar.** There are tables with columns, panels, metrics and bars.
 - **A table that somebody can sort or type in.** The program gives the order with `by`. A `details` at the end of a row can hold a form for it.

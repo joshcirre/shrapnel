@@ -745,6 +745,26 @@ impl App {
                 );
                 return Ok(());
             }
+            ScenarioStep::Notifies { text, not } => {
+                let page = self.screen(&base.state, Role::Reviewer, false)?;
+                let found = page.notices.iter().any(|told| told == text.trim());
+                let all = page.notices.iter().map(|text| told(text)).collect();
+                let all = match page.notices.is_empty() {
+                    true => "nothing".into(),
+                    false => few(all, 10),
+                };
+                ensure!(
+                    found != *not,
+                    "The page {} {}. It notifies of {all}.",
+                    if *not {
+                        "shouldn't notify of"
+                    } else {
+                        "doesn't notify of"
+                    },
+                    told(text)
+                );
+                return Ok(());
+            }
             ScenarioStep::Saves { file, line, not } => {
                 return self.saves(&base.state, file, line.as_deref(), *not);
             }

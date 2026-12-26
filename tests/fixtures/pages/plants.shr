@@ -1,0 +1,32 @@
+app Plants
+
+table plants { id: Int, name: Text, next: Date, by: Text }
+
+pub(web) spark add(name: Text, next: Date) needs plants.write:
+    plants.insert(name: name, next: next, by: me())
+
+pub(web) spark water(id: Int) needs plants.write:
+    plants.update(id, next: today() + 7)
+
+page "Plants":
+    for plant in plants where plant.next <= today() and plant.by == me():
+        notify "Water the {plant.name}."
+    for plant in plants:
+        text "{plant.name}, {plant.next}"
+        button "Watered" -> water(plant.id)
+    form "Add" -> add:
+        field name "Name"
+        field next "Next"
+
+drill "it is due without anybody doing something":
+    today 2026-03-01
+    me "Ada"
+    human add("fern", 2026-03-03)
+    expect not notifies "Water the fern."
+    today 2026-03-03
+    expect notifies "Water the fern."
+    me "Bo"
+    expect not notifies "Water the fern."
+    me "Ada"
+    human water(1)
+    expect not notifies "Water the fern."

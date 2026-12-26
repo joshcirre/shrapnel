@@ -1722,6 +1722,11 @@ impl Database {
         &self.app.program
     }
 
+    /// What the page of the main room has to tell this person.
+    pub fn notices(&self, who: &Actor, clock: &Clock) -> Result<Notices> {
+        self.journal.notices(&self.app, who, clock)
+    }
+
     /// What waits for a model or a service.
     pub fn asked(&self) -> Vec<Asked> {
         self.journal.asked(&self.app)

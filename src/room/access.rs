@@ -102,6 +102,17 @@ impl Access {
         }
     }
 
+    /// Everybody who has a page. In a demo those are the two people.
+    pub fn people(&self) -> Vec<Actor> {
+        if self.demo() {
+            return [false, true]
+                .map(|second| demo(Role::Reviewer, second))
+                .into();
+        }
+        let all = self.members.iter().map(|(who, _)| who.clone());
+        all.filter(|who| who.role != Role::Device).collect()
+    }
+
     pub fn demo(&self) -> bool {
         self.members.is_empty()
     }

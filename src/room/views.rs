@@ -10,6 +10,15 @@ pub(super) struct Page<'a> {
     pub brief: bool,
 }
 
+/// What a page has to tell somebody, and whether another day or minute can
+/// change that.
+#[cfg(feature = "native")]
+pub struct Notices {
+    pub texts: Vec<String>,
+    pub daily: bool,
+    pub ticking: bool,
+}
+
 /// What many fields of a page can have in common.
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -133,6 +142,19 @@ impl Journal {
         let mut snapshot = snapshot.at(clock.as_ref(), app.who(&actor.id));
         snapshot.to_mut().state.limited = true;
         Ok((app, clock, snapshot))
+    }
+
+    /// What the page of now has to tell this person.
+    #[cfg(feature = "native")]
+    pub(super) fn notices(&self, app: &App, who: &Actor, clock: &Clock) -> Result<Notices> {
+        let head = self.room("main")?.revision();
+        let (app, _, snapshot) = self.page_at(app, who, ("main", head), Some(clock))?;
+        let page = app.screen(&snapshot.state, who.role, false)?;
+        Ok(Notices {
+            texts: page.notices.clone(),
+            daily: page.daily,
+            ticking: page.ticking,
+        })
     }
 
     pub(super) fn view(
@@ -308,6 +330,9 @@ impl Journal {
             "title":title,"cursor":self.cursor(),
             "at":at,"revision":head,"current":current,"choices":choices,"reviews":reviews,
             "metrics":view.metrics,"history":history});
+        if !view.notices.is_empty() && current {
+            data["notices"] = json!(view.notices);
+        }
         if !lists.is_empty() {
             data["lists"] = lists.iter().map(|(list, _)| json!(list)).collect();
         }
@@ -340,6 +365,9 @@ impl Journal {
             data["elements"] = Value::Array(elements);
             data["rooms"] = Value::Array(rooms);
             data["fingerprint"] = json!(current_app.fingerprint);
+            if app.program.notifies {
+                data["notifies"] = json!(true);
+            }
             if !current_app.program.files.is_empty() {
                 data["max_request"] = json!(current_app.max_request());
             }

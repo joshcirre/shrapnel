@@ -52,7 +52,7 @@ npm ci --prefix integrations/junior
 npm ci --prefix integrations/sentry
 npm ci --prefix integrations/mcp
 npm ci --prefix tests/browser
-node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs tests/worker-clock.mjs tests/look.mjs
+node --test tests/standalone.mjs tests/web.mjs tests/player.mjs tests/live.mjs tests/notify.mjs tests/change.mjs tests/desktop.mjs tests/junior.mjs tests/incident.mjs tests/bench.mjs tests/search.mjs tests/layout.mjs tests/worker-clock.mjs tests/look.mjs
 node examples/recover.mjs
 npm test --prefix integrations/junior
 npm test --prefix integrations/sentry
