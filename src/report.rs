@@ -178,13 +178,14 @@ fn apart<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
     })
 }
 
-fn one(path: &Path, app: Option<(&Path, &Image)>, plan: &Plan) -> Result<Value> {
+fn one(path: &Path, app: Option<(&Path, &Image)>, plan: &Plan, drill: bool) -> Result<Value> {
     let report = Report::read(&transfer::read(path, MAX_REPORT)?)?;
     let was = report.repeat()?;
-    let now = match app {
-        Some((app, image)) => Some(report.with(&candidate(app, image, &report)?, plan)?),
-        None => None,
-    };
+    let own = app.map(|(app, image)| candidate(app, image, &report));
+    let own = own.transpose()?;
+    let now = own.as_ref().map(|image| report.with(image, plan));
+    let now = now.transpose()?;
+    let drill = drill.then(|| report.drill(own.as_ref().zip(now.as_ref())));
     Ok(
         json!({"file":path,"id":report.id,"app":report.app,"version":report.version,
         "error":was["error"],"rule":report.rule,"place":was["place"],"values":was["values"],
@@ -193,6 +194,11 @@ fn one(path: &Path, app: Option<(&Path, &Image)>, plan: &Plan) -> Result<Value> 
     .map(|mut item| {
         if let Some((when, _)) = report.moment() {
             item["when"] = json!(when);
+        }
+        match drill {
+            Some(Ok(drill)) => item["drill"] = json!(drill),
+            Some(Err(error)) => item["no_drill"] = json!(format!("{error:#}")),
+            None => {}
         }
         item
     })
@@ -279,7 +285,7 @@ pub fn reproduce(
         .iter()
         .map(|path| {
             // One bad file says nothing about the others.
-            let mut item = apart(|| one(path, tried, &plan))
+            let mut item = apart(|| one(path, tried, &plan, options.reports.len() == 1))
                 .unwrap_or_else(|error| json!({"file":path,"problem":format!("{error:#}")}));
             judge(&mut item, path, &accepted);
             item
@@ -305,7 +311,10 @@ pub fn reproduce(
                         let file = item["file"].as_str().unwrap_or_default();
                         writeln!(to, "\n{}{file}: {}", terminal::mark("💣"), clean(problem))?;
                     }
-                    None => print(&mut to, item, app.as_deref())?,
+                    None => {
+                        print(&mut to, item, app.as_deref())?;
+                        paste(&mut to, item)?;
+                    }
                 }
             }
             if found.len() > 1 && app.is_some() {
@@ -486,6 +495,27 @@ pub fn places(item: &Value) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The same as a test. It stays in the app, where the report doesn't.
+fn paste(to: &mut impl Write, item: &Value) -> io::Result<()> {
+    if let Some(why) = item["no_drill"].as_str() {
+        return writeln!(to, "\nNo drill for this. {}", clean(why));
+    }
+    let Some(drill) = item["drill"].as_str() else {
+        return Ok(());
+    };
+    let about = match item["now"]["result"].as_str() {
+        None | Some("fails" | "missing") => {
+            "This drill fails for as long as this does. Paste it into the app"
+        }
+        Some(_) => "This drill fails without the fix and passes with it. Paste it into the app",
+    };
+    writeln!(to, "\n{about}\n")?;
+    for line in drill.lines() {
+        writeln!(to, "  {}", clean(line))?;
+    }
+    Ok(())
 }
 
 fn print(to: &mut impl Write, item: &Value, app: Option<&Path>) -> io::Result<()> {

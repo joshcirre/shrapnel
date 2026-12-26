@@ -112,6 +112,12 @@ pub enum ScenarioStep {
     },
     /// Who does and sees what comes after this.
     Me(String),
+    /// A row that is there at the start. What the seed has in this table is not.
+    /// Without a row, the table begins empty.
+    Given {
+        table: String,
+        row: Option<Row>,
+    },
 }
 
 /// Whether people can be called this. Two that only differ in their capitals
@@ -214,6 +220,7 @@ impl ScenarioStep {
                 | Self::Stuck { .. }
                 | Self::Goes { .. }
                 | Self::Me(_)
+                | Self::Given { .. }
                 | Self::Start { .. }
                 | Self::Reply { .. }
                 | Self::Waiting { .. }
@@ -667,6 +674,7 @@ impl Parser<'_> {
                     continue;
                 }
                 "approve" => ScenarioStep::Approve,
+                "given" => self.begins_with(cx, script)?,
                 "me" => {
                     let here = self.pos;
                     let name = self.words(cx).ok().filter(|name| is_person(name));
@@ -804,10 +812,10 @@ impl Parser<'_> {
                     let fuses = script.fuse || p.actions.values().any(|action| action.workflow);
                     let starters = match fuses {
                         true => {
-                            "human, agent, call, start, reply, crash, approve, reject, me, today, now, for or expect"
+                            "human, agent, call, start, reply, crash, approve, reject, me, today, now, given, for or expect"
                         }
                         false => {
-                            "human, agent, call, approve, reject, me, today, now, for or expect"
+                            "human, agent, call, approve, reject, me, today, now, given, for or expect"
                         }
                     };
                     bail!(
@@ -835,6 +843,26 @@ impl Parser<'_> {
                             false if ["if", "break", "continue"].contains(&word) =>
                                 " It does the same every time, so write a drill for each case."
                                     .into(),
+                            false
+                                if [
+                                    "seed", "insert", "setup", "fixture", "rows", "with", "table"
+                                ]
+                                .contains(&word) =>
+                            {
+                                match p.tables.iter().next() {
+                                    Some((table, fields)) => format!(
+                                        " For a row that is there from the start, write `given {table}({}: …)`.",
+                                        fields
+                                            .iter()
+                                            .find(|(name, _)| name != "id")
+                                            .map_or("id", |(name, _)| name)
+                                    ),
+                                    None => String::new(),
+                                }
+                            }
+                            false if p.tables.contains_key(word) => format!(
+                                " For a row that is there from the start, write `given {word}(…)`."
+                            ),
                             false if word == "repeat" => " Write `for n in 1 to 5:`.".into(),
                             false if ["at", "set", "wait", "sleep", "advance"].contains(&word) =>
                                 " Write `now 2026-07-31T14:05` or `today 2026-07-31`.".into(),
@@ -850,6 +878,86 @@ impl Parser<'_> {
         }
         self.open.truncate(depth);
         Ok(())
+    }
+
+    /// `given loans(id: 1, item: "Dune")` or `given no loans`. Only what the
+    /// row is about has to stand there.
+    fn begins_with(&mut self, cx: &ContextTypes, script: &Script) -> Result<ScenarioStep> {
+        let p = cx.program;
+        if script.steps.iter().any(|(_, step)| {
+            !matches!(
+                step,
+                ScenarioStep::Given { .. } | ScenarioStep::Clock(_) | ScenarioStep::Me(_)
+            )
+        }) {
+            self.pos -= 1;
+            bail!(
+                "A drill begins with its rows. Put `given` above what somebody does or expects, or let somebody add the row, as in `human add(…)`"
+            );
+        }
+        let none = self.peek() == "no" && !self.next_is("(");
+        self.pos += usize::from(none);
+        let here = self.pos;
+        let table = self.name()?;
+        let Some(fields) = p.tables.get(&table) else {
+            self.pos = here;
+            bail!(
+                "There is no table `{table}`.{}",
+                hints::choose(&table, p.tables.keys().map(String::as_str))
+            );
+        };
+        let named = fields.iter().find(|(name, _)| name != "id");
+        let column = named.map_or("id", |(name, _)| name);
+        if none {
+            return Ok(ScenarioStep::Given { table, row: None });
+        }
+        ensure!(
+            self.peek() == "(",
+            "Name the columns of the row, as in `given {table}({}: …)`, or write `given no {table}`",
+            column
+        );
+        self.expect("(")?;
+        let mut row = Row::new();
+        while self.peek() != ")" {
+            let start = self.pos;
+            ensure!(
+                self.next_is(":"),
+                "Name each column, as in `given {table}({}: …)`",
+                column
+            );
+            let column = self.identifier()?.to_owned();
+            let Some((_, kind)) = fields.iter().find(|(name, _)| *name == column) else {
+                self.pos = start;
+                bail!(
+                    "{table} has no column `{column}`.{}",
+                    hints::choose(&column, fields.iter().map(|(name, _)| name.as_str()))
+                );
+            };
+            self.expect(":")?;
+            let here = self.pos;
+            let value = self.expr(cx, kind)?;
+            let value = self.settled(cx, here, value)?;
+            if row.insert(column.clone(), value).is_some() {
+                self.pos = start;
+                bail!("{column} is there twice");
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.closes(")")?;
+        let has = p.defaults.get(&table);
+        let missing = fields.iter().filter(|(name, kind)| {
+            let filled = name == "id" || kind.optional() || row.contains_key(name);
+            !filled && has.is_none_or(|has| !has.contains_key(name))
+        });
+        let missing: Vec<_> = missing.map(|(name, _)| name.as_str()).collect();
+        if !missing.is_empty() {
+            self.pos = here;
+            bail!("This row of {table} has no {}", missing.join(" and no "));
+        }
+        let row = Some(row);
+        Ok(ScenarioStep::Given { table, row })
     }
 
     /// What this is before a drill runs, without any rows, a clock or anybody

@@ -223,7 +223,7 @@ The first three get `{"ok":true,"said":[],"gives":true}`, and the last one `true
 | 415 | To send JSON or a form |
 | 422 | The sentence of a `require`, or that the app has a mistake. Trying it again doesn't help. |
 
-What goes wrong has `{"ok":false,"error":"…","code":"…"}`, or only the sentence as plain text. A request has the same room as one from the page.
+What goes wrong has `{"ok":false,"error":"…","code":"…"}`, or only the sentence as plain text. A 422 also has `"attempt":3`. With that number, `frag report SESSION.sqlite 3` says [what happened](desktop.md#from-a-session). Postgres and Workers have no numbers. A request has the same room as one from the page.
 
 ### A key for a device
 
@@ -241,6 +241,19 @@ A device can call what has `pub(http)`, and nothing else. It gets no page and no
 The history says which member it was. A device is somebody else than the person at the page, so **Undo** never takes back a reading of a sensor. It also ends there: after a call of a device, a person can't take back what they did before that. So let a device store something only when there is something to store, and ask with a function in between.
 
 In a [packaged app](desktop.md), `/call/` takes the key that `--no-window` prints. A [Worker](hosting.md#cloudflare-worker-with-a-sqlite-backed-durable-object) has no `/call/`. There, and on every host, [`{"op":"call"}`](sessions.md#call-an-action-by-its-name) does the same.
+
+### Whose row it is
+
+A page can keep a button for one person, as in `for visit in visits where visit.by == me():`. That is no rule for a call. Whoever has a key can send `{"id":1}`, whatever their page shows. So put the rule in the action too.
+
+```
+pub(web, http) spark remove(id: Int):
+    needs visits.write
+    require visits.get(id).by == me() else "This isn't yours."
+    visits.delete(id)
+```
+
+`frag check` tries this. It takes what is on the page of the people in your rows and drills, and calls it as somebody whose page doesn't have it. If that changes a row that was there, it says so. An app where anybody may do that needs a drill that shows it, with `me "Somebody else"` and then `call remove(1)`.
 
 ## Test it
 

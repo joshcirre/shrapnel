@@ -36,6 +36,8 @@ mod scenarios;
 #[cfg(feature = "native")]
 pub mod storage;
 #[cfg(feature = "native")]
+mod strangers;
+#[cfg(feature = "native")]
 pub mod trial;
 pub mod upgrade;
 mod views;
@@ -970,7 +972,7 @@ pub struct Journal {
     /// What it gives back, for whoever called it by its name.
     gives: Option<Value>,
     /// The session has it already.
-    known: bool,
+    known: Option<usize>,
     /// When the next request is. Its host says so each time.
     moment: Option<Clock>,
     /// Whether a new decision may take only so much memory. Not for the drills
@@ -1017,7 +1019,7 @@ impl Journal {
             refused: None,
             said: vec![],
             gives: None,
-            known: false,
+            known: None,
             moment: None,
             limited: true,
         }

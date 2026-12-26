@@ -280,3 +280,7 @@ two people at the same time => sessions: Two people at once
 whose clock => hosting: Whose clock
 There is no lights to call. It has check. => calls: With a request
 frag call => calls: Test it
+given => syntax: What a drill starts from
+rows in a drill => syntax: What a drill starts from
+attempt number => desktop: From a session
+anybody with a key can call it => calls: Whose row it is

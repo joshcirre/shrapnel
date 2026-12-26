@@ -97,6 +97,19 @@ impl App {
         &self,
         name: &str,
         retries: u8,
+        respond: impl FnMut(&Value) -> Result<Answer>,
+    ) -> Result<Outcome> {
+        ensure!(
+            self.program.scenarios.contains_key(name),
+            "Choose a scenario from trial --list."
+        );
+        self.on_its_rows(name, |app| app.tried(name, retries, respond))
+    }
+
+    fn tried(
+        &self,
+        name: &str,
+        retries: u8,
         mut respond: impl FnMut(&Value) -> Result<Answer>,
     ) -> Result<Outcome> {
         let challenge = self

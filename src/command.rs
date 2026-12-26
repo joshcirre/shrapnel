@@ -78,9 +78,15 @@ impl Rows for Making {
     }
 
     /// Its maker is the one who reads this.
-    fn mistaken(&self, _: Option<&Path>, reply: &Value) -> String {
+    fn mistaken(&self, session: Option<&Path>, reply: &Value) -> String {
         let mut lines = vec![reply["error"].as_str().unwrap_or_default().to_owned()];
         lines.extend(report::places(reply));
+        if let (Some(file), Some(number)) = (session, reply["attempt"].as_u64()) {
+            let file = report::pasted(&file.display().to_string());
+            lines.push(format!(
+                "  To look at it again: frag report {file} {number}"
+            ));
+        }
         lines.join("\n")
     }
 }

@@ -289,6 +289,19 @@ impl Image {
     pub fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
         self.still()?.rehearse(title, most)
     }
+
+    /// With the rows that this drill begins with as its own, so that what the
+    /// drill did can be kept.
+    pub fn begun(mut self, title: &str) -> Result<Self> {
+        // Those are the rows that every drill was written for.
+        let drills = self.drill_seed.take().unwrap_or(self.seed);
+        self.seed = drills.clone();
+        if let Some(app) = self.still()?.begun(title)? {
+            self.seed = serde_json::to_string(&report::listed(&app.seed))?;
+            self.drill_seed = Some(drills);
+        }
+        Ok(self)
+    }
 }
 
 impl Cast {
@@ -510,21 +523,104 @@ impl App {
     /// Return the verified session behind a successful regression test.
     /// Rejected attempts and assertions are not committed events.
     pub fn record(&self, title: &str) -> Result<Journal> {
-        let played = self.rehearse(title, usize::MAX)?;
-        if let Some(error) = played.failed {
-            return Err(error);
+        self.on_its_rows(title, |app| {
+            let played = app.play(title, usize::MAX)?;
+            if let Some(error) = played.failed {
+                return Err(error);
+            }
+            played.journal.verify(app)?;
+            Ok(played.journal)
+        })
+    }
+
+    /// The same app with the rows that a drill begins with, if it names some.
+    pub(super) fn begun(&self, title: &str) -> Result<Option<Self>> {
+        let mut given: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
+        let mut first = None;
+        let mut clock = Clock::fixed();
+        for (place, step) in self.steps(title)? {
+            match step {
+                ScenarioStep::Clock(now) => clock.now.clone_from(now),
+                ScenarioStep::Given { table, row } => {
+                    first.get_or_insert(place);
+                    let rows = given.entry(table).or_default();
+                    let Some(mut row) = row.clone() else { continue };
+                    let last = rows.iter().filter_map(|row| row["id"].as_i64()).max();
+                    row.entry("id".into())
+                        .or_insert_with(|| last.map_or(1, |last| last.saturating_add(1)).into());
+                    rows.push(row);
+                }
+                _ => {}
+            }
         }
-        played.journal.verify(self)?;
-        Ok(played.journal)
+        let Some(first) = first else { return Ok(None) };
+        let made = || -> Result<Self> {
+            let mut rows = self.program.seed(&serde_json::to_string(&given)?)?;
+            let mut seed = self.seed.clone();
+            for table in given.keys() {
+                let own = rows.get_mut(*table).context("Missing table")?;
+                seed.insert((*table).to_owned(), std::mem::take(own));
+            }
+            self.program.check_invariants(&seed.at(Some(clock)))?;
+            let fingerprint = digest(&(FORMAT, &*self.program, &seed, &self.grants))?;
+            Ok(Self {
+                program: self.program.clone(),
+                seed,
+                grants: self.grants.clone(),
+                fingerprint,
+                trace: None,
+                moment: self.moment.clone(),
+                pages: Arc::default(),
+                #[cfg(feature = "native")]
+                effort: Default::default(),
+                signed: self.signed.clone(),
+            })
+        };
+        made()
+            .context("The rows that this drill begins with can't be there")
+            .with_context(|| first.clone())
+            .map(Some)
+    }
+
+    /// Do this with the app as a drill begins with it.
+    pub(super) fn on_its_rows<T>(
+        &self,
+        title: &str,
+        work: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let Some(app) = self.begun(title)? else {
+            return work(self);
+        };
+        // What its actions take counts for the app like that of any drill.
+        #[cfg(feature = "native")]
+        let swap = || {
+            if let (Ok(mut own), Ok(mut other)) = (self.effort.lock(), app.effort.lock()) {
+                std::mem::swap(&mut *own, &mut *other);
+            }
+        };
+        #[cfg(feature = "native")]
+        swap();
+        let done = work(&app);
+        #[cfg(feature = "native")]
+        swap();
+        done
+    }
+
+    fn steps(&self, title: &str) -> Result<&[(crate::language::Location, ScenarioStep)]> {
+        let steps = self.program.scenarios.get(title);
+        steps
+            .map(Vec::as_slice)
+            .with_context(|| format!("Unknown scenario {title}"))
+    }
+
+    #[cfg(feature = "native")]
+    pub(super) fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
+        self.on_its_rows(title, |app| app.play(title, most))
     }
 
     /// As much of a drill as goes well, and no more than its first `most` steps.
-    fn rehearse(&self, title: &str, most: usize) -> Result<Rehearsal> {
-        let steps = self
-            .program
-            .scenarios
-            .get(title)
-            .with_context(|| format!("Unknown scenario {title}"))?;
+    fn play(&self, title: &str, most: usize) -> Result<Rehearsal> {
+        let steps = self.steps(title)?;
         let mut journal = Journal::new(self);
         journal.limited = self.seed.limited;
         let mut scene = Scene::new();
@@ -958,6 +1054,8 @@ impl App {
                 scene.clock.now.clone_from(now);
                 return Ok(());
             }
+            // The app has them from the start.
+            ScenarioStep::Given { .. } => return Ok(()),
             ScenarioStep::Me(name) => {
                 scene.me = Some(name.clone());
                 return Ok(());
@@ -1128,6 +1226,7 @@ impl App {
         match step {
             ScenarioStep::Clock(now) => scene.clock.now.clone_from(now),
             ScenarioStep::Me(name) => scene.me = Some(name.clone()),
+            ScenarioStep::Given { .. } => {}
             ScenarioStep::Start {
                 channel,
                 action,

@@ -553,12 +553,10 @@ fn run(mut cli: Cli) -> Result<Value> {
                 && out.extension().is_some_and(|s| s == "sqlite"),
             "Record a scenario from source with --out NEW.sqlite. Omit --db."
         );
-        let mut image = live::image(&app_path, cli.allow)?;
-        // A drill begins with the rows it was written for.
-        if let Some(rows) = image.drill_seed.take() {
-            image.seed = rows;
-        }
+        let image = live::image(&app_path, cli.allow)?;
         let journal = image.checked()?.record(&scenario)?;
+        // A drill begins with the rows it was written for, or with its own.
+        let image = image.begun(&scenario)?;
         let report = shrapnel::room::storage::Database::snapshot(&out, image, &journal)?;
         return Ok(json!({"scenario":scenario, "file":out, "journal":report}));
     }
@@ -698,6 +696,7 @@ fn run(mut cli: Cli) -> Result<Value> {
             if paged {
                 let mut page = app.page_size(others.as_deref(), now)?;
                 warnings.extend(reading::crowded(&page));
+                warnings.extend(app.unguarded());
                 // Next to the page, because it is about the same limit.
                 if let Some(action) = action {
                     page["action"] = action;

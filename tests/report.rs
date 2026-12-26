@@ -131,7 +131,10 @@ fn a_mistake_in_the_app_is_not_a_rule_and_changes_nothing() {
     let mut session = nobody_home();
     let before = session.view();
     let body = session.fails("Split Corner Café 7", json!({}));
-    assert_eq!(body, json!({"code":"app_fault","error":"Division by zero"}));
+    assert_eq!(
+        body,
+        json!({"attempt":1,"code":"app_fault","error":"Division by zero"})
+    );
     let rule = session.fails("add", json!({"what":"Tea","dollars":0}));
     assert_eq!(rule["code"], "invalid_choice");
     let after = session.view();
@@ -780,7 +783,7 @@ fn a_failure_with_a_name_and_a_missing_row_can_be_reported() {
     let body = session.fails("Settle Ana", json!({}));
     assert_eq!(
         body,
-        json!({"code":"invalid_choice","error":"Problem.Settled"})
+        json!({"attempt":1,"code":"invalid_choice","error":"Problem.Settled"})
     );
     let report = session.report(1);
     assert_eq!(
@@ -794,7 +797,7 @@ fn a_failure_with_a_name_and_a_missing_row_can_be_reported() {
     let body = session.fails("Match Ben", json!({}));
     assert_eq!(
         body,
-        json!({"code":"app_fault","error":"Missing people #3"})
+        json!({"attempt":2,"code":"app_fault","error":"Missing people #3"})
     );
     let report = session.report(2);
     // Which rows are there is why one is missing.
