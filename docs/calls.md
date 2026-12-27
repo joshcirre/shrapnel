@@ -106,7 +106,7 @@ Keeps the hours you work, per project.
   stop [AT]                   Stop the clock
   day [DAY]                   The minutes of each project on a day, or today
 
-  undo     Take back what you did last
+  undo     Take back what was done last in a terminal
   redo     Do it again
   history  What happened so far
 ```
@@ -165,7 +165,7 @@ It prints what the action said, and then what it gives back. A text comes as it 
 | 1 | A rule stopped it, or something went wrong | Why |
 | 2 | Somebody called it the wrong way | What would have been right |
 
-`undo`, `redo` and `history` come with every app that keeps rows, unless it has an action of that name. `undo` takes back what the person did last, in the terminal or in the window. `--data DIR` uses the rows of another folder, and `--version` prints the release.
+`undo`, `redo` and `history` come with every app that keeps rows, unless it has an action of that name. `undo` takes back what was done last, if that was in a terminal. If somebody did it on the page, it says what that was and leaves it alone, so a script or an agent never takes back what a person did there. `undo --page` does it anyway. The page can undo both. `--data DIR` uses the rows of another folder, and `--version` prints the release.
 
 If the program itself has a mistake, `frag run` prints the line where it went wrong. A packaged app only says that it is a mistake in the app, keeps the rows as they were and saves [a report that runs](desktop.md#get-the-report).
 

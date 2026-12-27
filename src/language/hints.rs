@@ -423,7 +423,8 @@ pub(super) fn near<'n>(name: &str, known: impl IntoIterator<Item = &'n str>) -> 
         let begins = other.starts_with(name) || name.starts_with(other);
         (far <= short / 2 && far <= 1.max(short / 4) || begins && short > 2).then_some((far, other))
     };
-    let known = known.into_iter().filter_map(likely);
+    let known = known.into_iter().filter(|other| *other != name);
+    let known = known.filter_map(likely);
     known
         .min_by_key(|(far, _)| *far)
         .map_or_else(String::new, |(_, other)| {
@@ -542,7 +543,19 @@ pub(super) fn undeclared_need(p: &Program, needs: &Names, need: &str) -> String 
 }
 
 /// Why this can't go after `needs`.
-pub(super) fn unknown_need(p: &Program, name: &str) -> String {
+pub(super) fn unknown_need(p: &Program, asks: &super::fuses::Asks, name: &str) -> String {
+    // What a fuse waits for is a table, `assign.approve`.
+    let table = name.strip_suffix(".write").unwrap_or(name);
+    if let Some((fuse, question)) = table.split_once('.')
+        && asks.get(fuse).is_some_and(|it| it.contains_key(question))
+    {
+        return match p.tables.contains_key(table) {
+            true => format!(
+                "Write `{table}.write` to take a question back. What only reads them needs nothing here."
+            ),
+            false => format!("`{table}` comes from the fuse {fuse}, so put this below that one."),
+        };
+    }
     let (root, kind) = match name.split_once('.') {
         Some((root, _)) => (root, "capability"),
         None => (name, "layer"),

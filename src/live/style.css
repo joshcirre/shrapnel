@@ -16,7 +16,7 @@
    can be saved before they have seen what changed. */
 #error:has(p) ~ :is(#lost,#waiting,#refresh), #lost:has(p) ~ :is(#waiting,#refresh), #waiting:has(~ #refresh p) { display:none }
 :is(#said,#error,#lost):has(p) ~ #waiting:not(:has(button)) { display:none }
-:is(#said,#error,#lost,#waiting,#refresh):has(p) ~ #unfinished { display:none }
+:is(#said,#error,#lost,#waiting,#refresh):has(p) ~ :is(#unanswered,#unfinished), #unanswered:has(p) ~ #unfinished { display:none }
 .offer { display:grid; gap:8px; overflow-wrap:anywhere }
 .offer + .offer { margin-top:24px }
 .finish { display:flex; flex-wrap:wrap; gap:10px; margin-top:6px }

@@ -373,7 +373,7 @@ function watchRoom() {
   }
 }
 // Everything on the page, except for when it was made. An offer has its day.
-const looks = ({cursor,rooms,now,lasts,choices,...view}, named = true) => JSON.stringify(
+const looks = ({cursor,rooms,now,lasts,asking,choices,...view}, named = true) => JSON.stringify(
   [view,choices.map(({offer,form_id,...item}) => named ? [form_id,item] : item)]);
 async function poll() {
   if (document.hidden) return listenBehind();
@@ -382,7 +382,7 @@ async function poll() {
   // The timer retries a deferred update and covers HTTP-only connections.
   // A healthy, idle subscription makes no periodic view requests.
   const known = offeredCursor ?? frame.cursor;
-  const late = outdated() || behind && !editing() || put && !isPicking();
+  const late = outdated() || tried() || behind && !editing() || put && !isPicking();
   if (!late && (localSession || subscription?.cursor !== undefined && subscription.cursor <= known)) return;
   const ticket = version;
   polling = true;
@@ -391,6 +391,8 @@ async function poll() {
     if (ticket !== version || busy || dialog.open) return;
     status('Live');
     if (view.unchanged) return;
+    looked = Date.now();
+    if (view.at === frame.at) hearAnswers(view.asking);
     if (looks(view) === looks(frame)) {
       // A different room changed, or only the time did. Do not disturb anybody.
       const {cursor,rooms,now,lasts} = view;

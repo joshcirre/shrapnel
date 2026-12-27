@@ -490,6 +490,9 @@ struct Note {
     /// only their own steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     author: Option<String>,
+    /// Where it was called from, if nobody pressed it on the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<Through>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

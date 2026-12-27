@@ -282,7 +282,7 @@ fn help_has_what_stands_above_each_command() {
         "  tick NUMBER [--still-open]  Tick something off\n",
         "  todo [DUE-BY]               What there is to do\n",
         "  sum OF…\n",
-        "  undo     Take back what you did last\n",
+        "  undo     Take back what was done last in a terminal\n",
         "  --data DIR  Keep the rows somewhere else than",
         &format!("{name} COMMAND --help says more about one"),
     ] {
@@ -391,7 +391,7 @@ fn a_person_can_take_back_what_they_did() {
     list.prints(&["todo"], "1  milk    Light\n");
     let history = list.run(&["history"]).out;
     assert!(
-        history.contains("You · add\n          what: milk\n          “1 is new.”\n"),
+        history.contains("You in a terminal · add\n          what: milk\n          “1 is new.”\n"),
         "{history}"
     );
     assert!(history.contains("Undid: add"), "{history}");

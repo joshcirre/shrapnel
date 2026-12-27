@@ -1,24 +1,24 @@
 # Make an app with Shrapnel
 
-One `.shr` file holds a whole app: its tables, the actions that change them, one page, and drills that test it. Most apps need no more than this page. `frag docs WORD` prints the rest about one thing, such as `frag docs undo`, `frag docs "group by"` or an error message in quotes.
+One `.shr` file holds a whole app: its tables, the actions that change them, one page, and drills that test it. Most apps need no more than this page. `frag docs WORD` prints the rest about one thing, such as `frag docs undo`, or an error message in quotes.
 
 ## How to work
 
 1. **Write the whole program at once**, as `app.shr` in a folder of its own. Commands find it there. Name any other, as in `frag check jobs.shr` and `frag --app jobs.shr desktop …`.
-2. **`frag check`** names every mistake that it can find, each with its line and what to write there. Repair them all before you run it again. Then it runs the drills.
-3. **`frag look`** does what a person would do on a copy, and prints the page as text. You need no browser script. What is in brackets can be pressed.
+2. **`frag check`** names every mistake, with its line and what to write there. Repair them all, and then it runs the drills.
+3. **`frag look`** does what a person would do on a copy, and prints the page as text. You need no browser script. Press what is in brackets.
    ```sh
    frag look 'fill Name: Ana' 'press Add a client'
    frag look --after "A job gets late" 'press Paid: Hedge' 'open Paid' --picture paid.png
    ```
-   `--after` begins with what a drill did. The steps are `open TAB`, `fill FIELD: VALUE`, `press BUTTON`, `find TEXT`, `undo`, `me Maya` for somebody else and `now 2026-07-04T14:05`. If a name is there more than once, the detail says which: `press Paid: Hedge`, or `fill Save: Hedge > Day: 2026-07-04` for a field of that form. Look at a picture before you say that it is done, for a phone with `--width phone`.
+   `--after` begins with what a drill did. The steps are `open TAB`, `fill FIELD: VALUE`, `press BUTTON`, `find TEXT`, `undo`, `me Maya` for somebody else and `now 2026-07-04T14:05`. If a name is there more than once, the detail says which: `press Paid: Hedge`, or `fill Save: Hedge > Day: 2026-07-04` for a field of that form. Look at a picture before you call it done, for a phone with `--width phone`.
 4. **`frag hunt`** tries thousands of presses by itself and finds what makes the app fail.
 5. **Hand it over**, and say what it can't do.
 
 | For | Do this |
 | --- | --- |
 | One person | `frag desktop --out Jobs.app --id com.example.jobs` makes an app that keeps its own data, for this kind of computer. Leave out `.app` on Linux. Delete the old one first. `Jobs.app/Contents/MacOS/Jobs --data try --no-window` tries it without a window. It prints an address and runs until you stop it. |
-| Several people | `frag keys --out members.json Ana Ben`, and then `frag serve --members members.json --lan`. It prints the command that makes a link for each of them. `frag serve --demo` tries it as others. You write no users and no passwords. See `frag docs share`. |
+| Several people | `frag keys --out members.json Ana Ben`, and then `frag serve --members members.json --lan`. It prints the command that makes a link for each of them. `frag serve --demo` tries it as others. You write no users or passwords. See `frag docs share`. |
 | A terminal | `pub(cli) spark start(what: Text, at: Time?):`, and `frag run start Hedge --at 09:00` tries it. `frag desktop --out hours` makes the command `./hours start Hedge`. |
 | A device or a script | `pub(http) spark check(code: Text) -> Bool:` with a `return` answers `POST /call/check` of `frag serve`. `frag docs device` |
 | Anybody with a browser, if nothing has to be kept | `frag pack --out jobs.html` makes one file. |
@@ -146,7 +146,7 @@ drill "A job gets late, and is paid":
 
 **Dates.** `due + 7` is a week later, `today() - due` is days, `now() - started` is minutes, and `seconds(started, now())` seconds. `add_months(due, 1)`, `date(year(today()), month(today()), 1)`, `weekday(due)` (1 is Monday), `format(due, "dddd, D MMMM YYYY")`, `format(now(), "HH:mm")`.
 
-**Rows.** `let job = jobs.get(id)`, `clients.get(job.client).name` for one column, `let id = jobs.insert(…)` with every column that has no default and no `?`, `update(id, …)`, `delete(id)`. `jobs.find(client: id)` is the ID of the first that fits, or none. `count(paid: none, day < today())`, `sum(cents, client: id)`, and `max(day)` and `min(day)`, which can be none. `for job in jobs where job.client == id by day desc, what limit 5:`. `by late(job) desc` works too. The first rows of a new app go in `app.seed.json`, as in `{"clients":[{"id":1,"name":"Ana"}]}`, each with its `id`.
+**Rows.** `let job = jobs.get(id)`, `clients.get(job.client).name` for one column, `let id = jobs.insert(…)` with every column that has no default and no `?`, `update(id, …)`, `delete(id)`. `jobs.find(client: id)` is the ID of the first that fits, or none. `count(paid: none, day < today())`, `sum(cents, client: id)`, and `max(day)` and `min(day)`, which can be none. `for job in jobs where job.client == id by day desc, what limit 5:`. `by late(job) desc` works too. Real people start with the rows in `app.seed.json`, as in `{"clients":[{"id":1,"name":"Ana"}]}`, each with its `id`. Made-up rows go in `app.demo.json`, for `serve --demo` and `frag look`.
 
 **Actions.** `needs` names the tables that an action changes, or that a function changes for it. Reading needs no such line. A `require` that fails undoes all of the action. `say` tells the person what came of it. One action can't call another. What two share goes in an `fn`. `random(1, 6)` is for an action. `pub(web) final spark` can't be undone, and neither can what came before.
 

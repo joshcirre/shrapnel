@@ -286,6 +286,8 @@ function paint(view, edited = new Map(), sent, saved = false, keyed = false, oth
   const stays = showScreen(edited,saved ? sent : undefined,saved && !sent);
   for (const input of fileFields()) if (wrong.has(input.dataset.key)) blame(input,wrong.get(input.dataset.key));
   const next = saved && keyed && stays ? typeOn(focus,sent,previous,edited) : undefined;
+  looked = Date.now();
+  unanswered();
   unfinished();
   inbox();
   historyPanel();
@@ -472,7 +474,7 @@ function signOut(message = '') {
   blocks = [];
   if (dialog.open) dialog.close();
   byId('dialog-body').replaceChildren();
-  for (const id of ['identity','who','rooms','rail','intro','unfinished','reviews','history','screen','refresh','error','announce']) {
+  for (const id of ['identity','who','rooms','rail','intro','unanswered','unfinished','reviews','history','screen','refresh','error','announce']) {
     byId(id).replaceChildren();
   }
   hush(true);

@@ -279,6 +279,8 @@ struct Host {
     updates: watch::Updates,
     /// What answers for a model or a service.
     answerer: Option<String>,
+    /// How its answers go.
+    desk: Arc<answer::Desk>,
     /// Who takes what the pages notify of, and where to write down what is told.
     notifier: Option<(Notifier, PathBuf)>,
     reporter: Option<Reporter>,
@@ -559,6 +561,16 @@ impl Host {
             true => Some(self.checking.clone().acquire_owned().await?),
             false => None,
         };
+        // Only the page of now says how the answers of a model go.
+        let room = match &input {
+            shrapnel::room::Request::View {
+                room,
+                at: None,
+                brief: false,
+                ..
+            } if self.answerer.is_some() && actor.role == Role::Reviewer => Some(room.clone()),
+            _ => None,
+        };
         let host = self;
         // SQLite and the synchronous Postgres client may block. Neither
         // client network I/O nor a socket send holds the transaction lock.
@@ -572,7 +584,44 @@ impl Host {
                 drop(session);
                 return check.run();
             }
-            host.dispatch(&mut session, (&access, &actor), input, clock)
+            let mut reply = host.dispatch(&mut session, (&access, &actor), input, clock)?;
+            if let Some(room) = room
+                && reply.body.get("elements").is_some()
+            {
+                let asking = host.desk.waits(&session.asked(), &room, &actor.id);
+                if !asking.is_empty() {
+                    reply.body["asking"] = json!(asking);
+                }
+            }
+            Ok(reply)
+        })
+        .await?
+    }
+
+    /// Somebody wants another try at what a model or a service didn't answer.
+    async fn ask_again(self: Arc<Self>, req: Request) -> Result<Reply> {
+        let access = self.access();
+        let key = header(req.headers(), "authorization").unwrap_or_default();
+        let Some(actor) = access.authenticate(key) else {
+            return Ok(unknown());
+        };
+        if actor.role != Role::Reviewer {
+            return Ok(Reply::error(
+                403,
+                "reviewer_required",
+                "A person asks again.",
+            ));
+        }
+        let body = to_bytes(req.into_body(), 1024).await.unwrap_or_default();
+        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+        let room = body["room"].as_str().unwrap_or("main").to_owned();
+        tokio::task::spawn_blocking(move || {
+            let open = self.locked()?.asked();
+            self.desk.again(&open, &room, &actor.id);
+            Ok(Reply {
+                status: 200,
+                body: json!({"ok":true}),
+            })
         })
         .await?
     }
@@ -612,6 +661,9 @@ impl Host {
             (&Method::GET, "/health") => response(200, "application/json", r#"{"ok":true}"#),
             (&Method::POST, "/api") => {
                 json_response(host.api(request).await.unwrap_or_else(|_| gone()))
+            }
+            (&Method::POST, "/again") if host.answerer.is_some() => {
+                json_response(host.ask_again(request).await.unwrap_or_else(|_| gone()))
             }
             (&Method::POST, "/open") if host.personal => host.open(request).await,
             (&Method::POST, "/save") if host.copy.is_some() => {
@@ -662,6 +714,25 @@ pub fn usual(definition: &Image, suffix: &str) -> Result<PathBuf> {
     )))
 }
 
+/// The rows of `tasks.demo.json`, to look at `tasks.shr` with.
+pub fn examples(file: &Path) -> Option<PathBuf> {
+    let rows = file.with_extension("demo.json");
+    let program = file.extension().is_some_and(|ext| ext == "shr");
+    (program && rows.is_file()).then_some(rows)
+}
+
+/// What a new session begins with, for whoever is about to give it to people.
+fn begins(session: &Database) -> Option<String> {
+    let tables = Database::rows(session.file()?, "main", None).ok()?;
+    let count = |(name, rows): (&String, &Value)| match rows.as_array()?.len() {
+        0 => None,
+        count => Some(format!("{count} in {name}")),
+    };
+    let tables = tables["tables"].as_object()?.iter();
+    let tables: Vec<_> = tables.filter_map(count).collect();
+    (!tables.is_empty()).then(|| tables.join(", "))
+}
+
 fn open_local(
     file: PathBuf,
     db: Option<PathBuf>,
@@ -670,6 +741,9 @@ fn open_local(
     rows: Option<&Path>,
 ) -> Result<(Backend, String, Option<String>)> {
     let mut definition = image(&file, allow)?;
+    // What to look at while somebody makes the app isn't for the people in it.
+    let example = demo.then(|| examples(&file)).flatten();
+    let rows = rows.or(example.as_deref());
     if let Some(rows) = rows {
         ensure!(
             file.extension().is_none_or(|s| s != "sqlite"),
@@ -690,8 +764,22 @@ fn open_local(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    // Only what was saved can be from before there were limits.
-    if !Database::read_image(&path).is_ok_and(|saved| saved == definition) {
+    let saved = Database::read_image(&path).ok();
+    if let Some(saved) = saved
+        && (&saved.source, &saved.grants, &saved.tenant)
+            == (&definition.source, &definition.grants, &definition.tenant)
+    {
+        // The first rows are only for whoever begins, so another version of
+        // them stops nobody.
+        if saved.seed != definition.seed {
+            eprintln!(
+                "{} began with other first rows and keeps its own. To begin again with those of now, name a new file with --db. To change a row, use the page or an action.",
+                path.display()
+            );
+        }
+        definition = saved;
+    } else {
+        // Only what was saved can be from before there were limits.
         definition.checked()?;
     }
     let demo_source = demo.then(|| definition.source.clone());
@@ -840,6 +928,10 @@ pub fn serve(
     } else {
         open_local(file, db, allow, options.demo, options.seed.as_deref())?
     };
+    let first = match &backend {
+        Backend::Local(db) if !options.demo && db.cursor() == 0 => begins(db),
+        _ => None,
+    };
     let reporter = options
         .sentry
         .map(|dsn| Reporter::start(PathBuf::from(&location), dsn, program, None, None));
@@ -894,6 +986,7 @@ pub fn serve(
         max_request: backend.max_request(),
         session: Mutex::new(backend),
         answerer: options.answer,
+        desk: Arc::default(),
         notifier: options
             .notify
             .map(|command| (Notifier::Command(command), told(Path::new(&location)))),
@@ -915,6 +1008,11 @@ pub fn serve(
     };
     listen(host, &bind, |port| {
         eprintln!("Shared session saved at {location}");
+        if let Some(rows) = first {
+            eprintln!(
+                "It begins with the first rows of the app: {rows}. If those are only an example, stop it and begin a new file with --db NEW.sqlite and your own rows after --seed."
+            );
+        }
         if let Some(clock) = time {
             let now = clock.now[..16].replace('T', " ");
             eprintln!(
@@ -952,6 +1050,7 @@ fn own(session: Database, access: Access) -> Host {
         max_request: session.max_request(),
         session: Mutex::new(Backend::Local(Box::new(session))),
         answerer: None,
+        desk: Arc::default(),
         notifier: None,
         reporter: None,
         doors: Doors::default(),

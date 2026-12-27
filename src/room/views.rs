@@ -321,6 +321,9 @@ impl Journal {
             if let Some(when) = stamp.note.when.as_ref().filter(|_| !brief) {
                 entry["when"] = json!(when);
             }
+            if let Some(from) = stamp.note.from.filter(|_| !brief) {
+                entry["from"] = json!(from);
+            }
             entry
         };
         let history: Vec<_> = held.stamps(start, at).into_iter().map(told).collect();
@@ -381,6 +384,9 @@ impl Journal {
                     if let Some(text) = text {
                         data[name][key] = json!(text);
                     }
+                }
+                if let Some(from) = mark.from {
+                    data[name]["from"] = json!(from);
                 }
             }
             #[cfg(feature = "native")]

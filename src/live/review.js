@@ -263,6 +263,37 @@ function unfinished() {
     unfinished();
   }));
 }
+// A model or a service can fail to answer without a step for anybody, so the page
+// looks again now and then, for as long as something tries.
+let looked = 0;
+const tried = () => (frame.asking || []).some(one => !one.given_up) && Date.now() - looked > 3000;
+function hearAnswers(asking) {
+  frame.asking = asking;
+  unanswered();
+}
+const seenAnswers = new Set();
+const keyOfAsked = ({name,id,reason,given_up}) => JSON.stringify([frame.room,name,id,reason,given_up]);
+function unanswered() {
+  const [item,...more] = (frame.asking || []).filter(one => one.failed && !seenAnswers.has(keyOfAsked(one)));
+  if (!item) return fill(byId('unanswered'),[]);
+  const name = item.name.split('.')[0].replaceAll('_',' ');
+  const about = '“' + cutTo(60,[name[0].toUpperCase() + name.slice(1),item.about].filter(Boolean).join(' · ')) + '”';
+  const why = item.reason ? 'An answer to ' + about + ' didn’t fit: ' + item.reason : 'There is no answer to ' + about + ' yet.';
+  const words = why + (/[.!?…]$/.test(why) ? '' : '.') + (item.given_up ? ' Nothing tries it again by itself.' : ' It tries again by itself.') +
+    (more.length ? ' There are ' + (more.length + 1) + ' like this.' : '');
+  fill(byId('unanswered'),[words],item.given_up && plainButton('line',() => attempt(retryAnswers),'Ask again'),closeButton(() => {
+    for (const one of [item,...more]) seenAnswers.add(keyOfAsked(one));
+    unanswered();
+  }));
+}
+async function retryAnswers() {
+  const {room} = frame;
+  const reply = await fetch('/again',{method:'POST',redirect:'error',credentials:'omit',
+    headers:{'Content-Type':'application/json',Authorization:credential},body:JSON.stringify({room})}).catch(() => undefined);
+  if (!reply?.ok) throw new Error('This didn’t work. Try again in a moment.');
+  hearAnswers((frame.asking || []).map(({name,id}) => ({name,id})));
+  toast('It asks again now.');
+}
 function offerOfAgain(item) {
   const fields = frame.choices[item.choice - 1].fields || [];
   const entry = (values, more) => entered(item,values,({name,label}, text) => labelled(label) + text + (more(name) ?? ''));
@@ -317,7 +348,9 @@ function dated({kind,when}) {
 function aside(item, label) {
   const who = item.kind === 'upgraded' && personal || packaged && whose(item) === frame.actor.id ? '' :
     whose(item) + (personal || !item.actor ? '' : ' · ' + item.actor.role);
-  const words = [label,item.detail,item.filled,who].filter(Boolean).join(' · ');
+  // The same person can press it here, or an agent can do it at their terminal.
+  const place = item.from === 'cli' && 'In a terminal';
+  const words = [label,item.detail,item.filled,who,place].filter(Boolean).join(' · ');
   return el('span','caption',words && item.when ? words + ' · ' : words,item.when && dated(item));
 }
 function historyPanel() {

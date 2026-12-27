@@ -1167,10 +1167,12 @@ test('a packaged app is a command on the same rows as its window',{timeout:60000
   const codes = await Promise.all(all.map(child => once(child,'exit')));
   assert.ok(codes.every(([code]) => code === 0),String(codes));
   assert.equal((await app.view()).metrics.Things,9);
-  // The page and the command take back what the other did, as one person.
+  // They are one person, but a command leaves the page alone unless it's told to.
   await app.choose('Add',{what:'eggs'});
   assert.equal(todo('todo')[1].split('\n').at(-2),'eggs');
-  assert.deepEqual(todo('undo'),[0,'Took back: Add · What: eggs\n','']);
+  assert.deepEqual(todo('undo'),[1,'','The last one was done on the page: Add · What: eggs. one undo --page does it anyway.\n']);
+  assert.equal(todo('todo')[1].split('\n').at(-2),'eggs');
+  assert.deepEqual(todo('undo','--page'),[0,'Took back: Add · What: eggs\n','']);
   todo('tick','1');
   const {at,undo} = await app.view();
   assert.equal(undo.label,'tick');

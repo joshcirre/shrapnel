@@ -19,6 +19,10 @@ pub(super) struct Mark {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filled: Option<String>,
+    /// A page and a terminal have the same person. An agent at the terminal
+    /// shouldn't take back what that person did on the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Through>,
 }
 
 /// The decisions of one person, with nobody else's in between. A replay has to
@@ -88,6 +92,7 @@ impl Way {
                 label: stamp.label.clone(),
                 detail: stamp.note.detail.clone(),
                 filled: stamp.note.filled.clone(),
+                from: stamp.note.from,
             }));
         }
         way

@@ -183,13 +183,13 @@ impl Parser<'_> {
                         && matches!(member.as_str(), "read" | "write"));
                 if !known {
                     self.pos = start;
-                    bail!("{}", hints::unknown_need(p, &name));
+                    bail!("{}", hints::unknown_need(p, &self.asks, &name));
                 }
                 result.insert(name);
             } else {
                 let Some(layer) = p.layers.get(&root) else {
                     self.pos = start;
-                    bail!("{}", hints::unknown_need(p, &root));
+                    bail!("{}", hints::unknown_need(p, &self.asks, &root));
                 };
                 result.extend(layer.iter().cloned());
             }
@@ -606,15 +606,9 @@ impl Parser<'_> {
                     }
                     let workflow = self.eat("workflow");
                     let proposal = self.eat("proposal");
-                    if last && (workflow || proposal) {
+                    if last && proposal {
                         self.pos -= 1;
-                        bail!(
-                            "Leave out `final`. {}",
-                            match workflow {
-                                true => "Nothing takes back what a fuse did.",
-                                false => "Nobody can take back an approved draft.",
-                            }
-                        );
+                        bail!("Leave out `final`. Nobody can take back an approved draft.");
                     }
                     if proposal {
                         ensure!(
