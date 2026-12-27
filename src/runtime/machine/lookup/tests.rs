@@ -882,6 +882,16 @@ fn only_rows_that_fit_cost_anything() {
     assert_eq!(cost("let c = rows.count(kind: 7, n: 1)"), 4 + 1);
     assert_eq!(cost("let c = rows.count(kind: 7, n < 2)"), 4 + 1);
     assert_eq!(cost("let c = rows.count(n < 2)"), 3 + 100);
+    // Again and again, they only need the rows that fit both: 20 rows for each
+    // of the first 5 turns, and 1 from then on.
+    let turns = |many| {
+        cost(&format!(
+            "for c in 1 to {many}:\n        let d = rows.count(kind: 0, n: 0)"
+        ))
+    };
+    assert_eq!(turns(5) - turns(4), 20 + 5);
+    assert_eq!(turns(6) - turns(5), 1 + 5);
+    assert_eq!(turns(60) - turns(6), 54 * 6);
     assert_eq!(cost("let c = rows.count()"), 2);
     // Without an index it takes every row, but not for every turn of a loop.
     let turns = "for c in [1, 2, 3, 4]:\n        let d = rows.sum(n)";

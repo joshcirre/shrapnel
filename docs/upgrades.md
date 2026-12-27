@@ -36,6 +36,19 @@ frag --app new.shr upgrade live.sqlite --by Maya --approve CODE
 
 Use the same `--by` in both commands. The code covers this one file, the new program, the options and everything in the report. If anyone decides or tries something after the preview, the code stops working and you preview again. Then start the host with `frag --app live.sqlite serve`. Try the whole tour in [`examples/refunds`](../examples/refunds/README.md).
 
+## In one step
+
+After a repair you mostly want the session on the new program, and the report only if something in it matters. `--if-safe` does that.
+
+```sh
+frag --app new.shr upgrade live.sqlite --if-safe
+frag --app new.shr serve --members members.json --db live.sqlite --upgrade
+```
+
+The first one moves the session at once and prints the report. The second does the same before the host starts. Both do nothing if the session runs this program already, so a script can always have them in it.
+
+They stop and change nothing if a person has to look first: a past decision would come out differently or lead to other rows, waiting drafts or data would be left behind, an `always` would break, or somebody else would decide. Then the command says why and exits with status 1, and the report has the code for `--approve`. What failed before and works now stops nothing. Neither does code that nobody tried yet, or another number on the page, but read those in the report. `frag revert live.sqlite` goes back.
+
 ## Read the report
 
 A terminal gets text. A pipe or `--json` gets the full report.

@@ -10,7 +10,7 @@ use shrapnel::{
     },
 };
 use std::path::{Path, PathBuf};
-use support::{approve, fails, frag, lending::LoanDesk, text};
+use support::{Desk, Host, approve, fails, frag, lending::LoanDesk, text};
 
 // The first payment went through, but the reply was lost.
 const SEED: &str =
@@ -739,4 +739,98 @@ fn a_column_that_now_needs_a_value_gets_one_where_it_had_none() {
         assert_eq!(shown[0]["text"], "2026-03-01", "{view}");
         assert_eq!(shown[1]["text"], given, "{view}");
     }
+}
+
+const SHARES: &str = r#"app Shares
+
+table bills { id: Int, what: Text, each: Int }
+
+pub(web) spark split(what: Text, cents: Int, people: Int):
+    needs bills.write
+    bills.insert(what: what, each: cents / people)
+
+drill "Two people":
+    human split("Dinner", 40, 2)
+    expect "Dinner 20"
+
+page "Shares":
+    needs bills.read
+    form "Split" -> split:
+        field what "What"
+        field cents "Cents"
+        field people "People"
+    for bill in bills:
+        text "{bill.what} {bill.each}"
+"#;
+
+#[test]
+fn a_repair_moves_the_session_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let (app, file) = (path("shares.shr"), path("shares.sqlite"));
+    let write = |source: &str| std::fs::write(&app, source).unwrap();
+    std::fs::write(path("shares.seed.json"), r#"{"bills":[]}"#).unwrap();
+    write(SHARES);
+    let now = "2026-01-10T09:00:00";
+    let mut desk = Desk::new(&file, &app, now);
+    desk.does("Split", json!({"what":"Dinner","cents":90,"people":3}));
+    let nobody = json!({"what":"Taxi","cents":50,"people":0});
+    desk.refuses("Split", nobody.clone(), "Division by zero");
+    drop(desk);
+
+    // A host says what to do, and moves the session if it may.
+    let division = "each: cents / people";
+    let fixed = SHARES.replace(division, "each: cents / max(people, 1)");
+    write(&fixed);
+    let Err(said) = Host::start(&app, &file, None) else {
+        panic!("the session is still on the old program");
+    };
+    assert!(said.contains("--if-safe"), "{said}");
+    let step = ["--app", text(&app), "upgrade", text(&file), "--if-safe"];
+    let (ok, report) = frag(&step);
+    assert!(ok && report["applied"] == true, "{report}");
+    assert_eq!(report["differences"][0]["kind"], "refused", "{report}");
+    // A script can say so each time.
+    let (ok, report) = frag(&step);
+    assert!(ok && report["applied"] == false, "{report}");
+
+    // They can do now what failed, and a program finds its form.
+    let mut desk = Desk::again(&file, now);
+    let view = desk.view();
+    let left = &view["unfinished"][0];
+    assert_eq!(left["offer"], view["choices"][0]["offer"], "{view}");
+    desk.does("Split", nobody);
+    desk.verify();
+    drop(desk);
+
+    // Here somebody has to look first, because a past decision is refused.
+    let rule = "    bills.insert(";
+    let strict = "    require cents < 60 else \"Too much.\"\n    bills.insert(";
+    write(&fixed.replace(rule, strict));
+    let before = std::fs::read(&file).unwrap();
+    let (ok, report) = frag(&step);
+    assert!(!ok && report["applied"] == false, "{report}");
+    let Err(said) = Host::with(&app, &file, None, &["--upgrade"]) else {
+        panic!("nobody looked at what changes");
+    };
+    assert!(said.contains("decisions would change"), "{said}");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing changed");
+
+    // Other rows than people got are a reason to look too.
+    write(
+        &fixed
+            .replace("each: cents /", "each: 1 + cents /")
+            .replace("Dinner 20", "Dinner 21"),
+    );
+    let (ok, report) = frag(&step);
+    assert!(!ok && report["applied"] == false, "{report}");
+
+    let words = fixed.replace("page \"Shares\"", "page \"Our shares\"");
+    write(&words);
+    let host = Host::with(&app, &file, None, &["--upgrade"]).unwrap();
+    let (status, view) = host.post("", &json!({"op":"view"}));
+    assert_eq!((status, &view["at"]), (200, &json!(4)), "{view}");
+    drop(host);
+    drop(Host::with(&app, &file, None, &["--upgrade"]).unwrap());
+    assert_eq!(Database::versions(&file).unwrap().len(), 3);
 }

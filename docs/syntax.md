@@ -1063,7 +1063,7 @@ In a field for an `Int`, 1,234 is a thousand too, and 12,5 gets a message.
 
 A field with a type like `Date?` or `Text?` may stay empty by itself, and the spark gets `none`. Every other field has to be filled in. A field is an `Int`, `Text`, `Bool`, `Date`, `Time`, `DateTime` or an enum.
 
-Two buttons may do the same, and the same form can be on a page twice. Two different forms can't offer the same decision, and neither can a form and a button. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, or write an action of its own for the button. `frag check` doesn't see it if that only happens with other rows or on another day, so let a drill go there.
+Two buttons may do the same, and the same form can be on a page twice, also with another `detail` or `confirm`. Two forms with different names or fields can't offer the same decision, and neither can a form and a button. People can send anything in a field, so give each a fixed value that differs, as in `bind kind = Kind.Book`, or write an action of its own for the button. `frag check` doesn't see it if that only happens with other rows or on another day, so let a drill go there.
 
 A list of rows is in the order of what it shows, the first column first. So `from rates show percent, name` goes from 0 to 21. An enum is in the order you declared it, and people choose from [its words](#words-for-the-values-of-an-enum). Without those, they see `VeryLarge` as Very Large. Keep the choices in a table if people should be able to add one.
 
@@ -1333,7 +1333,7 @@ Know these before you choose it for an app.
 - **A chart or a calendar.** There are tables with columns, panels, metrics and bars.
 - **A table that somebody can sort or type in.** The program gives the order with `by`. A `details` at the end of a row can hold a form for it.
 - **Pictures and attached files.** A part of a page can go on paper or into a PDF with `print`, a text to the clipboard with `copy`, and a table into a file with `save`.
-- **Grouping rows.** Go through the groups yourself, as in the example below. `tally` counts the items of a list.
+- **Grouping rows.** Go through the groups yourself, as in the example below. For a table with a row for each category and a column for each month, name both, as in `payments.sum(cents, month: month, category: kind.id)` with a column that has the first day of the month. That is quick with many rows too, so there is no need to pack two values into one number. `tally` counts the items of a list.
 - **`while` and functions that call themselves.** A `for` goes through a list, the rows of a table, or from one number or day to another, and `break` ends it early.
 - **Numbers with decimals.** Store the smallest unit in an `Int`.
 - **Patterns in text.** Text can be split, cut, replaced and searched for a part.

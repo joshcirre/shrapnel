@@ -364,12 +364,13 @@ impl Choice {
             })
     }
 
-    /// Whether it makes no difference which of the two somebody takes: the same
-    /// button or form a second time, or two buttons that do the same. Each of
-    /// those keeps its own words.
+    /// Whether it makes no difference which of the two somebody takes: two
+    /// buttons that do the same, or a form a second time. Each of them keeps its
+    /// own words. Two forms need one name, since "Settle Ana" next to "Settle
+    /// Ben" means that one of them has the wrong row.
     pub(crate) fn stands_for(&self, other: &Self) -> bool {
-        let plain = self.fields.is_empty() && other.fields.is_empty();
-        self == other || plain && self.decision == other.decision
+        let known = self.fields.is_empty() || self.label == other.label;
+        known && self.decision == other.decision && self.fields == other.fields
     }
 
     // Nobody could tell which form an entry came from. Two forms for the same

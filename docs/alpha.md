@@ -1,10 +1,10 @@
-# Shrapnel 0.1.0-alpha.7
+# Shrapnel 0.1.0-alpha.8
 
 Use `frag` to run Shrapnel programs from any directory. Try [one failed Junior check](checks.md) offline, change the proposed next step and reopen the result elsewhere.
 
 ## Install Frag
 
-The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.7) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
+The [current alpha](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.8) runs on Apple Silicon Macs and Linux (arm64 or x86-64, glibc 2.34+). The packages are unsigned.
 
 ~~~sh
 curl -fsSL https://shrapnel-lang.org/download | sh
@@ -16,10 +16,10 @@ Run `frag boom` from any directory. If the installer added `~/.local/bin` to PAT
 
 ## Install a pinned release
 
-For `v0.1.0-alpha.7`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.7/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Compare the result with the installer SHA-256 in the [release notes](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.7).
+For `v0.1.0-alpha.8`, save [install.sh](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.8/install.sh) and [your platform’s archive](#install-from-the-local-kit) in the same empty directory. Leave the archive compressed. Check the installer with `shasum -a 256 install.sh` on macOS or `sha256sum install.sh` on Linux. Compare the result with the installer SHA-256 in the [release notes](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.8).
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.7
+sh ./install.sh --version 0.1.0-alpha.8
 ~~~
 
 If you have an existing `frag` or `shrapnel` from another tool, use a separate `--prefix` as described below.
@@ -36,14 +36,14 @@ For an offline install, transfer the [pinned installer](#install-a-pinned-releas
 
 | Archive | Where to use it |
 | --- | --- |
-| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.7/shrapnel-v0.1.0-alpha.7-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
-| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.7/shrapnel-v0.1.0-alpha.7-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
-| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.7/shrapnel-v0.1.0-alpha.7-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
+| [macos-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.8/shrapnel-v0.1.0-alpha.8-macos-arm64.tar.gz) | Apple Silicon Mac, running an arm64 shell |
+| [linux-arm64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.8/shrapnel-v0.1.0-alpha.8-linux-arm64.tar.gz) | 64-bit ARM Linux with glibc 2.34 or newer |
+| [linux-x86_64](https://github.com/joshcirre/shrapnel/releases/download/v0.1.0-alpha.8/shrapnel-v0.1.0-alpha.8-linux-x86_64.tar.gz) | 64-bit Intel or AMD Linux with glibc 2.34 or newer |
 
-For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.7) or use `gh release download v0.1.0-alpha.7 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
+For the full kit, download all ten [release assets](https://github.com/joshcirre/shrapnel/releases/tag/v0.1.0-alpha.8) or use `gh release download v0.1.0-alpha.8 -R joshcirre/shrapnel -D kit` if you already use GitHub CLI. From the full kit directory, check the files with `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux. Then run the following as your own user.
 
 ~~~sh
-sh ./install.sh --version 0.1.0-alpha.7
+sh ./install.sh --version 0.1.0-alpha.8
 ~~~
 
 Open a new shell if the installer added Frag to PATH, then try the offline checks.
@@ -84,12 +84,19 @@ Open the loopback address. Switch to the demo agent, propose a ticket assignment
 Keep a trusted copy of each recording and the matching CLI. Use `install.sh` from your kit or [download and verify the pinned installer](#install-a-pinned-release). Installing a different version from its own kit leaves the previous executable available. The installer only switches versions it manages. It refuses to overwrite unrelated executables or modified files.
 
 ~~~sh
-sh ./install.sh --use 0.1.0-alpha.7
+sh ./install.sh --use 0.1.0-alpha.8
 sh ./install.sh --rollback
 sh ./install.sh --uninstall
 ~~~
 
-Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.7/shrapnel`.
+Choose one command. Rollback needs a previous installation. Uninstall removes all managed versions in that prefix. Project directories and their data remain. To run one installed version without switching, use `~/.local/lib/shrapnel/v0.1.0-alpha.8/shrapnel`.
+
+## What changed in alpha.8
+
+- **[An upgrade in one step](upgrades.md#in-one-step).** `frag serve --upgrade` and `frag upgrade SESSION --if-safe` move the rows to the new program if every past decision stays as it was. Otherwise nothing moves, and the report says what to look at.
+- **[Sums by several columns](syntax.md#what-it-doesnt-have)**, as in `payments.sum(cents, month: month, category: kind.id)`, only go through the rows that fit all of them. A table of months by categories takes a fraction of the steps.
+- **[The same form twice](syntax.md#fields-of-a-form)** may differ in its `detail` or `confirm`. A page with a day once with and once without its year used to fail for everybody.
+- **[What a program may rely on](sessions.md#reviewer-and-browser-protocol).** An `offer` goes back as it came, and an entry in `unfinished` has the one of its choice.
 
 ## What changed in alpha.7
 

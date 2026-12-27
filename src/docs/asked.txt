@@ -80,7 +80,7 @@ keys => hosting: Keys and links | frag keys --help
 desktop => desktop: Package the app | frag desktop --help
 look => look: See the page without a browser | frag look --help
 hunt => hunt: Look at one version
-upgrade => upgrades: Change the tables
+upgrade => upgrades: In one step
 report => desktop: Get the report
 reproduce => desktop: Get the report
 pack => deploy: Publish a standalone player
@@ -193,7 +193,7 @@ Unknown value me. Declare a function above the first place that uses it. It can'
 Two members are called Ana. Names that only differ in capitals are the same one. => hosting: Keys and links
 Invalid origin. This app has another address. Whoever runs it can add this one with --host NAME, or with --lan for the network it is on. => hosting: On your own network
 {"code":"stale_checkpoint","error":"You looked at step 0, and this is at step 1. Look again.","revision":1} => sessions: Two people at once
-team.sqlite began with another version of the program, its seed or its grants. Move it to this one with `frag upgrade team.sqlite` => upgrades: Change the tables
+team.sqlite began with another version of the program, its seed or its grants. Move it to this one with `frag upgrade team.sqlite --if-safe` => upgrades: In one step
 Session source and seed exceed 2 MiB => syntax: The first rows
 Client Hours.app already exists. Move it away first. => desktop: Package the app
 Expected Date, got Text. Write a date as 2026-07-31, without quotes. => syntax: Types

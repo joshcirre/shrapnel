@@ -16,11 +16,12 @@ use std::{
 
 type Rows = Sorted<i64, Record>;
 
-/// The rows of a table by the hash of what they have in one column.
+/// The rows of a table by the hash of what they have in one column, or in a few.
 pub(super) type Places = Sorted<(u64, i64), ()>;
 
 #[derive(Clone, Debug)]
 struct Column {
+    /// Such as `category`, or `category,month` for both together.
     name: String,
     /// How often somebody looked for rows by what they have in it.
     asked: usize,
@@ -32,6 +33,31 @@ pub(super) fn hash(value: &Value) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
+}
+
+/// One hash for a few values together, and for one value its own.
+pub(super) fn among(mut hashes: impl Iterator<Item = u64>) -> u64 {
+    let first = hashes.next().unwrap_or(0);
+    hashes.fold(first, |all, next| {
+        let mut hasher = DefaultHasher::new();
+        (all, next).hash(&mut hasher);
+        hasher.finish()
+    })
+}
+
+impl Column {
+    /// Where a row belongs. An update can leave a column out of it, and then it
+    /// has no place until the update is done.
+    fn hash(&self, row: &Record) -> Option<u64> {
+        let mut whole = true;
+        let cells = self.name.split(',').map_while(|name| {
+            let cell = row.fields.get(name);
+            whole &= cell.is_some();
+            cell.map(hash)
+        });
+        let hash = among(cells);
+        whole.then_some(hash)
+    }
 }
 
 /// The key of [`Table::last`] next to the rows, whose keys are numbers. In a
@@ -88,14 +114,11 @@ impl Table {
     fn file(&mut self, id: i64, there: bool, touched: impl Fn(&str) -> bool) {
         let row = self.rows.get(&id);
         for column in own(&mut self.columns) {
-            if let (Some(places), Some(row)) = (&mut column.places, row)
-                && touched(&column.name)
-            {
-                // An update can leave a column out of a row.
-                let Some(cell) = row.fields.get(&column.name) else {
-                    continue;
-                };
-                let place = (hash(cell), id);
+            if column.places.is_none() || !column.name.split(',').any(&touched) {
+                continue;
+            }
+            let place = row.and_then(|row| Some((column.hash(row)?, id)));
+            if let (Some(places), Some(place)) = (&mut column.places, place) {
                 if there {
                     places.insert_mut(place, ());
                 } else {
@@ -121,8 +144,10 @@ impl Table {
         let column = &mut columns[at];
         column.asked += 1;
         if column.places.is_none() && (needed || column.asked > ASKED) {
-            let places = self.rows.iter();
-            let places = places.map(|(id, row)| ((hash(&row.fields[name]), *id), ()));
+            let places = self.rows.iter().map(|(id, row)| {
+                let hash = column.hash(row).expect("a row with every column");
+                ((hash, *id), ())
+            });
             let mut places: Vec<_> = places.collect();
             places.sort_unstable();
             column.places = Some(Sorted::of(places));
@@ -181,7 +206,7 @@ impl Table {
         let columns = self.columns.lock().unwrap();
         columns.iter().all(|column| {
             let rows = self.rows.iter();
-            let right = rows.map(|(id, row)| (hash(&row.fields[&column.name]), *id));
+            let right = rows.map(|(id, row)| (column.hash(row).unwrap(), *id));
             let right: std::collections::BTreeSet<_> = right.collect();
             let places = column.places.as_ref();
             places.is_none_or(|places| places.keys().eq(&right))

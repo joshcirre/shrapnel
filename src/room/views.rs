@@ -391,7 +391,15 @@ impl Journal {
             }
             #[cfg(feature = "native")]
             if current {
-                let unfinished = self.unfinished(current_app, actor, name, &snapshot.state)?;
+                let mut unfinished = self.unfinished(current_app, actor, name, &snapshot.state)?;
+                // Whoever shows only some choices can find this one by it.
+                for item in &mut unfinished {
+                    let place = item["choice"].as_u64().unwrap_or(0) as usize;
+                    let choice = place.checked_sub(1).and_then(|at| data["choices"].get(at));
+                    if let Some(offer) = choice.map(|choice| choice["offer"].clone()) {
+                        item["offer"] = offer;
+                    }
+                }
                 if !unfinished.is_empty() {
                     data["unfinished"] = Value::Array(unfinished);
                 }

@@ -1,7 +1,7 @@
 //! The local/OCI HTTP adapter for the shared runtime. The static player
 //! stays independent and has no writable API.
 use crate::{
-    pack, reading,
+    change, pack, reading,
     sentry::{Dsn, Reporter},
 };
 use anyhow::{Context, Result, ensure};
@@ -98,6 +98,10 @@ pub struct Options {
     postgres: bool,
     #[arg(long)]
     port: Option<u16>,
+    /// Move the session to this version of the program first, if every past
+    /// decision stays as it was
+    #[arg(long, conflicts_with_all = ["cloud","postgres"])]
+    upgrade: bool,
     /// Start a new session with these rows instead of the app's
     #[arg(long, value_name = "ROWS.json", conflicts_with_all = ["cloud","postgres"])]
     seed: Option<PathBuf>,
@@ -737,13 +741,13 @@ fn open_local(
     file: PathBuf,
     db: Option<PathBuf>,
     allow: Option<Vec<String>>,
-    demo: bool,
-    rows: Option<&Path>,
+    options: &Options,
 ) -> Result<(Backend, String, Option<String>)> {
+    let demo = options.demo;
     let mut definition = image(&file, allow)?;
     // What to look at while somebody makes the app isn't for the people in it.
     let example = demo.then(|| examples(&file)).flatten();
-    let rows = rows.or(example.as_deref());
+    let rows = options.seed.as_deref().or(example.as_deref());
     if let Some(rows) = rows {
         ensure!(
             file.extension().is_none_or(|s| s != "sqlite"),
@@ -755,7 +759,11 @@ fn open_local(
     }
     let path = if file.extension().is_some_and(|s| s == "sqlite") {
         ensure!(db.is_none(), "Omit --db when reopening a session.");
-        file
+        ensure!(
+            !options.upgrade,
+            "Name the new program in --app, and the session after --db."
+        );
+        file.clone()
     } else if let Some(path) = db {
         path
     } else {
@@ -763,6 +771,9 @@ fn open_local(
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
+    }
+    if options.upgrade && path.exists() {
+        change::catch_up(&path, definition.clone(), &file)?;
     }
     let saved = Database::read_image(&path).ok();
     if let Some(saved) = saved
@@ -800,6 +811,7 @@ pub fn local_demo(file: &Path, grants: Names, port: u16) -> Result<Value> {
         cloud: false,
         postgres: false,
         port: Some(port),
+        upgrade: false,
         seed: None,
         sentry: None,
     };
@@ -926,7 +938,7 @@ pub fn serve(
             (Backend::Postgres(Box::new(remote)), "Postgres".into(), None)
         }
     } else {
-        open_local(file, db, allow, options.demo, options.seed.as_deref())?
+        open_local(file, db, allow, &options)?
     };
     let first = match &backend {
         Backend::Local(db) if !options.demo && db.cursor() == 0 => begins(db),
