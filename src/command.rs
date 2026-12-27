@@ -179,7 +179,13 @@ struct Asked {
     help: bool,
     place: Option<PathBuf>,
     me: Option<String>,
+    /// Also what was done on the page.
+    page: bool,
 }
+
+/// They take back a decision, or do it again.
+const WAYS: [&str; 2] = ["undo", "redo"];
+const ALSO: &str = "Also if it was done on the page";
 
 /// Why it can't be done like that, and what would have been right.
 type Fit<T> = std::result::Result<T, String>;
@@ -313,10 +319,15 @@ impl Tool<'_> {
         actions.any(|action| !action.workflow)
     }
 
+    /// Whether this goes back or forward, and is no action of the program.
+    fn takes_back(&self, name: &str) -> bool {
+        WAYS.contains(&name) && self.program.takes(Through::Cli, name).is_none()
+    }
+
     /// The words that every app with a history knows, unless it has its own.
     fn common(&self) -> Vec<(&'static str, &'static str)> {
         let all = [
-            ("undo", "Take back what you did last"),
+            ("undo", "Take back what was done last in a terminal"),
             ("redo", "Do it again"),
             ("history", "What happened so far"),
         ];
@@ -474,6 +485,9 @@ impl Tool<'_> {
                 }
                 _ if key == "json" => asked.json = true,
                 _ if key == "help" => asked.help = true,
+                _ if key == "page" && self.takes_back(name) => {
+                    asked.page = true;
+                }
                 _ if key == "data" => asked.place = Some(value(&mut words)?.into()),
                 _ if key == "me" && self.shared => {
                     let me = value(&mut words)?;
@@ -801,7 +815,12 @@ impl Tool<'_> {
             let common = self.common();
             let about = common.iter().find(|(known, _)| *known == name);
             let about = about.map_or("", |(_, about)| about);
-            return done(&format!("{about}\n\n  {} {name}", self.name));
+            let mut text = format!("{about}\n\n  {} {name}", self.name);
+            if self.takes_back(name) {
+                let page = ("--page".to_owned(), ALSO.to_owned());
+                text += &format!("\n\n{}", listed(vec![page]));
+            }
+            return done(&text);
         }
         if !asked.words.is_empty() {
             let why = self.wrong(name, &none, &format!("{name} takes nothing after it."));
@@ -838,6 +857,16 @@ impl Tool<'_> {
                 };
                 return fail(json, 1, nothing);
             };
+            let what = ["label", "detail", "filled"].iter();
+            let what = what.filter_map(|key| step[key].as_str());
+            let what = what.collect::<Vec<_>>().join(" · ");
+            if step["from"] != "cli" && !asked.page {
+                let why = format!(
+                    "The last one was done on the page: {what}. {} {name} --page does it anyway.",
+                    self.name
+                );
+                return fail(json, 1, &why);
+            }
             let change = Request::Change(Mutation {
                 room: "main".into(),
                 at: at as usize,
@@ -853,9 +882,6 @@ impl Tool<'_> {
             if reply.status != 200 {
                 return self.answer(name, json, reply, self.program);
             }
-            let what = ["label", "detail", "filled"].iter();
-            let what = what.filter_map(|key| step[key].as_str());
-            let what = what.collect::<Vec<_>>().join(" · ");
             let said = match name {
                 "undo" => format!("Took back: {what}"),
                 _ => format!("Did again: {what}"),

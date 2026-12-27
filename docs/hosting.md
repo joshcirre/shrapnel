@@ -11,6 +11,12 @@ Give each person their link from `members.links.txt`, and only their own. Whoeve
 
 To look at an app alone, with a few made-up people, run `frag --app app.shr serve --demo`. Nobody else can open that. To give somebody an app that only they use, [make a packaged app](desktop.md).
 
+### Before real people use it
+
+- **Leave out the invented rows.** A new session begins with [`app.seed.json`](syntax.md#the-first-rows), and the host says how many rows that are. Keep what you made up in `app.demo.json`, which only `serve --demo` opens. For rows that only this group has, such as who is in the team, write `--seed team.json`.
+- **If the app looks up who somebody is**, those rows have to name the same people as the keys. Otherwise nobody can do anything. Look at it as one of them: `frag look app.shr --seed team.json --me Ana`.
+- **Later changes** in the seed file change nothing for a session that began. Add a person on the page, so give the app an action for that.
+
 ## Keys and links
 
 ```sh
@@ -122,7 +128,8 @@ It runs once for each open question to a signal with `= model` or `= read`, up t
 ```
 
 - `instruction` and `schema` come from the program, and `args` can have anything that people typed. Most providers take the schema as it is.
-- **A reply that doesn't fit** changes nothing. The command runs again after 1, 10, 60 and 600 seconds, with the reason in `problem`, such as `Name somebody.` from a `require`. The same goes if it fails or takes more than five minutes. After that the question stays open until somebody answers it on the page or the server starts again.
+- **A reply that doesn't fit** changes nothing. The command runs again after 1, 10, 60 and 600 seconds, with the reason in `problem`, such as `Name somebody.` from a `require`. The same goes if it fails or takes more than five minutes. After that the question stays open until somebody answers it on the page, presses **Ask again** there, or the server starts again.
+- **The page says so too.** Whoever can use the app reads that there is no answer yet, and the words of a `require` that turned one away. In an app that uses `me()` only the person who asked reads that. What went wrong with the command itself is only in the terminal of the server.
 - The history has `Model` as who did it. It can't answer a signal with `= approval` or `= manual`. Only a person does that.
 - The command has the rights and the environment of the server, so keep the key of your provider there. No page and no program can see it.
 

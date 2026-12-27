@@ -56,6 +56,15 @@ fn unnamed(words: &[Token], line: &str) -> String {
         return "Start with `app Name` on its own line".into();
     }
     let last = words[words.len() - 1];
+    if let [name, title] = words
+        && identifier_token(name.1)
+        && title.1.starts_with('"')
+    {
+        return format!(
+            "Leave out `{0}` here, so this is `app {1}`. What people read goes in `page {0}:`.",
+            title.1, name.1
+        );
+    }
     let whole = line[first.2 - 1..last.2 - 1 + last.1.len()].replace('"', "");
     let part = |part: &str| {
         let part = part.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -76,6 +85,15 @@ fn unnamed(words: &[Token], line: &str) -> String {
     };
     format!(
         "The name of an app is {kind}, as in `app {name}`. What people read goes in `page \"{whole}\":`."
+    )
+}
+
+/// Whether a line that begins with this belongs to the one above it, if it
+/// stands further in. No statement begins with one of these.
+pub(super) fn follows(word: &str) -> bool {
+    matches!(
+        word,
+        "+" | "*" | "/" | "%" | "??" | "and" | "or" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "->"
     )
 }
 
@@ -179,7 +197,9 @@ impl<'a> Layout<'a, '_> {
             }
             if open.is_empty()
                 && (!goes_on(token.1) || token.1 == "," && declares(input[0], &input[i + 1..]))
-                && input.get(i + 1).is_none_or(|next| next.0 != token.0)
+                && input.get(i + 1).is_none_or(|next| {
+                    next.0 != token.0 && !(follows(next.1) && next.2 > input[0].2)
+                })
             {
                 return Ok(i + 1);
             }

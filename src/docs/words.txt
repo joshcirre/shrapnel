@@ -499,7 +499,12 @@ An action and a page each stop after 1,000,000 steps. `frag check --seed ROWS` s
 > syntax: What it doesn't have (steps)
 > syntax: Values that change (list)
 
-seed, first rows, invalid seed, seed missing, other data, example data, demo data, sample data, initial data, fixture, fixtures, start with rows, exceed 2 mib
+go live, going live, real people, real data, example data, demo data, sample data, example rows, demo.json, app.demo.json
+Real people begin with `app.seed.json`, so leave invented rows out of it. Put those in `app.demo.json`, which only `serve --demo` and `frag look` open. For rows of one group, add `--seed team.json` when you serve it the first time.
+> hosting: Before real people use it
+> syntax: The first rows
+
+seed, first rows, invalid seed, seed missing, other data, initial data, fixture, fixtures, start with rows, exceed 2 mib
 > syntax: The first rows
 
 what it can't do, limitation, missing feature, not supported

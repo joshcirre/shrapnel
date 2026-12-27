@@ -2,7 +2,10 @@
 //! this reads the program again and passes over the part with that mistake,
 //! until nothing is wrong anymore. What only fails because of an earlier
 //! mistake isn't one, so when in doubt this says nothing.
-use super::{layout::goes_on, *};
+use super::{
+    layout::{follows, goes_on},
+    *,
+};
 
 /// Where a part begins: its line and its column.
 pub(super) type Place = (usize, usize);
@@ -79,6 +82,7 @@ pub(super) fn end(words: &[Token], start: usize, list: bool) -> usize {
             ")" | "]" | "}" => depth -= 1,
             "," if list && depth == 0 => return at + 1,
             _ if depth > 0 || word == "else" || goes_on(words[at - usize::from(at > start)].1) => {}
+            _ if line > first && here > column && follows(word) => {}
             _ if line > first && (here == column || rest) => return at,
             _ => {}
         }

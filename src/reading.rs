@@ -457,7 +457,10 @@ fn print_history(out: &mut String, report: &Value) {
             when if when.is_empty() => when,
             when => format!("{when}  "),
         };
-        let actor = change::clean(word(item, "actor"));
+        let mut actor = change::clean(word(item, "actor"));
+        if item["from"] == "cli" {
+            actor += " in a terminal";
+        }
         let mut label = change::clean(word(item, "label"));
         if let Some(detail) = item["detail"].as_str() {
             label += &format!(" · {}", change::clean(detail));

@@ -349,6 +349,8 @@ pub struct Asked {
     pub id: i64,
     /// Its arguments, what the program tells a model, and the shape of a reply.
     pub request: Value,
+    /// Who started it, in a program where that matters.
+    pub by: Option<String>,
 }
 
 impl Journal {
@@ -379,6 +381,7 @@ impl Journal {
                         name: name.clone(),
                         id: *id,
                         request,
+                        by: run["by"].as_str().map(str::to_owned),
                     });
                 }
             }

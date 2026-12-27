@@ -144,10 +144,13 @@ drill "Nothing happens after a no":
 - **A yes is only for what was asked.** After each answer the fuse begins again at its first line, with the rows of now and the answers so far. If it asks for something else by then, such as another name, that is a new question. So pass on everything that somebody has to agree to, as in `Ask.approve(title, cents)`. A question to a model that changed is asked again too, so give it no more than it needs.
 - **A `require` that says no** after an answer leaves the question open for another one. A `fail` ends the fuse without a change.
 - `me()` is whoever started it, also after somebody else answered. For a second person, ask with it, as in `Ask.approve(title, me())` for a signal with `by: Text`, and put the buttons in an `if one.by != me():`. `random` can't be used in it.
+- After a `final fuse` whoever started it can't take that back. Without `final` they can, until somebody answers.
 - With `pub(web, cli)` the terminal has the same: `frag run desk.shr assign 1`, then `frag run desk.shr assign.approve 1 --reply` for a yes. Without `--reply` it is a no.
 - In a drill, `human` answers with what is on the page, and `call assign.suggest(1, "Maya")` is the model. The steps `start` and `reply` below are for a fuse that no page has.
 
-A model answers if whoever runs the app gives it one, with [`frag serve --answer`](hosting.md#a-model-that-answers). Without that, put a form for it on the page.
+A model answers if whoever runs the app gives it one, with [`frag serve --answer`](hosting.md#a-model-that-answers). Without that, put a form for it on the page. If an answer doesn't come or a `require` turns it away, the page says so by itself.
+
+A long instruction can go over several lines. Begin each next line further in with `+` and the rest of the text, as in `+ "Never pick somebody who is away."`. A line that begins with another operator or `->` belongs to the one above it as well.
 
 ## A draft you can test
 
@@ -256,6 +259,8 @@ The seed is what a new person starts with, so leave it out if they should start 
 ### The first rows
 
 A seed file stands next to the program and has its name: `borrowed.shr` takes `borrowed.seed.json`. Nothing in the program mentions it. Drills and `frag check` start with these rows, and so does everybody who opens the app for the first time. After that their rows are their own. A change in the file only reaches new people.
+
+**Example rows** go in another file, `borrowed.demo.json`. Only `serve --demo` and `frag look` open the page with those. So you can look at a full page, and real people never find invented ones in their app.
 
 If the page fails with these rows, `frag check` says at which line. It also deletes whatever the page lets somebody delete, and warns if the page fails after that. `frag desktop` refuses such an app, because whoever presses the last of those buttons only gets an error. Keep one row with a `require`, or show something else when there are none. An app that starts empty only gets its empty page tried, so write a [drill](#drills) that adds rows. Its steps fail if the page does.
 

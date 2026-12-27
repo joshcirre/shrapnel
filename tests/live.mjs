@@ -640,6 +640,135 @@ console.log(JSON.stringify(!asked.problem ? {person:'Maya'} : {name:'Maya'}));`)
   assert.equal(JSON.parse(execFileSync(bin,['--app',db,'verify-session'],{cwd:root})).verified,true);
 });
 
+const deskAnswers = async (t,reply) => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-asks-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'desk.shr'), answer = join(dir,'answer.mjs');
+  await writeFile(app,asks);
+  await writeFile(answer,reply);
+  return {dir,app,extra:['--answer',`"${process.execPath}" "${answer}"`]};
+};
+
+test('the page hears that a model gave no answer, and why',{timeout:20000},async t => {
+  const {app,extra} = await deskAnswers(t,`import {readFileSync} from 'node:fs';
+const {args} = JSON.parse(readFileSync(0,'utf8'));
+if (args.title === 'Broken') process.exit(3);
+console.log(JSON.stringify({name:''}));`);
+  const {url} = await start(t,{app,extra});
+  const page = async (who = 'lead') => (await send(url,'Demo ' + who,{op:'view'})).body;
+  const press = async (action,fields = {}) => {
+    const {at,choices} = await page();
+    const choice = choices.findLast(choice => choice.action === action);
+    const reply = await send(url,'Demo lead',{...change(at,`${action}-${at}`,{kind:'choose',choice:choice.number,fields}),offer:choice.offer});
+    assert.equal(reply.status,200,JSON.stringify(reply.body));
+  };
+  const failed = async count => {
+    for (let tries = 0; tries < 100; tries++) {
+      const asking = (await page()).asking ?? [];
+      if (asking.filter(one => one.failed).length === count) return asking;
+      await new Promise(done => setTimeout(done,100));
+    }
+    assert.fail('It says nothing');
+  };
+  assert.equal((await page()).asking,undefined);
+  await press('add',{title:'Fix login'});
+  await press('assign');
+  // What a rule says is for people. What went wrong with the command isn't.
+  assert.deepEqual(await failed(1),[{name:'assign.suggest',id:1,about:'Fix login',failed:true,reason:'Name somebody.'}]);
+  await press('add',{title:'Broken'});
+  await press('assign');
+  assert.deepEqual((await failed(2))[1],{name:'assign.suggest',id:2,about:'Broken',failed:true});
+  assert.equal((await page('observer')).asking,undefined);
+  assert.equal((await page('agent')).asking,undefined);
+  const again = who => fetch(url + '/again',{method:'POST',headers:{authorization:who},body:'{"room":"main"}'});
+  assert.deepEqual([(await again('Demo lead')).status,(await again('Demo agent')).status,(await again('')).status],[200,403,401]);
+});
+
+test('undo in a terminal leaves alone what somebody did on the page',{timeout:20000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-undo-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'list.shr'), db = join(dir,'app.sqlite');
+  await writeFile(app,`app List
+
+table things { id: Int, name: Text, by: Text }
+
+pub(web, cli) spark add(name: Text) needs things.write:
+    things.insert(name: name, by: me())
+
+pub(cli) fn all() -> Vec<Text>:
+    var names: Vec<Text> = []
+    for one in things:
+        names += [one.name]
+    return names
+
+page "List":
+    for one in things:
+        text one.name
+    form "Add" -> add:
+        field name "Name"
+`);
+  const {url} = await start(t,{app,db});
+  const run = (...words) => {
+    const {status,stdout,stderr} = spawnSync(bin,['run',app,'--data',dir,'--me','Lead',...words],{encoding:'utf8'});
+    return [status,stdout.trim(),stderr.trim()];
+  };
+  const view = async () => (await send(url,'Demo lead',{op:'view'})).body;
+  assert.deepEqual(run('add','milk'),[0,'','']);
+  const {at,choices,undo} = await view();
+  assert.equal(undo.from,'cli');
+  assert.equal((await send(url,'Demo lead',change(at,'eggs',{kind:'choose',choice:choices[0].number,fields:{name:'eggs'}}))).status,200);
+  const [status,out,why] = run('undo');
+  assert.deepEqual([status,out],[1,'']);
+  assert.match(why,/^The last one was done on the page: Add · Name: eggs\. .* undo --page does it anyway\.$/);
+  assert.equal(run('all')[1],'milk\neggs');
+  // Somebody asked for that.
+  assert.match(run('undo','--page')[1],/^Took back: Add/);
+  assert.match(run('undo')[1],/^Took back: add/);
+  assert.equal(run('all')[1],'');
+  assert.deepEqual((await view()).history.map(({kind,from}) => [kind,from]),
+    [['applied','cli'],['applied',undefined],['undone',undefined],['undone',undefined]]);
+});
+
+test('people begin without the example rows, and later first rows stop nobody',{timeout:20000},async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-first-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'team.shr'), db = join(dir,'real.sqlite'), keys = members();
+  const team = (...names) => JSON.stringify({people:names.map((name,i) => ({id:i + 1,name}))});
+  await writeFile(app,`app Team
+
+table people { id: Int, name: Text }
+
+pub(web) spark add(name: Text) needs people.write:
+    people.insert(name: name)
+
+page "Team":
+    for one in people:
+        text one.name
+    form "Add" -> add:
+        field name "Name"
+`);
+  await writeFile(join(dir,'team.seed.json'),team('Lead'));
+  await writeFile(join(dir,'team.demo.json'),team('Sam','Priya'));
+  const shown = async (url,who) => JSON.stringify((await send(url,who,{op:'view'})).body.elements);
+  const demo = await start(t,{app});
+  assert.match(await shown(demo.url,'Demo lead'),/Sam.*Priya/);
+  assert.match(execFileSync(bin,['look',app],{encoding:'utf8'}),/Priya/);
+  const lead = 'Bearer ' + keys[0].key;
+  const first = await start(t,{app,db,keys});
+  assert.match(first.log(),/begins with the first rows of the app: 1 in people\./);
+  assert.doesNotMatch(await shown(first.url,lead),/Priya/);
+  const {choices} = (await send(first.url,lead,{op:'view'})).body;
+  assert.equal((await send(first.url,lead,change(0,'ana',{kind:'choose',choice:choices[0].number,fields:{name:'Ana'}}))).status,200);
+  await first.close();
+  await writeFile(join(dir,'team.seed.json'),team('Lead','Ben'));
+  const later = await start(t,{app,db,keys});
+  assert.match(later.log(),/began with other first rows and keeps its own/);
+  assert.doesNotMatch(later.log(),/It begins with/);
+  const page = await shown(later.url,lead);
+  assert.match(page,/Ana/);
+  assert.doesNotMatch(page,/Ben/);
+});
+
 test('what fails has a number, and whoever runs the app can look at it with that',{timeout:20000},async t => {
   const dir = await mkdtemp(join(tmpdir(),'shrapnel number '));
   t.after(() => rm(dir,{recursive:true,force:true}));

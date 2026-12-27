@@ -270,6 +270,7 @@ impl App {
                         detail: mark.detail.clone(),
                         filled: mark.filled.clone(),
                         when: state.clock.as_ref().map(|clock| clock.now.clone()),
+                        // Nobody wrote down where they took it back.
                         ..Note::default()
                     },
                 }),
@@ -417,6 +418,7 @@ impl App {
                 let trial = self.simulate(&base.state, stamp.at as i64 + 1, call)?;
                 stamp.label.clone_from(action);
                 stamp.note.filled = self.given(action, args);
+                stamp.note.from = Some(*through);
                 next.state = trial.state;
                 (said, gives) = (trial.said, trial.gives);
                 evidence = Some(trial.entry);

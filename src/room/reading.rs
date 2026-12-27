@@ -159,6 +159,9 @@ impl Journal {
                 item[key] = json!(text);
             }
         }
+        if let Some(from) = stamp.note.from {
+            item["from"] = json!(from);
+        }
         let Some(event) = event else {
             item["version"] = json!(after.era + 1);
             return Ok(item);

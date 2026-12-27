@@ -31,10 +31,31 @@ struct Tried {
     /// Somebody is at it.
     busy: bool,
     problem: Option<String>,
+    /// Whether a rule of the app said that, so it is in words for people.
+    ruled: bool,
 }
 
+impl Tried {
+    /// Nothing tries it again until somebody asks for that.
+    fn given_up(&self) -> bool {
+        !self.busy && self.times > AGAIN.len()
+    }
+}
+
+/// The app itself turned a reply away.
+#[derive(Debug)]
+struct Ruled(String);
+
+impl std::fmt::Display for Ruled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Ruled {}
+
 #[derive(Default)]
-struct Desk(Mutex<HashMap<Key, Tried>>);
+pub(super) struct Desk(Mutex<HashMap<Key, Tried>>);
 
 /// Run the command with one line, and take what it prints.
 pub(super) fn run(command: &str, option: &str, line: &Value) -> Result<Vec<u8>> {
@@ -80,6 +101,11 @@ pub(super) fn run(command: &str, option: &str, line: &Value) -> Result<Vec<u8>> 
     Ok(text)
 }
 
+/// Enough of a text for one line on a page.
+fn short(text: &str) -> String {
+    text.trim().chars().take(300).collect()
+}
+
 fn ask(command: &str, question: &Value) -> Result<Value> {
     let text = run(command, "--answer", question)?;
     from_slice(&text).context("It has to print one JSON value and nothing else.")
@@ -112,6 +138,9 @@ impl Host {
         let reason = reply.body["error"]
             .as_str()
             .unwrap_or("The app refused it.");
+        if reply.body["code"] == "invalid_choice" && reply.body["field"].is_null() {
+            return Err(Ruled(reason.to_owned()).into());
+        }
         ensure!(reply.status == 200, "{reason}");
         Ok(())
     }
@@ -166,12 +195,60 @@ impl Desk {
             asked.name, asked.id
         );
         tried.problem = Some(format!("{error:#}"));
+        tried.ruled = error.is::<Ruled>();
+    }
+
+    /// What a page says about the questions that this person waits for. In an
+    /// app where people have their own rows, only who asked hears of it.
+    pub(super) fn waits(&self, open: &[Asked], room: &str, person: &str) -> Vec<Value> {
+        let desk = self.0.lock().unwrap();
+        let own = |asked: &&Asked| {
+            asked.room == room && asked.by.as_deref().is_none_or(|by| by == person)
+        };
+        let told = |asked: &Asked| {
+            let key = (asked.room.clone(), asked.name.clone(), asked.id);
+            let mut told = json!({"name":asked.name,"id":asked.id});
+            let Some(tried) = desk.get(&key).filter(|tried| tried.problem.is_some()) else {
+                return told;
+            };
+            let args = asked.request["args"].as_object().into_iter().flatten();
+            let mut about = args.filter_map(|(_, value)| value.as_str());
+            if let Some(about) = about.find(|text| !text.trim().is_empty()) {
+                told["about"] = short(about).into();
+            }
+            told["failed"] = json!(true);
+            if tried.given_up() {
+                told["given_up"] = json!(true);
+            }
+            if tried.ruled
+                && let Some(problem) = &tried.problem
+            {
+                told["reason"] = short(problem).into();
+            }
+            told
+        };
+        open.iter().filter(own).map(told).collect()
+    }
+
+    /// Begin again with what nothing tries anymore.
+    pub(super) fn again(&self, open: &[Asked], room: &str, person: &str) {
+        let mut desk = self.0.lock().unwrap();
+        for asked in open {
+            let own = asked.by.as_deref().is_none_or(|by| by == person);
+            let key = (asked.room.clone(), asked.name.clone(), asked.id);
+            if asked.room == room
+                && own
+                && let Some(tried) = desk.get_mut(&key).filter(|tried| tried.given_up())
+            {
+                (tried.times, tried.next) = (0, None);
+            }
+        }
     }
 }
 
 pub(super) async fn follow(host: Arc<Host>, command: String) {
     let mut steps = host.updates.listen();
-    let desk = Arc::new(Desk::default());
+    let desk = host.desk.clone();
     let room = Arc::new(Semaphore::new(AT_ONCE));
     loop {
         let look = host.clone();

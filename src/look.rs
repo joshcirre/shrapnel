@@ -282,7 +282,8 @@ impl Visit {
         } else {
             let mut image = live::image(file, allow)?;
             has_a_page(&image.program()?, file)?;
-            if let Some(rows) = &options.seed {
+            let example = live::examples(file).filter(|_| options.after.is_none());
+            if let Some(rows) = options.seed.as_ref().or(example.as_ref()) {
                 let program = compile_file(file).with_context(|| file.display().to_string())?;
                 let rows = reading::rows(rows, file, &program, &image.seed)?;
                 image.seed = rows;
