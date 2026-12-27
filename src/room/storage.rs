@@ -1167,7 +1167,7 @@ impl Database {
         )?;
         ensure!(
             saved == app.fingerprint,
-            "{0} began with another version of the program, its seed or its grants. Move it to this one with `frag upgrade {0}`, which keeps its rows. Or open it as it was with --app {0}, or start a new one with another --db.",
+            "{0} began with another version of the program, its seed or its grants. Move it to this one with `frag upgrade {0} --if-safe`, which keeps its rows. Or open it as it was with --app {0}, or start a new one with another --db.",
             path.display()
         );
         // Two customers can run equal rules. The name still says whose it is.

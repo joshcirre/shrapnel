@@ -25,8 +25,8 @@ pub(crate) fn too_much(reason: &str) -> bool {
 }
 
 /// Whether this stopped an earlier version of Frag, and doesn't stop this one:
-/// two buttons that do the same, also where somebody names their action, and a
-/// `bar` outside of its ends.
+/// two buttons that do the same, also where somebody names their action, one
+/// form with two details, and a `bar` outside of its ends.
 #[cfg(feature = "sessions")]
 pub(crate) fn lifted(reason: &str) -> bool {
     [

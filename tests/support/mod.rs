@@ -336,10 +336,15 @@ impl Drop for Host {
 
 impl Host {
     pub fn start(app: &Path, file: &Path, now: Option<&str>) -> Result<Self, String> {
+        Self::with(app, file, now, &[])
+    }
+
+    pub fn with(app: &Path, file: &Path, now: Option<&str>, more: &[&str]) -> Result<Self, String> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_frag"));
         command
             .args(["--app", text(app), "--db", text(file)])
             .args(["serve", "--demo", "--port", "0"])
+            .args(more)
             .env_remove("SHRAPNEL_NOW")
             .stdout(Stdio::null())
             .stderr(Stdio::piped());

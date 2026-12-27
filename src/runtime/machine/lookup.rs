@@ -3,7 +3,7 @@
 //! work is less.
 use super::*;
 use crate::language::{Builtin, Display};
-use crate::runtime::state::{Places, hash};
+use crate::runtime::state::{Places, among, hash};
 
 /// With fewer rows than this, looking at all of them is as quick as it gets.
 const SMALL: usize = 16;
@@ -16,7 +16,8 @@ const fn plain() -> bool {
 #[cfg(test)]
 use tests::plain;
 
-/// The rows of one table by what they hold in one column.
+/// The rows of one table by what they hold in one column, or in a few of them
+/// together, such as `category,month`.
 pub(super) struct Index {
     table: String,
     column: String,
@@ -53,7 +54,13 @@ pub(super) struct Found<'s> {
     /// The IDs of those rows. Without them it is every row of the table.
     picked: Option<Vec<i64>>,
     /// Among all the rows, what those that can fit have in common.
-    side: Option<Side<'s>>,
+    sides: Vec<Side<'s>>,
+}
+
+/// The IDs of the rows with this hash.
+fn with(places: &Places, hash: u64) -> impl Iterator<Item = i64> {
+    let ids = places.range((hash, i64::MIN)..=(hash, i64::MAX));
+    ids.map(|((_, id), ())| *id)
 }
 
 enum Either<A, P> {
@@ -82,8 +89,8 @@ impl Found<'_> {
 
     /// Whether this row can't fit. Nobody paid for looking at it.
     pub(super) fn excludes(&self, row: &Record) -> bool {
-        let side = self.side.as_ref();
-        side.is_some_and(|(column, value)| row.fields[*column] != **value)
+        let mut sides = self.sides.iter();
+        sides.any(|(column, value)| row.fields[*column] != **value)
     }
 }
 
@@ -100,6 +107,9 @@ impl Machine<'_> {
     /// is only made once going without has cost that too. No lookup ever costs
     /// more than one step for each row of the table.
     ///
+    /// Rows by a few columns together only cost those that fit all of them.
+    /// That index never adds a step to what the lookup takes without it.
+    ///
     /// To find the rows can be quicker than what it counts for. `free` is for
     /// who does nothing that counts with a row that doesn't fit.
     pub(super) fn lookup<'s>(
@@ -112,22 +122,33 @@ impl Machine<'_> {
         let mut found = Found {
             rows: self.state[table].clone(),
             picked: None,
-            side: None,
+            sides: vec![],
         };
         let size = found.rows.size();
         if sides.is_empty() || self.small(table) {
             self.spend(size)?;
             return Ok(found);
         }
-        let mut used = Vec::with_capacity(sides.len());
-        for (column, _) in sides {
-            let mut indexes = self.indexes.iter();
-            let known = indexes.position(|index| index.is(table, column));
-            used.push(known.unwrap_or_else(|| {
-                self.indexes.push(Index::new(table, column));
-                self.indexes.len() - 1
-            }));
+        let together = self.together(table, sides);
+        if let Some((at, hash)) = together
+            && self.indexes[at].paid
+        {
+            // They have paid by now too, with the lookups that led to this.
+            for (column, _) in sides {
+                let own = self.index(table, column);
+                self.indexes[own].paid = true;
+            }
+            let index = &mut self.indexes[at];
+            if index.places.is_none() {
+                index.places = found.rows.places(&index.column, true);
+            }
+            let places = index.places.iter();
+            let ids: Vec<_> = places.flat_map(|places| with(places, hash)).collect();
+            self.spend(ids.len())?;
+            self.pick(&mut found, sides.to_vec(), ids);
+            return Ok(found);
         }
+        let used: Vec<_> = sides.iter().map(|side| self.index(table, side.0)).collect();
         // Two conditions can be about one column.
         let twice = |place: usize| used[..place].contains(&used[place]);
         let mut made = false;
@@ -142,32 +163,68 @@ impl Machine<'_> {
             }
         }
         let fewest = self.fewest(sides, &used, true);
+        let known = fewest.is_some();
         let count = fewest.as_ref().map_or(size, |(_, ids)| ids.len());
         let cost = if made { size } else { count };
         self.spend(cost)?;
+        if let Some((at, _)) = together {
+            let index = &mut self.indexes[at];
+            index.spent += cost;
+            index.paid = index.spent >= size;
+        }
+        if let Some((side, ids)) = fewest {
+            self.pick(&mut found, vec![side], ids);
+        }
         for (place, &at) in used.iter().enumerate() {
             if !twice(place) {
                 self.indexes[at].spent += cost;
             }
         }
-        if let Some((side, ids)) = fewest {
-            // A trace notes every row. So much of that is free as a decision
-            // could do before there was an index.
-            let noted = self.trace.is_some() && self.notes > 0;
-            if noted {
-                self.notes = self.notes.saturating_sub(size - count);
-            }
-            // Finding a row by its ID takes longer than going on to the next.
-            if noted || count > size / 4 {
-                found.side = Some(side);
-            } else {
-                found.picked = Some(ids);
-            }
-        } else if free && self.trace.is_none() {
+        if !known && free && self.trace.is_none() {
             let fewest = self.fewest(sides, &used, false).map(|(_, ids)| ids);
             found.picked = fewest.filter(|ids| ids.len() <= size / 4);
         }
         Ok(found)
+    }
+
+    /// The place of the index on this column, or on these.
+    fn index(&mut self, table: &str, column: &str) -> usize {
+        let mut indexes = self.indexes.iter();
+        let known = indexes.position(|index| index.is(table, column));
+        known.unwrap_or_else(|| {
+            self.indexes.push(Index::new(table, column));
+            self.indexes.len() - 1
+        })
+    }
+
+    /// The index on all of these columns together, and what to look for in it.
+    fn together(&mut self, table: &str, sides: &[Side<'_>]) -> Option<(usize, u64)> {
+        let mut sides: Vec<_> = sides.iter().collect();
+        sides.sort_unstable_by_key(|(column, _)| *column);
+        // Two conditions can be about one column.
+        if sides.len() < 2 || sides.windows(2).any(|two| two[0].0 == two[1].0) {
+            return None;
+        }
+        let columns: Vec<_> = sides.iter().map(|(column, _)| *column).collect();
+        let hash = among(sides.iter().map(|(_, value)| hash(value)));
+        Some((self.index(table, &columns.join(",")), hash))
+    }
+
+    /// Take the rows that these sides have in common.
+    fn pick<'s>(&mut self, found: &mut Found<'s>, sides: Vec<Side<'s>>, ids: Vec<i64>) {
+        let (size, count) = (found.rows.size(), ids.len());
+        // A trace notes every row. So much of that is free as a decision
+        // could do before there was an index.
+        let noted = self.trace.is_some() && self.notes > 0;
+        if noted {
+            self.notes = self.notes.saturating_sub(size - count);
+        }
+        // Finding a row by its ID takes longer than going on to the next.
+        if noted || count > size / 4 {
+            found.sides = sides;
+        } else {
+            found.picked = Some(ids);
+        }
     }
 
     /// The side that the fewest rows are on, and their IDs. It can be among
@@ -186,15 +243,14 @@ impl Machine<'_> {
                 let index = &self.indexes[*at];
                 let places = index.places.as_ref().filter(|_| index.paid || !paid)?;
                 let hash = hash(&side.1);
-                let walk = places.range((hash, i64::MIN)..=(hash, i64::MAX));
-                Some((side, walk, vec![]))
+                Some((side, with(places, hash), vec![]))
             })
             .collect();
         // They take turns, so a long one takes no more time than the shortest.
         while !walks.is_empty() {
             for (side, walk, ids) in &mut walks {
                 match walk.next() {
-                    Some(((_, id), ())) => ids.push(*id),
+                    Some(id) => ids.push(id),
                     None => return Some((side.clone(), std::mem::take(ids))),
                 }
             }

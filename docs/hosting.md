@@ -99,7 +99,7 @@ Local demo reviewers can download recordings. Hosts with keys don't allow that b
 frag --app app.shr --db .shrapnel/team.sqlite serve --members members.json --port 7420
 ```
 
-To go on with the same session, start it with `--app app.shr --db .shrapnel/team.sqlite` again, or with `--app .shrapnel/team.sqlite`. Take a consistent backup before moving it. If you change the app, [upgrade the session](upgrades.md). See [session semantics and limits](sessions.md).
+To go on with the same session, start it with `--app app.shr --db .shrapnel/team.sqlite` again, or with `--app .shrapnel/team.sqlite`. Take a consistent backup before moving it. If you change the app, add `--upgrade`, which [moves the session first](upgrades.md#in-one-step) if every past decision stays as it was. See [session semantics and limits](sessions.md).
 
 ## Live updates
 

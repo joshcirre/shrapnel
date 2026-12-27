@@ -66,7 +66,7 @@ There is no function that makes a PDF, and none that reads one. `print "Print it
 > syntax: On paper and on the clipboard
 
 group, grouping, group by, groupby, aggregate, pivot, subtotal, per category, count per month, sum per month, total per month, each month, each week, statistics, overview, summary, monthly report, weekly report
-There is no grouping of rows. Go through the groups yourself, and add up for each. For a table of categories: `for kind in kinds by name:` with `fact kind.name decimal(costs.sum(cents, kind: kind.id), 2)`. For the items of a list, `tally` counts how often each is there.
+There is no grouping of rows. Go through the groups yourself, and add up for each. For a table of categories: `for kind in kinds by name:` with `fact kind.name decimal(costs.sum(cents, kind: kind.id), 2)`. A table of months by categories takes both at once, as in `costs.sum(cents, month: month, kind: kind.id)`, which stays quick with many rows. For the items of a list, `tally` counts how often each is there.
 > syntax: What it doesn't have (grouping lent)
 > syntax: A tab for each month
 > syntax: Functions (tally)
@@ -620,7 +620,12 @@ rollout, many customers, move sessions, all customers
 > upgrades: Move many sessions
 > upgrades: Change the tables
 
-update, upgrade, new version, release, migrate, migration, add a column, new column, rename a column, change a table, began with another version, program changed, --fill, fill, --after
+upgrade, began with another version, program changed, after a fix, after a repair, --if-safe, serve --upgrade
+> upgrades: In one step
+> upgrades: Change an app people are already using
+> upgrades: Change the tables
+
+update, new version, release, migrate, migration, add a column, new column, rename a column, change a table, --fill, fill, --after
 > upgrades: Change the tables
 > upgrades: Change an app people are already using
 > desktop: Ship it

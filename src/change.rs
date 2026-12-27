@@ -54,6 +54,10 @@ pub struct Upgrade {
     /// Give up this customer's version and return to the standard app
     #[arg(long, value_name = "CUSTOMER")]
     leave: Option<String>,
+    /// Make the switch right away if every past decision stays as it was, and
+    /// otherwise show the report
+    #[arg(long, conflicts_with = "approve")]
+    if_safe: bool,
     /// Name recorded with the upgrade
     #[arg(long, default_value = "Operator")]
     by: String,
@@ -214,6 +218,23 @@ pub fn upgrade(
         earlier: desktop::releases(options.after.as_deref())?,
         ..plan(options.rows, options.leave, listed)?
     };
+    if options.if_safe {
+        let (report, why) = go_ahead(&session, image, plan, &options.by)?;
+        let Some(report) = report else {
+            let file = session.display();
+            if terminal::readable(options.show.json, options.show.text) {
+                println!("{file} already runs this program.");
+            } else {
+                terminal::Output::Json.print(&json!({"file":session,"applied":false}))?;
+            }
+            return Ok(true);
+        };
+        finish(&report, &options.show)?;
+        if !why.is_empty() {
+            eprintln!("Look at this first: {}.", why.join(", "));
+        }
+        return Ok(why.is_empty());
+    }
     let report = Database::upgrade(
         &session,
         image,
@@ -222,6 +243,50 @@ pub fn upgrade(
         options.approve.as_deref(),
     )?;
     finish(&report, &options.show)
+}
+
+/// Move a session if nobody has to decide anything first, and otherwise say
+/// what they have to look at. No report means that it runs this already.
+fn go_ahead(
+    session: &Path,
+    image: Image,
+    plan: Plan,
+    by: &str,
+) -> Result<(Option<Value>, Vec<String>)> {
+    let old = Database::read_image(session)?;
+    // The first rows are only for whoever begins.
+    let known = (&old.source, &old.grants, &old.tenant);
+    if known == (&image.source, &image.grants, &image.tenant)
+        || old.tenant == image.tenant && old.compile()?.fingerprint == image.compile()?.fingerprint
+    {
+        return Ok((None, vec![]));
+    }
+    let report = Database::upgrade(session, image.clone(), plan.clone(), by, None)?;
+    let why = dangers(&report);
+    if !why.is_empty() {
+        return Ok((Some(report), why));
+    }
+    let report = Database::upgrade(session, image, plan, by, report["approve"].as_str())?;
+    Ok((Some(report), vec![]))
+}
+
+/// The same for a host that is about to open the session.
+pub fn catch_up(session: &Path, image: Image, app: &Path) -> Result<()> {
+    let (report, why) = go_ahead(session, image, Plan::default(), "Operator")?;
+    let at = session.display();
+    ensure!(
+        why.is_empty(),
+        "{at} stays on the version it has, because {}. Look at it with `frag --app {} upgrade {at}`, which prints the code to go ahead.",
+        why.join(" and "),
+        app.display()
+    );
+    if let Some(report) = report {
+        eprintln!(
+            "{at} moved to version {}. Its rows and history are kept, and `frag revert {at}` goes back.",
+            report["version"]
+        );
+    }
+    Ok(())
 }
 
 pub fn revert(
@@ -478,6 +543,22 @@ fn concerns(report: &Value) -> Vec<String> {
         )
     }))
     .collect()
+}
+
+/// Why a person should look before one session moves on its own. What somebody
+/// tried in vain and can do now is mostly what the new version is for, and so
+/// is another number on the page. The report still has both.
+fn dangers(report: &Value) -> Vec<String> {
+    let mut report = report.clone();
+    if let Some(list) = report["differences"].as_array_mut() {
+        list.retain(|item| item["kind"] != "refused");
+    }
+    let mut found = concerns(&report);
+    found.retain(|reason| ![NUMBERS, UNTRIED].contains(&reason.as_str()));
+    if filled(&report["broken_invariants"]) {
+        found.push("a rule that always has to hold would be broken".into());
+    }
+    found
 }
 
 fn names(list: &Value) -> Vec<String> {

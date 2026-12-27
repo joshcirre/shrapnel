@@ -216,3 +216,36 @@ fn a_form_that_can_send_what_a_button_does_is_still_a_mistake() {
         );
     }
 }
+
+/// A form stands in two tabs, and one of them adds the year to its detail.
+#[test]
+fn one_form_can_have_two_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, file) = months(dir.path());
+    let button = "    button \"This month\" -> go_to(first)\n";
+    let form = |label: &str, detail: &str| {
+        format!(
+            "    form \"{label}\" detail \"{detail}\" -> choose:\n        bind id = 1\n        field month \"Month\"\n"
+        )
+    };
+    let choose = "pub(web, agent) spark choose(id: Int, month: Date):\n    needs looks.write\n    looks.update(id, month: month)\n\npub(web) spark stop";
+    let with = |forms: String| {
+        let program = MONTHS.replace("pub(web) spark stop", choose);
+        fs::write(&app, program.replace(button, &forms)).unwrap();
+    };
+    with(form("Go", "Fri 1 January") + &form("Go", "Fri 1 January 2027"));
+    let mut desk = Desk::new(&file, &app, "2026-01-10T09:00:00");
+    desk.does("Go", json!({"month":"2027-01-01"}));
+    assert_eq!(says(&desk.view())[0], "January 2027");
+    desk.verify();
+    drop(desk);
+
+    // With two names, one of them most likely has the wrong row.
+    with(form("Go", "Fri 1 January") + &form("Go there", "Fri 1 January"));
+    let (ok, report) = frag(&["check", text(&app), "--json"]);
+    let error = report["error"].as_str().unwrap_or_default();
+    assert!(
+        !ok && error.contains("Two choices offer the same decision for choose"),
+        "{report}"
+    );
+}
