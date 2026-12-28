@@ -41,6 +41,37 @@ async function fits(page) {
 }
 
 for (const [name,engine] of browsers({chromium,firefox,webkit})) {
+  test(name+' · after the first page only what changed comes, and all of it again from a host that forgot',async t => {
+    const {url,db,close} = await start(t);
+    const launch = await open(t,engine);
+    const page = await launch(url);
+    await visible(page,'Fire Drill');
+    const answered = () => page.waitForResponse(async response => response.url() === url+'/api' &&
+      response.request().postDataJSON().op === 'view' && !(await response.json()).unchanged).then(response => response.json());
+    // As somebody sees it who opens the page now.
+    const alike = async () => {
+      const other = await launch(url);
+      const [a,b] = await Promise.all([page,other].map(async page => {
+        await page.waitForFunction(() => document.querySelector('#screen').children.length);
+        return page.locator('#screen').innerText();
+      }));
+      assert.equal(a,b);
+      await other.close();
+    };
+    const late = {op:'change',room:'main',at:0,id:'late',action:{kind:'choose',choice:'late_batch'}};
+    const [first] = await Promise.all([answered(),send(url,'Demo teammate',late)]);
+    assert.ok(first.change && !first.view);
+    await alike();
+    await close();
+    const again = await start(t,{db,restart:true,port:Number(new URL(url).port)});
+    const [second] = await Promise.all([answered(),send(url,'Demo agent',{op:'propose',at:1,choice:1,
+      fields:{customers:3,minutes:10,message:'Looking into CSV exports.'}})]);
+    assert.ok(second.view && !second.change);
+    await visible(page,'Ready for review');
+    await alike();
+    await again.close();
+  });
+
   test(name+' · a healthy websocket replaces idle reads, catches up on reconnect and leaves history in place',async t => {
     const {url} = await start(t);
     const launch = await open(t,engine);

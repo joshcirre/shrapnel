@@ -72,6 +72,10 @@ export async function start(t, {app = drill, db, keys, restart = false, binary =
   return {url,db,close,log:() => log};
 }
 
+// The answer to what a page asks, for a test that changes it on the way. A view
+// comes as a whole then, and not as what is different since the last one.
+export const answerTo = route => route.fetch({postData:{...route.request().postDataJSON(),have:undefined}});
+
 export async function send(url,authorization,body,headers = {}) {
   const response = await fetch(url+'/api',{
     method:'POST',headers:{authorization,'content-type':'application/json',...headers},

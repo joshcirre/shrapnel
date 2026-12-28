@@ -306,21 +306,46 @@ function offerUpdate(view) {
   fill(byId('refresh'),[why + ' Your edits will be kept.'],button('line',lookAgain,moved ? 'Review changes' : 'Show today'));
 }
 // The host calls a choice by its name, so that one more row doesn't change every
-// button below it. To draw them, they go by their place in this page.
-function placeChoices({elements, choices}) {
-  const places = new Map(choiceKeys(choices).map((key, index) => [key,index]));
-  const visit = part => {
-    if ('choice' in part) {
-      part.index = places.get(part.choice);
-      delete part.choice;
-    }
-    part.children?.forEach(visit);
+// button below it. To draw them, they go by their place in this page. The page
+// that came stays as it was, because the next one can be a change to it.
+function placeChoices(view) {
+  const places = new Map(choiceKeys(view.choices).map((key, index) => [key,index]));
+  const visit = ({choice,...part}) => {
+    if (choice !== undefined) part.index = places.get(choice);
+    if (part.children) part.children = part.children.map(visit);
+    return part;
   };
-  elements.forEach(visit);
+  return {...view,elements:view.elements.map(visit),choices:view.choices.map((item, index) => ({...item,number:index + 1}))};
+}
+// Make the page of now out of the one before, as sent.rs describes it. The names
+// stay in the order of the host, or `looks` would find a difference.
+function applyChange(old, change) {
+  if (change.list) return change.list.flatMap(step => Array.isArray(step) ? old.slice(step[0],step[0] + step[1]) :
+    ['new' in step ? step.new : applyChange(old[step.at],step.in)]);
+  const all = new Map(Object.entries(old));
+  for (const [name,value] of Object.entries(change.set ?? {})) all.set(name,value);
+  for (const [name,inner] of Object.entries(change.in ?? {})) all.set(name,applyChange(old[name],inner));
+  for (const name of change.gone ?? []) all.delete(name);
+  return Object.fromEntries([...all].sort(([a], [b]) => a < b ? -1 : 1));
+}
+// The last page that came, as it came. A packaged app talks to itself, so it has
+// nothing to save on the way.
+let had;
+async function readView(room, at, since) {
+  if (localSession || packaged) return api({op:'view',room,at,since});
+  const before = had;
+  const reply = await api({op:'view',room,at,since,have:before?.id ?? ''});
+  // Something in between can ask for a plain view, to change what is in it.
+  if (!reply.id) return reply;
+  // If that goes wrong, the next one is a whole page again.
+  had = undefined;
+  const view = reply.view ?? applyChange(before.view,reply.change);
+  had = {id:reply.id,view};
+  return view;
 }
 async function read(room, at, since) {
-  const view = await api({op:'view',room,at,since});
-  if (!view.unchanged) placeChoices(view);
+  let view = await readView(room,at,since);
+  if (!view.unchanged) view = placeChoices(view);
   if (!view.unchanged && demo && view.current && view.actor.role === 'reviewer') {
     const agent = await api({op:'view',room,at:view.at,brief:true}, 'Demo agent');
     if (agent.choices.length === 1 && (agent.choices[0].fields || []).every(f => f.default !== undefined)) {

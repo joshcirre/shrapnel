@@ -67,6 +67,7 @@ fn main() {
             at: Some(at),
             since: None,
             brief: true,
+            have: None,
         };
         let reply = history.dispatch(&app, &lead, view, |_| unreachable!());
         let review = &reply.body["reviews"][0];
