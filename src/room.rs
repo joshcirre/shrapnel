@@ -33,6 +33,7 @@ pub mod report;
 #[cfg(feature = "native")]
 mod rules;
 mod scenarios;
+mod sent;
 #[cfg(feature = "native")]
 pub mod storage;
 #[cfg(feature = "native")]
@@ -62,6 +63,7 @@ pub use calls::{Asked, EXTRA, MAX_CALL, Through, instead, named};
 pub use journal::only_calls;
 #[cfg(feature = "native")]
 pub use scenarios::{alike, few};
+pub use sent::Sent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -208,6 +210,8 @@ pub enum Request {
         since: Option<usize>,
         #[serde(default)]
         brief: bool,
+        /// The page that a browser has already, for a host with [`Sent`].
+        have: Option<String>,
     },
     Change(Mutation),
     /// Operations exposed to model harnesses require an agent

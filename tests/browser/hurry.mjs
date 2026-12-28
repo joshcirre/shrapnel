@@ -7,7 +7,7 @@ import axe from 'axe-core';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {browsers,members,root,send,start} from '../host.mjs';
+import {answerTo,browsers,members,root,send,start} from '../host.mjs';
 import {deskFile,roomsFile} from '../web-fixtures.mjs';
 
 const app = 'tests/fixtures/pages/desk.shr';
@@ -580,7 +580,7 @@ for (const [name,engine] of engines) {
     // It was midnight in between, and a button can be about today.
     const midnight = async route => {
       if (route.request().postDataJSON().op !== 'view') return route.fallback();
-      const response = await route.fetch();
+      const response = await answerTo(route);
       const view = await response.json(), another = item => ({...item,offer:item.offer.replace(/^[^.]*/,'2026-12-19')});
       return route.fulfill({response,json:view.choices ? {...view,choices:view.choices.map(another),now:'2026-12-19T00:00:00'} : view});
     };

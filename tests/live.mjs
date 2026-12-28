@@ -202,6 +202,54 @@ page "List":
   assert.deepEqual(plain(after),[b,c,a,rest]);
 });
 
+test('a browser that has a page gets only what changed about it',async t => {
+  const keys = members();
+  const {url} = await start(t,{keys});
+  const [lead,maya,agent] = keys.map(m => 'Bearer ' + m.key);
+  // The other half is in the script of the page.
+  const script = await (await fetch(url + '/app.js')).text();
+  const applyChange = new Function(script.match(/^function applyChange[^]*?^}/m)[0] + ' return applyChange;')();
+  const look = async (key,have,more) => (await send(url,key,{...view,...more,have})).body;
+  // A browser counts the choices itself.
+  const whole = async (key,more) => {
+    const {body} = await send(url,key,{...view,...more});
+    body.choices.forEach((choice,at) => {
+      assert.equal(choice.number,at + 1);
+      delete choice.number;
+    });
+    return body;
+  };
+  const text = JSON.stringify;
+  const first = await look(lead,'');
+  assert.equal(text(first.view),text(await whole(lead)));
+  let had = first;
+  const follow = async more => {
+    const next = await look(lead,had.id,more), all = await whole(lead,more);
+    assert.ok(next.change,'All of it came');
+    assert.ok(text(next).length < text(all).length);
+    // Also in the same order, because the page compares two of them as text.
+    had = {id:next.id,view:applyChange(had.view,next.change)};
+    assert.equal(text(had.view),text(all));
+    return next;
+  };
+  assert.deepEqual((await follow()).change,{});
+  assert.equal((await send(url,agent,propose(0))).status,200);
+  await follow();
+  assert.equal((await send(url,lead,change(1,'late',{kind:'choose',choice:'late_batch'}))).status,200);
+  await follow();
+  await follow({at:0});
+  await follow();
+  // The one before still works, for another tab or after a reply that got lost.
+  assert.ok((await look(lead,first.id)).change);
+  // Whoever has nothing of the kind gets all of it, and a page of somebody else is that.
+  for (const [key,have] of [[lead,'gone'],[maya,first.id],[agent,first.id]]) {
+    assert.equal(text((await look(key,have)).view),text(await whole(key)));
+  }
+  assert.deepEqual(await look(lead,had.id,{since:had.view.cursor}),{unchanged:true,revision:2,cursor:2});
+  assert.equal((await look(lead,had.id,{brief:true})).id,undefined);
+  assert.equal((await send(url,lead,{...view,have:1})).status,400);
+});
+
 test('keyed clients share a durable room, rotated credentials resume it and retries remain safe',async t => {
   const keys = members();
   const {url,db,close} = await start(t,{keys});

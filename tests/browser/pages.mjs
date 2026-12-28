@@ -8,7 +8,7 @@ import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium,firefox,webkit} from 'playwright-core';
 import axe from 'axe-core';
-import {browsers,root,send,start} from '../host.mjs';
+import {answerTo,browsers,root,send,start} from '../host.mjs';
 import {loansFile,practiceSite} from '../web-fixtures.mjs';
 
 const today = '2026-12-18T09:00';
@@ -1271,7 +1271,7 @@ page "Full":
     await choose(url,'check');
     // The same answer as after an update, with one attempt that was stopped.
     const prepare = page => page.route('**/api',async route => {
-      const response = await route.fetch(), body = await response.json();
+      const response = await answerTo(route), body = await response.json();
       const last = body.history?.at(-1);
       if (last) {
         Object.assign(last,{kind:'upgraded',label:'The app was updated to version 3',detail:undefined,when:'2026-12-19T08:05:00'});
@@ -1308,7 +1308,7 @@ page "Full":
     const offers = [lent(),lent({item:'A drill with a very long cable',due:'2027-01-05'}),
       lent({item:'My drill with cable',value:123456789})];
     const prepare = page => page.route('**/api',async route => {
-      const response = await route.fetch(), body = await response.json();
+      const response = await answerTo(route), body = await response.json();
       const lend = body.choices?.find(({action}) => action === 'lend');
       if (lend) body.unfinished = offers.map((fields,at) => ({number:at + 1,label:'Lend it',choice:lend.number,fields,fault:true}));
       await route.fulfill({response,json:body});

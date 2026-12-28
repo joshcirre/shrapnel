@@ -148,6 +148,7 @@ fn a_saved_trial_reopens_at_its_verified_prefix_even_after_failure() {
                     at: None,
                     since: None,
                     brief: true,
+                    have: None,
                 },
             )
             .unwrap()

@@ -470,7 +470,7 @@ function signOut(message = '') {
   credential = '';
   unconfirmed = undefined;
   forget();
-  frame = undefined;
+  frame = had = undefined;
   blocks = [];
   if (dialog.open) dialog.close();
   byId('dialog-body').replaceChildren();

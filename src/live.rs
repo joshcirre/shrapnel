@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use shrapnel::{
     language::{Bundle, Names},
     room::{
-        Access, Actor, Image, Reply, Role,
+        Access, Actor, Image, Reply, Role, Sent,
         storage::{Database, MOVED},
     },
     runtime::Clock,
@@ -282,6 +282,8 @@ struct Host {
     demo_source: Option<String>,
     session: Mutex<Backend>,
     updates: watch::Updates,
+    /// What the browsers have already.
+    sent: Sent,
     /// What answers for a model or a service.
     answerer: Option<String>,
     /// How its answers go.
@@ -555,7 +557,7 @@ impl Host {
             Err(reply) => return Ok(reply),
         };
         let clock = self.clock(offset)?;
-        let input = match access.request(&actor, &body, self.max_request) {
+        let mut input = match access.request(&actor, &body, self.max_request) {
             Ok(input) => input,
             Err(reply) => return Ok(reply),
         };
@@ -574,6 +576,10 @@ impl Host {
                 brief: false,
                 ..
             } if self.answerer.is_some() && actor.role == Role::Reviewer => Some(room.clone()),
+            _ => None,
+        };
+        let have = match &mut input {
+            shrapnel::room::Request::View { have, .. } => have.take(),
             _ => None,
         };
         let host = self;
@@ -598,7 +604,12 @@ impl Host {
                     reply.body["asking"] = json!(asking);
                 }
             }
-            Ok(reply)
+            // Nobody else has to wait while this compares two pages.
+            drop(session);
+            Ok(match have {
+                Some(have) => host.sent.since(&actor, &have, reply),
+                None => reply,
+            })
         })
         .await?
     }
@@ -1011,6 +1022,7 @@ pub fn serve(
         members,
         demo_source,
         updates: watch::Updates::new(backend.cursor()),
+        sent: Sent::default(),
         max_request: backend.max_request(),
         session: Mutex::new(backend),
         answerer: options.answer,
@@ -1075,6 +1087,7 @@ fn own(session: Database, access: Access) -> Host {
         members: Members::fixed(access),
         demo_source: None,
         updates: watch::Updates::new(session.cursor()),
+        sent: Sent::default(),
         max_request: session.max_request(),
         session: Mutex::new(Backend::Local(Box::new(session))),
         answerer: None,

@@ -554,6 +554,7 @@ impl Journal {
                 at,
                 since,
                 brief,
+                have: _,
             } => {
                 let page = Page {
                     room: &room,

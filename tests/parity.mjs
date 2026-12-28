@@ -59,10 +59,12 @@ export function transcript(keys) {
       await same(human,observe,403);
       await same(human,draft(0,2),403);
       assert.equal((await same(observer,view)).choices.length,0);
+      const {id} = await same(observer,{...view,have:''});
       assert.equal((await same(agent,observe)).reviews[0].status,'ready');
       assert.equal((await same(agent,draft(0,2))).reused,true);
       await same(agent,accept(1,1),403);
       await same(human,change(1,'late',{kind:'choose',choice:'late_batch'}));
+      assert.ok((await same(observer,{...view,have:id})).change);
       assert.equal((await same(human,view)).reviews[0].status,'stale');
       await same(human,accept(1,1),409);
       await same(human,accept(2,1),409);
