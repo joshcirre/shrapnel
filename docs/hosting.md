@@ -77,6 +77,8 @@ desk.example.org {
 }
 ```
 
+The host packs what it sends with gzip, and a browser keeps the script and the style until you use another version of Frag. So the proxy has nothing to add for that.
+
 A key has 140 random bits, so nobody guesses one. The host itself has no limit on how often somebody tries. In a container, use `--container` instead, which listens on every interface. It can go with `--host`.
 
 ## Whose clock

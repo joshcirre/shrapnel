@@ -7,6 +7,7 @@ import {request} from 'node:http';
 import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import {bin,daysOff,drill,members,root,send,start} from './host.mjs';
 import {checkExpiry,checkWatch,draft,listen,ticket,upgrade} from './watch-contract.mjs';
 import {watchSession} from '../integrations/realtime/session.mjs';
@@ -115,6 +116,90 @@ test('local practice is loopback only and the API enforces its transport contrac
     assert.ok(result.status > 0);
     if (configuration.includes('key')) assert.ok(!result.stderr.includes(configuration));
   }
+});
+
+// Without unpacking it, which `fetch` does by itself.
+const raw = (url,path,{headers = {},body} = {}) => new Promise((resolve,reject) => {
+  const req = request(url+path,{method:body ? 'POST' : 'GET',headers},async res => {
+    const parts = [];
+    for await (const part of res) parts.push(part);
+    resolve({headers:res.headers,bytes:Buffer.concat(parts)});
+  });
+  req.on('error',reject);
+  req.end(body);
+});
+
+test('a page is packed for whoever takes that, and its script and style are kept by what is in them',async t => {
+  const {url} = await start(t);
+  const ask = {body:JSON.stringify(view),headers:{authorization:'Demo lead','content-type':'application/json'}};
+  const html = (await raw(url,'/')).bytes.toString();
+  const linked = [...html.matchAll(/(?:src|href)="(\/(?:app\.js|style\.css)\?[0-9a-f]{16})"/g)].map(([,path]) => path);
+  assert.equal(linked.length,2);
+  for (const [path,options] of [['/',{}],...linked.map(path => [path,{}]),['/api',ask]]) {
+    const plain = await raw(url,path,options);
+    const packed = await raw(url,path,{...options,headers:{...options.headers,'accept-encoding':'gzip, br'}});
+    assert.equal(plain.headers['content-encoding'],undefined);
+    assert.equal(packed.headers['content-encoding'],'gzip');
+    for (const {headers} of [plain,packed]) {
+      assert.equal(headers.vary,'Accept-Encoding');
+      assert.equal(headers['cache-control'],linked.includes(path) ? 'public, max-age=31536000, immutable' : 'no-store');
+    }
+    assert.ok(packed.bytes.length < plain.bytes.length / 2);
+    const same = bytes => path === '/api' ? (({now,lasts,...rest}) => rest)(JSON.parse(bytes)) : bytes.toString();
+    assert.deepEqual(same(gunzipSync(packed.bytes)),same(plain.bytes));
+  }
+  // A page of an earlier version doesn't get to keep this one as that.
+  for (const path of ['/app.js?0123456789abcdef','/style.css']) {
+    assert.equal((await raw(url,path)).headers['cache-control'],'no-store');
+  }
+  const small = await raw(url,'/health',{headers:{'accept-encoding':'gzip'}});
+  assert.equal(small.headers['content-encoding'],undefined);
+});
+
+test('a row that moves leaves the rest of a page as it was',async t => {
+  const dir = await mkdtemp(join(tmpdir(),'shrapnel-named-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const app = join(dir,'list.shr');
+  await writeFile(app,`app List
+
+table jobs { id: Int, name: Text, rank: Int }
+
+pub(web) spark last(job: Int):
+    needs jobs.write
+    jobs.update(job, rank: 9)
+
+pub(web) spark rename(job: Int, name: Text):
+    needs jobs.write
+    jobs.update(job, name: name)
+
+page "List":
+    for job in jobs by rank:
+        panel:
+            heading job.name
+            button "Put it last" -> last(job.id)
+            button "Put it last" -> last(job.id)
+            details "Change it":
+                form "Rename" -> rename:
+                    bind job = job.id
+                    field name "Name" default job.name
+    text "That is all"
+`);
+  await writeFile(join(dir,'list.seed.json'),JSON.stringify({jobs:['a','b','c'].map((name,i) => ({id:i+1,name,rank:i+1}))}));
+  const {url} = await start(t,{app});
+  const page = async () => (await send(url,'Demo lead',view)).body;
+  const before = await page();
+  const choices = part => part.choice ? [part.choice] : (part.children ?? []).flatMap(choices);
+  const all = before.elements.flatMap(choices);
+  // The same choice twice has two names, in the order of the page.
+  assert.deepEqual(all,before.choices.flatMap(({form_id},i) => i % 3 === 1 ? [form_id+'#2'] : [form_id]));
+  assert.equal(new Set(all).size,9);
+  assert.doesNotMatch(JSON.stringify(before.elements),/"index"/);
+  assert.deepEqual(before.elements.at(-1),{kind:'text',text:'That is all',tone:'normal'});
+  assert.equal((await send(url,'Demo lead',change(0,'move',{kind:'choose',choice:1}))).status,200);
+  const after = await page();
+  const plain = ({elements}) => elements.map(({added,...part}) => part);
+  const [a,b,c,rest] = plain(before);
+  assert.deepEqual(plain(after),[b,c,a,rest]);
 });
 
 test('keyed clients share a durable room, rotated credentials resume it and retries remain safe',async t => {

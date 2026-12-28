@@ -31,7 +31,9 @@ export function transcript(keys) {
         assert.deepEqual(b,a);
         return a.body;
       }
-      for (const path of ['/','/app.js','/style.css','/config','/health']) {
+      const linked = [...(await (await fetch(local)).text()).matchAll(/"(\/(?:app\.js|style\.css)\?\w+)"/g)].map(([,path]) => path);
+      assert.equal(linked.length,2);
+      for (const path of ['/','/app.js','/style.css',...linked,'/config','/health']) {
         const [one,two] = await Promise.all([local,other].map(url=>fetch(url+path)));
         assert.equal(two.status,200);
         assert.equal(await two.text(),await one.text());

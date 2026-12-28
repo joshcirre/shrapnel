@@ -19,6 +19,39 @@ pub struct Notices {
     pub ticking: bool,
 }
 
+/// What a page calls each of its choices, which is the same wherever they stand.
+/// The same one can be on a page twice.
+pub fn names(choices: &[Value]) -> Vec<String> {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut made = vec![];
+    for choice in choices {
+        let id = choice["form_id"].as_str().unwrap_or_default();
+        let count = seen.entry(id).or_default();
+        *count += 1;
+        made.push(match *count {
+            1 => id.to_owned(),
+            count => format!("{id}#{count}"),
+        });
+    }
+    made
+}
+
+/// Say which choice a button or form is by its name instead of its place. Then a
+/// row that comes, goes or moves leaves everything else on the page as it was.
+fn call_by_name(parts: &mut [Value], names: &[String]) {
+    for part in parts {
+        if let Some(children) = part.get_mut("children").and_then(Value::as_array_mut) {
+            call_by_name(children, names);
+        }
+        if let Some(part) = part.as_object_mut()
+            && let Some(at) = part.remove("index")
+            && let Some(name) = at.as_u64().and_then(|at| names.get(at as usize))
+        {
+            part.insert("choice".into(), json!(name));
+        }
+    }
+}
+
 /// What many fields of a page can have in common.
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -184,7 +217,7 @@ impl Journal {
         if own && current {
             snapshot.to_mut().state.added = self.added(name, at);
         }
-        let (view, elements) = match brief {
+        let (view, mut elements) = match brief {
             // Only the words are read from these.
             true => (app.screen(&snapshot.state, actor.role, true)?, vec![]),
             false => app.shown(&snapshot.state, actor.role)?,
@@ -365,6 +398,8 @@ impl Journal {
                 data["facts"] = json!(view.facts);
             }
         } else {
+            let choices = data["choices"].as_array().map_or(&[][..], Vec::as_slice);
+            call_by_name(&mut elements, &names(choices));
             data["elements"] = Value::Array(elements);
             data["rooms"] = Value::Array(rooms);
             data["fingerprint"] = json!(current_app.fingerprint);

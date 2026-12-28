@@ -5,7 +5,10 @@ use super::{
     find::{Sieve, quoted},
 };
 use serde_json::{Value, json};
-use shrapnel::runtime::{decimal, measured};
+use shrapnel::{
+    room::names,
+    runtime::{decimal, measured},
+};
 use std::collections::BTreeMap;
 
 /// Rows of a table or things in a list. `--all` shows the rest.
@@ -19,17 +22,22 @@ pub struct Part<'a> {
     /// Counts the parts of a page, from its top.
     pub number: usize,
     pub parts: Vec<Part<'a>>,
+    /// Where the choice of a button or form is among those of the page.
+    pub choice: Option<usize>,
 }
 
 impl<'a> Part<'a> {
-    fn new(node: &'a Value, count: &mut usize) -> Self {
+    fn new(node: &'a Value, count: &mut usize, places: &BTreeMap<&str, usize>) -> Self {
         let number = *count;
         *count += 1;
         let parts = node["children"].as_array().into_iter().flatten();
         Self {
             node,
             number,
-            parts: parts.map(|node| Self::new(node, count)).collect(),
+            parts: parts.map(|node| Self::new(node, count, places)).collect(),
+            choice: node["choice"]
+                .as_str()
+                .and_then(|name| places.get(name).copied()),
         }
     }
 
@@ -60,8 +68,8 @@ impl<'a> Part<'a> {
     }
 
     fn choices(&self) -> Vec<usize> {
-        match self.node["index"].as_u64().filter(|_| self.is_choice()) {
-            Some(index) => vec![index as usize],
+        match self.choice {
+            Some(index) => vec![index],
             None => self.parts.iter().flat_map(Part::choices).collect(),
         }
     }
@@ -261,9 +269,13 @@ impl<'a> Page<'a> {
     pub fn new(view: &'a Value, hands: &'a Hands) -> Self {
         let mut count = 0;
         let elements = view["elements"].as_array().into_iter().flatten();
-        let parts: Vec<_> = elements.map(|node| Part::new(node, &mut count)).collect();
-        let mut lists = Lists::new(view);
         let choices = view["choices"].as_array().map_or(&[][..], Vec::as_slice);
+        let keys = names(choices);
+        let places = keys.iter().enumerate();
+        let places = places.map(|(at, name)| (name.as_str(), at)).collect();
+        let parts = elements.map(|node| Part::new(node, &mut count, &places));
+        let parts: Vec<_> = parts.collect();
+        let mut lists = Lists::new(view);
         let fields = choices.iter().map(|choice| {
             let fields = choice["fields"].as_array().into_iter().flatten();
             fields.map(|field| Field::new(field, &mut lists)).collect()
@@ -272,7 +284,7 @@ impl<'a> Page<'a> {
             view,
             hands,
             fields: fields.collect(),
-            keys: keys(choices),
+            keys,
             spots: vec![],
             open: vec![false; count],
             hidden: vec![false; count],
@@ -517,7 +529,7 @@ impl<'a> Page<'a> {
     }
 
     fn decision(&mut self, part: &Part, place: &Place) {
-        let index = part.node["index"].as_u64().unwrap_or_default() as usize;
+        let index = part.choice.unwrap_or_default();
         let choice = self.choice(index);
         let text = |key: &str| choice[key].as_str().unwrap_or_default().to_owned();
         let (label, detail) = (text("label"), text("detail"));
@@ -647,22 +659,6 @@ fn nth(name: String, known: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// What the page calls each choice, as `choiceKeys` does.
-fn keys(choices: &[Value]) -> Vec<String> {
-    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut made = vec![];
-    for choice in choices {
-        let id = word(choice, "form_id");
-        let count = seen.entry(id).or_default();
-        *count += 1;
-        made.push(match *count {
-            1 => id.to_owned(),
-            count => format!("{id}#{count}"),
-        });
-    }
-    made
-}
-
 /// What a step changes about the page itself.
 pub enum Change {
     /// Everything that has to be open for this spot.
@@ -727,7 +723,7 @@ impl Page<'_> {
         let mut new = self.hands.clone();
         new.typed.retain(|(form, _), _| form != key);
         let choices = next["choices"].as_array().map_or(&[][..], Vec::as_slice);
-        let there = keys(choices).iter().position(|other| other == key);
+        let there = names(choices).iter().position(|other| other == key);
         let mut lists = Lists::new(next);
         let done = there.is_none_or(|at| {
             let fields = choices[at]["fields"].as_array().into_iter().flatten();
@@ -928,7 +924,7 @@ impl Page<'_> {
                 }
             }
             "button" | "form" => {
-                let index = part.node["index"].as_u64().unwrap_or_default() as usize;
+                let index = part.choice.unwrap_or_default();
                 self.offer(&mut item, index, all);
             }
             "copy" => {
