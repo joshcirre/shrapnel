@@ -305,8 +305,22 @@ function offerUpdate(view) {
   const why = !moved ? 'It’s a new day.' : 'This page has changed.';
   fill(byId('refresh'),[why + ' Your edits will be kept.'],button('line',lookAgain,moved ? 'Review changes' : 'Show today'));
 }
+// The host calls a choice by its name, so that one more row doesn't change every
+// button below it. To draw them, they go by their place in this page.
+function placeChoices({elements, choices}) {
+  const places = new Map(choiceKeys(choices).map((key, index) => [key,index]));
+  const visit = part => {
+    if ('choice' in part) {
+      part.index = places.get(part.choice);
+      delete part.choice;
+    }
+    part.children?.forEach(visit);
+  };
+  elements.forEach(visit);
+}
 async function read(room, at, since) {
   const view = await api({op:'view',room,at,since});
+  if (!view.unchanged) placeChoices(view);
   if (!view.unchanged && demo && view.current && view.actor.role === 'reviewer') {
     const agent = await api({op:'view',room,at:view.at,brief:true}, 'Demo agent');
     if (agent.choices.length === 1 && (agent.choices[0].fields || []).every(f => f.default !== undefined)) {

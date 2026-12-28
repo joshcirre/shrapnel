@@ -8,10 +8,10 @@ import {SessionUpdates} from './watch.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8',{fatal:true});
-function response(status,type,body) {
+function response(status,type,body,cache = 'no-store') {
   return new Response(body,{status,headers:{
     'Content-Type':type+'; charset=utf-8','Content-Security-Policy':web.policy,
-    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'
+    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':cache
   }});
 }
 function json(status,value) { return response(status,'application/json',JSON.stringify(value)); }
@@ -194,10 +194,12 @@ export default {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== url.origin) return response(403,'text/plain','Invalid origin');
     if (request.method === 'GET') {
+      // Only what somebody asked for by what is in it stays the same.
+      const kept = id => url.search === '?' + id ? web.keep : undefined;
       switch (url.pathname) {
         case '/': return response(200,'text/html',web.html);
-        case '/app.js': return response(200,'text/javascript',web.script);
-        case '/style.css': return response(200,'text/css',web.style);
+        case '/app.js': return response(200,'text/javascript',web.script,kept(web.scriptId));
+        case '/style.css': return response(200,'text/css',web.style,kept(web.styleId));
         case '/config': return json(200,web.config);
         case '/health': return json(200,{ok:true});
       }

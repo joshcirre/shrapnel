@@ -35,6 +35,7 @@ mod calls;
 mod members;
 mod notify;
 mod watch;
+pub mod wire;
 use members::Members;
 pub use notify::Notifier;
 
@@ -638,10 +639,25 @@ impl Host {
                 "Invalid origin. This app has another address. Whoever runs it can add this one with --host NAME, or with --lan for the network it is on.",
             );
         }
+        let takes = host.packs(request.headers());
+        wire::pack(host.answered(request).await, takes).await
+    }
+
+    async fn answered(self: Arc<Self>, request: Request) -> Response {
+        let host = self;
         match (request.method(), request.uri().path()) {
-            (&Method::GET, "/") => response(200, "text/html", HTML),
-            (&Method::GET, "/app.js") => response(200, "text/javascript", SCRIPT.as_str()),
-            (&Method::GET, "/style.css") => response(200, "text/css", STYLE.as_str()),
+            // A packaged app has another address each time, so it would keep
+            // one more copy with every start.
+            (&Method::GET, "/") if host.personal => response(200, "text/html", HTML),
+            (&Method::GET, "/") => response(200, "text/html", wire::PAGE.as_str()),
+            (&Method::GET, "/app.js") => {
+                let script = response(200, "text/javascript", SCRIPT.as_str());
+                wire::keep(script, request.uri().query(), &wire::SCRIPT_ID)
+            }
+            (&Method::GET, "/style.css") => {
+                let style = response(200, "text/css", STYLE.as_str());
+                wire::keep(style, request.uri().query(), &wire::STYLE_ID)
+            }
             (&Method::GET, "/config") => response(
                 200,
                 "application/json",

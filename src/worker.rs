@@ -76,7 +76,8 @@ pub fn build(file: PathBuf, allow: Option<Vec<String>>, options: Options) -> Res
     if rooms {
         shown["rooms"] = json!(true);
     }
-    let web = json!({"config":shown,"zone":zone,"html":live::HTML,"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
+    let web = json!({"config":shown,"zone":zone,"html":live::wire::PAGE.as_str(),"style":live::STYLE.as_str(),"script":live::SCRIPT.as_str(),
+        "styleId":live::wire::STYLE_ID.as_str(),"scriptId":live::wire::SCRIPT_ID.as_str(),"keep":live::wire::KEEP,
         "policy":live::POLICY,"maxRequest":most,"tooLong":too_long(most).body});
     let config = json!({
         "name":name, "main":"worker.mjs", "compatibility_date":"2026-12-01",
